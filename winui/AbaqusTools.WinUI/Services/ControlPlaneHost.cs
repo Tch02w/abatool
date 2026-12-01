@@ -36,6 +36,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
     private string? _legacyPostprocessInstance;
+    private string? _literalGroupNamesInstance;
     private readonly SemaphoreSlim _operationCreationGate = new(1, 1);
     private readonly CancellationTokenSource _shutdownSource = new();
     private readonly HttpClient _httpClient = new()
@@ -172,6 +173,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                 Root = root.Trim(),
                 Recursive = recursive,
                 IncludeLegacyWorkspace = _legacyPostprocessInstance == descriptor.InstanceId,
+                IncludeLiteralGroupNames = _literalGroupNamesInstance == descriptor.InstanceId,
             },
             JsonOptions);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -2387,8 +2389,12 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                 && health.Capabilities.Contains("odb.resultGraph", StringComparer.Ordinal)
                 && string.Equals(health.InstanceId, descriptor.InstanceId, StringComparison.Ordinal);
             if (healthy)
+            {
                 _legacyPostprocessInstance = health!.Capabilities.Contains("odb.postprocess.legacy-workspace-v1")
                     ? descriptor.InstanceId : null;
+                _literalGroupNamesInstance = health.Capabilities.Contains("odb.postprocess.literal-group-names-v1")
+                    ? descriptor.InstanceId : null;
+            }
             RecordReadinessProbe(
                 healthy
                     ? $"healthz 验证成功，instance {descriptor.InstanceId}"

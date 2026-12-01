@@ -161,9 +161,9 @@ catch (ArgumentException) { renameRejected = true; }
 Check(renameRejected && managedRow.ComparisonGroup == "Renamed；Other" && managedLegends.ContainsKey("Renamed"),
     "Conflicting rename changed state");
 renameRejected = false;
-try { OdbComparisonGroups.ChangeGroup([managedRow], "Renamed", "A;B", managedLegends, managedOrders); }
+try { OdbComparisonGroups.ChangeGroup([managedRow], "Renamed", " ", managedLegends, managedOrders); }
 catch (ArgumentException) { renameRejected = true; }
-Check(renameRejected && managedOrders.ContainsKey("Renamed"), "Rename accepted multiple names");
+Check(renameRejected && managedOrders.ContainsKey("Renamed"), "Rename accepted an empty name");
 OdbComparisonGroups.ChangeGroup([managedRow], "Renamed", "RENAMED", managedLegends, managedOrders);
 Check(managedRow.ComparisonGroup == "RENAMED；Other" && managedOrders.ContainsKey("RENAMED"), "Case-only rename lost settings");
 OdbComparisonGroups.ChangeGroup([managedRow], "RENAMED", null, managedLegends, managedOrders);
@@ -172,7 +172,7 @@ Check(managedRow.ComparisonGroup == "Other" && managedLegends.Count == 0 && mana
 Console.WriteLine("5 group management checks passed");
 row.ApplyPostprocessScan(Scan());
 Check(row.PostprocessJob!.LoadDirection == "3" && row.PostprocessJob.RebarDiameterMm == 28, "Rescan overwrote edited parameters");
-Check(row.PostprocessJob.ManualSequenceExpression == "0,2" && row.ComparisonGroup == "A;B", "Rescan lost frame/group choices");
+Check(row.PostprocessJob.ManualSequenceExpression == "0,2" && row.ComparisonGroups.SequenceEqual(["A", "B"]), "Rescan lost frame/group choices");
 edited.RebarDiameterMm = 99;
 Check(row.PostprocessJob.RebarDiameterMm == 28, "Row shares mutable editor input");
 row.ApplyPostprocessScan(Scan(error: "unreadable"));
@@ -194,7 +194,7 @@ row.ApplyPostprocessScan(Scan());
 var same = new OdbDiscoveryItem { Path = "case.odb", Name = "case.odb" };
 var added = new OdbDiscoveryItem { Path = "new.odb", Name = "new.odb" };
 var merged = OdbDiscoveryReconciler.Reconcile([same, added], [row], [row.Path], true);
-Check(merged.Rows[0].PostprocessJob!.RebarDiameterMm == 28 && merged.Rows[0].ComparisonGroup == "A;B", "Directory refresh discarded configuration");
+Check(merged.Rows[0].PostprocessJob!.RebarDiameterMm == 28 && merged.Rows[0].ComparisonGroups.SequenceEqual(["A", "B"]), "Directory refresh discarded configuration");
 Check(merged.SelectedRows.Count == 1 && merged.SelectedRows[0].Path == row.Path, "Directory refresh changed selection");
 var changed = row.WithDiscovery(new OdbDiscoveryItem { Path = row.Path, SizeBytes = 42 });
 Check(!changed.HasPostprocessConfiguration && changed.ScanDetails is null && changed.PostprocessJob!.RebarDiameterMm == 28, "Changed ODB must invalidate structure but preserve edits");

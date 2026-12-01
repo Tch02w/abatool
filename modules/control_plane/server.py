@@ -690,7 +690,8 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             "status": "ok",
             "capabilities": ["jobQueue.scanExternalJobs", "job.execution-options-v1", "job.notifications-v1",
                              "odb.resultGraph", "odb.resultBatch.history-v1", "odb.upgrade.safe-v1",
-                             "odb.upgrade.history-v1", "odb.postprocess.group-queue-v1", "odb.postprocess.legacy-workspace-v1", "result.index.batch-v1",
+                             "odb.upgrade.history-v1", "odb.postprocess.group-queue-v1", "odb.postprocess.legacy-workspace-v1",
+                             "odb.postprocess.literal-group-names-v1", "result.index.batch-v1",
                              "controlPlane.shutdown.all-workers-v1", "controlPlane.shutdown.protocol-v1"],
             "instanceId": self.context.instance_id,
             "pid": os.getpid(),
@@ -731,7 +732,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
 
         legacy_workspace = None
         if request.include_legacy_workspace:
-            legacy_workspace, warning = read_legacy_workspace(root)
+            legacy_workspace, warning = read_legacy_workspace(root, allow_literal_names=request.include_literal_group_names)
             if warning:
                 warnings = (*warnings, warning)
         completed = self.context.event_store.append(

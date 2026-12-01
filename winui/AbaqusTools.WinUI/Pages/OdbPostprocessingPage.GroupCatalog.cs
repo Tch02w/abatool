@@ -13,7 +13,7 @@ public sealed partial class OdbPostprocessingPage
     {
         if (!CreateGroupsButton.IsEnabled) return;
         var names = KnownGroupNames();
-        var input = new TextBox { Header = "组名（每行一个）", AcceptsReturn = true, MinHeight = 96,
+        var input = new TextBox { Header = "组名（每行一个）", PlaceholderText = "名称含分号时用英文双引号括起，如 \"土层A；土层B\"。", AcceptsReturn = true, MinHeight = 96,
             MaxHeight = 220, TextWrapping = TextWrapping.Wrap };
         var detail = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var panel = new StackPanel { MinWidth = 300, Spacing = 8 };
@@ -62,7 +62,7 @@ public sealed partial class OdbPostprocessingPage
         };
         if (await ShowRecoverableDialogAsync(dialog, panel, "新建对比组", "当前目录", names,
             new() { ["组名"] = input }) != ContentDialogResult.Primary) return;
-        GroupNameTextBox.Text = added[0];
+        GroupNameTextBox.Text = OdbComparisonGroups.FormatName(added[0]);
         UpdateExplorer();
         RefreshInteractionState();
         if (!await CompleteDialogDraftAsync("新建对比组", "当前目录")) return;

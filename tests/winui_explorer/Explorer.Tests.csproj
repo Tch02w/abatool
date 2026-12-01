@@ -42,6 +42,7 @@
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbStructureContracts.cs" Link="Services/OdbStructureContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessParameterComparison.cs" Link="Services/OdbPostprocessParameterComparison.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs" Link="Services/OdbPostprocessWorkspaceStore.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbComparisonGroups.cs" Link="Services/OdbComparisonGroups.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/QueueTableView.xaml.cs" Link="Controls/QueueTableView.xaml.cs" />
     <Page Include="../../winui/AbaqusTools.WinUI/Controls/QueueTableView.xaml" Link="Controls/QueueTableView.xaml" />
     <Page Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchExplorerHost.xaml" Link="Controls/WorkbenchExplorerHost.xaml" />

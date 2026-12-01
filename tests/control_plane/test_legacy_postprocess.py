@@ -45,7 +45,7 @@ def test_old_groups_settings_and_effective_member_order(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("group", [
-    {"name": "甲；乙"}, {"name": "甲", "members": ["relative.odb"]}, {"members": "not a list"},
+    {"name": "  "}, {"name": 17}, {"name": "合法"}, {"name": "甲", "members": ["relative.odb"]}, {"members": "not a list"},
     {"legend_overrides": {"U": {"mode": "manual", "min": 1, "max": 0}}},
     {"legend_overrides": {"U": {"mode": "manual", "min": 0, "max": 1e35}}},
 ])
@@ -57,3 +57,22 @@ def test_unrepresentable_group_is_reported_without_partial_import(tmp_path, monk
     original = source.read_bytes()
     result, warning = read_legacy_workspace(root)
     assert result is None and "project_state.json" in warning and source.read_bytes() == original
+
+
+def test_group_names_with_punctuation_keep_their_own_members_and_ranges(tmp_path, monkeypatch):
+    monkeypatch.setenv("ABAQUS_POSTPROCESSOR_DATA_DIR", str(tmp_path))
+    root = tmp_path / "工程"
+    names = ["甲;乙", "甲；乙", "甲", "乙", '带"引号";空组']
+    paths = [str(root / "a.odb"), str(root / "b.odb")]
+    members = [paths, paths[:1], [], paths[1:], []]
+    groups = {str(i): {"name": name, "members": members[i],
+                       "legend_overrides": {"U": {"mode": "manual", "min": 0, "max": i + 1}}}
+              for i, name in enumerate(names)}
+    source = tmp_path / "project_state.json"
+    source.write_text(json.dumps({"folders": {str(root): {"groups": groups}}}), encoding="utf8")
+    before = source.read_bytes()
+    result, warning = read_legacy_workspace(root)
+    assert warning is None
+    assert [(g["name"], g["members"], g["legendOverrides"]["U"]["max"]) for g in result["groups"]] == [
+        (name, members[i], i + 1) for i, name in enumerate(names)]
+    assert source.read_bytes() == before

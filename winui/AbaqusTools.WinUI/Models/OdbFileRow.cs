@@ -12,6 +12,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _postprocessStatusDisplay = "未分析";
     private string _postprocessSummary = "读取结构后可配置提取参数";
     private string _comparisonGroup = "";
+    private IReadOnlyList<string> _comparisonGroups = [];
     private bool _hasPostprocessConfiguration;
     private bool _hasEditedPostprocessJob;
     private Dictionary<string, string?>? _legacyInputs;
@@ -36,7 +37,8 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             throw new ArgumentException("Cannot restore configuration to a different ODB.", nameof(item));
         var refreshed = new OdbFileRow(item)
         {
-            ComparisonGroup = ComparisonGroup,
+            _comparisonGroups = _comparisonGroups,
+            _comparisonGroup = _comparisonGroup,
             PostprocessJob = PostprocessJob?.Clone(),
             _hasEditedPostprocessJob = _hasEditedPostprocessJob,
             _legacyInputs = _legacyInputs,
@@ -92,12 +94,20 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     public string ComparisonGroup
     {
         get => _comparisonGroup;
-        set
-        {
-            if (value == _comparisonGroup) return;
-            SetField(ref _comparisonGroup, value);
-            PropertyChanged?.Invoke(this, new(nameof(ComparisonGroupDisplay)));
-        }
+        set => SetGroups(OdbComparisonGroups.ParseNames(value));
+    }
+
+    public IReadOnlyList<string> ComparisonGroups => _comparisonGroups;
+
+    internal void SetGroups(IEnumerable<string> names)
+    {
+        var updated = names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (_comparisonGroups.SequenceEqual(updated, StringComparer.Ordinal)) return;
+        _comparisonGroups = Array.AsReadOnly(updated);
+        _comparisonGroup = OdbComparisonGroups.FormatNames(updated);
+        PropertyChanged?.Invoke(this, new(nameof(ComparisonGroups)));
+        PropertyChanged?.Invoke(this, new(nameof(ComparisonGroup)));
+        PropertyChanged?.Invoke(this, new(nameof(ComparisonGroupDisplay)));
     }
 
     public string ComparisonGroupDisplay => string.IsNullOrWhiteSpace(ComparisonGroup) ? "独立模型" : ComparisonGroup;
@@ -221,15 +231,20 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostprocessJob)));
     }
 
-    internal OdbPostprocessSavedRow SaveSettings(bool selected) => new()
+    internal OdbPostprocessSavedRow SaveSettings(bool selected)
     {
-        Path = Path, Group = ComparisonGroup, Selected = selected, Draft = PostprocessJob?.Clone(),
-        LegacyInputs = _legacyInputs is null ? null : new(_legacyInputs),
-    };
+        var saved = new OdbPostprocessSavedRow
+        {
+            Path = Path, Selected = selected, Draft = PostprocessJob?.Clone(),
+            LegacyInputs = _legacyInputs is null ? null : new(_legacyInputs),
+        };
+        saved.SetGroups(ComparisonGroups);
+        return saved;
+    }
 
     internal void RestoreSettings(OdbPostprocessSavedRow saved)
     {
-        ComparisonGroup = saved.Group;
+        SetGroups(saved.Membership);
         PostprocessJob = saved.Draft?.Clone();
         if (PostprocessJob is not null) PostprocessJob.Path = Path;
         _hasEditedPostprocessJob = PostprocessJob is not null;

@@ -88,6 +88,8 @@ internal sealed class OdbDiscoveryRequest
 
     [JsonPropertyName("includeLegacyWorkspace"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludeLegacyWorkspace { get; init; }
+    [JsonPropertyName("includeLiteralGroupNames"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeLiteralGroupNames { get; init; }
 }
 
 internal sealed class OdbCompatibilityCheckRequest

@@ -226,6 +226,8 @@ Content-Type: application/json; charset=utf-8
 
 若健康检查列出 `odb.postprocess.legacy-workspace-v1`，客户端可传布尔值 `includeLegacyWorkspace`。默认值为 `false`。显式请求且存在匹配的旧工程时，响应增加 `legacyWorkspace`，包含规范化的 `root`、依执行顺序排列的 `groups`（`name/members/legendOverrides`）、`rows`（`path/selected/parameters`）和显式保存的 `output` 字段。模型参数中的 `null` 表示下一次读结构时取新建议。未找到工程时省略整个字段，旧配置格式错误进入 `warnings`，不影响 ODB 发现结果。
 
+支持完整组名的客户端在后台声明 `odb.postprocess.literal-group-names-v1` 时还可传 `includeLiteralGroupNames: true`。返回的每个 `groups[].name` 均代表一个组，中英文分号均可出现在名称内。对仅请求旧版工作区的客户端，遇到这类名称时返回更新提示及 ODB 发现结果，省略整份旧版配置。
+
 发现规则：
 
 - 扩展名 `.odb` 不区分大小写；

@@ -60,10 +60,10 @@ internal sealed class OdbLegacyPostprocessWorkspace
         var available = visible.Select(row => row.Path).ToHashSet(Names);
         foreach (var row in byPath.Values)
         {
-            var nativeOnly = OdbComparisonGroups.ParseNames(row.Group).Where(name => !importedNames.Contains(name));
-            row.Group = string.Join("；", (memberships.GetValueOrDefault(row.Path) ?? []).Concat(nativeOnly));
+            var nativeOnly = row.Membership.Where(name => !importedNames.Contains(name));
+            row.SetGroups((memberships.GetValueOrDefault(row.Path) ?? []).Concat(nativeOnly));
         }
-        var catalog = orders.Keys.Concat(legends.Keys).Concat(byPath.Values.SelectMany(r => OdbComparisonGroups.ParseNames(r.Group)));
+        var catalog = orders.Keys.Concat(legends.Keys).Concat(byPath.Values.SelectMany(r => r.Membership));
         snapshot.GroupMemberOrder = orders;
         snapshot.Legends = legends;
         snapshot.GroupCreationOrder = [.. OdbComparisonGroups.OrderGroupNames(catalog, groupNames.Concat(snapshot.GroupCreationOrder ?? []))];
@@ -72,7 +72,7 @@ internal sealed class OdbLegacyPostprocessWorkspace
         var unavailable = byPath.Values.Where(row => !available.Contains(row.Path)).ToList();
         snapshot.UnavailableRows = unavailable.Count == 0 ? null : unavailable;
         Output.ApplyTo(snapshot.Output);
-        OdbPostprocessWorkspaceStore.Validate(snapshot);
+        OdbPostprocessWorkspaceStore.Validate(snapshot, forWrite: true);
     }
 
     internal sealed class OutputOptions

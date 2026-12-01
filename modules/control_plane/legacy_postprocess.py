@@ -119,7 +119,7 @@ def _output(state: dict) -> dict:
     return output
 
 
-def read_legacy_workspace(root: Path) -> tuple[dict | None, str | None]:
+def read_legacy_workspace(root: Path, *, allow_literal_names: bool = True) -> tuple[dict | None, str | None]:
     """Return one project or a non-fatal discovery warning. No parent directories are created."""
     try:
         source = state_file(create_parent=False)
@@ -144,8 +144,10 @@ def read_legacy_workspace(root: Path) -> tuple[dict | None, str | None]:
         for key in dict.fromkeys([*(key for key in order if key in catalog), *catalog]):
             group = _object(catalog[key], "分组")
             name = group.get("name", "未命名组")
-            if not isinstance(name, str) or not name.strip() or ";" in name or "；" in name:
-                raise ValueError(f"请在旧版为组“{name}”指定不含分号的非空名称")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("旧版对比组名称不能为空")
+            if not allow_literal_names and (";" in name or "；" in name):
+                raise ValueError(f"请更新 WinUI 以读取含分号的完整组名“{name}”")
             name = name.strip()
             if name.casefold() in names:
                 raise ValueError(f"组名“{name}”重复，请先在旧版重命名")

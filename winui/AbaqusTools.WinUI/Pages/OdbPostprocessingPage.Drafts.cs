@@ -75,7 +75,7 @@ public sealed partial class OdbPostprocessingPage
     private OdbPostprocessWorkspace CaptureEditableWorkspace(OdbPostprocessOutputOptions output)
     {
         var selection = OdbList.SelectedItems.OfType<OdbFileRow>().ToHashSet();
-        return new()
+        return new OdbPostprocessWorkspace
         {
             Output = output,
             GroupMemberOrder = _groupMemberOrder.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase),
@@ -84,7 +84,7 @@ public sealed partial class OdbPostprocessingPage
             Rows = _odbItems.Select(row => row.SaveSettings(selection.Contains(row))).ToList(),
             UnavailableRows = _unavailableRows.Count == 0 ? null : _unavailableRows.Select(row => row.Copy()).ToList(),
             Legends = _legendOverridesByGroup.ToDictionary(pair => pair.Key, pair => pair.Value.ToDictionary(), StringComparer.OrdinalIgnoreCase),
-        };
+        }.PrepareForSave();
     }
 
     private async Task LoadWorkspaceRecoveryAsync(string root, OdbPostprocessWorkspace? saved)
@@ -205,7 +205,7 @@ public sealed partial class OdbPostprocessingPage
         {
             await ShowDraftTextAsync("上次后处理填写", "目录：" + draft.Root + "\n\n"
                 + InputSummary(draft.OutputInputs) + "\n\n"
-                + string.Join("\n", draft.Workspace.Rows.Select(row => row.Path + " · " + row.Group + (row.Selected ? " · 已选" : "")))
+                + string.Join("\n", draft.Workspace.Rows.Select(row => row.Path + " · " + OdbComparisonGroups.FormatNames(row.Membership) + (row.Selected ? " · 已选" : "")))
                 + "\n\n" + string.Join("\n\n", draft.Dialogs.Select(p => p.Key + "\n" + InputSummary(p.Value.Inputs))));
         }
         catch (Exception error) { ShowWarning(error.Message, "无法查看草稿"); }

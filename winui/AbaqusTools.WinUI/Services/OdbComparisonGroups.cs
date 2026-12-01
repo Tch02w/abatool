@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using AbaqusTools.WinUI.Models;
 
 namespace AbaqusTools.WinUI.Services;
@@ -14,12 +15,12 @@ public static class OdbComparisonGroups
     public static void ChangeGroup(IEnumerable<OdbFileRow> rows, string oldName, string? newName,
         IDictionary<string, IReadOnlyDictionary<string, OdbLegendOverride>> legends,
         IDictionary<string, List<string>> orders, List<string>? groupExecutionOrder = null) =>
-        ChangeGroup(rows, row => row.ComparisonGroup, (row, value) => row.ComparisonGroup = value,
+        ChangeGroup(rows, row => row.ComparisonGroups, (row, names) => row.SetGroups(names),
             oldName, newName, legends, orders, groupExecutionOrder);
 
     public static void ChangeGroup(OdbPostprocessWorkspace workspace, string oldName, string? newName)
     {
-        ChangeGroup(workspace.AllRows, row => row.Group, (row, value) => row.Group = value,
+        ChangeGroup(workspace.AllRows, row => row.Membership, (row, names) => row.SetGroups(names),
             oldName, newName, workspace.Legends, workspace.GroupMemberOrder, workspace.GroupExecutionOrder);
         if (workspace.GroupCreationOrder is { } created)
         {
@@ -32,28 +33,30 @@ public static class OdbComparisonGroups
         }
     }
 
-    private static void ChangeGroup<TRow, TLegend>(IEnumerable<TRow> rows, Func<TRow, string> read,
-        Action<TRow, string> write, string oldName, string? newName, IDictionary<string, TLegend> legends,
+    private static void ChangeGroup<TRow, TLegend>(IEnumerable<TRow> rows, Func<TRow, IReadOnlyList<string>> read,
+        Action<TRow, IEnumerable<string>> write, string oldName, string? newName, IDictionary<string, TLegend> legends,
         IDictionary<string, List<string>> orders, List<string>? groupExecutionOrder)
     {
         var items = rows.ToArray();
-        var names = items.SelectMany(row => ParseNames(read(row))).Concat(orders.Keys).Concat(legends.Keys)
+        var names = items.SelectMany(read).Concat(orders.Keys).Concat(legends.Keys)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var comparer = StringComparer.OrdinalIgnoreCase;
         if (!names.Contains(oldName)) throw new ArgumentException("对比组不存在。");
         if (newName is not null)
         {
             newName = newName.Trim();
-            if (newName.Length == 0 || newName.Contains(';') || newName.Contains('；'))
-                throw new ArgumentException("请输入一个非空组名，不要包含分号。");
+            if (newName.Length == 0)
+                throw new ArgumentException("请输入非空组名。");
             if (!comparer.Equals(oldName, newName)
                 && names.Contains(newName))
                 throw new ArgumentException("目标组名已存在，请使用其他名称；不会自动合并两组。");
         }
         foreach (var row in items)
-            write(row, string.Join("；", ParseNames(read(row))
-                .Select(name => comparer.Equals(name, oldName) ? newName : name)
-                .Where(name => name is not null)));
+        {
+            var current = read(row);
+            if (current.Contains(oldName, comparer))
+                write(row, current.Select(name => comparer.Equals(name, oldName) ? newName : name).OfType<string>());
+        }
         RenameKey(legends, oldName, newName);
         RenameKey(orders, oldName, newName);
         if (groupExecutionOrder is { Count: > 0 })
@@ -136,8 +139,8 @@ public static class OdbComparisonGroups
         foreach (var row in rows)
         {
             if (!seen.Add(Path.GetFullPath(row.Path))) continue;
-            var names = ParseNames(row.ComparisonGroup);
-            if (names.Length == 0)
+            var names = row.ComparisonGroups;
+            if (names.Count == 0)
             {
                 result.Add(IndependentModel(row, useFileStems));
                 continue;
@@ -155,29 +158,73 @@ public static class OdbComparisonGroups
         return result;
     }
 
-    public static string UpdateMembership(string current, string requested, string operation)
+    public static string[] UpdateMembership(IReadOnlyList<string> current, IReadOnlyList<string> requested, string operation)
     {
-        var names = ParseNames(requested);
-        var existing = ParseNames(current);
         IEnumerable<string> result = operation switch
         {
-            "replace" => names,
-            "add" => existing.Concat(names).Distinct(StringComparer.OrdinalIgnoreCase),
-            "remove" => existing.Except(names, StringComparer.OrdinalIgnoreCase),
+            "replace" => requested,
+            "add" => current.Concat(requested).Distinct(StringComparer.OrdinalIgnoreCase),
+            "remove" => current.Except(requested, StringComparer.OrdinalIgnoreCase),
             "clear" => [],
             _ => throw new ArgumentException("Unknown membership operation", nameof(operation)),
         };
-        return string.Join("；", result);
+        return result.ToArray();
     }
 
-    public static string[] ParseNames(string value) => value
-        .Replace('；', ';')
-        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Distinct(StringComparer.OrdinalIgnoreCase)
-        .ToArray();
+    internal static bool ContainsSeparator(string name) => name.IndexOfAny([';', '；']) >= 0;
+
+    // Version 1 treated quotation marks literally and used either semicolon as a separator.
+    internal static string[] ReadLegacyNames(string value) => value
+        .Split([';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static string FormatName(string name) => name.IndexOfAny([';', '；', '"', '\r', '\n']) < 0
+        ? name : "\"" + name.Replace("\"", "\"\"") + "\"";
+
+    public static string FormatNames(IEnumerable<string> names) => string.Join("；", names.Select(FormatName));
+    public static string[] ParseNames(string text) => InputNames(text).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    public static string UpdateMembership(string current, string requested, string operation) =>
+        FormatNames(UpdateMembership(ParseNames(current), ParseNames(requested), operation));
+
+    private static IEnumerable<string> InputNames(string text)
+    {
+        static bool Separator(char c) => c is ';' or '；' or '\r' or '\n';
+        var index = 0;
+        while (index < text.Length)
+        {
+            if (Separator(text[index]) || char.IsWhiteSpace(text[index])) { index++; continue; }
+            string name;
+            if (text[index] == '"')
+            {
+                var buffer = new StringBuilder();
+                index++;
+                while (true)
+                {
+                    if (index == text.Length) throw new ArgumentException("组名缺少结尾的英文双引号。");
+                    var c = text[index++];
+                    if (c != '"') { buffer.Append(c); continue; }
+                    if (index == text.Length || text[index] != '"') break;
+                    buffer.Append('"');
+                    index++;
+                }
+                while (index < text.Length && !Separator(text[index]) && char.IsWhiteSpace(text[index])) index++;
+                if (index < text.Length && !Separator(text[index]))
+                    throw new ArgumentException("请在带引号的组名后使用分号或换行分隔。");
+                name = buffer.ToString().Trim();
+                if (name.Length == 0) throw new ArgumentException("请输入非空组名。");
+            }
+            else
+            {
+                var start = index;
+                while (index < text.Length && !Separator(text[index])) index++;
+                name = text[start..index].Trim();
+            }
+            yield return name;
+        }
+    }
 
     public static string[] CatalogNames(IEnumerable<OdbFileRow> rows, IEnumerable<string> savedNames) =>
-        savedNames.Concat(rows.SelectMany(row => ParseNames(row.ComparisonGroup)))
+        savedNames.Concat(rows.SelectMany(row => row.ComparisonGroups))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
 
     public static (string[] NewNames, string[] DuplicateNames) PlanNewGroups(string text, IEnumerable<string> existing)
@@ -185,7 +232,7 @@ public static class OdbComparisonGroups
         var known = existing.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var added = new List<string>();
         var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in text.Split(['\r', '\n', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var name in InputNames(text))
         {
             if (name.Contains('\t')) throw new ArgumentException("请粘贴一列组名，每个名称单独占一行。");
             if (known.Add(name)) added.Add(name);
@@ -201,8 +248,8 @@ public static class OdbComparisonGroups
         foreach (var name in savedNames) named.TryAdd(name, []);
         foreach (var row in rows)
         {
-            var names = ParseNames(row.ComparisonGroup);
-            if (names.Length == 0) unassigned.Add(row);
+            var names = row.ComparisonGroups;
+            if (names.Count == 0) unassigned.Add(row);
             foreach (var name in names)
             {
                 if (!named.TryGetValue(name, out var members)) named[name] = members = [];

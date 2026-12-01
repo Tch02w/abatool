@@ -566,10 +566,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
             // Old workspaces sometimes kept a group only on its members. Keep
             // its name available if a refresh no longer finds the last member.
-            var previousGroups = sameRoot ? previousRows.Select(row => row.ComparisonGroup)
-                : saved?.AllRows.Select(row => row.Group) ?? [];
-            var memberGroups = _odbItems.SelectMany(row => ParseGroupNames(row.ComparisonGroup));
-            foreach (var name in previousGroups.SelectMany(ParseGroupNames).Except(memberGroups, StringComparer.OrdinalIgnoreCase))
+            var previousGroups = sameRoot ? previousRows.SelectMany(row => row.ComparisonGroups)
+                : saved?.AllRows.SelectMany(row => row.Membership) ?? [];
+            var memberGroups = _odbItems.SelectMany(row => row.ComparisonGroups);
+            foreach (var name in previousGroups.Except(memberGroups, StringComparer.OrdinalIgnoreCase))
                 _groupMemberOrder.TryAdd(name, []);
 
             var discoverySelection = refreshed.SelectedRows.ToHashSet();
@@ -656,7 +656,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         if (item.Kind == ExplorerItemKind.Group)
         {
             if (item.StableId.StartsWith("postprocess:group:", StringComparison.Ordinal))
-                GroupNameTextBox.Text = item.Title;
+                GroupNameTextBox.Text = OdbComparisonGroups.FormatName(item.Title);
             return;
         }
         if (_odbByPath.TryGetValue(PathKey(item.Path), out var row))
@@ -714,7 +714,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (next.GroupCreationOrder is { } created)
             {
                 var names = next.GroupMemberOrder.Keys.Concat(next.Legends.Keys)
-                    .Concat(next.AllRows.SelectMany(row => ParseGroupNames(row.Group)));
+                    .Concat(next.AllRows.SelectMany(row => row.Membership));
                 next.GroupCreationOrder = [.. OdbComparisonGroups.OrderGroupNames(names, created)];
             }
             CommitWorkspace(_lastDiscoveryRoot, next);
@@ -732,9 +732,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private string? CommitWorkspace(string root, OdbPostprocessWorkspace workspace, bool keepPrevious = false)
     {
-        var basis = OdbPostprocessDraftRecovery.Fingerprint(workspace);
         var backup = _workspaceStore.Write(root, workspace, keepPrevious);
-        _workspaceBasis = basis;
+        _workspaceBasis = OdbPostprocessDraftRecovery.Fingerprint(workspace);
         _lastSavedOutput = workspace.Output;
         return backup;
     }
@@ -981,36 +980,37 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private void OnApplyGroupClicked(object sender, RoutedEventArgs e)
     {
         var operation = SelectedTag(GroupOperationComboBox, "replace");
-        var names = ParseGroupNames(GroupNameTextBox.Text);
+        GroupNameTextBox.Description = null;
+        string[] names = [];
+        if (operation != "clear" && !TryReadGroupInput(out names)) return;
         if (names.Length == 0 && operation != "clear")
         {
-            ShowWarning("对比组名称不能为空。", "无法应用对比组");
+            ShowGroupInputError("请输入至少一个对比组名称。");
             return;
         }
 
         var selected = OdbList.SelectedItems.OfType<OdbFileRow>().ToArray();
         var memberships = selected.Select(row => (Row: row, NewValue: OdbComparisonGroups.UpdateMembership(
-            row.ComparisonGroup, GroupNameTextBox.Text, operation))).ToArray();
+            row.ComparisonGroups, names, operation))).ToArray();
         foreach (var (row, value) in memberships)
         {
-            var priorNames = ParseGroupNames(row.ComparisonGroup);
-            var nextNames = ParseGroupNames(value);
-            var removedNames = priorNames.Except(nextNames, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var priorNames = row.ComparisonGroups;
+            var removedNames = priorNames.Except(value, StringComparer.OrdinalIgnoreCase).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var affected = UnfinishedGroups.FirstOrDefault(entry => entry.Members.Contains(row.Path, StringComparer.OrdinalIgnoreCase)
-                && (entry.Standalone ? priorNames.Length == 0 && nextNames.Length > 0 : removedNames.Contains(entry.Name)));
+                && (entry.Standalone ? priorNames.Count == 0 && value.Length > 0 : removedNames.Contains(entry.Name)));
             if (!CanRemoveGroupMembership(affected)) return;
         }
         var changes = memberships.ToDictionary(pair => PathKey(pair.Row.Path), pair => pair.NewValue, StringComparer.OrdinalIgnoreCase);
-        var retainedNames = memberships.SelectMany(pair => ParseGroupNames(pair.Row.ComparisonGroup)
-            .Concat(ParseGroupNames(pair.NewValue))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var retainedNames = memberships.SelectMany(pair => pair.Row.ComparisonGroups
+            .Concat(pair.NewValue)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (!TrySaveWorkspaceChange(next =>
             {
                 foreach (var name in retainedNames) next.GroupMemberOrder.TryAdd(name, []);
                 foreach (var saved in next.Rows)
-                    if (changes.TryGetValue(PathKey(saved.Path), out var value)) saved.Group = value;
+                    if (changes.TryGetValue(PathKey(saved.Path), out var value)) saved.SetGroups(value);
             })) return;
         foreach (var name in retainedNames) _groupMemberOrder.TryAdd(name, []);
-        foreach (var (row, value) in memberships) row.ComparisonGroup = value;
+        foreach (var (row, value) in memberships) row.SetGroups(value);
         ShowSuccess($"已更新 {selected.Length} 个 ODB 的分组。", "成员关系已保存");
         UpdateExplorer();
         RefreshInteractionState();
@@ -1018,19 +1018,19 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private async void OnLegendClicked(object sender, RoutedEventArgs e)
     {
-        var typedGroups = ParseGroupNames(GroupNameTextBox.Text);
+        if (!TryReadGroupInput(out var typedGroups)) return;
         var selectedGroups = OdbList.SelectedItems
                 .OfType<OdbFileRow>()
-                .SelectMany(row => ParseGroupNames(row.ComparisonGroup))
+                .SelectMany(row => row.ComparisonGroups)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(2)
                 .ToArray();
         var groupName = typedGroups.Length == 1
             ? typedGroups[0]
-            : selectedGroups.Length == 1 ? selectedGroups[0] : null;
+            : typedGroups.Length == 0 && selectedGroups.Length == 1 ? selectedGroups[0] : null;
         if (string.IsNullOrWhiteSpace(groupName))
         {
-            ShowWarning("请在组名框中只填写一个对比组，再编辑图例范围。", "无法确定对比组");
+            ShowGroupInputError("请在此填写一个对比组，或从左侧选择要设置图例的组。");
             return;
         }
 
@@ -1207,7 +1207,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             var replacement = result == ContentDialogResult.Secondary ? null : nameBox.Text;
             if (!TrySaveWorkspaceChange(next => OdbComparisonGroups.ChangeGroup(next, oldName, replacement))) return;
             OdbComparisonGroups.ChangeGroup(_odbItems, oldName, replacement, _legendOverridesByGroup, _groupMemberOrder, _groupExecutionOrder);
-            GroupNameTextBox.Text = result == ContentDialogResult.Secondary ? "" : nameBox.Text.Trim();
+            GroupNameTextBox.Text = replacement is null ? "" : OdbComparisonGroups.FormatName(replacement.Trim());
             UpdateExplorer();
             RefreshInteractionState();
             if (await CompleteDialogDraftAsync("管理分组", "当前目录"))
@@ -1785,7 +1785,25 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private static string SelectedTag(ComboBox comboBox, string fallback) =>
         (comboBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? fallback;
 
-    private static string[] ParseGroupNames(string value) => OdbComparisonGroups.ParseNames(value);
+    private bool TryReadGroupInput(out string[] names)
+    {
+        try { names = OdbComparisonGroups.ParseNames(GroupNameTextBox.Text); return true; }
+        catch (ArgumentException error)
+        {
+            names = [];
+            ShowGroupInputError(error.Message);
+            return false;
+        }
+    }
+
+    private void ShowGroupInputError(string message)
+    {
+        GroupNameTextBox.Description = message;
+        GroupNameTextBox.Focus(FocusState.Programmatic);
+    }
+
+    private void OnGroupNameTextChanged(object sender, TextChangedEventArgs args) =>
+        ((TextBox)sender).Description = null;
 
     private bool DurationMode => AnimationTimingModeComboBox.SelectedIndex == 1;
 
@@ -2114,7 +2132,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         var selectedRows = OdbList.SelectedItems.OfType<OdbFileRow>().ToArray();
 
         BrowseButton.IsEnabled = canStartOtherOperation;
-        GroupOrderButton.IsEnabled = idle && _odbItems.Any(row => ParseGroupNames(row.ComparisonGroup).Length > 0);
+        GroupOrderButton.IsEnabled = idle && _odbItems.Any(row => row.ComparisonGroups.Count > 0);
         CreateGroupsButton.IsEnabled = idle && _lastDiscoveryRoot is not null
             && !_unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot));
         ImportLegacyButton.Visibility = _legacyWorkspace is not null && _lastDiscoveryRoot is not null ? Visibility.Visible : Visibility.Collapsed;

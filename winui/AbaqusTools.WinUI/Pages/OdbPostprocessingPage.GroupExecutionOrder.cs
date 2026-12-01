@@ -16,7 +16,7 @@ public sealed partial class OdbPostprocessingPage
         var root = _lastDiscoveryRoot;
         var catalog = KnownGroupNames();
         var selected = OdbList.SelectedItems.OfType<OdbFileRow>();
-        var occurrences = selected.Concat(_odbItems).SelectMany(row => ParseGroupNames(row.ComparisonGroup));
+        var occurrences = selected.Concat(_odbItems).SelectMany(row => row.ComparisonGroups);
         var defaultNames = OdbComparisonGroups.OrderGroupNames(occurrences.Concat(catalog), _groupCreationOrder ?? []);
         var draft = new ObservableCollection<string>(OdbComparisonGroups.OrderGroupNames(defaultNames, _groupExecutionOrder));
         var customized = _groupExecutionOrder.Count > 0;

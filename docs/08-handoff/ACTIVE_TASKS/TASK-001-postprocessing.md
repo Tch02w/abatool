@@ -12,7 +12,15 @@ WinUI 首次「发现 ODB」显示一个勾选、三组及双重归属。关闭�
 
 在另一份已有工作区中，首次发现保留了「现有组」及 17 帧/秒。手动导入先取消，正式 JSON 字节相同。再次导入并确认后，三个旧组和一个 WinUI 组同时存在，备份与导入前文件逐字节相同。关闭递归发现后两行退出可运行列表，重新勾选递归后恢复成员、勾选和配置。测试窗口与后台均关闭。回执为 `existing-ded5533d/receipt.json`。接口、旧文件及组色标定向回归 44 项通过，C# 工作区域检查包含不可见成员改名、无效手动帧、自动值与新手动值优先级。[使用说明](../../repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
-下一项兼容性检查为旧版「新建单组」允许的含分号组名。目前 WinUI 用分号分隔一行的多个组，因此这种输入会提示原因为何，并保留旧配置。续接文件为 `modules/postprocessor/comparison_groups.py` 的 `_create_group`、`modules/control_plane/legacy_postprocess.py` 和 `winui/AbaqusTools.WinUI/Services/OdbComparisonGroups.cs` 的 `ParseNames`。
+该版导入器遇到含分号的名称会提示修正。后续兼容性修复见[完整组名的恢复和提取](#完整组名的恢复和提取)。
+
+## 完整组名的恢复和提取
+
+原复现为在 PySide 的「新建对比组」中输入 `土层A；土层B`，保存后用 WinUI 发现同一目录。旧实现要求用户去掉分号。现在按组名单独保存成员关系，并分别传递至排序、冻结提取请求、手动图例和恢复草稿。旧客户端访问新版后台时会收到升级提示。
+
+在 G 盘隔离配置中通过旧版实际单组对话框建立了五组，包括中文分号、英文分号、两个独立名称及空组。位移手动色标分别设为 0–110 和 0–37。旧版关闭记录在 `GPTWork/literal-groups-20261202/qt-329f5165/receipt.json`。新版分组逻辑、历史成员恢复、改名、空组和删除回归见 `tests/winui_postprocess/LegacyWorkspaceChecks.cs`。
+
+WinUI 第一次导入、重开及手动重新分配成员成功。通过「仅对比组」提交中文分号组，GJA 和 GJB 分别得到 101 行和 41 行原始荷载记录、11 个和 9 个动画。再单独提交英文分号组，仅 GJA 被提取并产生 11 个动画。两次 GJA 的静态图和动画位移范围分别为 0–110 和 0–37，三个模型结果中的原始荷载 CSV 均与已核对基线逐字节相同。两份源 ODB 的摘要和修改时间、旧工程设置的摘要均已核对。记录在 `GPTWork/literal-groups-20261202/native-775ed2b0` 的 `receipt.json`、`outputs-verified.json`、`ascii-outputs-verified.json`。首次验收驱动在列表重绘时短暂取不到行，已确认该次前后台退出，等列表重新出现后完成上述两次提交。
 
 ## 新发现的模型及历史工作区顺序
 

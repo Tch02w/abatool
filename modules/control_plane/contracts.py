@@ -70,10 +70,11 @@ class OdbDiscoveryRequest:
     recursive: bool = True
     schema_version: int = SCHEMA_VERSION
     include_legacy_workspace: bool = False
+    include_literal_group_names: bool = False
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> OdbDiscoveryRequest:
-        allowed_fields = {"schemaVersion", "root", "recursive", "includeLegacyWorkspace"}
+        allowed_fields = {"schemaVersion", "root", "recursive", "includeLegacyWorkspace", "includeLiteralGroupNames"}
         unknown_fields = sorted(set(payload) - allowed_fields)
         if unknown_fields:
             raise ApiProblem(
@@ -114,11 +115,15 @@ class OdbDiscoveryRequest:
         legacy = payload.get("includeLegacyWorkspace", False)
         if not isinstance(legacy, bool):
             raise ApiProblem(400, "INVALID_LEGACY_WORKSPACE_FLAG", "includeLegacyWorkspace 必须是布尔值")
+        literal_names = payload.get("includeLiteralGroupNames", False)
+        if not isinstance(literal_names, bool):
+            raise ApiProblem(400, "INVALID_LITERAL_GROUP_NAMES_FLAG", "includeLiteralGroupNames 必须是布尔值")
         return cls(
             root=root.strip(),
             recursive=recursive,
             schema_version=SCHEMA_VERSION,
             include_legacy_workspace=legacy,
+            include_literal_group_names=literal_names,
         )
 
 

@@ -46,7 +46,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         switch (scope.Kind)
         {
             case OdbRunScopeKind.NamedGroup:
-                bool IsMember(OdbFileRow row) => OdbComparisonGroups.ParseNames(row.ComparisonGroup)
+                bool IsMember(OdbFileRow row) => row.ComparisonGroups
                     .Contains(scope.GroupName, comparer);
                 var total = workspace.Count(IsMember);
                 if (total == 0) return Block($"“{scope.GroupName}”没有成员，请先向组内添加模型或重选范围。");

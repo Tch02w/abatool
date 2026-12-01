@@ -189,6 +189,13 @@ def test_discovery_legacy_settings_are_optional_and_errors_do_not_hide_models(tm
         assert "legacyWorkspace" not in json_response(discover())
         assert json_response(discover(includeLegacyWorkspace=True))["legacyWorkspace"]["groups"][0]["name"] == "空组"
         assert discover(includeLegacyWorkspace=1)[0] == 400
+        assert "odb.postprocess.literal-group-names-v1" in json_response(api_request(runtime, "/healthz"))["capabilities"]
+        source.write_text(json.dumps({"folders": {str(root): {"groups": {"a": {"name": "甲；乙"}}}}}), encoding="utf8")
+        old_client = json_response(discover(includeLegacyWorkspace=True))
+        assert "legacyWorkspace" not in old_client and "更新 WinUI" in old_client["warnings"][0]
+        current = json_response(discover(includeLegacyWorkspace=True, includeLiteralGroupNames=True))
+        assert current["legacyWorkspace"]["groups"][0]["name"] == "甲；乙"
+        assert discover(includeLiteralGroupNames="true")[0] == 400
         source.write_bytes(b"{damaged")
         assert not json_response(discover())["warnings"]
         res = discover(includeLegacyWorkspace=True)

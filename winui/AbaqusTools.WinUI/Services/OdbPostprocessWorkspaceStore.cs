@@ -30,6 +30,15 @@ public sealed class OdbPostprocessWorkspace
     }
     public Dictionary<string, List<string>> GroupMemberOrder { get; set; } = [];
     public Dictionary<string, Dictionary<string, OdbLegendOverride>> Legends { get; set; } = [];
+
+    // Leave ordinary workspaces byte-compatible with version 1 and its recovery fingerprints.
+    internal OdbPostprocessWorkspace PrepareForSave()
+    {
+        var catalog = GroupMemberOrder.Keys.Concat(Legends.Keys).Concat(GroupCreationOrder ?? []).Concat(GroupExecutionOrder);
+        if (Version == 1 && (AllRows.Any(row => row.GroupNames is not null) || catalog.Any(OdbComparisonGroups.ContainsSeparator)))
+            Version = 2;
+        return this;
+    }
 }
 
 public sealed class OdbPostprocessOutputOptions
@@ -79,6 +88,17 @@ public sealed class OdbPostprocessSavedRow
 {
     public string Path { get; set; } = "";
     public string Group { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? GroupNames { get; set; }
+    [JsonIgnore]
+    public IReadOnlyList<string> Membership => GroupNames ?? OdbComparisonGroups.ReadLegacyNames(Group);
+
+    internal void SetGroups(IEnumerable<string> names)
+    {
+        var items = names.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        GroupNames = items.Any(OdbComparisonGroups.ContainsSeparator) ? items : null;
+        Group = GroupNames is null ? string.Join("；", items) : "";
+    }
     public bool Selected { get; set; }
     public OdbPostprocessJobDraft? Draft { get; set; }
     // Null entries mean "use the next structure scan's suggested value".
@@ -93,7 +113,7 @@ public sealed class OdbPostprocessSavedRow
 
     internal OdbPostprocessSavedRow Copy() => new()
     {
-        Path = Path, Selected = Selected, Group = Group, Draft = Draft?.Clone(),
+        Path = Path, Selected = Selected, Group = Group, GroupNames = GroupNames?.ToArray(), Draft = Draft?.Clone(),
         LegacyInputs = LegacyInputs is null ? null : new(LegacyInputs),
     };
 }
@@ -119,9 +139,9 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
         return state;
     }
 
-    internal static void Validate(OdbPostprocessWorkspace state)
+    internal static void Validate(OdbPostprocessWorkspace state, bool forWrite = false)
     {
-        if (state.Version != 1 || state.Rows is null || state.Legends is null || state.Output is null
+        if (state.Version is not (1 or 2) || state.Rows is null || state.Legends is null || state.Output is null
             || state.GroupMemberOrder is null || state.GroupExecutionOrder is null
             || state.GroupExecutionOrder.Any(string.IsNullOrWhiteSpace)
             || state.GroupCreationOrder?.Any(string.IsNullOrWhiteSpace) == true
@@ -130,9 +150,14 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
             || state.Legends.Any(group => group.Value is null || group.Value.Any(field => field.Value is null)))
             throw new InvalidDataException("后处理配置版本或内容无效。");
         state.Output.Validate();
+        if (forWrite) state.PrepareForSave();
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in state.AllRows)
         {
+            if (row.GroupNames is { } names && (state.Version != 2 || row.Group.Length != 0
+                || names.Any(n => string.IsNullOrWhiteSpace(n) || n != n.Trim())
+                || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length))
+                throw new InvalidDataException("模型的对比组成员列表无效。");
             if (!paths.Add(System.IO.Path.GetFullPath(row.Path)))
                 throw new InvalidDataException("后处理配置包含重复的 ODB 路径。");
             if (row.LegacyInputs is not null)
@@ -150,7 +175,7 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
 
     internal string? Write(string root, OdbPostprocessWorkspace state, bool keepPrevious, bool createOnly = false)
     {
-        Validate(state);
+        Validate(state, forWrite: true);
         var json = JsonSerializer.Serialize(state, JsonOptions);
         Directory.CreateDirectory(directory);
         var path = FilePath(root);

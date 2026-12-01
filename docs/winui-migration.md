@@ -167,6 +167,7 @@ WinUI 3 页面只依赖 ViewModel 和带版本的 DTO，不得直接操作 Pytho
 
 - [x] 完成第 7 页 19 列任务模型、分组/对比组、图例、批处理、升级、提取和渲染流程。[字段对应、双模型原生提交与结果核对](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)
 - [ ] 任务顺序、默认值、输出命名、失败重试与 PySide6 基线一致；大批量操作不阻塞 UI。
+  2,400 个文件的批量选择、反选中关闭、单个命名组的失败重试和 14 份 CSV 已核对。初始分组和独立模型的默认排序仍有差异。[窗口响应与关闭](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [同源工程对照](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
 
 ### 阶段 4：新建作业、队列与概览（P0）
 

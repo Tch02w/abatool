@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using AbaqusTools.WinUI.Explorer;
 using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.Storage.Pickers;
@@ -13,7 +15,7 @@ namespace AbaqusTools.WinUI.Pages;
 
 public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 {
-    private readonly ObservableCollection<OdbFileRow> _odbItems = [];
+    private ObservableCollection<OdbFileRow> _odbItems = [];
     private readonly Dictionary<string, OdbFileRow> _odbByPath =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _activePathKeys =
@@ -99,7 +101,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
         session.Register(this, "odb-postprocessing", ["RootTextBox", "RecursiveCheckBox", "GroupNameTextBox", "GroupOperationComboBox"], async () =>
         {
-            await WorkbenchSession.WaitForIdleAsync(() => _discoveryBusy || _postprocessRecoveryBusy, "后处理目录读取或恢复");
+            await WorkbenchSession.WaitForIdleAsync(() => _discoveryBusy || _postprocessRecoveryBusy || _updatingSelection || _draftActionBusy,
+                "后处理目录读取、选择或恢复");
             if (!SaveWorkspace(forClose: true)) throw new IOException("后处理配置未能保存，关闭已取消。");
         }, captureContext: fields =>
         {
@@ -138,7 +141,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
         if (!IsLoaded || canApply?.Invoke() is false || App.Current.Session.IsClosing) return false;
         if (GroupQueueBlocksOtherOperations) { ShowWarning("请先结束当前工作区的提取队列。", "不能切换 ODB"); return false; }
-        if (_discoveryBusy || _postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing
+        if (_discoveryBusy || _updatingSelection || _postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing
             || _postprocessRecoveryBusy || DraftPending || _draftActionBusy)
         {
             ShowWarning("请先完成当前读取、检查、后处理或升级操作，并处理待恢复的草稿，再切换 ODB。", "不能切换 ODB");
@@ -256,22 +259,18 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private void RestoreRowsFromPostprocessRequest(OdbPostprocessOperationRequestSummary request)
     {
-        OdbList.SelectedItems.Clear();
-        _odbItems.Clear();
-        _odbByPath.Clear();
         RootTextBox.Text = request.Root;
         // An operation request contains only selected paths, not a complete workspace.
         // Do not persist this partial view; the next discovery must reload saved drafts.
         _lastDiscoveryRoot = null;
         ForceRescanCheckBox.IsChecked = request.ForceRescan;
         ParallelWorkersNumberBox.Value = Math.Clamp(request.ParallelWorkers, 1, (int)ParallelWorkersNumberBox.Maximum);
-        foreach (var path in request.Paths)
+        ReplaceOdbRows(request.Paths.Select(path =>
         {
             var row = new OdbFileRow(CreateRecoveryDiscoveryItem(request.Root, path));
             row.MarkStructureAnalysisPending();
-            _odbItems.Add(row);
-            _odbByPath[PathKey(path)] = row;
-        }
+            return row;
+        }));
 
         if (_odbItems.Count > 0)
         {
@@ -369,25 +368,20 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private void RestoreRowsFromOperationRequest(OdbCompatibilityOperationRequest request)
     {
-        OdbList.SelectedItems.Clear();
-        _odbItems.Clear();
-        _odbByPath.Clear();
         _activePathKeys.Clear();
         RootTextBox.Text = request.Root;
         // Compatibility recovery is also a partial view, not an editable workspace snapshot.
         _lastDiscoveryRoot = null;
         ForceRescanCheckBox.IsChecked = request.ForceRescan;
 
-        foreach (var path in request.Paths)
+        ReplaceOdbRows(request.Paths.Select(path =>
         {
             var item = CreateRecoveryDiscoveryItem(request.Root, path);
             var row = new OdbFileRow(item);
             row.MarkPending();
-            _odbItems.Add(row);
-            var key = PathKey(row.Path);
-            _odbByPath[key] = row;
-            _activePathKeys.Add(key);
-        }
+            _activePathKeys.Add(PathKey(row.Path));
+            return row;
+        }));
 
         OdbList.SelectAll();
         ResultCountText.Text = $"{_odbItems.Count} 个";
@@ -470,7 +464,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private async Task<bool> DiscoverCoreAsync(string? requestedRoot = null, Func<bool>? canApply = null)
     {
-        if (_discoveryBusy || _compatibilityBusy || _postprocessBusy || UpgradeBlocksEditing || DraftPending || _draftActionBusy) return false;
+        if (_discoveryBusy || _updatingSelection || _compatibilityBusy || _postprocessBusy || UpgradeBlocksEditing || DraftPending || _draftActionBusy) return false;
         var root = (requestedRoot ?? RootTextBox.Text).Trim();
         if (string.IsNullOrWhiteSpace(root))
         {
@@ -518,9 +512,6 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                     ShowWarning($"已保留原配置文件，未覆盖：{exception.Message}", "无法恢复后处理配置");
                 }
             }
-            OdbList.SelectedItems.Clear();
-            _odbItems.Clear();
-            _odbByPath.Clear();
             ResetCompatibilityPresentation();
             if (!sameRoot) _legendOverridesByGroup.Clear();
             if (!sameRoot)
@@ -534,17 +525,17 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (saved is not null)
                 foreach (var pair in saved.Legends) _legendOverridesByGroup[pair.Key] = pair.Value;
             var savedRows = saved?.Rows.ToDictionary(item => PathKey(item.Path), StringComparer.OrdinalIgnoreCase);
-            foreach (var row in refreshed.Rows)
+            if (savedRows is not null)
             {
-                if (savedRows is not null && savedRows.TryGetValue(PathKey(row.Path), out var previous))
+                foreach (var row in refreshed.Rows)
                 {
+                    if (!savedRows.TryGetValue(PathKey(row.Path), out var previous)) continue;
                     row.ComparisonGroup = previous.Group;
                     if (previous.Draft is not null) row.UpdatePostprocessJob(previous.Draft);
                     row.MarkStructureAnalysisIncomplete("已恢复参数草稿，请重新读取 ODB 结构。");
                 }
-                _odbItems.Add(row);
-                _odbByPath[PathKey(row.Path)] = row;
             }
+            ReplaceOdbRows(refreshed.Rows);
 
             // Old workspaces sometimes kept a group only on its members. Keep
             // its name available if a refresh no longer finds the last member.
@@ -556,10 +547,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
             var restoredSelection = savedRows is null ? refreshed.SelectedRows : refreshed.Rows.Where(row =>
                 savedRows.TryGetValue(PathKey(row.Path), out var previous) && previous.Selected).ToArray();
-            foreach (var row in restoredSelection)
-            {
-                OdbList.SelectedItems.Add(row);
-            }
+            await RestoreOdbSelectionAsync(restoredSelection);
 
             RootTextBox.Text = result.Root;
             _lastDiscoveryRoot = result.Root;
@@ -635,7 +623,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private void SelectExplorerOdb(ExplorerItem item)
     {
-        if (DraftPending || _draftActionBusy || _discoveryBusy) return;
+        if (DraftPending || _draftActionBusy || _discoveryBusy || _updatingSelection) return;
         if (item.Kind == ExplorerItemKind.Group)
         {
             if (item.StableId.StartsWith("postprocess:group:", StringComparison.Ordinal))
@@ -666,7 +654,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private bool SaveWorkspace(bool forClose = false)
     {
-        if (DraftPending || _draftActionBusy) return true;
+        if (DraftPending || _draftActionBusy || _updatingSelection) return true;
         if (forClose && _lastDiscoveryRoot is not null && _unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot)))
             throw new IOException("原后处理配置无法读取，未覆盖它；请先检查配置后再关闭。");
         if (_lastDiscoveryRoot is null || _discoveryBusy || (!forClose && (_postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing))
@@ -759,21 +747,83 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RefreshInteractionState();
     }
 
-    private void OnInvertSelectionClicked(object sender, RoutedEventArgs e)
+    private async void OnInvertSelectionClicked(object sender, RoutedEventArgs e)
     {
-        var selected = OdbList.SelectedItems
-            .OfType<OdbFileRow>()
-            .ToHashSet();
+        if (_updatingSelection) return;
         _updatingSelection = true;
         try
         {
-            OdbList.SelectedItems.Clear();
-            foreach (var row in _odbItems.Where(row => !selected.Contains(row)))
-                OdbList.SelectedItems.Add(row);
+            if (OdbList.SelectedItems.Count == _odbItems.Count) OdbList.SelectedItems.Clear();
+            else
+            {
+                var previouslySelected = OdbList.SelectedRanges.ToArray();
+                OdbList.SelectAll();
+                await ApplySelectionRangesAsync(previouslySelected, OdbList.DeselectRange);
+            }
         }
-        finally { _updatingSelection = false; }
-        RefreshInteractionState();
+        finally
+        {
+            _updatingSelection = false;
+            RefreshInteractionState();
+        }
         SaveWorkspace();
+    }
+
+    private void ReplaceOdbRows(IEnumerable<OdbFileRow> rows)
+    {
+        var replacement = new ObservableCollection<OdbFileRow>(rows);
+        _odbByPath.Clear();
+        foreach (var row in replacement) _odbByPath[PathKey(row.Path)] = row;
+        _odbItems = replacement;
+        OdbList.ItemsSource = replacement;
+    }
+
+    // A newly bound list starts with an empty selection. Apply contiguous runs in display order.
+    private Task RestoreOdbSelectionAsync(IReadOnlyCollection<OdbFileRow> rows)
+    {
+        if (rows.Count == 0) return Task.CompletedTask;
+        if (rows.Count == _odbItems.Count)
+        {
+            OdbList.SelectAll();
+            return Task.CompletedTask;
+        }
+
+        var selected = rows.ToHashSet();
+        var ranges = new List<ItemIndexRange>();
+        var index = 0;
+        while (index < _odbItems.Count)
+        {
+            if (!selected.Contains(_odbItems[index]))
+            {
+                index++;
+                continue;
+            }
+            var first = index++;
+            while (index < _odbItems.Count && selected.Contains(_odbItems[index])) index++;
+            ranges.Add(new ItemIndexRange(first, (uint)(index - first)));
+        }
+        return ApplySelectionRangesAsync(ranges, OdbList.SelectRange);
+    }
+
+    private async Task ApplySelectionRangesAsync(IReadOnlyList<ItemIndexRange> ranges, Action<ItemIndexRange> apply)
+    {
+        var slice = Stopwatch.StartNew();
+        var yielded = false;
+        for (var i = 0; i < ranges.Count; i++)
+        {
+            apply(ranges[i]);
+            if (slice.ElapsedMilliseconds < 12 || i == ranges.Count - 1) continue;
+            // A fragmented selection can take several frames. Lock dependent commands
+            // before yielding for the first time, and publish the completed selection once.
+            if (!yielded && _updatingSelection)
+            {
+                RefreshInteractionState();
+                SelectionCountText.Text = "正在反选…";
+            }
+            yielded = true;
+            await Task.Delay(1);
+            slice.Restart();
+        }
     }
 
     private async void OnCompatibilityCheckClicked(object sender, RoutedEventArgs e)
@@ -792,6 +842,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     internal async Task OpenResultsAsync()
     {
         if (_openingResults || App.Current.Commands.Locked) return;
+        if (_updatingSelection) return;
         if (_discoveryBusy || _postprocessBusy)
         {
             ShowWarning("请等待 ODB 发现或后处理操作结束后再打开工程结果。", "暂时无法打开工程结果");
@@ -2013,7 +2064,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private void RefreshInteractionState()
     {
-        var idle = !_discoveryBusy && !_compatibilityBusy && !_postprocessBusy && !UpgradeBlocksEditing && !DraftPending && !_draftActionBusy && !_groupQueueCommandBusy;
+        var idle = !_discoveryBusy && !_updatingSelection && !_compatibilityBusy && !_postprocessBusy && !UpgradeBlocksEditing && !DraftPending && !_draftActionBusy && !_groupQueueCommandBusy;
         var canStartOtherOperation = idle && !GroupQueueBlocksOtherOperations;
         RefreshDraftActions();
         var hasItems = _odbItems.Count > 0;
@@ -2042,7 +2093,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         CompatibilityCheckButton.Content = _compatibilityNeedsLookup ? "查询原检查" : "检查兼容性";
         UpgradeButton.IsEnabled = canStartOtherOperation && selectedCount > 0
             && selectedRows.All(row => row.CompatibilityStatus == "upgrade_required");
-        RecoverUpgradeButton.IsEnabled = !GroupQueueBlocksOtherOperations && !_discoveryBusy && !_compatibilityBusy && !_postprocessBusy && !_upgradeBusy;
+        RecoverUpgradeButton.IsEnabled = !GroupQueueBlocksOtherOperations && !_updatingSelection && !_discoveryBusy && !_compatibilityBusy && !_postprocessBusy && !_upgradeBusy;
         CancelUpgradeButton.Visibility = UpgradeBlocksEditing ? Visibility.Visible : Visibility.Collapsed;
         CancelUpgradeButton.IsEnabled = !string.IsNullOrWhiteSpace(_upgradeOperationId)
             && !_upgradeCancelRequested;
@@ -2060,7 +2111,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RunOrderPreviewButton.Visibility = runScope.Groups.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         RunScopeComboBox.IsEnabled = idle;
         RunPostprocessButton.IsEnabled = idle && runScope.CanRun;
-        OpenResultsButton.IsEnabled = !_discoveryBusy && !_postprocessBusy && !string.IsNullOrWhiteSpace(RootTextBox.Text);
+        OpenResultsButton.IsEnabled = !_discoveryBusy && !_updatingSelection && !_postprocessBusy && !string.IsNullOrWhiteSpace(RootTextBox.Text);
         ParallelWorkersNumberBox.IsEnabled = idle;
         GroupNameTextBox.IsEnabled = idle;
         GroupOperationComboBox.IsEnabled = idle;

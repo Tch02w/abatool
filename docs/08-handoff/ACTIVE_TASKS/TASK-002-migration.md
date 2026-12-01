@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 后处理页的大目录与两代前端核对
+
+12 月 1 日的 WinUI Release 构建通过。原生窗口覆盖 2,400 个文件的全选、全不选、反选、重新发现和进行中关闭。PySide 与 WinUI 都在 G 盘工程副本上完成了同一个命名组的失败与重试。[实际响应间隔与保存时机](TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [默认值、输出文件及剩余差异](TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
+
+整套原有回归通过 1,348 项及 9 个子检查，结果为 `GPTWork/restart-page-20261128/regression-20261201-215428/results.xml`。新增的选择中关闭与草稿保存约束随文档导航、WinUI 页面检查另行通过，同批合计 107 项，见 `GPTWork/post-parity-20261201/docs-candidate.xml`。后处理 C# 检查覆盖 38 项运行范围、28 项组间顺序、34 项恢复状态及 7 项目录刷新等检查。数字框的正式模板经浅色、深色复验。[布局 2 与浅底键面](TASK-004-ui-interaction.md)
+
 ## f4b46a1 成品与八页导航
 
 Windows x64 成品 `f4b46a1` 在空配置下依次打开八个页面，选中页签、标题和主要业务控件吻合，前后台正常退出。回执为 `GPTWork/navigation-f4b46a1-20261201/native-09cf8ec7/verified.json`。完整回归通过 1348 项和 9 个子检查，用时 447.44 秒，独立的 PySide 原生窗口启动检查也已通过。分别见 `GPTWork/restart-page-20261128/regression-20261201-202252/results.xml` 和 `GPTWork/native-gif-timing-20261201/qt.xml`。

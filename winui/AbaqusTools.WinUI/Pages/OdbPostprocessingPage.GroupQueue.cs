@@ -289,7 +289,7 @@ public sealed partial class OdbPostprocessingPage
     {
         var queue = _groupQueue;
         // Pending workspace drafts gate local edits. Frozen queue entries can still be managed.
-        var canControl = !_groupQueueCommandBusy && !_queueUnconfirmed && !_draftActionBusy
+        var canControl = !_groupQueueCommandBusy && !_queueUnconfirmed && !_draftActionBusy && !_updatingSelection
             && !_postprocessBusy && !_compatibilityBusy && !_discoveryBusy && !_upgradeBusy;
         GroupQueuePanel.Visibility = queue is not null || _queueUnconfirmed ? Visibility.Visible : Visibility.Collapsed;
         GroupQueueEditHint.Visibility = queue is { IsTerminal: false } ? Visibility.Visible : Visibility.Collapsed;

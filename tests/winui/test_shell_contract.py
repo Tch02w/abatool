@@ -171,8 +171,19 @@ def test_current_job_route_is_distinct_and_does_not_replace_pending_workspace():
     assert "if (!await DiscoverCoreAsync(directory, canApply)) return false" in loader
     assert "未能定位作业 ODB" in loader
     discovery = page.split("private async Task<bool> DiscoverCoreAsync", 1)[1].split("private void UpdateExplorer", 1)[0]
-    before_apply = discovery.split("DiscoverOdbsAsync", 1)[1].split("OdbList.SelectedItems.Clear()", 1)[0]
+    before_apply = discovery.split("DiscoverOdbsAsync", 1)[1].split("ReplaceOdbRows(refreshed.Rows)", 1)[0]
     assert "canApply?.Invoke() is false" in before_apply
+
+
+def test_bulk_odb_selection_finishes_before_close_and_checkpoint() -> None:
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    drafts = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.Drafts.cs").read_text(encoding="utf-8")
+    wait_for_close = page.split("WorkbenchSession.WaitForIdleAsync(() =>", 1)[1].split("if (!SaveWorkspace(forClose: true))", 1)[0]
+    assert "_updatingSelection" in wait_for_close and "_draftActionBusy" in wait_for_close
+    save = page.split("private bool SaveWorkspace(", 1)[1].split("CommitWorkspace(", 1)[0]
+    assert "_updatingSelection" in save
+    checkpoint = drafts.split("private Task SavePostprocessDraftAsync()", 1)[1].split("return Task.CompletedTask", 1)[0]
+    assert "_updatingSelection" in checkpoint
 
 
 def test_native_upgrade_entry_confirmation_and_recovery_wiring() -> None:

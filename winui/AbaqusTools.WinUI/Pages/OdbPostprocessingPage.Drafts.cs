@@ -106,7 +106,7 @@ public sealed partial class OdbPostprocessingPage
 
     private Task SavePostprocessDraftAsync()
     {
-        if (_draftFile is null || _lastDiscoveryRoot is null || _discoveryBusy || _postprocessRecoveryBusy
+        if (_draftFile is null || _lastDiscoveryRoot is null || _discoveryBusy || _updatingSelection || _postprocessRecoveryBusy
             || DraftPending || _draftActionBusy || _unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot))) return Task.CompletedTask;
         _captureOpenDialog?.Invoke();
         var workspace = CaptureEditableWorkspace(_lastSavedOutput);
@@ -148,10 +148,10 @@ public sealed partial class OdbPostprocessingPage
             var before = CaptureEditableWorkspace(_lastSavedOutput);
             var beforeInputs = CaptureInputs(OutputDraftFields());
             var beforeRows = _odbItems.ToArray();
-            try { ApplyRecoveredWorkspace(draft.Workspace, draft.OutputInputs, restoredRows); }
+            try { await ApplyRecoveredWorkspaceAsync(draft.Workspace, draft.OutputInputs, restoredRows); }
             catch
             {
-                ApplyRecoveredWorkspace(before, beforeInputs, beforeRows);
+                await ApplyRecoveredWorkspaceAsync(before, beforeInputs, beforeRows);
                 throw;
             }
             _dialogDrafts = draft.Dialogs.ToDictionary();
@@ -163,7 +163,7 @@ public sealed partial class OdbPostprocessingPage
         finally { _draftActionBusy = false; RefreshInteractionState(); }
     }
 
-    private void ApplyRecoveredWorkspace(OdbPostprocessWorkspace workspace, IReadOnlyDictionary<string, string> inputs,
+    private Task ApplyRecoveredWorkspaceAsync(OdbPostprocessWorkspace workspace, IReadOnlyDictionary<string, string> inputs,
         IReadOnlyList<OdbFileRow> rows)
     {
         RestoreOutputOptions(workspace.Output);
@@ -174,13 +174,8 @@ public sealed partial class OdbPostprocessingPage
         _legendOverridesByGroup.Clear();
         foreach (var pair in workspace.Legends) _legendOverridesByGroup[pair.Key] = pair.Value.ToDictionary();
         var selected = workspace.Rows.Where(row => row.Selected).Select(row => PathKey(row.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        OdbList.SelectedItems.Clear();
-        _odbItems.Clear(); _odbByPath.Clear();
-        foreach (var row in rows)
-        {
-            _odbItems.Add(row); _odbByPath[PathKey(row.Path)] = row;
-            if (selected.Contains(PathKey(row.Path))) OdbList.SelectedItems.Add(row);
-        }
+        ReplaceOdbRows(rows);
+        return RestoreOdbSelectionAsync(rows.Where(row => selected.Contains(PathKey(row.Path))).ToArray());
     }
 
     private async void OnPreserveWorkspaceDraftClicked(object sender, RoutedEventArgs args)

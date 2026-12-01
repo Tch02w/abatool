@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+后处理页 GIF 时长的 0.1 秒步进已修正。实窗读回 3.7 秒，41 帧和 101 帧的两份工程云图在统一时长模式均播放 3.70 秒。[操作、输出与验收范围](ACTIVE_TASKS/TASK-001-postprocessing.md#gif-时长输入与工程动画)
+
 12 月 1 日的成品 `d182781` 在正式窗口实测了兼容性检查超时后查询、后台退出后重开及随包 worker 的强制重查。完整回归通过 1348 项及 9 个子检查。八页导航、正式队列浅底减加按钮和开发机八项安装生命周期均已复验。版本过新的真实 ODB 和无开发工具的独立 Windows 仍待实测。[检查恢复](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复) · [成品与回归](ACTIVE_TASKS/TASK-002-migration.md#d182781-成品八页导航及回归) · [安装程序](../05-development/INSTALLATION.md)
 
 前版 `273d867` 已实测 96002 条结果索引期间重开窗口。进度条与取消按钮恢复，完成计数、发布元数据、SQLite 行数一致，逐条路径、大小和修改时间吻合。已复验正式队列浅底按钮和八项安装生命周期。[结果页记录](ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行) · [按钮实图](../repowiki/images/queue-parallel-limit.png) · [安装程序](../05-development/INSTALLATION.md) · [兼容性检查的五种实际状态](ACTIVE_TASKS/TASK-001-postprocessing.md#真实-abaqus-2025-兼容性状态)

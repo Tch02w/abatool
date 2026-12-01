@@ -75,6 +75,9 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RebarToleranceNumberBox.SmallChange = 0.0001d;
         Controls.ParameterHelpButton.AddToHeader(ExpectedRebarCountNumberBox, "rebar-count");
         Controls.ParameterHelpButton.AddToHeader(AnimationFpsNumberBox, "animation-fps");
+        // Compiled XAML stores fractional literals at float precision. NumberBox steps in doubles.
+        AnimationDurationNumberBox.Minimum = 0.01d;
+        AnimationDurationNumberBox.SmallChange = 0.1d;
         AnimationDurationNumberBox.NumberFormatter = new Controls.PlainDecimalFormatter();
         Controls.ParameterHelpButton.AddToHeader(AnimationDurationNumberBox, "animation-duration");
         Controls.ParameterHelpButton.AddToHeader(ImageWidthNumberBox, "image-size");

@@ -839,6 +839,10 @@ def test_gif_timing_controls_expose_two_modes_and_the_active_value():
     assert _named_element(root, "AnimationFpsNumberBox").get("Value") == "25"
     duration = _named_element(root, "AnimationDurationNumberBox")
     assert duration.get("Value") == "4" and duration.get("Visibility") == "Collapsed"
+    # Single-precision XAML constants used to turn a 3.6 -> 3.7 step into 3.700000001.
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "AnimationDurationNumberBox.Minimum = 0.01d;" in page
+    assert "AnimationDurationNumberBox.SmallChange = 0.1d;" in page
 
 
 def test_job_queue_restores_external_local_job_scan_controls() -> None:

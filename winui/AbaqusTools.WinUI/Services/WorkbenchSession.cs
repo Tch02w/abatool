@@ -24,6 +24,17 @@ public sealed class WorkbenchSession
     public Page? GetRestoredPage(string route) =>
         _pages.TryGetValue(route, out var entry) && entry.Restored ? entry.Page : null;
 
+    public void SetNextQueueParallelLimit(int limit)
+    {
+        const string route = "job-queue";
+        const string field = "ParallelLimitNumberBox";
+        if (!State.Pages.TryGetValue(route, out var settings)) State.Pages[route] = settings = [];
+        var text = limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        settings[field] = text;
+        if (GetRestoredPage(route)?.FindName(field) is Controls.WorkbenchNumberBox box)
+            box.RestoreEditingText(text);
+    }
+
     public Task<NewJobResetResult> ResetNewJobAsync(WorkbenchWindowState window,
         Func<Task<bool>> confirm, Action applyPage, Func<bool> canReset) => _newJobReset.RunAsync(
             () => { CapturePageDrafts(window); return State; }, confirm, _store.SaveAsync,
@@ -110,23 +121,31 @@ public sealed class WorkbenchSession
         {
             // A constructed page may not have restored its inputs yet.
             if (!entry.Restored) continue;
-            var values = new Dictionary<string, string>();
-            foreach (var name in entry.Fields)
-            {
-                values[name] = entry.Page.FindName(name) switch
-                {
-                    Controls.ExecutionOptionsEditor execution => execution.CaptureDraft(),
-                    TextBox text => text.Text,
-                    NumberBox number => number.Text,
-                    ComboBox combo => combo.SelectedIndex.ToString(),
-                    CheckBox check => check.IsChecked == true ? "true" : "false",
-                    _ => throw new InvalidOperationException($"草稿字段不存在：{route}/{name}"),
-                };
-            }
+            var values = ReadDraftFields(route);
             entry.CaptureContext?.Invoke(values);
             State.Pages[route] = values;
         }
         State.Window = window;
+    }
+
+    internal Dictionary<string, string> ReadDraftFields(string route, bool includeUncommittedNumbers = false)
+    {
+        var entry = _pages[route];
+        var values = new Dictionary<string, string>();
+        foreach (var name in entry.Fields)
+        {
+            values[name] = entry.Page.FindName(name) switch
+            {
+                Controls.ExecutionOptionsEditor execution => execution.CaptureDraft(includeUncommittedNumbers),
+                TextBox text => text.Text,
+                Controls.WorkbenchNumberBox number when includeUncommittedNumbers => number.EditingText,
+                NumberBox number => number.Text,
+                ComboBox combo => combo.SelectedIndex.ToString(),
+                CheckBox check => check.IsChecked == true ? "true" : "false",
+                _ => throw new InvalidOperationException($"草稿字段不存在：{route}/{name}"),
+            };
+        }
+        return values;
     }
 
     public void ResumeAfterCancelledClose()

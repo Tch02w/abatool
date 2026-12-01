@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -71,6 +72,18 @@ class RestartTopology:
                 self.issues[item.job_id] = ("incompatible_path", "前置 ODB 路径与指定的队列作业不一致")
             elif not matches and not (path and path.is_file()):
                 self.issues[item.job_id] = ("missing_parent", f"未找到前置作业或 ODB：{name or '尚未指定'}")
+
+    def parent_first(self, pending: dict[str, QueueItem]) -> Iterator[QueueItem]:
+        """Visit each pending row once, including rows with invalid or cyclic links."""
+        remaining = set(pending)
+        for item in pending.values():
+            job_id = item.job_id
+            chain = []
+            while job_id in remaining:
+                remaining.remove(job_id)
+                chain.append(pending[job_id])
+                job_id = self.parents.get(job_id, "")
+            yield from reversed(chain)
 
     def edit_issue(self, item: QueueItem, *, allow_unassigned=False) -> str:
         current = item.job_id

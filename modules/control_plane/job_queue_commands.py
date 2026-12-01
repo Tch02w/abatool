@@ -18,7 +18,6 @@ from modules.submitter.command import (
     inp_has_restart_keyword,
     validate_job_name,
     validate_memory_argument,
-    validate_options,
 )
 from modules.submitter.constants import (
     ACTIVE_STATUSES,
@@ -254,7 +253,7 @@ class JobQueueService:
             result = mutation(candidates, queue_items)
             after = ([asdict(item) for item in candidates], [asdict(item) for item in queue_items])
             if before != after:
-                save_joblist_state(candidates, queue_items, self.path)
+                self._save(candidates, queue_items)
             return result
 
     def observe_recovered_directories(self, directories):
@@ -300,7 +299,7 @@ class JobQueueService:
                 scheduling=scheduling,
             )
             if changed:
-                save_joblist_state(candidates, queue_items, self.path)
+                self._save(candidates, queue_items)
             return {
                 "schemaVersion": SCHEMA_VERSION,
                 "action": action,
@@ -309,6 +308,16 @@ class JobQueueService:
                 "stats": stats,
                 "snapshot": self._project(candidates, queue_items),
             }
+
+    def _save(self, candidates: list[QueueItem], queue_items: list[QueueItem]) -> None:
+        try:
+            save_joblist_state(candidates, queue_items, self.path)
+        except OSError as exc:
+            raise ApiProblem(
+                503, "JOB_QUEUE_SAVE_FAILED",
+                f"无法保存作业队列 {self.path.name}。请检查文件占用、目录写入权限和剩余磁盘空间后重试。",
+                retryable=True, details={"path": str(self.path), "reason": str(exc)},
+            ) from exc
 
     def _load(self) -> tuple[list[QueueItem], list[QueueItem]]:
         candidates, queue_items, error = load_joblist_state(
@@ -466,7 +475,7 @@ class JobQueueService:
                         applied["added"] += 1
                 changed = sum(applied.values())
                 if changed:
-                    save_joblist_state(candidates, current, self.path)
+                    self._save(candidates, current)
                 stats.update(applied)
                 message = f"外部作业扫描完成：发现 {stats['scanned']} 个，新增 {applied['added']} 个，更新 {applied['updated'] + applied['statusOnlyUpdates']} 个"
                 if stale:
@@ -799,7 +808,10 @@ class JobQueueService:
         queue_items.append(item)
         if item.run_mode == "restart":
             self._require_valid_dependency(RestartTopology(queue_items), item)
-        return 1, f"作业 {item.job_name} 已加入正式队列", {"itemId": item.item_id}
+        return 1, f"作业 {item.job_name} 已加入正式队列", {
+            "itemId": item.item_id,
+            "nextStartMaxParallel": draft.max_parallel,
+        }
 
     def _update_queue_item(
         self,
@@ -1159,11 +1171,7 @@ class JobQueueService:
 
     @staticmethod
     def _validate_draft(draft: LocalJobDraft) -> None:
-        valid, message = validate_options(draft.to_submit_options())
-        if valid:
-            valid, message = draft.validate_local_paths()
-        if valid and draft.fortran_path and not Path(draft.fortran_path).is_file():
-            valid, message = False, "Fortran 用户子程序不存在。"
+        valid, message = draft.validate()
         if not valid:
             raise ApiProblem(400, "INVALID_JOB_DRAFT", message)
 

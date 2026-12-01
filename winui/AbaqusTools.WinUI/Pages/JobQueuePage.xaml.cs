@@ -21,7 +21,6 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
     private bool _hasReadQueue;
     private string? _lastSchedulerMessage;
     private bool _applyingSnapshot;
-    private int? _lastRuntimeParallel;
     private string? _lastRuntimePolicy;
     private string? _pendingFormalSelectionId;
     private TaskCompletionSource _menuReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -631,15 +630,10 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
                 App.Current.MainWindow.ShowFeedback("调度与恢复", _lastSchedulerMessage, InfoBarSeverity.Warning);
         }
         var drafts = App.Current.Session.State.Pages.GetValueOrDefault("job-queue");
-        // Runtime polling must not replace a setting the user is still editing.
-        if (ParallelLimitNumberBox.Value != runtime.MaxParallel && (runtime.Active || (_lastRuntimeParallel is { } previousParallel
-                ? ParallelLimitNumberBox.Text == previousParallel.ToString()
-                : drafts?.ContainsKey("ParallelLimitNumberBox") != true)))
-            ParallelLimitNumberBox.Value = runtime.MaxParallel;
+        // ParallelLimitNumberBox is the next start's setting; the active limit appears in the status below.
         var updatePolicy = runtime.Active || (_lastRuntimePolicy is { } previousPolicy
             ? ExistingResultPolicy() == previousPolicy
             : drafts?.ContainsKey("ExistingResultPolicyComboBox") != true);
-        _lastRuntimeParallel = runtime.MaxParallel;
         _lastRuntimePolicy = runtime.ExistingResultPolicy;
         for (var index = 0; updatePolicy && index < ExistingResultPolicyComboBox.Items.Count; index++)
         {

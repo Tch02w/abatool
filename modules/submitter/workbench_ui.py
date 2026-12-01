@@ -687,6 +687,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
         self.wizard = wizard
         self.bridge = bridge
         self._syncing = False
+        self._previous_input_path = ""
         self.setObjectName("jobConfiguration")
 
         root = QtWidgets.QVBoxLayout(self)
@@ -1045,7 +1046,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
         content_layout.addStretch(1)
 
         self._connect_signals()
-        self.sync_to_wizard()
+        self.refresh_submission_form()
 
     @staticmethod
     def _picker_row(
@@ -1213,7 +1214,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
         finally:
             self._syncing = False
         self._set_ssd_controls_enabled(self.use_ssd_check.isChecked())
-        self.sync_to_wizard()
+        self.refresh_submission_form()
 
     @staticmethod
     def _merge_source_stem(path: Path) -> str:
@@ -1320,7 +1321,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
             edit.clear()
         self.execution_combo.setCurrentIndex(0)
         self.workbench_focus()
-        self.sync_to_wizard()
+        self.refresh_submission_form()
 
     def workbench_focus(self) -> None:
         self.input_path_edit.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
@@ -1360,7 +1361,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
             (self.merge_name_source_combo, "currentIndexChanged"),
             (self.conflict_combo, "currentIndexChanged"),
         ):
-            getattr(widget, signal_name).connect(self.sync_to_wizard)
+            getattr(widget, signal_name).connect(self.refresh_submission_form)
         for checkbox in (
             self.interactive_check,
             self.datacheck_check,
@@ -1370,7 +1371,7 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
             self.compress_check,
             self.copy_original_check,
         ):
-            checkbox.toggled.connect(self.sync_to_wizard)
+            checkbox.toggled.connect(self.refresh_submission_form)
         self.use_ssd_check.toggled.connect(self._set_ssd_controls_enabled)
         for edit in (
             self.merge_original_edit,
@@ -1417,60 +1418,70 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
             return
         self.wizard.request_connection_test()
 
-    def sync_to_wizard(self, *_args) -> None:
+    def sync_to_wizard(self) -> None:
+        location = self.execution_combo.currentData()
+        if location == ExecutionLocation.LOCAL:
+            self.wizard.location_local.setChecked(True)
+        elif location == ExecutionLocation.SERVER_UPLOAD:
+            self.wizard.location_upload.setChecked(True)
+        else:
+            self.wizard.location_existing.setChecked(True)
+        self.wizard.remote_path_edit.setText(self.input_path_edit.text().strip())
+        if location != ExecutionLocation.SERVER_EXISTING:
+            self.wizard.inp_row.set_path(self.input_path_edit.text().strip())
+        self.wizard.oldjob_row.set_path(self.oldjob_path_edit.text().strip())
+        self.wizard.for_row.set_path(self.fortran_path_edit.text().strip())
+        self.wizard.current_job_edit.setText(self.job_name_edit.text().strip())
+        self.wizard.original_job_edit.setText(self.original_job_edit.text().strip())
+        self.wizard.server_combo.setCurrentIndex(self.server_combo.currentIndex())
+        self.wizard.host_edit.setText(self.host_edit.text().strip())
+        self.wizard.username_edit.setText(self.username_edit.text().strip())
+        self.wizard.auth_combo.setCurrentIndex(self.authentication_combo.currentIndex())
+        self.wizard.fingerprint_edit.setText(self.fingerprint_edit.text().strip())
+        command = self.abaqus_command_edit.text().split(" ·", 1)[0].strip()
+        self.wizard.abaqus_command_edit.setText(command)
+        self.wizard.compute_root_edit.setText(self.compute_root_edit.text().strip())
+        self.wizard.allowed_roots_edit.setText(
+            self.allowed_roots_edit.text().strip()
+        )
+        self.wizard.cpus_spin.setValue(self.cpu_spin.value())
+        self.wizard.memory_value.setText(self.memory_value_edit.text().strip())
+        self.wizard.memory_unit.setCurrentText(
+            self.memory_unit_combo.currentText()
+        )
+        self.wizard.max_parallel_spin.setValue(self.max_parallel_spin.value())
+        self.wizard.interactive_check.setChecked(self.interactive_check.isChecked())
+        self.wizard.datacheck_check.setChecked(self.datacheck_check.isChecked())
+        self.wizard.notify_check.setChecked(self.notify_check.isChecked())
+        self.wizard.auto_merge_check.setChecked(False)
+        self.wizard.history_check.setChecked(self.history_check.isChecked())
+        self.wizard.compress_check.setChecked(self.compress_check.isChecked())
+        self.wizard.server_merge_check.setChecked(
+            location != ExecutionLocation.LOCAL
+        )
+        self.wizard.retain_originals_check.setChecked(True)
+        self.wizard.conflict_strategy_combo.setCurrentIndex(
+            self.conflict_combo.currentIndex()
+        )
+        self.wizard.sync_review()
+
+    def refresh_submission_form(self, *_args) -> None:
         if self._syncing:
             return
         self._syncing = True
         try:
             location = self.execution_combo.currentData()
             input_path = self.input_path_edit.text().strip()
-            if input_path and not self.job_name_edit.text().strip():
-                inferred_name = PureWindowsPath(input_path.replace("/", "\\")).stem
-                self.job_name_edit.setText(inferred_name)
-            if location == ExecutionLocation.LOCAL:
-                self.wizard.location_local.setChecked(True)
-            elif location == ExecutionLocation.SERVER_UPLOAD:
-                self.wizard.location_upload.setChecked(True)
-            else:
-                self.wizard.location_existing.setChecked(True)
-            self.wizard.remote_path_edit.setText(self.input_path_edit.text().strip())
-            if location != ExecutionLocation.SERVER_EXISTING:
-                self.wizard.inp_row.set_path(self.input_path_edit.text().strip())
-            self.wizard.oldjob_row.set_path(self.oldjob_path_edit.text().strip())
-            self.wizard.for_row.set_path(self.fortran_path_edit.text().strip())
-            self.wizard.current_job_edit.setText(self.job_name_edit.text().strip())
-            self.wizard.original_job_edit.setText(self.original_job_edit.text().strip())
-            self.wizard.server_combo.setCurrentIndex(self.server_combo.currentIndex())
-            self.wizard.host_edit.setText(self.host_edit.text().strip())
-            self.wizard.username_edit.setText(self.username_edit.text().strip())
-            self.wizard.auth_combo.setCurrentIndex(self.authentication_combo.currentIndex())
-            self.wizard.fingerprint_edit.setText(self.fingerprint_edit.text().strip())
-            command = self.abaqus_command_edit.text().split(" ·", 1)[0].strip()
-            self.wizard.abaqus_command_edit.setText(command)
-            self.wizard.compute_root_edit.setText(self.compute_root_edit.text().strip())
-            self.wizard.allowed_roots_edit.setText(
-                self.allowed_roots_edit.text().strip()
-            )
-            self.wizard.cpus_spin.setValue(self.cpu_spin.value())
-            self.wizard.memory_value.setText(self.memory_value_edit.text().strip())
-            self.wizard.memory_unit.setCurrentText(
-                self.memory_unit_combo.currentText()
-            )
-            self.wizard.max_parallel_spin.setValue(self.max_parallel_spin.value())
-            self.wizard.interactive_check.setChecked(self.interactive_check.isChecked())
-            self.wizard.datacheck_check.setChecked(self.datacheck_check.isChecked())
-            self.wizard.notify_check.setChecked(self.notify_check.isChecked())
-            self.wizard.auto_merge_check.setChecked(False)
-            self.wizard.history_check.setChecked(self.history_check.isChecked())
-            self.wizard.compress_check.setChecked(self.compress_check.isChecked())
-            self.wizard.server_merge_check.setChecked(
-                location != ExecutionLocation.LOCAL
-            )
-            self.wizard.retain_originals_check.setChecked(True)
-            self.wizard.conflict_strategy_combo.setCurrentIndex(
-                self.conflict_combo.currentIndex()
-            )
-            self.wizard.sync_review()
+            job_name = self.job_name_edit.text().strip()
+            stem = PureWindowsPath(input_path).stem
+            previous_stem = PureWindowsPath(self._previous_input_path).stem
+            if not job_name or (
+                input_path != self._previous_input_path and job_name == previous_stem
+            ):
+                self.job_name_edit.setText(stem)
+            self._previous_input_path = input_path
+            if location != ExecutionLocation.LOCAL:
+                self.sync_to_wizard()
             if not input_path:
                 decision = "尚未选择 INP，无法判定执行目录。"
                 archive_path = ""
@@ -1499,10 +1510,9 @@ class JobConfigurationWorkbench(QtWidgets.QWidget):
                     decision = "已启用 SSD 目录计算，请选择 SSD 工作目录。"
                 else:
                     decision = f"本机计算：工作目录为 {Path(input_path).parent}"
-                archive_path = (
-                    str(Path(archive_root) / job_name)
-                    if archive_root
-                    else str(Path(input_path).parent)
+                result_root = archive_root or calculation_root
+                archive_path = str(
+                    Path(result_root) / job_name if result_root else Path(input_path).parent
                 )
             else:
                 decision = "远程服务器未连接，尚未获取 SSD 根目录，无法执行路径判定。"

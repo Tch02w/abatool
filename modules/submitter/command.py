@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .constants import DEFAULT_CPUS, JOB_NAME_MAX_LENGTH, JOB_NAME_FORBIDDEN_CHARACTERS, MAX_CPUS, STATUS_STARTING
@@ -162,7 +162,20 @@ def build_abaqus_command(options: SubmitOptions) -> str:
 
 def quote_job_argument(value: str) -> str:
     """Preserve shell-sensitive characters allowed by Abaqus, e.g. caret."""
-    return f'"{value}"' if re.search(r"[\s^]", value) else value
+    return f'"{value}"' if re.search(r"[\s&()^]", value) else value
+
+
+def build_local_launch_command(options: SubmitOptions) -> str:
+    """Render a managed local run after its existing-result decision."""
+    options = replace(
+        options,
+        for_file=str(Path(options.for_file).resolve()) if options.for_file else "",
+        ask_delete_off=True,
+    )
+    command = build_abaqus_command(options)
+    if not options.datacheck:
+        command += f' input="{Path(options.inp_file).name}"'
+    return command
 
 
 def literal_windows_command(command: str) -> tuple[str, dict[str, str]]:
@@ -182,7 +195,7 @@ def validate_options(options: SubmitOptions) -> tuple[bool, str]:
         return False, str(exc)
     if not options.inp_file:
         return False, "请先选择 INP 文件。"
-    if not Path(options.inp_file).exists():
+    if not Path(options.inp_file).is_file():
         return False, "INP 文件不存在。"
 
     ok, message = validate_job_name(options.job_name)
@@ -194,7 +207,7 @@ def validate_options(options: SubmitOptions) -> tuple[bool, str]:
         ok, message = validate_job_name(oldjob_name)
         if not ok:
             return False, f"Restart 依赖作业名不合法：{oldjob_name}（{message}）"
-        if oldjob_name == options.job_name:
+        if os.path.normcase(oldjob_name) == os.path.normcase(options.job_name):
             return False, "当前作业名称不能与 oldjob 名称相同。"
 
     memory = memory_argument(options.memory_value, options.memory_unit)

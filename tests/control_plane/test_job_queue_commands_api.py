@@ -195,10 +195,12 @@ def test_enqueue_draft_update_hold_move_and_remove(tmp_path: Path) -> None:
             post_command(runtime, command("enqueueDraft", draft=draft(first)))
         )
         second_payload = json_response(
-            post_command(runtime, command("enqueueDraft", draft=draft(second)))
+            post_command(runtime, command("enqueueDraft", draft=draft(second) | {"maxParallel": 3}))
         )
         first_id = first_payload["stats"]["itemId"]
         second_id = second_payload["stats"]["itemId"]
+        assert first_payload["stats"]["nextStartMaxParallel"] == 1
+        assert second_payload["stats"]["nextStartMaxParallel"] == 3
 
         edited = post_command(
             runtime,

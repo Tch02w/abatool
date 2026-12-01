@@ -2,6 +2,18 @@
 
 本文件记录 WinUI 3 前端与 Python 3.14 控制面的 v1 合同及后续扩展；基础切片和新增业务约定并列保留。准确入口见[功能索引](03-features/FUNCTION_INDEX.md)，功能完成状态与运行证据见[当前状态](08-handoff/CURRENT_STATUS.md)，不以协议存在证明迁移已验收。控制面只监听 IPv4 回环地址，不导入 Qt，也不允许前端直接提交 shell 命令。
 
+## 本机作业命令预览（F003）
+
+`POST /api/v1/local-job-draft-previews` 与正式队列的 `enqueueDraft` 使用相同的本机草稿字段。预览响应的 `command` 包含实际选定的 INP、前置引用、子程序、计算参数和同名处理完成后的 `ask_delete=OFF`。`workDirectory` 给出实际计算目录，`archivePath` 为预计归档路径或保留结果的计算目录。同名结果处理、暂存和派发发生在执行阶段。
+
+`useSsdCalculation=false` 时忽略 `calculationRootDir`。API 调用方可以单独指定 `archiveDir`。新建页面在 SSD 选项关闭时省略两个目录的值。子程序必须是已有文件。尚待前置作业生成的 ODB 可以先填入草稿，启动时再核对。字段校验失败时预览响应会给出 `valid=false` 与 `validationMessage`，命令留空。
+
+本机 `enqueueDraft` 成功响应在 `stats.nextStartMaxParallel` 返回本次草稿确认的并行上限，供工作台预填下次「开始队列」。真正开始调度时沿用该次启动请求的 `maxParallel`。已在运行的队列使用当前运行的上限。
+
+本机暂停或恢复命令退出码非零时，返回 409 `LOCAL_CONTROL_FAILED`。当 10 秒内未收到退出状态时，返回 409 `LOCAL_CONTROL_PENDING`，应查询运行快照。原命令还在处理期间重复发送会返回 `LOCAL_CONTROL_BUSY`。回执晚于该执行结束时，以实际终态为准。[作业概览的状态说明](03-features/LOCAL_SCHEDULING.md#暂停和恢复运行中的本机作业)
+
+队列命令发布 `joblist.json` 遇到 Windows 共享占用时会短暂重试。写入持续受阻时返回 503 `JOB_QUEUE_SAVE_FAILED`，消息给出路径和原因。原文件保留，解除占用后可重试。[运行中入队的读写验证](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
+
 ## 启动与就绪
 
 ### 批量补建结果索引（F021）

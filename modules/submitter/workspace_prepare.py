@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
+from .local_workspace import LocalWorkspacePlan, prepare_workspace_plan
 from .qt_compat import QtCore, Signal, Slot
 
 
@@ -35,6 +36,7 @@ class WorkspacePreparePlan:
     oldjob_name: str = ""
     oldjob_source_dir: str = ""
     copy_oldjob_dependencies: bool = True
+    local_plan: LocalWorkspacePlan | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,15 @@ def execute_workspace_prepare(plan: WorkspacePreparePlan) -> WorkspacePrepareRes
     """Execute the file I/O part of preparing a calculation workspace."""
     if not plan.enabled:
         return WorkspacePrepareResult(prepared_inp_path=plan.source_inp_path)
+    if plan.local_plan is not None:
+        local_plan = plan.local_plan
+        prepared, work_dir, _ = prepare_workspace_plan(local_plan)
+        return WorkspacePrepareResult(
+            prepared_inp_path=str(prepared),
+            prepared_work_dir=str(work_dir),
+            copied_inp_path=str(prepared),
+            copied_oldjob_files=tuple(str(target) for _, target in local_plan.copies[1:]),
+        )
 
     source_inp = Path(plan.source_inp_path)
     calc_dir = Path(plan.target_work_dir)

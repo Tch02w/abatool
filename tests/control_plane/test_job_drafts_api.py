@@ -28,6 +28,7 @@ def test_local_job_draft_preview_reuses_submitter_validation_and_command(
     archive_root = tmp_path / "archive"
     calculation_root.mkdir()
     archive_root.mkdir()
+    (tmp_path / "umat.for").touch()
 
     with running_control_plane(tmp_path) as runtime:
         response = _preview(
@@ -63,7 +64,7 @@ def test_local_job_draft_preview_reuses_submitter_validation_and_command(
         assert payload["command"] == (
             '"C:\\Program Files\\SIMULIA\\abaqus.bat" '
             'job=phase2_run oldjob=phase1 '
-            f'user="{tmp_path / "umat.for"}" cpus=8 memory=80% interactive'
+            f'user="{tmp_path / "umat.for"}" cpus=8 memory=80% ask_delete=OFF interactive input="phase2.inp"'
         )
 
 

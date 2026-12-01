@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ _save_lock = threading.RLock()
 _last_saved_payloads: dict[str, dict[str, Any]] = {}
 
 
-def atomic_write_json(path: str | Path, payload: object) -> None:
+def atomic_write_json(path: str | Path, payload: object, *, retry_busy: bool = False) -> None:
     """Atomically replace one JSON file without sharing a fixed temp name."""
 
     target = Path(path)
@@ -30,7 +31,16 @@ def atomic_write_json(path: str | Path, payload: object) -> None:
             json.dump(payload, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
+        # Windows may report ACCESS_DENIED when a reader has not shared delete
+        # access. Retry only the atomic publication of the already-flushed file.
+        for delay in (0.025, 0.05, 0.1, 0.2, 0):
+            try:
+                os.replace(temporary, target)
+                break
+            except OSError as exc:
+                if not retry_busy or not delay or getattr(exc, "winerror", None) not in {5, 32, 33}:
+                    raise
+                time.sleep(delay)
     finally:
         try:
             temporary.unlink(missing_ok=True)
@@ -112,7 +122,7 @@ def save_joblist_state(
     with _save_lock:
         if payload == _last_saved_payloads.get(cache_key) and target.is_file():
             return
-        atomic_write_json(target, payload)
+        atomic_write_json(target, payload, retry_busy=True)
         _last_saved_payloads[cache_key] = payload
 
 

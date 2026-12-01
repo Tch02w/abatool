@@ -1,5 +1,7 @@
 # 任务索引
 
+F003/F004/F005 已核对新建作业、队列及概览的阶段 4 项目。Windows 子进程的四组启动参数、两套前端和反序 24 层依赖的计时见[本机草稿、命令与失败依赖](ACTIVE_TASKS/TASK-002-migration.md#本机草稿命令与失败依赖)。队列文件占用及控制子进程的退出状态见[真实窗口与写入测试](ACTIVE_TASKS/TASK-004-ui-interaction.md)。阶段 5 的最新进展见[作业概览恢复归档](ACTIVE_TASKS/TASK-002-migration.md#在作业概览恢复中断的归档)。
+
 F014/F020/F022 已用旧版实际创建的五个组验证含分号组名的恢复。WinUI 通过组名分别提交两个真实队列，已核对成员和云图上下限。[恢复及提取记录](ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取)
 
 `bba95d9` 的八页导航、数字框交互、原生控件、完整回归及安装记录见[成品验收](ACTIVE_TASKS/TASK-002-migration.md#含分号组名版本的成品验收)。

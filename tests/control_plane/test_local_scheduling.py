@@ -37,6 +37,42 @@ from tests.control_plane.test_local_queue_runtime_api import (
 GB = 1024**3
 
 
+def test_failed_restart_chain_settles_in_one_pass_without_reordering_ready_or_held_rows(tmp_path):
+    root = queue_item(tmp_path, "base")
+    root.status = STATUS_FAILED
+    chain = []
+    parent = root
+    for level in range(24):
+        child = queue_item(tmp_path, f"restart{level + 1}")
+        child.run_mode, child.oldjob_name, child.dependency_job_ids = "restart", parent.job_name, [parent.job_id]
+        child.status, child.pending_reason = STATUS_WAITING_DEPENDENCY, "DEPENDENCY"
+        chain.append(child)
+        parent = child
+    held = queue_item(tmp_path, "held")
+    held.held, held.run_mode, held.oldjob_name = True, "restart", chain[0].job_name
+    behind_held = queue_item(tmp_path, "behind_held")
+    behind_held.run_mode, behind_held.oldjob_name = "restart", held.job_name
+    first, last = queue_item(tmp_path, "first"), queue_item(tmp_path, "last")
+    waiting = queue_item(tmp_path, "waiting")
+    waiting.run_mode, waiting.oldjob_name = "restart", last.job_name
+    chain[0].job_name = ""  # Legacy queues derive this name from the INP path.
+    path = tmp_path / "joblist.json"
+    items = [waiting, behind_held, first, *reversed(chain), root, held, last]
+    save_joblist_state([], items, path)
+    with running_control_plane(tmp_path, joblist_path=path) as runtime:
+        assert runtime.local_queue_runtime._refresh_dependencies() == [first.item_id, last.item_id]
+        rows = load_joblist_state(path, restore_active_state=False)[1]
+        assert [row.item_id for row in rows] == [item.item_id for item in items]
+        by_id = {row.job_id: row for row in rows}
+        for child in chain:
+            row = by_id[child.job_id]
+            assert (row.status, row.pending_reason, row.attempt_id) == (STATUS_FAILED, "", "")
+            assert row.message == f"前置作业未成功完成：{child.oldjob_name}"
+        assert by_id[held.job_id].held and by_id[held.job_id].status == STATUS_PENDING_RUN
+        assert by_id[behind_held.job_id].status == STATUS_WAITING_DEPENDENCY
+        assert by_id[waiting.job_id].status == STATUS_WAITING_DEPENDENCY
+
+
 def test_failed_restart_child_clears_wait_reason_and_recovers_without_rewriting_history(tmp_path):
     base, child = queue_item(tmp_path, "base"), queue_item(tmp_path, "child")
     base.status, base.message = STATUS_FAILED, "failed"

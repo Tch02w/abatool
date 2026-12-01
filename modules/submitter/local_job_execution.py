@@ -18,7 +18,7 @@ from .abaqus_diagnostics import (
     classify_job_text,
     inspect_job_files,
 )
-from .command import build_abaqus_command, queue_item_to_options, validate_options, quote_job_argument, literal_windows_command
+from .command import build_local_launch_command, queue_item_to_options, validate_options, quote_job_argument, literal_windows_command
 from .constants import (
     MAX_CPUS,
     STATUS_COMPLETED,
@@ -159,17 +159,12 @@ def _execution_command(item: QueueItem, prepared_inp: Path, oldjob_arg: str, *, 
     options = replace(
         options,
         inp_file=str(prepared_inp),
-        for_file=str(Path(options.for_file).resolve()) if options.for_file else "",
         oldjob_arg=oldjob_arg,
-        ask_delete_off=True,
     )
     valid, message = validate_options(replace(options, inp_file=str(validation_inp or prepared_inp)))
     if not valid:
         raise ValueError(message)
-    command = build_abaqus_command(options)
-    if " input=" not in command.casefold():
-        command += f' input="{prepared_inp.name}"'
-    return command
+    return build_local_launch_command(options)
 
 
 def _archive_result(

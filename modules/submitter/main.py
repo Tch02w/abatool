@@ -1120,7 +1120,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.project_explorer = ProjectRemoteExplorer()
         self.project_explorer.refresh(
             self.queue_items,
-            self.inp_row.text(),
+            "",
             scheduler_ready=self.scheduler is not None,
             resource_snapshot=resource_snapshot,
         )
@@ -1208,6 +1208,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.on_cluster_node_selected
         )
         self.job_configuration.jobNameChanged.connect(self.refresh_workbench_draft)
+        self.job_configuration.input_path_edit.textChanged.connect(self.on_input_changed)
         self.job_configuration.chooseInputRequested.connect(self.select_inp_file)
         self.job_configuration.chooseOriginalRequested.connect(self.select_oldjob_file)
         self.job_configuration.chooseFortranRequested.connect(self.select_for_file)
@@ -1255,7 +1256,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self,
             self.queue_items,
             self.current_queue_settings(),
-            self.inp_row.text(),
+            self.job_configuration.input_path_edit.text(),
             embedded=True,
             initial_candidates=self.candidate_queue_items,
             joblist_save_callback=self.request_joblist_save,
@@ -1718,7 +1719,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         suffix = path.suffix.lower()
         if suffix == ".inp":
-            self.inp_row.set_path(str(path))
+            self.job_configuration.input_path_edit.setText(str(path))
             self.workbench_tabs.setCurrentWidget(self.job_configuration)
             return
         if suffix != ".odb":
@@ -1749,7 +1750,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
 
         joined_paths: list[Path] = []
-        input_path = self.inp_row.text()
+        input_path = self.job_configuration.input_path_edit.text().strip()
         if input_path:
             parent = Path(input_path).parent
             if parent.is_dir():
@@ -1782,7 +1783,6 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
     def save_workbench_configuration(self) -> None:
-        self.job_configuration.sync_to_wizard()
         try:
             values = self.job_configuration.export_settings()
             update_app_settings({
@@ -1800,6 +1800,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.append_history("主界面作业配置已保存。")
 
     def submit_workbench_job(self) -> None:
+        if self.job_configuration.execution_combo.currentData() == ExecutionLocation.LOCAL:
+            self.submit_job()
+            return
         self.job_configuration.sync_to_wizard()
         self.submission_wizard.submit_current()
 
@@ -2007,7 +2010,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "Abaqus INP (*.inp);;所有文件 (*.*)",
         )
         if path:
-            self.inp_row.set_path(path)
+            self.job_configuration.input_path_edit.setText(path)
 
     def select_oldjob_file(self) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -2017,11 +2020,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "Abaqus ODB (*.odb);;所有文件 (*.*)",
         )
         if path:
-            self.oldjob_row.set_path(path)
-            if hasattr(self, "job_configuration"):
-                self.job_configuration.set_oldjob_path(path)
-                if not self.job_configuration.merge_original_edit.text().strip():
-                    self.job_configuration.set_merge_original_path(path)
+            self.job_configuration.set_oldjob_path(path)
+            if not self.job_configuration.merge_original_edit.text().strip():
+                self.job_configuration.set_merge_original_path(path)
 
     def select_for_file(self) -> None:
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
@@ -2031,9 +2032,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "Fortran (*.for *.f *.f90);;所有文件 (*.*)",
         )
         if path:
-            self.for_row.set_path(path)
-            if hasattr(self, "job_configuration"):
-                self.job_configuration.set_fortran_path(path)
+            self.job_configuration.set_fortran_path(path)
 
     def select_calculation_root(self) -> None:
         initial = self.job_configuration.calculation_root_edit.text().strip()
@@ -2224,19 +2223,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._append_merge_event("警告", message)
 
     def on_input_changed(self, _path: str) -> None:
-        if hasattr(self, "job_configuration") and _path:
-            previous_path = self.job_configuration.input_path_edit.text().strip()
-            current_name = self.job_configuration.job_name_edit.text().strip()
-            should_infer_name = (
-                not current_name
-                or current_name == derive_job_name(previous_path)
-            )
-            if self.job_configuration.input_path_edit.text().strip() != _path:
-                self.job_configuration.input_path_edit.setText(_path)
-            if should_infer_name:
-                self.job_configuration.job_name_edit.setText(
-                    derive_job_name(_path)
-                )
+        if (
+            hasattr(self, "job_configuration")
+            and self.job_configuration.execution_combo.currentData() == ExecutionLocation.SERVER_EXISTING
+        ):
+            return
         if hasattr(self, "project_explorer"):
             self.project_explorer.refresh(
                 self.queue_items,
@@ -2248,6 +2239,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.update_command_preview()
 
     def update_command_preview(self) -> None:
+        if (
+            hasattr(self, "job_configuration")
+            and self.job_configuration.execution_combo.currentData() == ExecutionLocation.LOCAL
+        ):
+            self.command_preview = ""
+            return
         options = self.collect_options()
         if not options.inp_file:
             self.command_preview = ""
@@ -2255,6 +2252,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.command_preview = build_abaqus_command(options)
 
     def preview_command(self) -> None:
+        if self.job_configuration.execution_combo.currentData() == ExecutionLocation.LOCAL:
+            preview = self.job_configuration.local_job_draft().preview()
+            if not preview["valid"]:
+                self.command_preview = ""
+                QtWidgets.QMessageBox.warning(self, "命令预览", preview["validationMessage"])
+                return
+            self.command_preview = preview["command"]
+            self.append_history(
+                f"命令预览：\n{self.command_preview}\n"
+                f"工作目录：{preview['workDirectory']}\n归档位置：{preview['archivePath']}"
+            )
+            return
         options = self.collect_options()
         ok, message = validate_options(options)
         if not ok:
@@ -2266,39 +2275,31 @@ class MainWindow(QtWidgets.QMainWindow):
     @hang_probe_function("MainWindow.submit_job")
     def submit_job(self) -> None:
         draft = self.job_configuration.local_job_draft()
-        options = self.collect_options()
-
-        ok, message = validate_options(options)
-
-        if not ok:
-            QtWidgets.QMessageBox.warning(
-                self,
-                "提交作业",
-                message,
-            )
-
+        preview = draft.preview()
+        if not preview["valid"]:
+            QtWidgets.QMessageBox.warning(self, "提交作业", preview["validationMessage"])
             return
-
-        ok, message = draft.validate_local_paths()
-        if not ok:
-            QtWidgets.QMessageBox.warning(self, "提交作业", message)
-            return
-
-        work_dir = str(Path(options.inp_file).parent)
+        options = draft.to_submit_options()
+        work_dir = preview["workDirectory"]
 
         queue_item = self.find_queue_item_by_job(
             work_dir=work_dir,
             job_name=options.job_name,
         )
-
-        if queue_item is None:
+        if queue_item is not None and queue_item.status in ACTIVE_STATUSES:
+            QtWidgets.QMessageBox.warning(self, "提交作业", "此工作目录已有活动的同名作业。")
+            return
+        if queue_item is None or queue_item.is_external:
             queue_item = build_direct_submit_queue_item(
                 options,
                 notify=draft.notify,
             )
 
             self.queue_items.append(queue_item)
+        queue_item.inp_path = options.inp_file
+        queue_item.source_inp_path = options.inp_file
         draft.apply_to_queue_item(queue_item)
+        queue_item.effective_work_dir = work_dir
 
         started = self.job_controller.submit_scheduled_job(
             options,
@@ -2329,7 +2330,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._startup_timeline.mark("open-queue-manager-start")
         if self.queue_manager_dialog is not None:
             dialog = self.queue_manager_dialog
-            dialog.current_inp = self.inp_row.text()
+            dialog.current_inp = self.job_configuration.input_path_edit.text().strip()
             dialog.current_settings = self.current_queue_settings()
             dialog.refresh_tables()
             tab_index = self.workbench_tabs.indexOf(dialog)
@@ -2346,7 +2347,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self,
             self.queue_items,
             self.current_queue_settings(),
-            self.inp_row.text(),
+            self.job_configuration.input_path_edit.text().strip(),
             initial_candidates=self.candidate_queue_items,
             joblist_save_callback=self.request_joblist_save,
         )
@@ -2848,14 +2849,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.job_controller.dispatch_queue_now()
 
     def ask_existing_odb_action(self, job_name: str, odb_path: Path, queue_mode: bool) -> str:
-        """Ask how to handle an existing ODB before submitting."""
+        """Ask how to handle an existing ODB or STA before submitting."""
         if queue_mode and self.queue_existing_result_action:
             return self.queue_existing_result_action
 
         box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle("已有同名 ODB 文件")
-        suffix = "\n\n队列模式下，本次选择会应用到后续同名 ODB 作业。" if queue_mode else ""
-        box.setText(f"检测到作业 {job_name} 已存在同名 ODB 文件：\n\n{odb_path}\n\n请选择处理方式。{suffix}")
+        box.setWindowTitle("已有同名结果文件")
+        suffix = "\n\n队列模式下，本次选择会应用到后续同名结果。" if queue_mode else ""
+        box.setText(f"作业 {job_name} 已有同名结果：\n\n{odb_path}\n\n将一起处理现有的 ODB 和 STA。{suffix}")
         overwrite_button = box.addButton("覆盖旧结果", QtWidgets.QMessageBox.ButtonRole.DestructiveRole)
         backup_button = box.addButton("备份旧结果", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         box.addButton("取消提交", QtWidgets.QMessageBox.ButtonRole.RejectRole)
@@ -2873,7 +2874,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if queue_mode:
             self.queue_existing_result_action = action
             if action in ("overwrite", "backup"):
-                self.append_history(f"队列同名 ODB 处理策略：{'覆盖' if action == 'overwrite' else '备份'}")
+                self.append_history(f"队列同名结果处理策略：{'覆盖' if action == 'overwrite' else '备份'}")
         return action
 
     @hang_probe_function("MainWindow.handle_existing_job_results")
@@ -3929,7 +3930,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "project_explorer"):
             self.project_explorer.refresh(
                 self.queue_items,
-                self.inp_row.text(),
+                self.job_configuration.input_path_edit.text().strip(),
                 scheduler_ready=self.scheduler is not None,
                 resource_snapshot=resource_snapshot,
             )

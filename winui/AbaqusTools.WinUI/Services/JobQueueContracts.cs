@@ -385,6 +385,12 @@ public sealed class JobQueueCommandResponse
     [JsonPropertyName("stats")]
     public JsonElement Stats { get; init; }
 
+    [JsonIgnore]
+    public int? NextStartMaxParallel =>
+        Stats.ValueKind == JsonValueKind.Object && Stats.TryGetProperty("nextStartMaxParallel", out var limit)
+        && limit.ValueKind == JsonValueKind.Number && limit.TryGetInt32(out var value) && value is >= 1 and <= 999
+            ? value : null;
+
     [JsonPropertyName("snapshot")]
     public JobQueueSnapshot Snapshot { get; init; } = new();
 }

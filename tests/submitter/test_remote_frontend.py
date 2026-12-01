@@ -40,6 +40,31 @@ class RemoteFrontendContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+    def test_visible_local_form_drives_preview_and_submit_with_stale_wizard(self) -> None:
+        from modules.submitter.main import MainWindow
+
+        bridge = RemoteFrontendBridge()
+        wizard = SubmissionWizardDialog(bridge)
+        workbench = JobConfigurationWorkbench(wizard, bridge)
+        self.addCleanup(wizard.close)
+        self.addCleanup(workbench.close)
+        wizard.location_existing.setChecked(True)
+        wizard.remote_path_edit.setText("stale.inp")
+        host = mock.Mock(job_configuration=workbench, submission_wizard=wizard)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(wizard, "sync_review") as hidden_review:
+            inp = Path(directory) / "Source + 2.inp"
+            inp.write_text("*Heading\n", encoding="ascii")
+            workbench.input_path_edit.setText(str(inp))
+            workbench.job_name_edit.setText("Visible+2")
+            self.assertEqual(workbench.local_job_draft().effective_job_name(), "Visible+2")
+            MainWindow.preview_command(host)
+            self.assertIn('input="Source + 2.inp"', host.command_preview)
+            self.assertIn("job=Visible+2", host.command_preview)
+            MainWindow.submit_workbench_job(host)
+            host.submit_job.assert_called_once_with()
+            hidden_review.assert_not_called()
+            self.assertEqual(wizard.remote_path_edit.text(), "stale.inp")
+
     def test_formal_restart_edit_checks_before_mutating_the_original_row(self) -> None:
         class Host(QtWidgets.QWidget):
             queue_active = False
@@ -563,6 +588,11 @@ class RemoteFrontendContractTests(unittest.TestCase):
         self.assertNotIn("多级合并", visible_text)
         self.assertNotIn("验证清单", visible_text)
         self.assertNotIn("复制\n", visible_text)
+        self.assertEqual(wizard.oldjob_row.text(), "")
+        self.assertEqual(wizard.for_row.text(), "")
+        workbench.execution_combo.setCurrentIndex(
+            workbench.execution_combo.findData(ExecutionLocation.SERVER_UPLOAD)
+        )
         self.assertEqual(wizard.oldjob_row.text(), r"C:\Models\phase1.odb")
         self.assertEqual(wizard.for_row.text(), r"C:\Models\umat.for")
         workbench.close()

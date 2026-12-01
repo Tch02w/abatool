@@ -67,8 +67,8 @@ public sealed class ExecutionOptionsEditor : StackPanel
         Select(_explicit, value.ExplicitPrecision); Select(_output, value.OutputPrecision);
     }
 
-    public string CaptureDraft() => _unrestoredDraft ?? JsonSerializer.Serialize(new ExecutionOptionsDraft {
-        OverrideGpu = _overrideGpu.IsChecked is true, GpuText = _gpu.Text,
+    public string CaptureDraft(bool includeUncommittedNumbers = false) => _unrestoredDraft ?? JsonSerializer.Serialize(new ExecutionOptionsDraft {
+        OverrideGpu = _overrideGpu.IsChecked is true, GpuText = includeUncommittedNumbers ? _gpu.EditingText : _gpu.Text,
         ExplicitPrecision = Choice(_explicit), OutputPrecision = Choice(_output) });
 
     public void RestoreDraft(string value)

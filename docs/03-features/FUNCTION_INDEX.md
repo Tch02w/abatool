@@ -1,5 +1,15 @@
 # 功能定位索引
 
+F004 的队列文件写入由 `modules/submitter/queue_store.py` 的 `save_joblist_state` 和 `atomic_write_json` 完成。文件占用的真实请求回归为 `tests/control_plane/test_queue_write_contention.py`。[短时与持续占用](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
+
+F008/F012 与共享设置保存使用 `modules/common/json_io.py` 的 `json_file_lock`。空锁文件已有其他持有者时的 Windows 测试在 `tests/common/test_shared_infrastructure.py`，同一结果图版本的并发保存见 `tests/control_plane/test_odb_result_graphs_api.py`。
+
+F004/F005 运行中的暂停、恢复由 `modules/control_plane/local_queue_runtime.py` 的 `_apply_pause_control`、`_finish_pause_control` 处理，回归在 `tests/control_plane/test_local_queue_runtime_api.py`。[控制命令的返回状态](LOCAL_SCHEDULING.md#暂停和恢复运行中的本机作业)
+
+F003/F005 的本机草稿在 `modules/submitter/job_draft.py` 的 `LocalJobDraft.preview`。命令由 `modules/submitter/command.py` 的 `build_local_launch_command` 生成。SSD 输入位置与前置引用在 `modules/submitter/local_workspace.py` 的 `prepared_input_path`、`restart_reference`。回归在 `tests/submitter/test_job_draft.py` 和 `tests/control_plane/test_job_drafts_api.py`。[工作目录与输入](LOCAL_WORKSPACE.md)
+
+F004/F005 的失败依赖在 `modules/control_plane/local_queue_runtime.py` 的 `_refresh_dependencies` 中更新，访问顺序由 `modules/submitter/restart_topology.py` 的 `parent_first` 给出。反序排列的长链与分支见 `tests/control_plane/test_local_scheduling.py`。[状态与恢复](LOCAL_SCHEDULING.md#重启动依赖的失败与恢复)
+
 F014/F020/F022 旧版工程设置的只读转换在 `modules/control_plane/legacy_postprocess.py` 的 `read_legacy_workspace`。WinUI 通过 `winui/AbaqusTools.WinUI/Services/OdbLegacyPostprocessWorkspace.cs` 的 `ApplyTo` 恢复组、参数及输出设置，通过 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.Legacy.cs` 预览和确认再次导入。回归入口是 `tests/control_plane/test_legacy_postprocess.py`、`tests/control_plane/test_api.py` 和 `tests/winui_postprocess/LegacyWorkspaceChecks.cs`。[字段及恢复规则](POSTPROCESSING.md#从-pyside-导入工作区)
 
 F020/F022 的完整组名由 `winui/AbaqusTools.WinUI/Models/OdbFileRow.cs` 的 `ComparisonGroups` 保存。`Services/OdbComparisonGroups.cs` 负责输入、浏览和执行时的成员关系，`Services/OdbPostprocessWorkspaceStore.cs` 兼容版本 1 及版本 2 的持久化记录。`LegacyWorkspaceChecks.VerifyLiteralNames` 核对相似组名、独立的色标、空组、改名和暂未发现的成员。[组名的输入方法](../repowiki/postprocessor.md#从-pyside-接着处理旧工程)

@@ -20,6 +20,10 @@ class WorkspacePreparationCancelled(InterruptedError):
     pass
 
 
+class LocalJobLocked(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class LocalWorkspacePlan:
     job_name: str
@@ -35,12 +39,24 @@ def _linked(path):
     return path.is_symlink() or path.is_junction()
 
 
+def prepared_input_path(source_inp: Path, active_inp: Path, job_name: str, calculation_root: str) -> Path:
+    if calculation_root:
+        return Path(calculation_root).resolve() / job_name / source_inp.name
+    return active_inp.resolve()
+
+
+def restart_reference(oldjob: Path, work_dir: Path, stage_files: bool) -> str:
+    if stage_files or (work_dir / oldjob.name).resolve() == oldjob:
+        return oldjob.stem
+    return str(oldjob.with_suffix(""))
+
+
 def check_existing_results(work_dir, job_name, policy):
     if policy not in {"backup", "overwrite", "cancel"}:
         raise ValueError("existing result policy must be backup, overwrite, or cancel")
     lock = work_dir / f"{job_name}.lck"
     if lock.exists() or _linked(lock):
-        raise RuntimeError(f"检测到同名 LCK 文件，拒绝重复提交：{lock}")
+        raise LocalJobLocked(f"检测到同名 LCK 文件，拒绝重复提交：{lock}")
     results = [work_dir / f"{job_name}{extension}" for extension in RESULT_EXTENSIONS]
     if any(_linked(path) or (path.exists() and not path.is_file()) for path in results):
         raise ValueError("同名结果不是普通文件，拒绝覆盖或移动；请先核对目标目录")
@@ -78,20 +94,18 @@ def plan_workspace(item, policy="backup"):
     if item.fortran_path and not Path(item.fortran_path).is_file():
         raise FileNotFoundError(f"用户子程序不存在：{item.fortran_path}")
     copies = []
+    prepared = prepared_input_path(source_inp, Path(item.inp_path), item.job_name, item.calculation_root_dir)
+    work_dir = prepared.parent
     if item.calculation_root_dir:
         root = Path(item.calculation_root_dir).resolve()
         if root.exists() and not root.is_dir():
             raise NotADirectoryError(f"计算根路径不是目录：{root}")
-        work_dir = root / item.job_name
         if _linked(work_dir) or work_dir.resolve().parent != root:
             raise ValueError("计算工作目录必须是指定根目录下的作业目录")
-        prepared = work_dir / source_inp.name
         copies.append((source_inp, prepared))
     else:
-        prepared = Path(item.inp_path).resolve()
         if not prepared.is_file():
             raise FileNotFoundError(f"计算 INP 文件不存在：{prepared}")
-        work_dir = prepared.parent
     oldjob, oldjob_arg = None, ""
     if item.oldjob_path:
         oldjob = Path(item.oldjob_path).resolve()
@@ -102,9 +116,7 @@ def plan_workspace(item, policy="backup"):
         if item.calculation_root_dir:
             copies.extend((path, work_dir / path.name) for extension in RESTART_EXTENSIONS
                           if (path := oldjob.with_suffix(extension)).is_file())
-            oldjob_arg = oldjob.stem
-        else:
-            oldjob_arg = oldjob.stem if (work_dir / oldjob.name).resolve() == oldjob else str(oldjob.with_suffix(""))
+        oldjob_arg = restart_reference(oldjob, work_dir, bool(item.calculation_root_dir))
     plan = LocalWorkspacePlan(item.job_name, source_inp, prepared, work_dir, oldjob, oldjob_arg, tuple(copies))
     check_plan_available(plan, policy)
     return plan
@@ -151,7 +163,10 @@ def _copy_file(source, target, *, link, check):
 
 def prepare_workspace(item, *, policy="backup", plan=None, cancelled=lambda: False):
     plan = plan or plan_workspace(item, policy)
+    return prepare_workspace_plan(plan, policy=policy, cancelled=cancelled)
 
+
+def prepare_workspace_plan(plan, *, policy="backup", cancelled=lambda: False):
     def check():
         if cancelled():
             raise WorkspacePreparationCancelled("已取消准备，未启动 Abaqus")

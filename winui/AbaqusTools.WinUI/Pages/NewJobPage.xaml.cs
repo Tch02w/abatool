@@ -11,6 +11,7 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
     private readonly WorkspaceExplorerAdapter _workspaceExplorerAdapter;
     private bool _previewBusy;
     private bool _submitBusy;
+    private int _pageVisit;
     private RemoteServerProfile? _displayedRemote;
     private int _lastExecutionIndex;
     // Unknown policy must not clamp a restored draft before the first resource response.
@@ -67,6 +68,10 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
 
     private bool UsesRemoteExistingFiles => ExecutionLocationComboBox.SelectedIndex == 2;
 
+    private (string Calculation, string Archive) ActiveWorkspaceRoots => UseSsdCheckBox.IsChecked is true
+        ? (CalculationRootTextBox.Text.Trim(), ArchiveRootTextBox.Text.Trim())
+        : (string.Empty, string.Empty);
+
     private void OnResourceGridSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (ResourceSecondaryFields is null) return;
@@ -96,10 +101,11 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
     {
+        ++_pageVisit;
         LoadRemoteSubmission();
+        ApplyExecutionMode();
         await RefreshCpuLimitAsync();
         await RefreshRemoteStatusAsync();
-        ApplyExecutionMode();
     }
 
     private async void OnAbaqusCommandLostFocus(object sender, RoutedEventArgs e)
@@ -237,12 +243,27 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
         _previewBusy = true;
         PreviewButton.IsEnabled = false;
         App.Current.MainWindow.ReportPageStatus("正在校验作业草稿…");
+        var session = App.Current.Session;
+        var visit = _pageVisit;
+        Dictionary<string, string>? submittedFields = null;
+        bool CanShowPreview()
+        {
+            if (!IsLoaded || visit != _pageVisit || session.IsClosing) return false;
+            if (submittedFields is null) return true;
+            var current = session.ReadDraftFields("new-job", includeUncommittedNumbers: true);
+            if (submittedFields.All(field => current[field.Key] == field.Value)) return true;
+            CommandPreviewTextBox.Text = "草稿已修改，请重新预览。";
+            UpdatePathDecision();
+            return false;
+        }
         try
         {
+            submittedFields = session.ReadDraftFields("new-job", includeUncommittedNumbers: true);
             if (IsRemote)
             {
                 var remotePreview = await App.Current.ControlPlane.PreviewRemoteJobAsync(
                     BuildRemoteJobRequest());
+                if (!CanShowPreview()) return;
                 PathDecisionText.Text =
                     $"服务器：{remotePreview.ProfileName}　计算根目录：{remotePreview.ComputeRoot}";
                 CommandPreviewTextBox.Text = remotePreview.Command;
@@ -250,6 +271,7 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
                 App.Current.MainWindow.ShowFeedback("远端命令预览已生成", remotePreview.ProfileName, InfoBarSeverity.Success);
                 return;
             }
+            var (calculationRoot, archiveRoot) = ActiveWorkspaceRoots;
             var preview = await App.Current.ControlPlane.PreviewLocalJobDraftAsync(
                 InputPathTextBox.Text,
                 JobNameTextBox.Text,
@@ -265,8 +287,9 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
                 PriorityComboBox.SelectedIndex switch { 1 => 10, 2 => -10, _ => 0 },
                 NumberValue(MaxParallelNumberBox, 1),
                 UseSsdCheckBox.IsChecked is true,
-                CalculationRootTextBox.Text,
-                ArchiveRootTextBox.Text, executionOptions: ExecutionOptionsPanel.ReadValue());
+                calculationRoot,
+                archiveRoot, executionOptions: ExecutionOptionsPanel.ReadValue());
+            if (!CanShowPreview()) return;
             if (!string.IsNullOrWhiteSpace(preview.EffectiveJobName)
                 && string.IsNullOrWhiteSpace(JobNameTextBox.Text))
             {
@@ -286,7 +309,7 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
         }
         catch (Exception exception)
         {
-            ShowActionError("命令预览失败", exception);
+            if (CanShowPreview()) ShowActionError("命令预览失败", exception);
         }
         finally
         {
@@ -319,6 +342,8 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
                 if (!checkRemote || _pendingRemote is not null) await SubmitOrRecoverRemoteAsync();
                 return;
             }
+            var (calculationRoot, archiveRoot) = ActiveWorkspaceRoots;
+            var nextStartLimit = NumberValue(MaxParallelNumberBox, 1);
             var result = await App.Current.ControlPlane.EnqueueLocalJobDraftAsync(
                 InputPathTextBox.Text,
                 JobNameTextBox.Text,
@@ -332,10 +357,11 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
                 NotifyCheckBox.IsChecked is true,
                 AbaqusCommandTextBox.Text,
                 PriorityComboBox.SelectedIndex switch { 1 => 10, 2 => -10, _ => 0 },
-                NumberValue(MaxParallelNumberBox, 1),
+                nextStartLimit,
                 UseSsdCheckBox.IsChecked is true,
-                CalculationRootTextBox.Text,
-                ArchiveRootTextBox.Text, executionOptions: ExecutionOptionsPanel.ReadValue());
+                calculationRoot,
+                archiveRoot, executionOptions: ExecutionOptionsPanel.ReadValue());
+            App.Current.Session.SetNextQueueParallelLimit(result.NextStartMaxParallel ?? nextStartLimit);
             App.Current.MainWindow.ShowFeedback("已加入正式队列", result.Message, InfoBarSeverity.Success);
             App.Current.MainWindow.NavigateToRoute("job-queue");
         }
@@ -414,11 +440,11 @@ public sealed partial class NewJobPage : Page, IWorkbenchExplorerPage
         }
 
         var jobName = JobNameTextBox.Text.Trim();
-        var workDirectory = UseSsdCheckBox.IsChecked is true
-            && !string.IsNullOrWhiteSpace(CalculationRootTextBox.Text)
-            && !string.IsNullOrWhiteSpace(jobName)
-                ? Path.Combine(CalculationRootTextBox.Text.Trim(), jobName)
-                : Path.GetDirectoryName(input) ?? string.Empty;
+        if (jobName.Length == 0) jobName = Path.GetFileNameWithoutExtension(input);
+        var (calculationRoot, _) = ActiveWorkspaceRoots;
+        var workDirectory = calculationRoot.Length > 0
+            ? Path.Combine(calculationRoot, jobName)
+            : Path.GetDirectoryName(input) ?? string.Empty;
         PathDecisionText.Text = $"预期工作目录：{workDirectory}";
     }
 

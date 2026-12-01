@@ -19,20 +19,19 @@ from .archive import (
     build_workspace_info,
     build_workspace_prepare_plan,
     delete_existing_result_files,
-    get_existing_lck_file,
-    get_existing_odb_file,
     is_ssd_independent_work_dir,
     prepare_calculation_workspace,
 )
 from .workspace_prepare import WorkspacePrepareTask
 from .command import (
     SubmitOptions,
-    build_abaqus_command,
+    build_local_launch_command,
     queue_item_to_options,
     validate_options,
     quote_job_argument,
 )
 from .job_runtime import start_detached_command
+from .local_workspace import RESULT_EXTENSIONS, LocalJobLocked, check_existing_results, plan_workspace
 from .constants import (
     MAX_CPUS,
     STATUS_CANCELED,
@@ -600,7 +599,7 @@ class JobController:
             "请确认旧作业已经结束，或手动清理残留 LCK 文件后再提交。",
         )
 
-    def _show_existing_result_error(self, exc: OSError) -> None:
+    def _show_existing_result_error(self, exc: Exception) -> None:
         QtWidgets.QMessageBox.critical(
             self.window,
             "已有结果处理失败",
@@ -621,57 +620,53 @@ class JobController:
     ) -> tuple[bool, SubmitOptions, dict]:
         """Apply overwrite/backup handling for existing Abaqus result files."""
         job_name = options.job_name
-        existing_lck = get_existing_lck_file(work_dir, job_name)
-        if existing_lck is not None:
-            self._show_existing_lck_warning(existing_lck)
+        root = Path(work_dir)
+        empty = {"action": "", "odb": "", "sta": ""}
+        action = ""
+        try:
+            check_existing_results(root, job_name, "backup")
+            paths = (root / f"{job_name}{extension}" for extension in RESULT_EXTENSIONS)
+            existing = next((path for path in paths if path.exists()), None)
+            if existing is None:
+                return True, options, empty
+            action = self._ask_existing_odb_action(job_name, existing, queue_mode)
+            if action == "cancel":
+                self._append_history(f"取消提交：{job_name} 检测到同名结果。")
+                if queue_item is not None:
+                    queue_item.status = STATUS_CANCELED
+                    queue_item.message = "用户取消同名结果处理"
+                if queue_mode:
+                    self._set_queue_stop_requested(True)
+                    self._set_queue_active(False)
+                return False, options, {**empty, "action": action}
+
+            # The dialog can stay open while another process starts a job.
+            check_existing_results(root, job_name, "backup")
+            if action == "backup":
+                result = backup_existing_result_files(work_dir, job_name)
+                verb = "已备份"
+            elif action == "overwrite":
+                result = delete_existing_result_files(work_dir, job_name)
+                verb = "已删除"
+            else:
+                return False, options, empty
+            for path in result.values():
+                if path:
+                    self._append_history(f"已有结果{verb}：{path}")
+            return True, replace(options, ask_delete_off=True), {"action": action, **result}
+        except LocalJobLocked:
+            self._show_existing_lck_warning(root / f"{job_name}.lck")
             if queue_item is not None:
                 queue_item.status = STATUS_FAILED
                 queue_item.message = "检测到同名 LCK 文件"
-            return False, options, {"action": "lck", "odb": "", "sta": ""}
-
-        existing_odb = get_existing_odb_file(work_dir, job_name)
-        if existing_odb is None:
-            return True, options, {"action": "", "odb": "", "sta": ""}
-
-        action = self._ask_existing_odb_action(
-            job_name,
-            existing_odb,
-            queue_mode,
-        )
-        if action == "cancel":
-            self._append_history(f"取消提交：{job_name} 检测到同名 ODB。")
-            if queue_item is not None:
-                queue_item.status = STATUS_CANCELED
-                queue_item.message = "用户取消同名 ODB 处理"
-
-            if queue_mode:
-                self._set_queue_stop_requested(True)
-                self._set_queue_active(False)
-
-        try:
-            if action == "backup":
-                result = backup_existing_result_files(work_dir, job_name)
-                if result.get("odb"):
-                    self._append_history(f"已有结果处理：同名 ODB 已备份为：{result['odb']}")
-                if result.get("sta"):
-                    self._append_history(f"旧 STA 已备份为：{result['sta']}")
-                return True, replace(options, ask_delete_off=True), {"action": action, **result}
-
-            if action == "overwrite":
-                result = delete_existing_result_files(work_dir, job_name)
-                if result.get("odb"):
-                    self._append_history(f"已有结果处理：同名 ODB 已删除：{result['odb']}")
-                if result.get("sta"):
-                    self._append_history(f"旧 STA 已删除：{result['sta']}")
-                return True, replace(options, ask_delete_off=True), {"action": action, **result}
-        except OSError as exc:
+            return False, options, {**empty, "action": "lck"}
+        except (OSError, ValueError) as exc:
             self._show_existing_result_error(exc)
             if queue_item is not None:
                 queue_item.status = STATUS_FAILED
                 queue_item.message = f"旧结果处理失败：{exc}"
-            return False, options, {"action": action, "odb": str(existing_odb), "sta": ""}
+            return False, options, {**empty, "action": action}
 
-        return False, options, {"action": action, "odb": str(existing_odb), "sta": ""}
     def terminate_queue_items_by_ids(
         self,
         item_ids: list[str],
@@ -950,8 +945,20 @@ class JobController:
                 queue_item,
                 oldjob_source_dir,
             )
+            if queue_item is not None and (
+                queue_item.oldjob_path or (queue_item.source == "direct_submit" and not oldjob_reference.oldjob_arg)
+            ):
+                source_odb = queue_item.oldjob_path
+                if oldjob_reference.source_dir:
+                    source_odb = str(Path(oldjob_reference.source_dir) / f"{oldjob_reference.oldjob_name}.odb")
+                local_plan = plan_workspace(replace(queue_item, oldjob_path=source_odb))
+                input_path = local_plan.source_inp if plan.enabled else local_plan.prepared_inp
+                options = replace(options, inp_file=str(input_path), oldjob_arg=local_plan.oldjob_arg)
+                plan = replace(plan, local_plan=local_plan)
             if plan.enabled:
                 workspace_info = build_workspace_info(options, queue_item)
+                if plan.local_plan is not None:
+                    workspace_info["referenced_oldjob_arg"] = ""
                 self.record_restart_oldjob_info(
                     workspace_info,
                     oldjob_reference,
@@ -968,7 +975,7 @@ class JobController:
                 workspace_info,
                 oldjob_reference,
             )
-        except OSError as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.append_history(f"准备计算工作目录失败：{options.job_name}\n{exc}")
             if queue_item is not None:
                 queue_item.status = STATUS_FAILED
@@ -994,7 +1001,7 @@ class JobController:
         if queue_item is None:
             return False
 
-        if queue_item.status == STATUS_STARTING:
+        if any(context["queue_item"] is queue_item for context in self._workspace_prepare_contexts.values()):
             return True
 
         task_id = uuid4().hex
@@ -1140,7 +1147,7 @@ class JobController:
             self.update_queue_status_label()
             return False
 
-        command = build_abaqus_command(options)
+        command = build_local_launch_command(options)
         calculation_root_dir = ""
         if queue_item is not None:
             calculation_root_dir = queue_item.calculation_root_dir or ""
@@ -1227,6 +1234,8 @@ class JobController:
                 queue_item.message = "启动失败"
                 queue_item.active_job_key = ""
 
+            self.memory_adapter.finalize_job(job_key)
+            self.update_process_buttons(self.selected_job_key() in self.active_runs)
             self.refresh_visible_queue_manager()
             self.update_queue_status_label()
             self.request_dispatch_queue()

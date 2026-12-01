@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from modules.submitter.command import literal_windows_command, quote_job_argument
 from modules.submitter.constants import (
     ACTIVE_STATUSES,
     STATUS_COMPLETED,
@@ -49,6 +50,8 @@ from .local_scheduling import LocalQueueScheduling, read_scheduling_resources
 
 LOGGER = logging.getLogger(__name__)
 
+LOCAL_CONTROL_REPLY_TIMEOUT = 10.0
+
 LocalJobRunner = Callable[
     [
         QueueItem,
@@ -77,6 +80,7 @@ class _RuntimeRecord:
     finishing: bool = False
     logs: list[str] = field(default_factory=list)
     paused: bool = False
+    control_pending: bool = False
     archive_only: bool = False
     archive_operation_id: str = ""
     observation_started: bool = False
@@ -330,52 +334,81 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         ):
             raise ApiProblem(400, "INVALID_ITEM_IDS", "itemIds 必须是字符串数组")
         item_ids = {item_id.strip() for item_id in raw_ids if item_id.strip()}
-        _candidates, queue_items = self.queue_service.runtime_items()
-        items = {item.item_id: item for item in queue_items if item.item_id in item_ids}
         with self._lock:
-            records = [
-                record
-                for item_id, record in self._runs.items()
-                if item_id in item_ids and record.active
-            ]
-        if not records:
+            _, queue_items = self.queue_service.runtime_items()
+            targets = [(item, self._owned_cancellable(item)) for item in queue_items if item.item_id in item_ids]
+        if not targets or any(record is None for _, record in targets) or len(targets) != len(item_ids):
             raise ApiProblem(409, "NO_ACTIVE_LOCAL_JOBS", "所选作业当前未在本机运行")
-        action = "suspend" if paused else "resume"
-        if any(record.archive_only or record.phase in {"archiving", "archive_cancelling"} for record in records):
+        if any(record.archive_only or record.phase in {"archiving", "archive_cancelling"} for _, record in targets):
             raise ApiProblem(409, "ARCHIVE_PAUSE_UNSUPPORTED", "归档可取消并恢复，不能向已结束的求解器发送暂停或恢复命令")
-        for record in records:
-            item = items.get(record.item_id)
-            if item is None:
-                continue
-            if item.calculation_root_dir:
-                work_dir = Path(item.calculation_root_dir) / item.job_name
-            elif item.effective_work_dir:
-                work_dir = Path(item.effective_work_dir)
-            else:
-                work_dir = Path(item.inp_path).parent
-            command = f'{item.abaqus_command or "abaqus"} {action} job={item.job_name}'
-            creationflags = 0
-            if os.name == "nt":
-                creationflags = (
-                    subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        deadline = time.monotonic() + LOCAL_CONTROL_REPLY_TIMEOUT
+        for item, record in targets:
+            self._apply_pause_control(item, record, paused, deadline)
+
+    def _apply_pause_control(self, item: QueueItem, record: _RuntimeRecord, paused: bool, deadline: float) -> None:
+        verb, label = ("suspend", "暂停") if paused else ("resume", "恢复")
+        if item.calculation_root_dir:
+            work_dir = Path(item.calculation_root_dir) / item.job_name
+        else:
+            work_dir = Path(item.effective_work_dir) if item.effective_work_dir else Path(item.inp_path).parent
+        launcher = (item.abaqus_command or "abaqus").strip()
+        if not launcher.startswith('"'):
+            launcher = quote_job_argument(launcher)
+        command, env = literal_windows_command(f"{launcher} {verb} job={quote_job_argument(item.job_name)}")
+        with self._lock:
+            self._check_pause_target(item, record)
+            if record.control_pending:
+                raise ApiProblem(409, "LOCAL_CONTROL_BUSY", f"{item.job_name} 的上一条控制命令尚未返回")
+            if record.paused == paused:
+                return
+            try:
+                process = subprocess.Popen(
+                    command, cwd=work_dir, env=env, shell=True,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                 )
-            subprocess.Popen(
-                command,
-                cwd=str(work_dir),
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=creationflags,
-            )
-            with self._lock:
+            except OSError as exc:
+                raise ApiProblem(409, "LOCAL_CONTROL_FAILED", f"{item.job_name} 的{label}命令无法启动：{exc}") from exc
+            record.control_pending = True
+        try:
+            exit_code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            def observe_reply():
+                try:
+                    self._finish_pause_control(item, record, paused, process.wait())
+                except ApiProblem as error:
+                    if error.code != "LOCAL_CONTROL_STALE":
+                        with self._lock:
+                            record.logs.append(error.message)
+                except Exception:
+                    LOGGER.exception("Unable to observe delayed local job control reply")
+
+            threading.Thread(target=observe_reply, name="LocalJobControlReply", daemon=True).start()
+            raise ApiProblem(409, "LOCAL_CONTROL_PENDING",
+                             f"{item.job_name} 的{label}命令仍在执行，请稍后从作业概览核对结果") from None
+        self._finish_pause_control(item, record, paused, exit_code)
+
+    def _check_pause_target(self, item, record):
+        if (self._closing or self._owned_cancellable(item) is not record
+                or record.phase in {"archiving", "archive_cancelling"}):
+            raise ApiProblem(409, "LOCAL_CONTROL_STALE", f"{item.job_name} 本次执行已结束或正在停止，请刷新作业状态")
+        if record.phase in {"queued", "preparing", "starting"}:
+            raise ApiProblem(409, "LOCAL_CONTROL_NOT_READY", f"{item.job_name} 正在启动，请等待作业进入运行阶段")
+
+    def _finish_pause_control(self, item, record, paused, exit_code):
+        with self._lock:
+            try:
+                self._check_pause_target(item, record)
+                if exit_code:
+                    label = "暂停" if paused else "恢复"
+                    raise ApiProblem(409, "LOCAL_CONTROL_FAILED", f"{item.job_name} 的{label}命令返回 {exit_code}")
                 record.paused = paused
                 record.phase = "suspended" if paused else "solving"
                 record.message = "作业已暂停" if paused else "作业已恢复"
-            self._update_queue_item(
-                record.item_id,
-                status=STATUS_RUNNING,
-                message=record.message,
-            )
+                self._update_queue_item(record.item_id, status=STATUS_RUNNING, message=record.message,
+                                        attempt_id=record.attempt_id)
+            finally:
+                record.control_pending = False
 
     def _dispatch_loop(self) -> None:
         while True:
@@ -444,23 +477,24 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     self._dispatching = False
 
     def _refresh_dependencies(self) -> list[str]:
-        ready_ids: list[str] = []
-
-        def mutation(_candidates: list[QueueItem], queue_items: list[QueueItem]) -> None:
+        def mutation(_candidates: list[QueueItem], queue_items: list[QueueItem]) -> list[str]:
+            pending = {
+                item.job_id: item for item in queue_items
+                if item.status in {STATUS_PENDING_RUN, STATUS_WAITING_DEPENDENCY} and not item.held
+            }
             topology = None
-            for item in queue_items:
-                if item.status not in {STATUS_PENDING_RUN, STATUS_WAITING_DEPENDENCY}:
-                    continue
-                if item.held:
-                    continue
+            check_order = pending.values()
+            if any(item.run_mode == "restart" for item in pending.values()):
+                topology = RestartTopology(queue_items)
+                check_order = topology.parent_first(pending)
+            ready_ids = set()
+            for item in check_order:
                 if item.run_mode != "restart":
                     item.status = STATUS_PENDING_RUN
                     if not item.pending_reason:
                         item.message = "等待本机调度"
-                    ready_ids.append(item.item_id)
+                    ready_ids.add(item.item_id)
                     continue
-                if topology is None:
-                    topology = RestartTopology(queue_items)
                 issue = topology.edit_issue(item)
                 if issue:
                     item.status = STATUS_WAITING_DEPENDENCY
@@ -474,7 +508,7 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                         continue
                     item.status = STATUS_PENDING_RUN
                     item.message = "Restart 依赖已就绪"
-                    ready_ids.append(item.item_id)
+                    ready_ids.add(item.item_id)
                     continue
                 if dependency is None:
                     item.status = STATUS_WAITING_DEPENDENCY
@@ -482,20 +516,23 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     continue
                 if dependency.job_id not in item.dependency_job_ids:
                     item.dependency_job_ids.append(dependency.job_id)
-                if dependency.status in {STATUS_COMPLETED, STATUS_DATACHECK_COMPLETED}:
+                # For legacy unnamed rows the topology contains a normalized copy.
+                # Read mutable state from the queue row updated in this transaction.
+                dependency_status = pending.get(dependency.job_id, dependency).status
+                if dependency_status in {STATUS_COMPLETED, STATUS_DATACHECK_COMPLETED}:
                     odb_path = self._dependency_odb_path(dependency)
                     if odb_path:
                         item.oldjob_path = odb_path
                         item.oldjob_dir = str(Path(odb_path).parent)
                         item.status = STATUS_PENDING_RUN
                         item.message = "Restart 依赖已就绪"
-                        ready_ids.append(item.item_id)
+                        ready_ids.add(item.item_id)
                     else:
                         item.status = STATUS_WAITING_DEPENDENCY
                         item.message = (f"前置归档需核对完整性：{dependency.job_name}" if dependency.archive_status
                                         else f"前置作业已完成，但未找到 ODB：{dependency.job_name}")
                     continue
-                if dependency.status in ACTIVE_STATUSES or dependency.status in {
+                if dependency_status in ACTIVE_STATUSES or dependency_status in {
                     STATUS_PENDING_RUN,
                     STATUS_WAITING_DEPENDENCY,
                     STATUS_UNKNOWN,
@@ -504,13 +541,15 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     item.status = STATUS_WAITING_DEPENDENCY
                     item.message = f"等待前置作业完成：{dependency.job_name}"
                     continue
-                if dependency.status in TERMINAL_STATUSES:
+                if dependency_status in TERMINAL_STATUSES:
                     item.status = STATUS_FAILED
                     item.pending_reason = ""
                     item.message = f"前置作业未成功完成：{dependency.job_name}"
 
-        self.queue_service.runtime_transaction(mutation)
-        return ready_ids
+            # Evaluation order must not change admission order or the visible queue.
+            return [item.item_id for item in pending.values() if item.item_id in ready_ids]
+
+        return self.queue_service.runtime_transaction(mutation)
 
     @staticmethod
     def _dependency_odb_path(item: QueueItem) -> str:
@@ -616,6 +655,11 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             with self._lock:
                 if self._runs.get(item.item_id) is not record or not record.active:
                     return
+                if record.paused:
+                    if record.controller.cancel_requested or phase in {"archiving", "archive_cancelling"}:
+                        record.paused = False
+                    else:
+                        phase, message = "suspended", "作业已暂停"
                 record.phase = phase
                 record.message = message
                 record.progress = value
@@ -691,6 +735,7 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             if not self._pending_results and self._scheduler_error.startswith("执行已返回，但状态保存失败"):
                 self._scheduler_error = "执行结果已重新保存；请重新开始队列以继续调度。"
             record.status = result.status
+            record.paused = False
             record.phase = "completed" if result.status in {STATUS_COMPLETED, STATUS_DATACHECK_COMPLETED} else "failed"
             if result.status == STATUS_UNKNOWN:
                 record.phase = "unknown"

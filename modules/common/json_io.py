@@ -15,26 +15,27 @@ def json_file_lock(path: Path) -> Iterator[None]:
     """Serialize revision checks across threads and separate control-plane processes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a+b") as stream:
-        if stream.tell() == 0:
-            stream.write(b"\0")
-            stream.flush()
         stream.seek(0)
         if os.name == "nt":
             import msvcrt
 
             msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
 
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
+        try:
+            # The byte-range lock can extend beyond EOF. Initialize the legacy
+            # marker under that lock so first-time writers cannot race.
+            if not os.fstat(stream.fileno()).st_size:
+                stream.write(b"\0")
+                stream.flush()
+            yield
+        finally:
+            if os.name == "nt":
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 

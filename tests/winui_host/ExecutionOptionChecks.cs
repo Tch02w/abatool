@@ -31,7 +31,7 @@ internal static class ExecutionOptionChecks
     {
         var values = new ExecutionOptionsValues { GpuCount = 2, ExplicitPrecision = "both", OutputPrecision = "full" };
         Task<LocalJobDraftPreviewResponse> Preview() => host.PreviewLocalJobDraftAsync(input, "client_case", 1, "2", "GB", "", "",
-            false, false, false, "abaqus.bat", 0, 1, false, "", "", executionOptions: values);
+            false, false, false, "abaqus.bat", 0, 3, false, "", "", executionOptions: values);
         if (expectUnsupported)
         {
             try { await Preview(); throw new Exception("Older backend must not receive unsupported options"); }
@@ -43,7 +43,9 @@ internal static class ExecutionOptionChecks
         if (!preview.Valid || !preview.Command.Contains("gpus=2 double=both output_precision=full"))
             throw new Exception("Production preview lost execution overrides");
         var queued = await host.EnqueueLocalJobDraftAsync(input, "client_case", 1, "2", "GB", "", "",
-            false, false, false, "abaqus.bat", 0, 1, false, "", "", executionOptions: values);
+            false, false, false, "abaqus.bat", 0, 3, false, "", "", executionOptions: values);
+        if (queued.NextStartMaxParallel != 3 || new JobQueueCommandResponse().NextStartMaxParallel is not null)
+            throw new Exception("Queue limit missing from new receipt or inferred from a legacy receipt");
         var item = queued.Snapshot.QueueItems.Single();
         if (item.GpuCount != 2 || item.ExplicitPrecision != "both" || item.OutputPrecision != "full")
             throw new Exception("Production enqueue lost execution overrides");

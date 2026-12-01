@@ -4,15 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from modules.submitter.command import (
-    MEMORY_OPTIONS,
-    build_abaqus_command,
-    derive_oldjob_name,
-    validate_options,
-)
+from modules.submitter.command import MEMORY_OPTIONS
 from modules.submitter.cpu_policy import validate_local_cpus
 from modules.submitter.execution_options import parse_execution_options
 from modules.submitter.job_draft import LocalJobDraft
@@ -159,37 +153,7 @@ class LocalJobDraftPreviewRequest:
 
 def preview_local_job_draft(payload: Mapping[str, Any]) -> dict[str, Any]:
     request = LocalJobDraftPreviewRequest.from_payload(payload)
-    draft = request.draft
-    options = draft.to_submit_options()
-    valid, message = validate_options(options)
-    if valid:
-        valid, message = draft.validate_local_paths()
-
-    job_name = draft.effective_job_name()
-    input_path = Path(draft.inp_file) if draft.inp_file else None
-    if draft.use_ssd_calculation and draft.calculation_root_dir and job_name:
-        work_directory = str(Path(draft.calculation_root_dir) / job_name)
-    elif input_path is not None:
-        work_directory = str(input_path.parent)
-    else:
-        work_directory = ""
-    archive_path = (
-        str(Path(draft.archive_dir) / job_name)
-        if draft.archive_dir and job_name
-        else work_directory
-    )
-
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "valid": valid,
-        "validationMessage": message,
-        "effectiveJobName": job_name,
-        "oldjobName": derive_oldjob_name(draft.oldjob_path),
-        "hasRestartInput": bool(draft.oldjob_path),
-        "command": build_abaqus_command(options) if valid else "",
-        "workDirectory": work_directory,
-        "archivePath": archive_path,
-    }
+    return {"schemaVersion": SCHEMA_VERSION, **request.draft.preview()}
 
 
 __all__ = ["LocalJobDraftPreviewRequest", "preview_local_job_draft"]

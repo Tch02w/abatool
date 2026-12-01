@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+迁移阶段 4 的三项已完成开发和对应的实窗检查。两代窗口的三组作业命令、计算位置和入队字段一致。概览能识别暂停或恢复命令失败，24 层失败依赖在同一次队列更新内传递。阶段 5 已补齐作业概览的恢复归档、取消、再次恢复和冷启动实测。[提交与队列](ACTIVE_TASKS/TASK-002-migration.md#本机草稿命令与失败依赖) · [作业概览](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列与作业概览的调度控制和恢复) · [归档](ACTIVE_TASKS/TASK-002-migration.md#在作业概览恢复中断的归档)
+
 后处理工作区已可区分名称中的中英文分号与多组归属。同一份 GJA 模型经两次原生提交，实际静态图和动画分别使用两组设置的 0–110 和 0–37。另一个模型只进入中文分号组。[运行与输出记录](ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取)
 
 Windows x64 成品已更新至 `bba95d9`。八页导航、正式队列两端浅底减加按钮和居中手动输入通过实窗检查。开发机已从 `741dc4e` 隔离升级并卸载，本次完整回归通过 1359 项和 9 个子检查。[免安装程序](../05-development/RELEASE.md) · [安装程序](../05-development/INSTALLATION.md) · [实际按钮](../repowiki/images/queue-parallel-limit.png)

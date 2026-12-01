@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-Windows x64 成品已更新至 `d427a9a`。空配置下实际打开八页，正式队列的浅底减加按钮与 Wiki 截图逐像素吻合。已在开发机从 `237da5d` 隔离升级并卸载。完整回归通过 1349 项和 9 个子检查。[免安装程序](../05-development/RELEASE.md) · [安装程序](../05-development/INSTALLATION.md) · [实际按钮](../repowiki/images/queue-parallel-limit.png)
+Windows x64 成品已更新至 `741dc4e`。八页导航、正式队列的两端浅底减加按钮和手动输入均已在实窗核对。开发机已从 `d427a9a` 隔离升级并卸载，完整回归通过 1356 项和 9 个子检查。[免安装程序](../05-development/RELEASE.md) · [安装程序](../05-development/INSTALLATION.md) · [实际按钮](../repowiki/images/queue-parallel-limit.png)
 
 后处理页首次发现的模型各用自己的色标。显式分组后，新工作区按建组顺序运行，独立模型按文件名运行。两个工程的实际窗口、重开和既有 WinUI 工作区已经核对。同一命名组的 11 张静态图、1,111 张源帧及 11 个 GIF 在采用相同的减色选项后逐字节相同。[分组与历史顺序](ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [云图颜色](ACTIVE_TASKS/TASK-001-postprocessing.md#云图颜色与导出调色板)
 

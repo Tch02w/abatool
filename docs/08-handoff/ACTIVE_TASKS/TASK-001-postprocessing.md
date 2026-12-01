@@ -2,6 +2,8 @@
 
 ## 从 PySide 恢复旧工程
 
+干净提交 `741dc4e` 的正式成品已用随包后台重新执行同一旧工程。原生窗口与后台正常关闭。正式队列 `1e6589e5afc3444fbc773c35940243e4` 成功发布两个模型，两者的静态与动画位移色标均为 0–110，完整核对在 `GPTWork/legacy-workspace-20261202/native-9895d2f2/outputs-verified.json`。该目录的 `receipt.json` 为实窗成功回执。已有工作区再次导入、取消及过滤恢复的正式成品回执为 `existing-31fef149/receipt.json`。
+
 12 月 2 日在隔离的旧版实际窗口创建「迁移校核乙」「迁移校核甲」「迁移空组」。首组按 GJB、GJA 的顺序加入，旧版运行时按文件名排序为 GJA、GJB。GJA 同时属于第二组。测试在旧版图例弹窗为 `PILE_U_MAG` 输入 0、110，两模型选择手动帧 0、1、2，取消勾选 GJB，保存白底、480 × 360 像素。旧版关闭后的配置与回执位于 `GPTWork/legacy-workspace-20261202/qt-d1f5b01e`。
 
 WinUI 首次「发现 ODB」显示一个勾选、三组及双重归属。关闭再打开后读回相同设置。重新读取真实结构时，GJB 旧配置中的全单元集合进入「待配置」。在表单中明确选 CFST 和无纵筋后，从运行范围选「仅对比组 · 迁移校核乙」，提交原队列 `fc6d5a36242142c1b905cba7c3356cc6`。该组成功发布两份结果，两个 Abaqus 视口在静态图及动画中均实际使用 0–110，配置中的静态帧序号均为 0、1、2。GJA 与 GJB 分别生成 11、9 个 480 × 360 GIF，默认 25 帧/秒。其荷载原始时程分别有 101、41 行，与已有基准逐字节一致。随选帧而变化的截面表另列在回执中。
@@ -9,6 +11,8 @@ WinUI 首次「发现 ODB」显示一个勾选、三组及双重归属。关闭�
 实际输出、渲染请求身份、源 ODB 的 SHA-256 和修改时间由 `native-424dd776/outputs-verified.json` 核对，路径均位于上述 G 盘验收目录或此前的 G 盘工程副本。原界面驱动在队列已成功、两份结果已发布后因隔离环境缺少 `Get-FileHash` 报错；窗口及后台正常关闭，随后用独立文件校验读取原队列产物。旧配置 SHA-256 前后均为 `5cdcde1799afb9334121af870e0f227b25903bbaa783242dbc09ed9b67fe65ee`。
 
 在另一份已有工作区中，首次发现保留了「现有组」及 17 帧/秒。手动导入先取消，正式 JSON 字节相同。再次导入并确认后，三个旧组和一个 WinUI 组同时存在，备份与导入前文件逐字节相同。关闭递归发现后两行退出可运行列表，重新勾选递归后恢复成员、勾选和配置。测试窗口与后台均关闭。回执为 `existing-ded5533d/receipt.json`。接口、旧文件及组色标定向回归 44 项通过，C# 工作区域检查包含不可见成员改名、无效手动帧、自动值与新手动值优先级。[使用说明](../../repowiki/postprocessor.md#从-pyside-接着处理旧工程)
+
+下一项兼容性检查为旧版「新建单组」允许的含分号组名。目前 WinUI 用分号分隔一行的多个组，因此这种输入会提示原因为何，并保留旧配置。续接文件为 `modules/postprocessor/comparison_groups.py` 的 `_create_group`、`modules/control_plane/legacy_postprocess.py` 和 `winui/AbaqusTools.WinUI/Services/OdbComparisonGroups.cs` 的 `ParseNames`。
 
 ## 新发现的模型及历史工作区顺序
 

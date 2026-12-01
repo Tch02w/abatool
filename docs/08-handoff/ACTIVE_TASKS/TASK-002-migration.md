@@ -2,9 +2,11 @@
 
 ## 旧后处理工程的窗口验收与回归
 
-旧版实窗保存的两份实际工程设置已在新版 WinUI 通过调用随项目的 Abaqus 2025 工具完成提取。首次迁入、已有工作区优先、确认/取消、备份、过滤后的成员恢复见[旧工程导入验收](TASK-001-postprocessing.md#从-pyside-恢复旧工程)。现有 WinUI 参数编辑或草稿恢复入口继续使用相同的模型与工作区存储。
+旧版实窗保存的两份实际工程设置已在新版 WinUI 通过调用开发机安装的 Abaqus 2025 完成提取。首次迁入、已有工作区优先、确认/取消、备份、过滤后的成员恢复见[旧工程导入验收](TASK-001-postprocessing.md#从-pyside-恢复旧工程)。现有 WinUI 参数编辑或草稿恢复入口继续使用相同的模型与工作区存储。
 
-完整回归通过 1356 项和 9 个子检查，用时 389.14 秒。报告为 `GPTWork/legacy-workspace-20261202/regression-20261202-003010/results.xml`。文档导航单独通过 52 项。C# 领域检查在 `domain-run.log`，第一轮发现测试中一个可空集合缺少标注，修正后所有领域检查通过。旧版原生窗口和开发机发行包另外核验。独立无开发工具 Windows、真实硬件和跨环境验证仍见[完整交付清单](../../06-testing/COMPLETION_AUDIT.md)。
+完整回归通过 1356 项和 9 个子检查，用时 389.14 秒。报告为 `GPTWork/legacy-workspace-20261202/regression-20261202-003010/results.xml`。文档导航单独通过 52 项，PySide 原生提交窗口的独立启动检查通过 1 项。C# 领域检查在 `domain-run.log`，第一轮发现测试中一个可空集合缺少标注，修正后所有领域检查通过。
+
+成品 `741dc4e` 的全新配置八页导航在 `GPTWork/navigation-741dc4e-20261202/native-5b109265/verified.json`，两次工具栏图片和一次数字输入实测见[界面记录](TASK-004-ui-interaction.md)。开发机完成八项隔离标识安装检查和中文向导，旧版升级、用户设置保留以及卸载后无残留测试进程均已核对。[安装回执](../../05-development/INSTALLATION.md) · [独立 Windows 与实际硬件待验范围](../../06-testing/COMPLETION_AUDIT.md)
 
 ## 独立模型和对比组的前端对照
 

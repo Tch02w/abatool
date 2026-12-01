@@ -1,5 +1,7 @@
 # TASK-004：日志选区稳定与数字输入样式
 
+成品 `741dc4e` 的正式队列再次核对了「布局 2、浅底按钮 3、说明图标 C」。侧栏展开、收起两种状态的截图均与 [Wiki 实图](../../repowiki/images/queue-parallel-limit.png) 逐字节相同，SHA-256 为 `9b370b4de1482e1ea9b2b649ba0e09b0c62eee16449adcdfe1d0d81655776ca1`。在居中输入区手输 7，以及右加、左减和恢复原值的操作记录位于 `GPTWork/style-741dc4e-7ec2d2d0/case3/capture.json`。三次检查的前后台均已正常关闭。
+
 成品 `d427a9a` 在正式队列页复验了用户选定的「布局 2、浅色键面 3」。侧栏展开和收起时，两张截图均与 [Wiki 实图](../../repowiki/images/queue-parallel-limit.png) 逐字节相同。右加、左减、手输的值依次为 4、3、7，最后手输恢复到 3。原始回执位于 `GPTWork/style-d427a9a-1b5b0849/case3/capture.json`。第一次运行验收程序时，其 Python 进程缓存了上一步的临时目录，在开窗前停止。修正测试的目录检查后，三次窗口操作均完成。
 
 Windows 成品 `237da5d` 的侧栏收起、展开两次队列截图，均与 [Wiki 工具栏截图](../../repowiki/images/queue-parallel-limit.png) 逐字节相同。成品数字框还实测了点右侧加号得到 4、点左侧减号回到 3、居中手输 7 并改回 3。三次窗口及后台均退出。原图与操作回执为 `GPTWork/style-237da5d-008c8fe2` 中的 `case1/queue-toolbar.png`、`case2/queue-toolbar.png` 和 `case3/capture.json`。

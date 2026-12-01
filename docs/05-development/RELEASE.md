@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-c86a16bad742/AbaqusTools/AbaqusTools.WinUI.exe`，应用来自干净提交 `d427a9a370e74da3affbcac19e8377c2dc8328ea`。已逐项核对 1701 份负载、20 个 Abaqus 脚本及随包后台的 7 项检查，清单 SHA-256 为 `e6e4df92d733333febdeb49ee6fa92db002d9b36cfc9ad338988f2ba34cd614a`。成品在空配置实际打开八个业务页，正式队列的数字框经两次截图和一次交互复验。回执为 `GPTWork/group-parity-20261201/release.json`。[工程与页面](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#独立模型和对比组的前端对照) · [安装与升级](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-67c3d777b9a2/AbaqusTools/AbaqusTools.WinUI.exe`，对应干净提交 `741dc4ee7d691b6f0331ab88e1ffb570568dd73e`。已逐项核对 1701 份负载、20 个 Abaqus 脚本及随包后台的 7 项检查。清单 SHA-256 为 `22411afdbf4520038d574c5666c7b1ba32af071f3b3505a9482c969b0cdb4104`。成品实窗打开八个页面，正式队列的数字框实图与 Wiki 一致。回执在 `GPTWork/legacy-workspace-20261202/release.json`。[工程导入与回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#旧后处理工程的窗口验收与回归) · [安装与升级](INSTALLATION.md)
+
+### 历史版本 d427a9a
+
+`GPTWork/release-win-x64-c86a16bad742/AbaqusTools/AbaqusTools.WinUI.exe` 来自干净提交 `d427a9a370e74da3affbcac19e8377c2dc8328ea`。该版清单 SHA-256 为 `e6e4df92d733333febdeb49ee6fa92db002d9b36cfc9ad338988f2ba34cd614a`，回执为 `GPTWork/group-parity-20261201/release.json`。[工程与页面](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#独立模型和对比组的前端对照)
 
 ### 历史版本 237da5d
 

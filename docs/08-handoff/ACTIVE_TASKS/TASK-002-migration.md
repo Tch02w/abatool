@@ -1,5 +1,9 @@
 # TASK-002：后续迁移、完善与整理
 
+## 独立模型和对比组的前端对照
+
+WinUI Release 构建通过。新目录实际进入两个独立组，旧工作区恢复原有位置；两代前端对同一对工程的初始与混合分组顺序一致。新工作区的执行主名和运行中组快照另外通过 40 项组间顺序、38 项范围及 34 项恢复检查。文档、README、安装清单、WinUI 页面约定及发现接口合计 136 项通过，旧 Qt 原生提交窗口独立启动检查通过。首轮全套测试发现一条检查固化了旧函数签名，补上两个实际调用的检查后已通过定向回归。证据见 `GPTWork/group-parity-20261201/domain-run.log`、`release-docs.xml` 和 `qt-final.xml`。[实际窗口与导出记录](TASK-001-postprocessing.md#新发现的模型及历史工作区顺序)
+
 ## 后处理页的大目录与两代前端核对
 
 成品 `237da5d` 使用随包后台和空配置实际打开八页，页签、标题、主要业务控件与正常退出均已核对，见 `GPTWork/navigation-237da5d-20261201/native-12ad3c25/verified.json`。旧版提交窗口另外通过原生 Qt 启动检查，见 `GPTWork/post-parity-20261201/qt-startup.xml`。开发机独立测试标识从 `f4b46a1` 升级，八项安装生命周期和中文向导均通过。[成品位置](../../05-development/RELEASE.md) · [安装回执](../../05-development/INSTALLATION.md)

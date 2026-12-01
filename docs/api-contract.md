@@ -246,7 +246,8 @@ Content-Type: application/json; charset=utf-8
       "relativePath": "case-2.odb",
       "name": "case-2.odb",
       "sizeBytes": 1024,
-      "modifiedAt": "2026-08-20T12:00:00.000Z"
+      "modifiedAt": "2026-08-20T12:00:00.000Z",
+      "fileNameOrder": 0
     }
   ],
   "count": 1,
@@ -254,6 +255,8 @@ Content-Type: application/json; charset=utf-8
   "eventCursor": 2
 }
 ```
+
+`fileNameOrder` 为本次完整发现结果按自然文件名排列的位置，从 0 开始。自然文件名相同时沿用相对路径发现次序。`odbs` 数组本身继续按相对路径排列。新工作区用这个位置生成运行预览和提交顺序，较早的客户端可忽略该字段。
 
 ## ODB 兼容性检查
 

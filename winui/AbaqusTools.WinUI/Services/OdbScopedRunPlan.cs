@@ -24,9 +24,13 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
     public static OdbScopedRunPlan Resolve(OdbRunScope? scope, IEnumerable<OdbFileRow> selected,
         IReadOnlyCollection<OdbFileRow> workspace, string inputRoot, string? discoveredRoot, string? activeQueueRoot,
         IReadOnlyList<OdbPostprocessGroupQueueItem>? queuedGroups = null, bool workspaceReadable = true,
-        IReadOnlyList<string>? groupExecutionOrder = null)
+        IReadOnlyList<string>? groupExecutionOrder = null, IReadOnlyList<string>? groupCreationOrder = null)
     {
         static OdbScopedRunPlan Block(string message) => new([], [], message);
+        static OdbFileRow? FirstUnready(IEnumerable<OdbFileRow> models) =>
+            models.FirstOrDefault(row => !row.HasPostprocessConfiguration || row.PostprocessJob is null);
+        static OdbScopedRunPlan NeedsScan(OdbFileRow row) =>
+            Block($"“{row.RelativePath}”尚未就绪，请读取结构并检查提取参数。");
         var comparer = StringComparer.OrdinalIgnoreCase;
         var root = OdbPostprocessResultLocations.FullPath(inputRoot);
         if (root is null || !comparer.Equals(root, OdbPostprocessResultLocations.FullPath(discoveredRoot)))
@@ -48,17 +52,20 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
                 if (total == 0) return Block($"“{scope.GroupName}”没有成员，请先向组内添加模型或重选范围。");
                 rows = rows.Where(IsMember).ToArray();
                 if (rows.Length == 0) return Block($"请勾选“{scope.GroupName}”中要运行的模型。");
+                if (groupCreationOrder is not null) rows = OdbComparisonGroups.InFileNameOrder(rows).ToArray();
                 groups = [new(scope.GroupName, rows, false)];
                 summary = $"“{scope.GroupName}”将运行 {rows.Length} / {total} 个成员，共用该组图例范围。";
                 break;
             case OdbRunScopeKind.SingleModel:
                 if (rows.Length != 1) return Block($"已勾选 {rows.Length} 个模型。独立运行需要恰好勾选一个模型。");
-                groups = [new(rows[0].Name, rows, true)];
+                groups = [OdbComparisonGroups.IndependentModel(rows[0], groupCreationOrder is not null)];
                 summary = $"将独立运行 {rows[0].RelativePath}，单独计算图例范围。";
                 break;
             case OdbRunScopeKind.Selection:
                 if (rows.Length == 0) return Block("请勾选要运行的模型。");
-                groups = OdbComparisonGroups.ForExecution(rows);
+                if (activeQueueRoot is null && FirstUnready(rows) is { } pendingScan) return NeedsScan(pendingScan);
+                if (groupCreationOrder is not null) rows = OdbComparisonGroups.InFileNameOrder(rows).ToArray();
+                groups = OdbComparisonGroups.ForExecution(rows, groupCreationOrder is not null);
                 var independent = groups.Count(group => group.Standalone);
                 summary = $"已选 {rows.Length} 个模型，将运行 {groups.Count - independent} 个对比组、{independent} 个独立模型。";
                 break;
@@ -91,13 +98,11 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
                 rows = rows.Where(row => paths.Contains(row.Path)).ToArray();
             }
         }
-        if (scope.Kind == OdbRunScopeKind.Selection && groupExecutionOrder is { Count: > 0 })
-            groups = OdbComparisonGroups.OrderExecutionGroups(groups, groupExecutionOrder);
+        if (scope.Kind == OdbRunScopeKind.Selection)
+            groups = OdbComparisonGroups.OrderExecutionGroups(groups, groupExecutionOrder ?? [], groupCreationOrder);
         if (skipMessage is not null) summary = $"将追加{Labels(groups)}。{skipMessage}";
         else if (groups.Count > 1) summary += $" 执行顺序为{Labels(groups)}。";
-        var unready = rows.FirstOrDefault(row => !row.HasPostprocessConfiguration || row.PostprocessJob is null);
-        return unready is null ? new(rows, groups, summary)
-            : Block($"“{unready.RelativePath}”尚未就绪，请读取结构并检查提取参数。");
+        return FirstUnready(rows) is { } unready ? NeedsScan(unready) : new(rows, groups, summary);
     }
 
     private static string Labels(IReadOnlyList<OdbExecutionGroup> items)

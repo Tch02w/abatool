@@ -17,7 +17,7 @@ public sealed partial class OdbPostprocessingPage
         var catalog = KnownGroupNames();
         var selected = OdbList.SelectedItems.OfType<OdbFileRow>();
         var occurrences = selected.Concat(_odbItems).SelectMany(row => ParseGroupNames(row.ComparisonGroup));
-        var defaultNames = OdbComparisonGroups.OrderGroupNames(occurrences.Concat(catalog), []);
+        var defaultNames = OdbComparisonGroups.OrderGroupNames(occurrences.Concat(catalog), _groupCreationOrder ?? []);
         var draft = new ObservableCollection<string>(OdbComparisonGroups.OrderGroupNames(defaultNames, _groupExecutionOrder));
         var customized = _groupExecutionOrder.Count > 0;
         var list = new ListView { Name = "GroupExecutionOrderList", ItemsSource = draft, SelectedIndex = 0,
@@ -34,8 +34,8 @@ public sealed partial class OdbPostprocessingPage
             earlier.IsEnabled = list.SelectedIndex > 0;
             later.IsEnabled = list.SelectedIndex >= 0 && list.SelectedIndex < draft.Count - 1;
             reset.IsEnabled = customized;
-            mode.Text = customized ? "自定义顺序。新增组按首次出现顺序排在末尾。"
-                : "默认按组在所选模型中首次出现的顺序执行。";
+            mode.Text = customized ? "自定义顺序。新增组排在已排序的组之后。"
+                : _groupCreationOrder is null ? "默认按组在所选模型中首次出现的顺序执行。" : "默认按对比组的创建顺序执行。";
         }
         void Move(int offset)
         {
@@ -73,7 +73,8 @@ public sealed partial class OdbPostprocessingPage
         panel.Children.Add(list);
         panel.Children.Add(buttons);
         panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-            Text = "此设置用于新建和追加任务。已入队任务按队列中的顺序执行，独立模型保留原位置。" });
+            Text = _groupCreationOrder is null ? "新建和追加任务时，独立模型保留原位置。"
+                : "先运行对比组，再按文件名运行独立模型。已入队的任务沿用入队时的顺序。" });
         panel.Children.Add(error);
         var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = panel,
             PrimaryButtonText = "保存顺序", CloseButtonText = "取消" };
@@ -125,7 +126,9 @@ public sealed partial class OdbPostprocessingPage
                 throw new InvalidDataException("草稿缺少部分对比组。");
             ReplaceDraft(names, true);
         }
-        var basis = new { Catalog = catalog, Order = _groupExecutionOrder.ToArray() };
+        object basis = _groupCreationOrder is null
+            ? new { Catalog = catalog, Order = _groupExecutionOrder.ToArray() }
+            : new { Catalog = catalog, Order = _groupExecutionOrder.ToArray(), CreationOrder = _groupCreationOrder.ToArray() };
         if (await ShowRecoverableDialogAsync(dialog, panel, title, "当前目录", basis, new(), Capture, Restore)
             != ContentDialogResult.Primary) return;
         RefreshInteractionState();

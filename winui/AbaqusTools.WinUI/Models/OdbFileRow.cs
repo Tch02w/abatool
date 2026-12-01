@@ -11,7 +11,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _compatibilityMessage = "尚未运行兼容性检查。";
     private string _postprocessStatusDisplay = "未分析";
     private string _postprocessSummary = "读取结构后可配置提取参数";
-    private string _comparisonGroup = "对比组 1";
+    private string _comparisonGroup = "";
     private bool _hasPostprocessConfiguration;
     private bool _hasEditedPostprocessJob;
 
@@ -20,6 +20,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         Path = item.Path;
         RelativePath = item.RelativePath;
         Name = item.Name;
+        FileNameOrder = item.FileNameOrder;
         SizeBytes = item.SizeBytes;
         SizeDisplay = item.SizeDisplay;
         ModifiedAt = item.ModifiedAt;
@@ -60,6 +61,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     public string RelativePath { get; }
 
     public string Name { get; }
+    public int? FileNameOrder { get; }
 
     public long SizeBytes { get; }
 
@@ -88,8 +90,15 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     public string ComparisonGroup
     {
         get => _comparisonGroup;
-        set => SetField(ref _comparisonGroup, value);
+        set
+        {
+            if (value == _comparisonGroup) return;
+            SetField(ref _comparisonGroup, value);
+            PropertyChanged?.Invoke(this, new(nameof(ComparisonGroupDisplay)));
+        }
     }
+
+    public string ComparisonGroupDisplay => string.IsNullOrWhiteSpace(ComparisonGroup) ? "独立模型" : ComparisonGroup;
 
     public string PostprocessStatusDisplay
     {

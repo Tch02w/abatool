@@ -60,6 +60,7 @@ def test_recursive_discovery_preserves_chinese_paths_and_excludes_generated_tree
 
 def test_discovery_matches_the_pyside_selection_order(tmp_path: Path) -> None:
     from modules.postprocessor.app import discover_odb_paths as discover_pyside_odbs
+    from modules.postprocessor.naming import natural_sort_key as batch_name_key
 
     root = tmp_path / "parity"
     for relative in (
@@ -68,6 +69,7 @@ def test_discovery_matches_the_pyside_selection_order(tmp_path: Path) -> None:
         "nested-2/model-11.odb",
         "nested-2/model-3.odb",
         "nested-10/model-1.odb",
+        "nested-10/MODEL-3.odb",
         "AbaqusODBPostProcessor_Results/ignored.odb",
         "nested-2/model-old.odb",
     ):
@@ -81,6 +83,10 @@ def test_discovery_matches_the_pyside_selection_order(tmp_path: Path) -> None:
 
     assert warnings == ()
     assert [Path(item.path) for item in items] == discover_pyside_odbs(root)
+    by_name = sorted(items, key=lambda item: item.as_payload()["fileNameOrder"])
+    assert [Path(item.path) for item in by_name] == sorted(discover_pyside_odbs(root), key=lambda path: batch_name_key(path.name))
+    assert by_name != list(items)
+    assert [item.file_name_order for item in by_name] == list(range(len(items)))
 
 
 def test_non_recursive_discovery_only_returns_root_files(tmp_path: Path) -> None:

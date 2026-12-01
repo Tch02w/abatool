@@ -134,6 +134,9 @@ public sealed class OdbDiscoveryResponse
 
 public sealed class OdbDiscoveryItem
 {
+    [JsonPropertyName("fileNameOrder")]
+    public int? FileNameOrder { get; init; }
+
     [JsonPropertyName("path")]
     public string Path { get; init; } = string.Empty;
 

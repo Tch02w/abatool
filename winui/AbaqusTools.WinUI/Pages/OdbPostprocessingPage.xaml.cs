@@ -48,6 +48,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private readonly OdbPostprocessResultLocations _resultLocations = new();
     private readonly Dictionary<string, List<string>> _groupMemberOrder = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _groupExecutionOrder = [];
+    private List<string>? _groupCreationOrder = [];
     private readonly OdbPostprocessWorkspaceStore _workspaceStore = new(Path.Combine(
         WorkbenchProfile.Current.StateDirectory, "postprocess-workspaces"));
     private readonly HashSet<string> _unreadableWorkspaces = new(StringComparer.OrdinalIgnoreCase);
@@ -518,6 +519,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             {
                 _groupMemberOrder.Clear();
                 _groupExecutionOrder = saved?.GroupExecutionOrder.ToList() ?? [];
+                _groupCreationOrder = saved is null ? [] : saved.GroupCreationOrder?.ToList();
                 if (saved is not null)
                     foreach (var pair in saved.GroupMemberOrder) _groupMemberOrder[pair.Key] = pair.Value;
             }
@@ -682,7 +684,14 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 throw new InvalidOperationException("请先回到已读取的工作区，处理待恢复草稿或等待当前操作结束。");
             var next = CaptureEditableWorkspace(CaptureOutputOptions());
             change(next);
+            if (next.GroupCreationOrder is { } created)
+            {
+                var names = next.GroupMemberOrder.Keys.Concat(next.Legends.Keys)
+                    .Concat(next.Rows.SelectMany(row => ParseGroupNames(row.Group)));
+                next.GroupCreationOrder = [.. OdbComparisonGroups.OrderGroupNames(names, created)];
+            }
             CommitWorkspace(_lastDiscoveryRoot, next);
+            _groupCreationOrder = next.GroupCreationOrder;
             return true;
         }
         catch (Exception error)
@@ -1181,7 +1190,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private async void OnGroupOrderClicked(object sender, RoutedEventArgs e)
     {
         if (_discoveryBusy || _postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing) return;
-        var groups = OdbComparisonGroups.ForExecution(_odbItems).Where(group => !group.Standalone).ToArray();
+        var groups = OdbComparisonGroups.ForExecution(WorkspaceRowsForRun()).Where(group => !group.Standalone).ToArray();
         if (groups.Length == 0) return;
         var drafts = groups.ToDictionary(group => group.Name, group =>
             new ObservableCollection<OdbFileRow>(OdbComparisonGroups.OrderMembers(group.Members,
@@ -1500,10 +1509,14 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         if (!_updatingRunScopes && RunPostprocessButton is not null) RefreshInteractionState();
     }
 
+    private IEnumerable<OdbFileRow> WorkspaceRowsForRun() =>
+        _groupCreationOrder is null ? _odbItems : OdbComparisonGroups.InFileNameOrder(_odbItems);
+
     private OdbScopedRunPlan ResolveRunScope(IEnumerable<OdbFileRow> selectedRows) => OdbScopedRunPlan.Resolve(
         RunScopeComboBox.SelectedItem as OdbRunScope, selectedRows, _odbItems, RootTextBox.Text, _lastDiscoveryRoot,
         _groupQueue is { IsTerminal: false } queue ? queue.Root : null, _groupQueue?.Groups,
-        _lastDiscoveryRoot is null || !_unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot)), _groupExecutionOrder);
+        _lastDiscoveryRoot is null || !_unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot)), _groupExecutionOrder,
+        _groupCreationOrder);
 
     private OdbPostprocessRunCreateRequest? BuildScopedQueueRequest()
     {

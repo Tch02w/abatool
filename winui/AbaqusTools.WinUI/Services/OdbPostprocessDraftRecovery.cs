@@ -92,7 +92,7 @@ public static class OdbPostprocessDraftRecovery
         {
             var state = saved[RootKey(row.Path)];
             var restored = new OdbFileRow(new OdbDiscoveryItem { Path = row.Path, Name = row.Name, RelativePath = row.RelativePath,
-                SizeBytes = row.SizeBytes, ModifiedAt = row.ModifiedAt });
+                SizeBytes = row.SizeBytes, ModifiedAt = row.ModifiedAt, FileNameOrder = row.FileNameOrder });
             restored.ComparisonGroup = state.Group;
             if (state.Draft is not null) restored.UpdatePostprocessJob(state.Draft.Clone());
             restored.MarkStructureAnalysisIncomplete("已恢复配置草稿，请重新读取ODB结构后核对。");

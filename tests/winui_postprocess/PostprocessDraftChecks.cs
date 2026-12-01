@@ -118,7 +118,7 @@ static class PostprocessDraftChecks
             && rows.Single().ScanDetails is null && !rows.Single().HasPostprocessConfiguration && item.PostprocessJob is null,
             "Recovery mutated live row or falsely restored scan validity");
         await Reject(() => Task.FromResult(OdbPostprocessDraftRecovery.PrepareRows(restored, [])));
-        Check(item.ComparisonGroup == "对比组 1", "Failed preparation changed live page");
+        Check(item.ComparisonGroup == "" && item.ComparisonGroupDisplay == "独立模型", "Failed preparation changed live page");
 
         var bytes = File.ReadAllBytes(path);
         var archive = await store.PreserveAsync();

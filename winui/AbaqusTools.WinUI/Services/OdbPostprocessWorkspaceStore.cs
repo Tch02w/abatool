@@ -10,6 +10,10 @@ public sealed class OdbPostprocessWorkspace
     public int Version { get; set; } = 1;
     public OdbPostprocessOutputOptions Output { get; set; } = new();
     public List<OdbPostprocessSavedRow> Rows { get; set; } = [];
+    // Earlier WinUI workspaces interleaved independent models with named groups.
+    // A new directory starts with an empty catalog and runs its named groups first.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? GroupCreationOrder { get; set; }
     [JsonIgnore]
     public List<string> GroupExecutionOrder { get; set; } = [];
 
@@ -101,6 +105,7 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
         if (state.Version != 1 || state.Rows is null || state.Legends is null || state.Output is null
             || state.GroupMemberOrder is null || state.GroupExecutionOrder is null
             || state.GroupExecutionOrder.Any(string.IsNullOrWhiteSpace)
+            || state.GroupCreationOrder?.Any(string.IsNullOrWhiteSpace) == true
             || state.GroupMemberOrder.Any(pair => pair.Value is null || pair.Value.Any(string.IsNullOrWhiteSpace))
             || state.Rows.Any(row => row is null || string.IsNullOrWhiteSpace(row.Path) || row.Group is null)
             || state.Legends.Any(group => group.Value is null || group.Value.Any(field => field.Value is null)))

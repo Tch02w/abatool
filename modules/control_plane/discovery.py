@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
-import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+
+from modules.postprocessor.naming import natural_sort_key
 
 from .contracts import ApiProblem, OdbDiscoveryRequest, OdbFileDto
 
@@ -17,18 +19,6 @@ DEFAULT_EXCLUDED_DIRECTORIES = frozenset(
         "_AbaqusODBPostProcessor_Results",
     }
 )
-_NATURAL_NUMBER_PATTERN = re.compile(r"(\d+)")
-
-
-def natural_sort_key(value: str) -> tuple[tuple[int, object], ...]:
-    """Return a deterministic, case-insensitive key with numeric ordering."""
-
-    parts = _NATURAL_NUMBER_PATTERN.split(str(value))
-    return tuple(
-        (0, int(part)) if part.isdigit() else (1, part.casefold())
-        for part in parts
-        if part
-    )
 
 
 def _is_generated_or_backup_odb(path: Path) -> bool:
@@ -134,6 +124,10 @@ def discover_odb_files(
             warnings.append(f"无法读取文件 {path}：{exc}")
 
     items.sort(key=lambda item: natural_sort_key(item.relative_path))
+    # The file picker follows relative paths. Batch execution follows file names
+    # across folders. Equal file names use the picker's order as a stable tie-break.
+    for rank, index in enumerate(sorted(range(len(items)), key=lambda i: natural_sort_key(items[i].name))):
+        items[index] = replace(items[index], file_name_order=rank)
     return root, tuple(items), tuple(warnings)
 
 

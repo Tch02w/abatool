@@ -1,3 +1,4 @@
+using System.Globalization;
 using AbaqusTools.WinUI.Models;
 
 namespace AbaqusTools.WinUI.Services;
@@ -16,9 +17,20 @@ public static class OdbComparisonGroups
         ChangeGroup(rows, row => row.ComparisonGroup, (row, value) => row.ComparisonGroup = value,
             oldName, newName, legends, orders, groupExecutionOrder);
 
-    public static void ChangeGroup(OdbPostprocessWorkspace workspace, string oldName, string? newName) =>
+    public static void ChangeGroup(OdbPostprocessWorkspace workspace, string oldName, string? newName)
+    {
         ChangeGroup(workspace.Rows, row => row.Group, (row, value) => row.Group = value,
             oldName, newName, workspace.Legends, workspace.GroupMemberOrder, workspace.GroupExecutionOrder);
+        if (workspace.GroupCreationOrder is { } created)
+        {
+            var index = created.FindIndex(name => name.Equals(oldName, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                if (newName is null) created.RemoveAt(index);
+                else created[index] = newName.Trim();
+            }
+        }
+    }
 
     private static void ChangeGroup<TRow, TLegend>(IEnumerable<TRow> rows, Func<TRow, string> read,
         Action<TRow, string> write, string oldName, string? newName, IDictionary<string, TLegend> legends,
@@ -75,6 +87,13 @@ public static class OdbComparisonGroups
         return ordered;
     }
 
+    private static readonly StringComparer FileNameFallback = StringComparer.Create(CultureInfo.InvariantCulture,
+        CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+
+    public static IEnumerable<OdbFileRow> InFileNameOrder(IEnumerable<OdbFileRow> rows) =>
+        rows.OrderBy(row => row.FileNameOrder ?? int.MaxValue).ThenBy(row => row.Name, FileNameFallback)
+            .ThenBy(row => row.RelativePath, FileNameFallback);
+
     public static string[] OrderGroupNames(IEnumerable<string> availableNames, IEnumerable<string> savedOrder)
     {
         var comparer = StringComparer.OrdinalIgnoreCase;
@@ -88,13 +107,16 @@ public static class OdbComparisonGroups
     }
 
     public static IReadOnlyList<OdbExecutionGroup> OrderExecutionGroups(
-        IReadOnlyList<OdbExecutionGroup> groups, IReadOnlyList<string> savedOrder)
+        IReadOnlyList<OdbExecutionGroup> groups, IReadOnlyList<string> savedOrder,
+        IReadOnlyList<string>? creationOrder = null)
     {
-        if (savedOrder.Count == 0 || groups.Count < 2) return groups;
+        if ((creationOrder is null && savedOrder.Count == 0) || groups.Count < 2) return groups;
         var named = groups.Where(group => !group.Standalone).ToArray();
-        if (named.Length < 2) return groups;
+        if (named.Length == 0 || (creationOrder is null && named.Length < 2)) return groups;
         var byName = named.ToDictionary(group => group.Name, StringComparer.OrdinalIgnoreCase);
-        var names = OrderGroupNames(named.Select(group => group.Name), savedOrder);
+        var names = OrderGroupNames(named.Select(group => group.Name), savedOrder.Concat(creationOrder ?? []));
+        if (creationOrder is not null)
+            return names.Select(name => byName[name]).Concat(groups.Where(group => group.Standalone)).ToArray();
         // A standalone model keeps its slot even if a named group shares its display name.
         var ordered = groups.ToArray();
         var nextName = 0;
@@ -103,7 +125,10 @@ public static class OdbComparisonGroups
         return ordered;
     }
 
-    public static IReadOnlyList<OdbExecutionGroup> ForExecution(IEnumerable<OdbFileRow> rows)
+    public static OdbExecutionGroup IndependentModel(OdbFileRow row, bool useFileStem) =>
+        new(useFileStem ? Path.GetFileNameWithoutExtension(row.Name) : row.Name, [row], true);
+
+    public static IReadOnlyList<OdbExecutionGroup> ForExecution(IEnumerable<OdbFileRow> rows, bool useFileStems = false)
     {
         var memberships = new Dictionary<string, List<OdbFileRow>>(StringComparer.OrdinalIgnoreCase);
         var result = new List<OdbExecutionGroup>();
@@ -114,7 +139,7 @@ public static class OdbComparisonGroups
             var names = ParseNames(row.ComparisonGroup);
             if (names.Length == 0)
             {
-                result.Add(new(row.Name, [row], true));
+                result.Add(IndependentModel(row, useFileStems));
                 continue;
             }
             foreach (var name in names)

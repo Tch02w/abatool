@@ -41,6 +41,42 @@ internal static class GroupExecutionOrderChecks
         static string[] Names(OdbScopedRunPlan plan) => plan.Groups.Select(group => group.Standalone ? "<model>" : group.Name).ToArray();
         var baseline = Plan(all, workspace, null);
         Check(Names(baseline).SequenceEqual(["A", "<model>", "solo.odb", "未分组", "D"]), "Initial order changed.");
+
+        var first = Model("step2.odb", "");
+        var second = Model("step10.odb", "");
+        OdbFileRow[] mixed = [second, ab, c, solo, a, first, d];
+        string[] created = ["D", "空组", "未分组", "A", "solo.odb"];
+        OdbScopedRunPlan Fresh(IEnumerable<OdbFileRow> selection, string[] order,
+            IReadOnlyList<OdbPostprocessGroupQueueItem>? queued = null) => OdbScopedRunPlan.Resolve(
+                new(all), selection, mixed, root, root, queued is null ? null : root, queued,
+                groupExecutionOrder: order, groupCreationOrder: created);
+        var fresh = Fresh(mixed, []);
+        Check(fresh.Groups.Select(g => g.Name).SequenceEqual(["D", "未分组", "A", "solo.odb", "solo", "step2", "step10"])
+            && fresh.Groups.Skip(4).All(g => g.Standalone), "New workspace must run created groups before independent files.");
+        var single = OdbScopedRunPlan.Resolve(new(OdbRunScopeKind.SingleModel), [second], mixed, root, root, null,
+            groupCreationOrder: created);
+        Check(single.Groups.Single().Name == "step10" && single.Summary.Contains("step10.odb"),
+            "Independent group metadata and the file presented to the user must identify the same model.");
+        Check(fresh.Groups.Single(g => g.Name == "A").Members.SequenceEqual([a, ab])
+            && Fresh(mixed.Reverse(), []).Groups.Select(g => g.Members[0]).SequenceEqual(fresh.Groups.Select(g => g.Members[0])),
+            "Selecting files in reverse changed default members or queue order.");
+        Check(Fresh(mixed, ["A", "D"]).Groups.Take(4).Select(g => g.Name).SequenceEqual(["A", "D", "未分组", "solo.odb"]),
+            "Explicit order must precede the creation order.");
+        var remaining = Fresh(mixed, [], [new() { GroupKey = "group:d", Status = "running" }]);
+        Check(remaining.Groups.Select(g => g.Name).SequenceEqual(fresh.Groups.Skip(1).Select(g => g.Name)),
+            "Skipping the running group changed the remaining queue.");
+
+        var ranked = new OdbFileRow(new() { Path = Path.Combine(root, "last.odb"), Name = "last.odb", FileNameOrder = 0 });
+        var otherRanked = new OdbFileRow(new() { Path = Path.Combine(root, "first.odb"), Name = "first.odb", FileNameOrder = 1 });
+        Check(OdbComparisonGroups.InFileNameOrder([otherRanked, ranked]).SequenceEqual([ranked, otherRanked]),
+            "Backend natural file order was replaced by the display or selection order.");
+        var newGroups = OdbComparisonGroups.ForExecution([ranked, otherRanked]);
+        Check(newGroups.Count == 2 && newGroups.All(g => g.Standalone && g.Members.Count == 1)
+            && ranked.ComparisonGroupDisplay == "独立模型", "Fresh discovery silently grouped unrelated models.");
+        var bindingChanged = false;
+        ranked.PropertyChanged += (_, args) => bindingChanged |= args.PropertyName == nameof(ranked.ComparisonGroupDisplay);
+        ranked.ComparisonGroup = "实测";
+        Check(bindingChanged && ranked.ComparisonGroupDisplay == "实测", "Changing membership did not update the visible label.");
         var ordered = Plan(all, workspace, preference);
         Check(Names(ordered).SequenceEqual(["未分组", "<model>", "solo.odb", "A", "D"]), "Preference changed a standalone slot, lost a group or inserted an empty group.");
         Check(ordered.Summary.Contains("对比组“未分组”、独立模型“solo.odb”、对比组“solo.odb”等 5 项"),
@@ -93,6 +129,17 @@ internal static class GroupExecutionOrderChecks
             "Adding an empty preference broke legacy recovery fingerprints.");
         Check(JsonSerializer.Deserialize<OdbPostprocessWorkspace>(legacy)!.GroupExecutionOrder.Count == 0,
             "An existing workspace did not keep the implicit default.");
+        Check(JsonSerializer.Deserialize<OdbPostprocessWorkspace>(legacy)!.GroupCreationOrder is null,
+            "An old workspace silently switched to groups first.");
+        var current = new OdbPostprocessWorkspace { GroupCreationOrder = ["A", "B"], GroupMemberOrder = new() { ["A"] = [], ["B"] = [] } };
+        store.Save(root, current);
+        var reopened = store.Load(root)!;
+        OdbComparisonGroups.ChangeGroup(reopened, "A", "新 A");
+        Check(reopened.GroupCreationOrder!.SequenceEqual(["新 A", "B"]), "Renaming moved a created group.");
+        OdbComparisonGroups.ChangeGroup(reopened, "新 A", null);
+        Check(reopened.GroupCreationOrder!.SequenceEqual(["B"]), "Deleted group remained in creation order.");
+        store.Save(root, new() { GroupCreationOrder = [] });
+        Check(store.Load(root)!.GroupCreationOrder is { Count: 0 }, "An empty new directory reverted to legacy order after reopening.");
         state.GroupExecutionOrder = [.. preference];
         store.Save(root, state);
         var saved = store.Load(root)!;

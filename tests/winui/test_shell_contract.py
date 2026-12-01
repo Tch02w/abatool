@@ -1039,7 +1039,8 @@ def test_postprocess_partial_scan_recovery_cannot_overwrite_workspace() -> None:
 def test_postprocess_execution_uses_isolated_group_identity() -> None:
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
     scope = (WINUI_ROOT / "Services" / "OdbScopedRunPlan.cs").read_text(encoding="utf-8")
-    assert "OdbComparisonGroups.ForExecution(rows)" in scope
+    assert "OdbComparisonGroups.ForExecution(rows, groupCreationOrder is not null)" in scope
+    assert "OdbComparisonGroups.IndependentModel(rows[0], groupCreationOrder is not null)" in scope
     assert "Standalone = group.Standalone" in scope
     assert "!group.Standalone && legends.TryGetValue" in scope
     assert "OdbComparisonGroups.OrderMembers(group.Members," in scope

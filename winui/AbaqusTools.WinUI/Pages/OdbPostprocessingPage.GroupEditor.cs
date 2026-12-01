@@ -31,9 +31,9 @@ public sealed partial class OdbPostprocessingPage
             if (entry.Standalone)
             {
                 if (entry.Members.Count == 1 && FindRow(entry.Members[0]) is { } row)
-                    local = new(row.Name, [row], true);
+                    local = new(entry.Name, [row], true);
             }
-            else local = OdbComparisonGroups.ForExecution(_odbItems).FirstOrDefault(candidate =>
+            else local = OdbComparisonGroups.ForExecution(WorkspaceRowsForRun()).FirstOrDefault(candidate =>
                 !candidate.Standalone && string.Equals(candidate.Name, entry.Name, StringComparison.OrdinalIgnoreCase));
         }
         if (local is not null)

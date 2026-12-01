@@ -1,5 +1,7 @@
 # TASK-004：日志选区稳定与数字输入样式
 
+Windows 成品 `237da5d` 的侧栏收起、展开两次队列截图，均与 [Wiki 工具栏截图](../../repowiki/images/queue-parallel-limit.png) 逐字节相同。成品数字框还实测了点右侧加号得到 4、点左侧减号回到 3、居中手输 7 并改回 3。三次窗口及后台均退出。原图与操作回执为 `GPTWork/style-237da5d-008c8fe2` 中的 `case1/queue-toolbar.png`、`case2/queue-toolbar.png` 和 `case3/capture.json`。
+
 12 月 1 日针对“布局 2 加按钮底色 3”再次运行生产数字框的原生控件检查，74 项通过，其中浅色和深色主题各 17 项。正式队列截图与前次实窗回执的 SHA-256 相同，也已核对 SSH 端口仍为直接输入。记录为 `GPTWork/post-parity-20261201/number-themes-verified.json`。初次从测试工程的 publish 目录启动时缺少编译后的模板，切回包含同次编译模板的构建目录后通过。[作业队列实际效果](../../repowiki/images/queue-parallel-limit.png)
 
 12 月 1 日在成品 `d182781` 使用随包后台复验。侧栏展开和收起时，两张 516 × 48 的正式队列截图均与已选的左减、右加、浅底色和实心信息图标逐像素一致。实际操作依次得到 3 → 4 → 3 → 7 → 3，覆盖两端按钮和居中直接输入。实测比例为 96 DPI，三组窗口与后台均退出。回执为 `GPTWork/style-d182781-1eaf754d/verified.json`。[正式截图](../../repowiki/images/queue-parallel-limit.png)

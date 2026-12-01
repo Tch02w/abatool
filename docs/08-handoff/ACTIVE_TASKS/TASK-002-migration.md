@@ -2,9 +2,13 @@
 
 ## 后处理页的大目录与两代前端核对
 
+成品 `237da5d` 使用随包后台和空配置实际打开八页，页签、标题、主要业务控件与正常退出均已核对，见 `GPTWork/navigation-237da5d-20261201/native-12ad3c25/verified.json`。旧版提交窗口另外通过原生 Qt 启动检查，见 `GPTWork/post-parity-20261201/qt-startup.xml`。开发机独立测试标识从 `f4b46a1` 升级，八项安装生命周期和中文向导均通过。[成品位置](../../05-development/RELEASE.md) · [安装回执](../../05-development/INSTALLATION.md)
+
 12 月 1 日的 WinUI Release 构建通过。原生窗口覆盖 2,400 个文件的全选、全不选、反选、重新发现和进行中关闭。PySide 与 WinUI 都在 G 盘工程副本上完成了同一个命名组的失败与重试。[实际响应间隔与保存时机](TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [默认值、输出文件及剩余差异](TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
 
 整套原有回归通过 1,348 项及 9 个子检查，结果为 `GPTWork/restart-page-20261128/regression-20261201-215428/results.xml`。新增的选择中关闭与草稿保存约束随文档导航、WinUI 页面检查另行通过，同批合计 107 项，见 `GPTWork/post-parity-20261201/docs-candidate.xml`。后处理 C# 检查覆盖 38 项运行范围、28 项组间顺序、34 项恢复状态及 7 项目录刷新等检查。数字框的正式模板经浅色、深色复验。[布局 2 与浅底键面](TASK-004-ui-interaction.md)
+
+更新成品位置和操作说明后，文档导航、README、安装清单及 WinUI 页面回归共 131 项通过，见 `GPTWork/post-parity-20261201/final-docs.xml`。
 
 ## f4b46a1 成品与八页导航
 

@@ -1,5 +1,7 @@
 # 任务索引
 
+成品 `237da5d` 的八页导航、正式工具栏截图和安装升级验收已完成。[发布与回归](ACTIVE_TASKS/TASK-002-migration.md#后处理页的大目录与两代前端核对) · [安装说明](../05-development/INSTALLATION.md)
+
 F014/F022 大目录反选与正常关闭已完成原生窗口复验。F017/F020 的单组失败重试和两代前端数值输出已核对，初始分组差异待处理。[选择与关闭](ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [默认值及工程重试](ACTIVE_TASKS/TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
 
 F017/F020/F021/F022 的双模型分组提取、统一色标、20 个动画和结果实窗逐格核对已完成。[两份工程的输入、输出及复核记录](ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)

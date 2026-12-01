@@ -1,6 +1,12 @@
 # Windows 安装、升级与卸载（F026）
 
-当前 Windows x64 安装程序为 `GPTWork/installer-gifstep-20261201/source/GPTWork/installer-win-x64-ed26a3fd990b/AbaqusTools-0.1.0-win-x64-setup.exe`。应用及安装器来自干净提交 `f4b46a1`，版本为 0.1.0。文件 126723649 字节，SHA-256 为 `c875429846ddf136d0720363838e1a371f0f10e46b1ff6f7f9a3f1d70fab4689`，为未签名安装包。[免安装程序](RELEASE.md)
+当前 Windows x64 安装程序为 `GPTWork/installer-postselection-20261201/source/GPTWork/installer-win-x64-48f60868d7e8/AbaqusTools-0.1.0-win-x64-setup.exe`。应用和安装器均来自干净提交 `237da5d`，版本为 0.1.0。文件 126736404 字节，SHA-256 为 `8c53ac34c236da937c4f80c5b99741c9e077be066a1ec35b382e86dfef4aaa70`，为未签名安装包。[免安装程序](RELEASE.md)
+
+开发机的隔离安装测试覆盖从 `f4b46a1` 升级、后台运行时保护、启动和卸载等八项检查。中文向导实际走通，安装目录的 1701 份负载、67 份说明文档及 1105 个本地链接已核对。升级后核对 1 份用户文件，卸载后核对 13 份，内容摘要均保持一致，测试注册项已清除。回执为 `GPTWork/installer-postselection-20261201/verified.json`。独立无开发工具 Windows、正式标识及 SmartScreen 仍待验证。
+
+## 历史版本 f4b46a1
+
+该版 Windows x64 安装程序为 `GPTWork/installer-gifstep-20261201/source/GPTWork/installer-win-x64-ed26a3fd990b/AbaqusTools-0.1.0-win-x64-setup.exe`。应用及安装器来自干净提交 `f4b46a1`，版本为 0.1.0。文件 126723649 字节，SHA-256 为 `c875429846ddf136d0720363838e1a371f0f10e46b1ff6f7f9a3f1d70fab4689`，为未签名安装包。[免安装程序](RELEASE.md)
 
 在开发机的专用测试标识下，八项安装生命周期及中文向导均通过，包括从 `d182781` 升级、后台运行时保护和卸载。已逐一核对 1700 个负载文件、67 份随包文档及 1075 个本地链接。升级后 1 份、卸载后 13 份既有用户文件的摘要保持一致。测试快捷方式与注册项已清除。回执为 `GPTWork/installer-gifstep-20261201/verified.json`。无开发工具的独立 Windows、正式标识及 SmartScreen 仍待验证。
 

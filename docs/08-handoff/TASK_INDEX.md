@@ -2,6 +2,8 @@
 
 F014/F020/F022 已用旧版实际创建的五个组验证含分号组名的恢复。WinUI 通过组名分别提交两个真实队列，已核对成员和云图上下限。[恢复及提取记录](ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取)
 
+`bba95d9` 的八页导航、数字框交互、原生控件、完整回归及安装记录见[成品验收](ACTIVE_TASKS/TASK-002-migration.md#含分号组名版本的成品验收)。
+
 F014/F020/F022 的旧版工程导入已核对首次读取、手动确认、取消、缺席成员返回、实际提取和原文件摘要。[操作及回执](ACTIVE_TASKS/TASK-001-postprocessing.md#从-pyside-恢复旧工程)
 
 `741dc4e` 成品的八页导航、正式工具栏图像、开发机回归见[窗口验收](ACTIVE_TASKS/TASK-002-migration.md#旧后处理工程的窗口验收与回归)。上一版 `d427a9a` 的开发机安装升级及分组对照另有[历史记录](ACTIVE_TASKS/TASK-002-migration.md#独立模型和对比组的前端对照)。

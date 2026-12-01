@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 含分号组名版本的成品验收
+
+`bba95d9` 干净成品全新配置的八页导航记录为 `GPTWork/navigation-bba95d9-20261202/native-29f105e4/verified.json`。同版实窗两次队列工具栏图片与手册逐字节一致，加、减和居中手输的数值依次为 3、4、3、7、3，位于 `GPTWork/style-bba95d9-452b7ad6`。[实际样式](../../repowiki/images/queue-parallel-limit.png)
+
+项目解释器的完整回归在 G 盘临时目录运行，1359 项及 9 个子检查通过，用时 412.26 秒。文件为 `GPTWork/literal-groups-20261202/regression-20261202-012215/results.xml`。另行启动的原生 PySide 回退测试通过。后处理领域测试、五个旧版实际组名的恢复与两套色标另有[工程数据回执](TASK-001-postprocessing.md#完整组名的恢复和提取)。原生控件宿主完成 157 项检查，回执在 `GPTWork/literal-groups-20261202/controls-bc3c751f/receipt.json`。直接发布测试宿主的目录缺失测试应用自身的 PRI，首次仅写入运行中记录。确认宿主退出后，使用含完整资源的构建输出完成复验。开发机安装通过八项生命周期检查和中文向导。[安装程序与环境范围](../../05-development/INSTALLATION.md)
+
 ## 旧后处理工程的窗口验收与回归
 
 旧版实窗保存的两份实际工程设置已在新版 WinUI 通过调用开发机安装的 Abaqus 2025 完成提取。首次迁入、已有工作区优先、确认/取消、备份、过滤后的成员恢复见[旧工程导入验收](TASK-001-postprocessing.md#从-pyside-恢复旧工程)。现有 WinUI 参数编辑或草稿恢复入口继续使用相同的模型与工作区存储。

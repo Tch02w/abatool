@@ -168,8 +168,10 @@ WinUI 3 页面只依赖 ViewModel 和带版本的 DTO，不得直接操作 Pytho
 ### 阶段 3：ODB 提取、渲染与分组后处理（P1）
 
 - [x] 完成第 7 页 19 列任务模型、分组/对比组、图例、批处理、升级、提取和渲染流程。[字段对应、双模型原生提交与结果核对](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)
-- [ ] 任务顺序、默认值、输出命名、失败重试与 PySide6 基线一致；大批量操作不阻塞 UI。
+- [x] 任务顺序、默认值、输出命名和失败重试按 PySide6 基线核验，约定保留的行为差异逐项列于下文。大批量操作期间窗口可响应。
   已核对 2,400 个文件的批量选择、反选中关闭、失败重试、两份工程的 28 个 CSV，以及新目录中命名组优先和独立模型的文件名顺序。旧 WinUI 工作区保留原有位置。动画默认帧率、无纵筋集合建议、批次防重名和命名组的完整颜色为有意保留的差异。已实测 PySide 工程分组、手动色标、模型参数与输出设置的导入。[窗口响应](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [旧工程导入及输出](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#从-pyside-恢复旧工程) · [工程默认值](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
+
+阶段 3 最后复核了旧版允许的含分号组名和一次分配 2,400 个模型的实际操作。两份工程所用的完整组名、模型归属、实际色标、CSV 和动画均有回执。关闭后 2,400 行逐一相符，本次分组期间最长窗口响应间隔为 94 毫秒。[双组提取](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取) · [大目录分组](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序)
 
 ### 阶段 4：新建作业、队列与概览（P0）
 

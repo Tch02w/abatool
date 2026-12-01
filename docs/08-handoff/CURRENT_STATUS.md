@@ -2,13 +2,13 @@
 
 后处理工作区已可区分名称中的中英文分号与多组归属。同一份 GJA 模型经两次原生提交，实际静态图和动画分别使用两组设置的 0–110 和 0–37。另一个模型只进入中文分号组。[运行与输出记录](ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取)
 
-Windows x64 成品已更新至 `741dc4e`。八页导航、正式队列的两端浅底减加按钮和手动输入均已在实窗核对。开发机已从 `d427a9a` 隔离升级并卸载，完整回归通过 1356 项和 9 个子检查。[免安装程序](../05-development/RELEASE.md) · [安装程序](../05-development/INSTALLATION.md) · [实际按钮](../repowiki/images/queue-parallel-limit.png)
+Windows x64 成品已更新至 `bba95d9`。八页导航、正式队列两端浅底减加按钮和居中手动输入通过实窗检查。开发机已从 `741dc4e` 隔离升级并卸载，本次完整回归通过 1359 项和 9 个子检查。[免安装程序](../05-development/RELEASE.md) · [安装程序](../05-development/INSTALLATION.md) · [实际按钮](../repowiki/images/queue-parallel-limit.png)
 
 后处理页首次发现的模型各用自己的色标。显式分组后，新工作区按建组顺序运行，独立模型按文件名运行。两个工程的实际窗口、重开和既有 WinUI 工作区已经核对。同一命名组的 11 张静态图、1,111 张源帧及 11 个 GIF 在采用相同的减色选项后逐字节相同。[分组与历史顺序](ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [云图颜色](ACTIVE_TASKS/TASK-001-postprocessing.md#云图颜色与导出调色板)
 
 从 PySide 首次打开同一工程会载入原组序、成员、手动色标和模型设置。已在 WinUI 实窗核对空组、双重归属、重开、取消导入、原配置备份，以及 GJA、GJB 实际出图的共同范围 0–110。[两代窗口及工程输出](ACTIVE_TASKS/TASK-001-postprocessing.md#从-pyside-恢复旧工程)
 
-成品 `f4b46a1` 已从 WinUI 提交 GJA、GJB 同一对比组，实测自动与手动色标、20 个等时长 GIF，以及两份同名 CSV 的 1729 个原生预览单元格。迁移阶段 3 的首项已完成，下一项为两代前端的行为及大批量操作对照。[工程数据与回执](ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取) · [迁移清单](../winui-migration.md)
+成品 `f4b46a1` 已从 WinUI 提交 GJA、GJB 同一对比组，实测自动与手动色标、20 个等时长 GIF，以及两份同名 CSV 的 1729 个原生预览单元格。迁移阶段 3 的两项现已完成。本版另在 2,400 个模型上实测分组、反选、重新发现和关闭后的保存。下一项为阶段 4 的新建作业草稿、两代前端生成的命令及队列压力验证。[工程数据与回执](ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取) · [迁移清单](../winui-migration.md)
 
 此前 Windows 成品 `f4b46a1` 已修正 GIF 时长的 0.1 秒步进。实窗读回 3.7 秒，41 帧和 101 帧的两份工程云图在统一时长模式均播放 3.70 秒。[操作与输出](ACTIVE_TASKS/TASK-001-postprocessing.md#gif-时长输入与工程动画) · [八页导航与回归](ACTIVE_TASKS/TASK-002-migration.md#f4b46a1-成品与八页导航) · [安装程序](../05-development/INSTALLATION.md)
 

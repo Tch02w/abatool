@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
+from copy import deepcopy
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -12,6 +14,11 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from modules.postprocessor.cache import abaqus_cache_version
+from modules.postprocessor.compatibility_results import (
+    COMPATIBILITY_RESULT_STATUSES,
+    CompatibilityResultError,
+    ordered_compatibility_rows,
+)
 from modules.postprocessor.config import load_defaults
 from modules.postprocessor.paths import scan_cache_dir
 from modules.postprocessor.process_runner import ProcessCancelled, ProcessController
@@ -24,6 +31,7 @@ from .contracts import (
     utc_now_text,
 )
 from .events import EventStore
+from .operation_journal import OperationJournal
 from .shutdown_guard import OperationShutdownGuard
 
 ABAQUS_COMMAND_ENV = "ABAQUS_TOOLS_ABAQUS_COMMAND"
@@ -42,9 +50,35 @@ OPERATION_STATUSES = frozenset(
     {QUEUED, STARTING, RUNNING, CANCELLING, SUCCEEDED, CANCELLED, FAILED}
 )
 TERMINAL_STATUSES = frozenset({SUCCEEDED, CANCELLED, FAILED})
-COMPATIBILITY_RESULT_STATUSES = frozenset(
-    {"valid", "upgrade_required", "newer_release", "invalid", "missing", "empty"}
-)
+
+
+def _validate_receipt(record: dict) -> None:
+    snapshot = record["snapshot"]
+    request = snapshot["request"]
+    parsed = OdbCompatibilityCheckRequest.from_payload({"schemaVersion": SCHEMA_VERSION, **request})
+    progress = snapshot["progress"]
+    if (
+        record["clientRequestId"] != parsed.client_request_id
+        or snapshot["schemaVersion"] != SCHEMA_VERSION
+        or snapshot["kind"] != OPERATION_KIND
+        or not all(isinstance(snapshot[k], str) and snapshot[k] for k in ("operationId", "attemptId", "createdAt", "updatedAt"))
+        or snapshot["status"] not in {QUEUED, *TERMINAL_STATUSES}
+        or not isinstance(snapshot["version"], int) or snapshot["version"] < 1
+        or progress["total"] != len(parsed.paths)
+        or not isinstance(progress["completed"], int) or not 0 <= progress["completed"] <= len(parsed.paths)
+    ):
+        raise ValueError("兼容性回执的身份或状态无效")
+    results = snapshot["results"]
+    if snapshot["status"] == SUCCEEDED:
+        if (
+            [row["path"] for row in results] != list(parsed.paths)
+            or any(row["status"] not in COMPATIBILITY_RESULT_STATUSES for row in results)
+            or progress["completed"] != len(parsed.paths)
+            or snapshot["error"] is not None
+        ):
+            raise ValueError("兼容性成功回执与请求不一致")
+    elif results or (snapshot["status"] == FAILED) != bool(snapshot["error"]):
+        raise ValueError("兼容性回执的结果或错误与终态不一致")
 
 
 class CompatibilityRunner(Protocol):
@@ -115,10 +149,6 @@ class CompatibilityOperation:
 
     def __post_init__(self) -> None:
         self.progress = CompatibilityProgress(0, len(self.request.paths))
-
-
-class CompatibilityResultError(RuntimeError):
-    """The existing runner returned a partial or malformed result payload."""
 
 
 def load_compatibility_settings() -> AbaqusCompatibilitySettings:
@@ -244,6 +274,7 @@ class CompatibilityOperationManager(OperationShutdownGuard):
         settings_provider: Callable[[], AbaqusCompatibilitySettings] = (
             load_compatibility_settings
         ),
+        journal_path: Path | None = None,
     ) -> None:
         self._events = event_store
         self._runner = runner
@@ -252,13 +283,73 @@ class CompatibilityOperationManager(OperationShutdownGuard):
         self._operations: dict[str, CompatibilityOperation] = {}
         self._client_requests: dict[str, str] = {}
         self._futures: dict[str, Future[None]] = {}
-        # The reused runner owns fixed request/report names below each cache root.
-        # Serial execution prevents two control-plane operations from overwriting them.
+        self._recovered: dict[str, dict] = {}
+        self._journal = None
+        self._history_error = None
+        if journal_path is not None:
+            try:
+                self._journal = OperationJournal(
+                    journal_path, table="compatibility_receipts", validator=_validate_receipt, id_field="clientRequestId"
+                )
+            except (OSError, ValueError, sqlite3.Error) as error:
+                self._history_error = str(error)
+        # Keep Abaqus checks sequential in this backend to limit simultaneous ODB readers.
         self._executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="odb-compatibility",
         )
         self._closed = False
+
+    def _history_problem(self) -> ApiProblem:
+        return ApiProblem(503, "COMPATIBILITY_HISTORY_UNAVAILABLE",
+                          "兼容性检查回执无法读写，请检查配置目录及其占用情况。",
+                          details={"reason": self._history_error}, retryable=True)
+
+    def _save_receipt_locked(self, snapshot: dict) -> None:
+        if self._history_error is not None:
+            raise self._history_problem()
+        if self._journal is not None:
+            try:
+                self._journal.save({"clientRequestId": snapshot["request"]["clientRequestId"], "snapshot": snapshot})
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, ApiProblem) as error:
+                self._history_error = str(error)
+                raise self._history_problem() from error
+
+    def find_request(self, request_id: str) -> dict | None:
+        with self._lock:
+            active_id = self._client_requests.get(request_id)
+            if active_id is not None:
+                return self._snapshot_locked(self._operations[active_id])
+            if self._history_error is not None:
+                raise self._history_problem()
+            if self._journal is None:
+                return None
+            try:
+                record = self._journal.get(request_id)
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, ApiProblem) as error:
+                self._history_error = str(error)
+                raise self._history_problem() from error
+            if record is None:
+                return None
+            snapshot = record["snapshot"]
+            # The journal has one live owner. An earlier owner's acceptance alone
+            # cannot establish whether its worker finished before the process exited.
+            if snapshot["status"] == QUEUED:
+                snapshot.update(
+                    status=FAILED,
+                    version=snapshot["version"] + 1,
+                    updatedAt=utc_now_text(),
+                    error={
+                        "code": "COMPATIBILITY_CHECK_INTERRUPTED",
+                        "message": "后台在写入最终回执前退出，本次检查的结果未确认。可重新检查所选文件。",
+                        "retryable": True,
+                        "details": {},
+                    },
+                )
+                self._save_receipt_locked(snapshot)
+            snapshot["eventCursor"] = 0  # The previous backend's event stream has ended.
+            self._recovered[snapshot["operationId"]] = snapshot
+            return deepcopy(snapshot)
 
     def create(self, request: OdbCompatibilityCheckRequest) -> dict[str, Any]:
         validated = validate_compatibility_request(request)
@@ -271,19 +362,22 @@ class CompatibilityOperationManager(OperationShutdownGuard):
                     retryable=True,
                 )
 
-            existing_id = self._client_requests.get(validated.client_request_id)
-            if existing_id is not None:
-                existing = self._operations[existing_id]
-                if existing.request.signature != validated.signature:
+            existing = self.find_request(validated.client_request_id)
+            if existing is not None:
+                previous = existing["request"]
+                signature = (os.path.normcase(previous["root"]), tuple(map(os.path.normcase, previous["paths"])),
+                             previous["forceRescan"])
+                if signature != validated.signature:
                     raise ApiProblem(
                         409,
                         "IDEMPOTENCY_CONFLICT",
                         "clientRequestId 已用于不同的兼容性检查请求",
-                        details={"operationId": existing.operation_id},
+                        details={"operationId": existing["operationId"]},
                     )
-                return self._snapshot_locked(existing)
+                return existing
 
             operation = CompatibilityOperation(validated)
+            self._save_receipt_locked(self._snapshot_locked(operation))
             self._operations[operation.operation_id] = operation
             self._client_requests[validated.client_request_id] = operation.operation_id
             self._emit_locked(operation, "odb.compatibility.queued")
@@ -293,8 +387,9 @@ class CompatibilityOperationManager(OperationShutdownGuard):
                     operation.operation_id,
                 )
             except RuntimeError as exc:
-                self._operations.pop(operation.operation_id, None)
-                self._client_requests.pop(validated.client_request_id, None)
+                operation.error = {"code": "OPERATION_SCHEDULER_UNAVAILABLE", "message": "兼容性检查调度器不可用",
+                                   "retryable": True, "details": {}}
+                self._transition_locked(operation, FAILED, "odb.compatibility.failed")
                 raise ApiProblem(
                     503,
                     "OPERATION_SCHEDULER_UNAVAILABLE",
@@ -306,6 +401,8 @@ class CompatibilityOperationManager(OperationShutdownGuard):
 
     def get(self, operation_id: str) -> dict[str, Any]:
         with self._lock:
+            if operation_id in self._recovered:
+                return deepcopy(self._recovered[operation_id])
             return self._snapshot_locked(self._require_operation_locked(operation_id))
 
     def list_snapshots(self, *, active_only: bool = False) -> list[dict[str, Any]]:
@@ -321,6 +418,8 @@ class CompatibilityOperationManager(OperationShutdownGuard):
 
     def cancel(self, operation_id: str) -> dict[str, Any]:
         with self._lock:
+            if operation_id in self._recovered:
+                return deepcopy(self._recovered[operation_id])
             operation = self._require_operation_locked(operation_id)
             if operation.status in TERMINAL_STATUSES:
                 return self._snapshot_locked(operation)
@@ -356,6 +455,8 @@ class CompatibilityOperationManager(OperationShutdownGuard):
         for operation_id in operation_ids:
             self.cancel(operation_id)
         self._executor.shutdown(wait=True, cancel_futures=True)
+        if self._journal is not None:
+            self._journal.close()
 
     def _run_operation(self, operation_id: str) -> None:
         try:
@@ -397,9 +498,8 @@ class CompatibilityOperationManager(OperationShutdownGuard):
 
             with self._lock:
                 operation = self._require_operation_locked(operation_id)
-                if operation.status == CANCELLING or operation.controller.cancel_requested:
-                    self._finish_cancelled_locked(operation)
-                    return
+                # A normal return means the complete report is already published.
+                # A cancellation racing this acknowledgement cannot undo publication.
                 operation.results = results
                 operation.error = None
                 operation.progress.completed = operation.progress.total
@@ -504,6 +604,14 @@ class CompatibilityOperationManager(OperationShutdownGuard):
         operation.status = status
         operation.updated_at = utc_now_text()
         operation.version += 1
+        if status in TERMINAL_STATUSES:
+            try:
+                self._save_receipt_locked(self._snapshot_locked(operation))
+            except ApiProblem as error:
+                operation.status = FAILED
+                operation.results = ()
+                operation.error = {"code": error.code, "message": error.message, "retryable": True, "details": {}}
+                event_kind = "odb.compatibility.failed"
         self._emit_locked(operation, event_kind)
 
     def _finish_cancelled_locked(self, operation: CompatibilityOperation) -> None:
@@ -568,76 +676,15 @@ class CompatibilityOperationManager(OperationShutdownGuard):
         requested_paths: tuple[Path, ...],
         payload: Mapping[str, Any],
     ) -> tuple[dict[str, Any], ...]:
-        if not isinstance(payload, Mapping):
-            raise CompatibilityResultError("兼容性 runner 未返回 JSON 对象")
-        raw_results = payload.get("results")
-        if not isinstance(raw_results, list):
-            raise CompatibilityResultError("兼容性 runner 缺少 results 数组")
-
-        requested_by_key = {
-            os.path.normcase(str(path)): path for path in requested_paths
-        }
-        normalized_by_key: dict[str, dict[str, Any]] = {}
-        for index, raw_item in enumerate(raw_results):
-            if not isinstance(raw_item, Mapping):
-                raise CompatibilityResultError(
-                    f"兼容性结果第 {index} 项不是 JSON 对象"
-                )
-            raw_path = raw_item.get("path")
-            status = raw_item.get("status")
-            if not isinstance(raw_path, str) or not raw_path:
-                raise CompatibilityResultError(
-                    f"兼容性结果第 {index} 项缺少 path"
-                )
-            if status not in COMPATIBILITY_RESULT_STATUSES:
-                raise CompatibilityResultError(
-                    f"兼容性结果第 {index} 项状态无效：{status}"
-                )
-            path = Path(raw_path).expanduser().resolve(strict=False)
-            key = os.path.normcase(str(path))
-            if key not in requested_by_key or key in normalized_by_key:
-                raise CompatibilityResultError(
-                    f"兼容性 runner 返回了未请求或重复的路径：{path}"
-                )
-
-            size_bytes = raw_item.get("size_bytes", raw_item.get("sizeBytes", 0))
-            step_count = raw_item.get("step_count", raw_item.get("stepCount"))
-            try:
-                normalized_size = max(0, int(size_bytes or 0))
-            except (TypeError, ValueError) as exc:
-                raise CompatibilityResultError(
-                    f"兼容性结果第 {index} 项 sizeBytes 无效"
-                ) from exc
-            if step_count is None:
-                normalized_step_count: int | None = None
-            else:
-                try:
-                    normalized_step_count = max(0, int(step_count))
-                except (TypeError, ValueError) as exc:
-                    raise CompatibilityResultError(
-                        f"兼容性结果第 {index} 项 stepCount 无效"
-                    ) from exc
-
-            normalized_by_key[key] = {
-                "path": str(requested_by_key[key]),
-                "status": str(status),
-                "message": str(raw_item.get("message", "")),
-                "sizeBytes": normalized_size,
-                "stepCount": normalized_step_count,
-            }
-
-        missing = [
-            str(path)
-            for key, path in requested_by_key.items()
-            if key not in normalized_by_key
-        ]
-        if missing:
-            raise CompatibilityResultError(
-                "兼容性 runner 未返回全部请求路径：" + ", ".join(missing)
-            )
         return tuple(
-            normalized_by_key[os.path.normcase(str(path))]
-            for path in requested_paths
+            {
+                "path": row["path"],
+                "status": row["status"],
+                "message": str(row.get("message", "")),
+                "sizeBytes": row["size_bytes"],
+                "stepCount": row.get("step_count"),
+            }
+            for row in ordered_compatibility_rows(requested_paths, payload)
         )
 
 

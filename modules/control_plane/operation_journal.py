@@ -13,7 +13,7 @@ from pathlib import Path
 
 class OperationJournal:
     def __init__(self, path: Path, *, table: str, validator, id_field=None):
-        if table not in {"merge_operations", "batch_operations", "remote_operations", "job_notifications", "postprocess_group_queues"}:
+        if table not in {"merge_operations", "batch_operations", "remote_operations", "job_notifications", "postprocess_group_queues", "compatibility_receipts"}:
             raise ValueError("Unknown operation journal table")
         self._table = table
         self._validate = validator
@@ -114,14 +114,24 @@ class OperationJournal:
             rows = database.execute(
                 f"SELECT operation_id, payload FROM {self._table} ORDER BY rowid"
             ).fetchall()
-        records = []
-        for operation_id, payload in rows:
-            record = json.loads(payload)
-            self._validate(record)
-            if operation_id != self._record_id(record):
-                raise ValueError("任务记录标识不一致")
-            records.append(record)
-        return records
+        return [self._decode(operation_id, payload) for operation_id, payload in rows]
+
+    def get(self, record_id: str) -> dict | None:
+        with self._lock:
+            database = self._current_database()
+            if database is None:
+                return None
+            row = database.execute(
+                f"SELECT payload FROM {self._table} WHERE operation_id = ?", (record_id,)
+            ).fetchone()
+        return self._decode(record_id, row[0]) if row else None
+
+    def _decode(self, record_id, payload):
+        record = json.loads(payload)
+        self._validate(record)
+        if record_id != self._record_id(record):
+            raise ValueError("任务记录标识不一致")
+        return record
 
     def save(self, record: dict) -> None:
         with self._lock:

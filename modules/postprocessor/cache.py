@@ -12,8 +12,11 @@ import hashlib
 import json
 import os
 import shutil
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
+
+from modules.common.json_io import json_file_lock
 
 from .config import save_json
 
@@ -405,16 +408,17 @@ def load_json_cache(
     if not metadata_path.is_file() or not payload_path.is_file():
         return None
     try:
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        if not metadata_matches(
-            metadata,
-            kind=kind,
-            content_fingerprint=content_fingerprint,
-            abaqus_version=abaqus_version,
-            config_hash=config_hash,
-        ):
-            return None
-        return json.loads(payload_path.read_text(encoding="utf-8"))
+        with json_file_lock(metadata_path) if kind == "compatibility" else nullcontext():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if not metadata_matches(
+                metadata,
+                kind=kind,
+                content_fingerprint=content_fingerprint,
+                abaqus_version=abaqus_version,
+                config_hash=config_hash,
+            ):
+                return None
+            return json.loads(payload_path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
 
@@ -432,18 +436,21 @@ def save_json_cache(
 ) -> Path:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     entry.mkdir(parents=True, exist_ok=True)
-    save_json(entry / "payload.json", payload)
-    save_json(
-        entry / "cache_metadata.json",
-        cache_metadata(
+    metadata_path = entry / "cache_metadata.json"
+    with json_file_lock(metadata_path) if kind == "compatibility" else nullcontext():
+        metadata = cache_metadata(
             kind=kind,
             odb_path=odb_path,
             content_fingerprint=content_fingerprint,
             abaqus_version=abaqus_version,
             config_hash=config_hash,
             config_snapshot=config_snapshot,
-        ),
-    )
+        )
+        if kind == "compatibility":
+            # A stopped writer must not pair new results with a previous release's metadata.
+            metadata_path.unlink(missing_ok=True)
+        save_json(entry / "payload.json", payload)
+        save_json(metadata_path, metadata)
     return entry
 
 

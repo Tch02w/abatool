@@ -287,9 +287,13 @@ Content-Type: application/json; charset=utf-8
 - 每个路径的扩展名必须是大小写不敏感的 `.odb`；创建操作时不强制文件仍存在，以便把发现后删除的文件稳定报告为 `missing`；
 - `forceRescan=true` 跳过已有兼容性缓存读取，但仍按旧版语义写入新的稳定缓存。
 
-服务端从 `modules/postprocessor/defaults.json` 读取 Abaqus 命令和发行版。可分别使用 `ABAQUS_TOOLS_ABAQUS_COMMAND` 与 `ABAQUS_TOOLS_ABAQUS_RELEASE` 覆盖；客户端不能提交命令、worker 路径或 cache 目录。检查通过配置的 Abaqus 命令启动其自带 Python worker，缓存继续位于 `<root>\cache`，缓存版本保持“发行版 + 命令路径”的旧版语义。由于旧 runner 的 request/report 文件名固定，控制面 v1 串行执行兼容性操作，避免同一缓存报告互相覆盖。
+服务端从 `modules/postprocessor/defaults.json` 读取 Abaqus 命令和发行版，可分别由 `ABAQUS_TOOLS_ABAQUS_COMMAND` 和 `ABAQUS_TOOLS_ABAQUS_RELEASE` 覆盖。服务端决定 worker 和缓存的位置。缓存位于 `<root>\cache`，继续用发行版和命令路径区分版本。同一后台按队列执行兼容性操作。
 
-同一控制面实例内，`clientRequestId` 是幂等键：规范化后的 `root`、`paths` 与 `forceRescan` 全部相同时，重复 POST 返回原操作且不会再次启动 worker；同一 ID 对应不同请求时返回 `409 IDEMPOTENCY_CONFLICT`。控制面重启后内存操作与幂等表会清空。
+每次调用在缓存下使用独立的临时目录。Abaqus worker 逐文件发送进度，完成整批后写工作报告。控制面按请求顺序核对每条结果，再原子替换 `odb_compatibility_check_report.json`。部分输出、重复或意外的路径、无效状态，以及发布前确认的取消均会保留上一份完整报告。多个后台同时检查同一目录时，最后发布的完整报告可从这个固定路径读取，各操作的快照仍分别对应各自的请求。
+
+`clientRequestId` 是幂等键。规范化后的 `root`、`paths` 与 `forceRescan` 全部相同时，重复 POST 返回原操作，同一 ID 对应不同参数时返回 `409 IDEMPOTENCY_CONFLICT`。当前版本在用户配置的 runtime 目录将受理和终态分别提交到 `odb-compatibility-receipts.sqlite3`。可用 `GET /api/v1/operations?clientRequestId=<经 URL 编码的原编号>` 按主键取得零条或一条记录，包括此前后台保存的回执。普通列表继续展示本次后台创建的操作。旧后台仅支持从当前实例的列表中匹配原编号。
+
+重开后取回终态时保留原操作编号、执行编号、结果及结束时间。旧回执的事件游标复位为 0，事件流仍按后台实例区分。只有受理记录的请求会返回 `failed` 与 `COMPATIBILITY_CHECK_INTERRUPTED`，其执行结果待确认。重发原请求可读取同一回执，显式再检查需使用新请求编号。回执库无法访问或校验失败时返回 `COMPATIBILITY_HISTORY_UNAVAILABLE`。
 
 创建成功返回 `202 Accepted` 和操作快照。后台线程可能在响应前已经推进状态，因此首次快照不保证仍为 `queued`：
 
@@ -324,7 +328,7 @@ Content-Type: application/json; charset=utf-8
 
 ```text
 queued → starting → running → succeeded
-                         ↘ cancelling → cancelled
+                         ↘ cancelling → cancelled / succeeded
                          ↘ failed
 ```
 
@@ -394,7 +398,7 @@ POST /api/v1/operations/<operationId>/cancel
 
 ## 事件重放
 
-控制面已提供以下有限重放端点；当前 WinUI 客户端通过 REST 快照轮询更新兼容性操作，并记录响应中的 `eventCursor`。应用重新打开时会枚举仍在同一控制面实例中执行的操作并恢复轮询，但尚未消费 SSE、执行 sequence 去重，也没有在控制面进程重启后恢复内存操作，因此这些能力仍属于后续契约工作。
+控制面提供以下有限重放端点。WinUI 通过 REST 快照轮询更新兼容性操作。重开应用后，工作台优先按保存的请求编号查询兼容性回执。没有已保存的编号时，才枚举当前后台的活动兼容性操作。兼容性页面使用快照恢复进度，SSE 的消费与序号去重另行实现。
 
 ```http
 GET /api/v1/events?after=<non-negative-sequence>

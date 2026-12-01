@@ -308,6 +308,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _shutdownSource.Token);
+        effectiveSource.CancelAfter(TimeSpan.FromSeconds(30));
         var effectiveToken = effectiveSource.Token;
         var descriptor = await EnsureReadyAsync(effectiveToken);
         var snapshot = await SendOperationRequestAsync(
@@ -324,7 +325,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
     public async Task<OdbOperationListResponse> ListOperationsAsync(
         bool activeOnly = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? clientRequestId = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -334,13 +336,19 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         var relativePath = activeOnly
             ? "/api/v1/operations?activeOnly=true"
             : "/api/v1/operations";
-        var response = await SendJsonRequestAsync<OdbOperationListResponse>(
-            descriptor,
-            HttpMethod.Get,
-            relativePath,
-            requestBody: null,
-            "操作列表",
-            effectiveToken);
+        if (clientRequestId is not null)
+            relativePath = $"/api/v1/operations?clientRequestId={Uri.EscapeDataString(clientRequestId)}";
+        OdbOperationListResponse response;
+        try
+        {
+            response = await SendJsonRequestAsync<OdbOperationListResponse>(
+                descriptor, HttpMethod.Get, relativePath, null, "操作列表", effectiveToken);
+        }
+        catch (ControlPlaneException error) when (clientRequestId is not null && error.Code == "UNKNOWN_QUERY_FIELDS")
+        {
+            // Older running backends can still return the original request from memory.
+            return await ListOperationsAsync(activeOnly, effectiveToken);
+        }
         ValidateOperationListResponse(response, activeOnly);
         foreach (var snapshot in response.Operations)
         {
@@ -2101,6 +2109,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _shutdownSource.Token);
+        effectiveSource.CancelAfter(TimeSpan.FromSeconds(30));
         var effectiveToken = effectiveSource.Token;
         var descriptor = await EnsureReadyAsync(effectiveToken);
         var snapshot = await SendOperationRequestAsync(

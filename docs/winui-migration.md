@@ -153,7 +153,7 @@ WinUI 3 页面只依赖 ViewModel 和带版本的 DTO，不得直接操作 Pytho
 - [x] 控制面只绑定 `127.0.0.1`，默认由系统分配端口，实例描述文件和 bearer token 用于版本化 JSON 请求。同一后台实例的事件带全局递增序号，客户端断开后可从原位置继续接收。[成品并发命令及断线重放](08-handoff/ACTIVE_TASKS/TASK-002-migration.md#本机后台的监听范围与事件重放)
 - [x] 发现规则与 PySide6 一致。排除结果目录、`.git`、`.venv`、`-old` 和升级临时文件，支持中文、空格和自然排序。[旧选择窗口与成品发现接口逐项对照](08-handoff/ACTIVE_TASKS/TASK-002-migration.md#迁移前后发现-odb-的顺序)
 - [ ] 选中 ODB 后可创建异步兼容性检查，调用现有 Abaqus 3.10 worker，逐文件呈现 `valid / upgrade_required / newer_release / invalid / missing / empty`、进度和结构化错误。
-- [ ] 支持取消、UI 重启后重连和重复命令幂等；控制面或 worker 异常退出时不发布半成品，也不修改源 ODB。
+- [x] 支持取消、UI 重启后重连和重复命令幂等。控制面或 worker 异常退出时保留完整报告和源 ODB。[原生窗口、两个后台和实际 Abaqus worker 的中断验收](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复)
 
 切片验收门槛：相同目录经 PySide6 与 WinUI 3 得到相同的 ODB 顺序与兼容状态；API 契约测试、Python 测试、WinUI 构建和 Windows 原生启动烟测均通过。兼容性检查完成前，静态占位页不得被描述为已经迁移。
 

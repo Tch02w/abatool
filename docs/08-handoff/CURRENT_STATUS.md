@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+12 月 1 日已在原生 WinUI 实测兼容性检查超时后查询、后台也退出后重开。两次均取回原执行编号与两条实际 Abaqus 结果。两个后台的并发检查、确认取消、worker 和后台中断后都保留完整报告与源文件。版本过新的真实 ODB 仍待验证。[测试记录](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复)
+
 当前成品 `273d867` 已实测 96002 条结果索引期间重开窗口。进度条与取消按钮恢复，完成计数、发布元数据、SQLite 行数一致，逐条路径、大小和修改时间吻合。已复验正式队列浅底按钮和八项安装生命周期。[结果页记录](ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行) · [按钮实图](../repowiki/images/queue-parallel-limit.png) · [安装程序](../05-development/INSTALLATION.md) · [兼容性检查的五种实际状态](ACTIVE_TASKS/TASK-001-postprocessing.md#真实-abaqus-2025-兼容性状态)
 
 前版 `73d4711` 已在正式窗口核对整队终止，外部作业仍运行，重开后台后重复确认得到原回执。侧栏展开和收起时，最小窗口下的浅底加减按钮均与参考实图一致。开发机从前版升级及卸载等八项安装检查通过，另核对 67 份随包文档中的 1025 个链接。[本机队列](ACTIVE_TASKS/TASK-002-migration.md#从作业菜单或正式队列终止整队) · [安装器](../05-development/INSTALLATION.md)

@@ -50,6 +50,7 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 - 输出默认位于所选根目录下 `AbaqusODBPostProcessor_Results`；通用结果另分 `通用对象提取`。源 ODB 只读。
 - 升级恢复专用 `modules/control_plane/odb_upgrade_journal.py`；**不能据此推断所有异步任务均有跨控制面重启恢复能力**。
 - F013 合并记录在 `modules/control_plane/odb_merge_journal.py`，使用 descriptor 同目录的 SQLite 文件恢复终态和请求身份，非终态显示中断待核对。升级/合并联合退出预留见 [ADR 0006](../submitter/adr/0006-durable-merge-history.md)。
+- F014 检查回执由 `CompatibilityOperationManager` 通过共用的 `OperationJournal` 保存于同目录的 `odb-compatibility-receipts.sqlite3`。每个请求分别持久化受理记录和终态，查询按请求编号读取一条。工作台草稿只保存请求身份，检查结果来自后台回执。单批结果经校验后才替换项目缓存内的正式报告。[兼容性接口](../api-contract.md#odb-兼容性检查)
 - F012 批量计划与阶段提交记录由 `modules/control_plane/odb_result_batches.py` 持久管理，WinUI 只提交和观察。批量/合并/升级按固定顺序联合退出预留；后台重启后显式检查再继续，不能重跑不明子任务。见 [ADR 0007](../submitter/adr/0007-durable-result-batches.md)。其他任务的跨后台恢复仍需分别实现与验收。
 - 控制面 descriptor 含 bearer token，只供本机客户端使用，不进入文档、Git 或验收截图。
 - F001 退出保护检查九类任务及线程收尾，底层固定锁顺序见 [ADR 0008](../submitter/adr/0008-all-worker-shutdown-fence.md)。窗口新增可撤销准备/提交/放弃协议，由 `shutdown_protocol.py` 持有 60 秒租约和 POST 准入计数；后台自行执行已确认的退出，客户端不按过期空闲回执杀进程。后台继续时仅分离窗口。原生验收仍待完成，见 [ADR 0009](../submitter/adr/0009-reversible-workbench-close.md)。

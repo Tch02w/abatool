@@ -31,6 +31,7 @@ from .compatibility import (
 from .contracts import (
     API_VERSION,
     JSON_CONTENT_TYPE,
+    MAX_CLIENT_REQUEST_ID_LENGTH,
     SCHEMA_VERSION,
     ApiProblem,
     ControlPlaneDescriptor,
@@ -969,10 +970,17 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, snapshot, trace_id)
 
     def _handle_list_operations(self, raw_query: str, trace_id: str) -> None:
-        active_only = self._parse_active_only(raw_query, "操作列表")
-        operations = self.context.operation_manager.list_snapshots(
-            active_only=active_only
-        )
+        query = parse_qs(raw_query, keep_blank_values=True)
+        if set(query) == {"clientRequestId"}:
+            values = query["clientRequestId"]
+            key = values[0].strip()
+            if len(values) != 1 or not key or len(key) > MAX_CLIENT_REQUEST_ID_LENGTH or any(ord(c) < 32 for c in key):
+                raise ApiProblem(400, "INVALID_CLIENT_REQUEST_ID", "请提供一个有效的兼容性检查请求编号")
+            snapshot = self.context.operation_manager.find_request(key)
+            operations = [snapshot] if snapshot is not None else []
+        else:
+            active_only = self._parse_active_only(raw_query, "操作列表")
+            operations = self.context.operation_manager.list_snapshots(active_only=active_only)
         self._send_json(
             HTTPStatus.OK,
             {
@@ -1361,6 +1369,7 @@ class ControlPlaneRuntime:
         with ExitStack() as startup:
             operation_manager = CompatibilityOperationManager(
                 event_history,
+                journal_path=self.descriptor_path.with_name("odb-compatibility-receipts.sqlite3"),
                 **operation_kwargs,
             )
             startup.callback(operation_manager.close)

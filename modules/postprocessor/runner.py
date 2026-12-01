@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
+
+from modules.common.json_io import json_file_lock
+from modules.submitter.cpu_policy import logical_cpu_count
 
 from .cache import (
     CACHE_SCHEMA_VERSION,
@@ -16,11 +20,11 @@ from .cache import (
     save_json_cache,
     stable_config_hash,
 )
+from .compatibility_results import ordered_compatibility_rows
 from .config import abaqus_script, save_json
 from .process_runner import *
 from .process_runner import ProcessCancelled, ProcessController, run_process
 from .runner_parallel import MultiProcessController
-from modules.submitter.cpu_policy import logical_cpu_count
 
 
 def _load_json_report(path: Path) -> dict:
@@ -383,6 +387,49 @@ def upgrade_target_path(source_path: Path, release: str = "2025") -> Path:
     return upgrade_backup_path(source_path)
 
 
+class _CompatibilityFileStamp(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+
+
+def _compatibility_file_stamp(path: Path) -> _CompatibilityFileStamp | None:
+    try:
+        state = path.stat()
+    except FileNotFoundError:
+        return None
+    return _CompatibilityFileStamp(state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns)
+
+
+def _check_uncached_odbs(
+    command: str,
+    paths: list[Path],
+    cache_dir: Path,
+    log: LogCallback | None,
+    controller: ProcessController | None,
+    cache_hits: int,
+) -> list[dict[str, Any]]:
+    # Only the host publishes the combined report. A killed worker can leave
+    # bytes in its own directory but cannot remove or truncate the previous result.
+    with tempfile.TemporaryDirectory(dir=cache_dir, prefix=".odb-check-") as directory:
+        work = Path(directory).resolve()
+        request_path = work / "request.json"
+        report_path = work / "report.json"
+        request = {
+            "paths": [str(path) for path in paths],
+            "progress_start": cache_hits,
+            "progress_total": cache_hits + len(paths),
+        }
+        request_path.write_text(json.dumps(request, ensure_ascii=True), encoding="ascii")
+        arguments = [
+            command, "python", str(abaqus_script("odb_compatibility.py")), "--mode", "check",
+            "--request", str(request_path), "--output", str(report_path),
+        ]
+        run_process(arguments, cache_dir, log, controller)
+        return ordered_compatibility_rows(paths, _load_json_report(report_path))
+
+
 def check_odb_compatibility(
     abaqus_command: str,
     paths: Iterable[Path | str],
@@ -397,25 +444,32 @@ def check_odb_compatibility(
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     selected = [Path(value).resolve() for value in paths]
+    unique_paths = list(dict.fromkeys(selected))
+    stamps = {path: _compatibility_file_stamp(path) for path in unique_paths}
     version = str(abaqus_version or abaqus_command)
     snapshot = {
         "checker": "odb_compatibility",
         "schema_version": CACHE_SCHEMA_VERSION,
     }
     config_hash = stable_config_hash(snapshot)
-    fingerprints: dict[str, str] = {}
-    results: dict[str, dict] = {}
+    fingerprints: dict[Path, str] = {}
+    results: dict[Path, dict] = {}
     misses: list[Path] = []
 
-    for path in selected:
-        path_key = str(path)
-        if not path.is_file() or path.stat().st_size <= 0:
+    def check_cancelled() -> None:
+        if controller is not None and controller.cancel_requested:
+            raise ProcessCancelled("兼容性检查已取消")
+
+    for path in unique_paths:
+        check_cancelled()
+        stamp = stamps[path]
+        if stamp is None or stamp.size <= 0:
             misses.append(path)
             if log:
                 log(f"COMPAT_CACHE_MISS|{path.name}")
             continue
         fingerprint = quick_odb_fingerprint(path)
-        fingerprints[path_key] = fingerprint
+        fingerprints[path] = fingerprint
         cached = None if force_rescan else load_json_cache(
             cache_dir,
             "compatibility",
@@ -428,97 +482,50 @@ def check_odb_compatibility(
             if log:
                 log(f"COMPAT_CACHE_MISS|{path.name}|{fingerprint[:12]}")
             continue
-        item = dict(cached)
-        item.update(
-            {
-                "path": path_key,
-                "size_bytes": path.stat().st_size,
-                "content_fingerprint": fingerprint,
-                **odb_file_metadata(path),
-            }
+        results[path] = dict(
+            cached, path=str(path), size_bytes=stamp.size, content_fingerprint=fingerprint,
+            odb_path=str(path), file_size=stamp.size, mtime_ns=stamp.mtime_ns,
         )
-        results[path_key] = item
         if log:
             log(f"COMPAT_CACHE_HIT|{path.name}|{fingerprint[:12]}")
 
-    request_path = cache_dir / "odb_compatibility_check_request.json"
-    output_path = cache_dir / "odb_compatibility_check_report.json"
+    cache_hits = len(results)
     if misses:
-        request_path.write_text(
-            json.dumps(
-                {
-                    "paths": [str(path) for path in misses],
-                    "progress_start": len(results),
-                    "progress_total": len(selected),
-                },
-                ensure_ascii=True,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        output_path.unlink(missing_ok=True)
-        run_process(
-            [
-                abaqus_command,
-                "python",
-                str(abaqus_script("odb_compatibility.py")),
-                "--mode",
-                "check",
-                "--request",
-                str(request_path),
-                "--output",
-                str(output_path),
-            ],
-            cache_dir,
-            log,
-            controller,
-        )
-        checked = _load_json_report(output_path)
-        for raw_item in checked.get("results", []):
-            item = dict(raw_item)
-            path = Path(item["path"]).resolve()
-            path_key = str(path)
-            fingerprint = fingerprints.get(path_key)
-            if fingerprint is not None and path.is_file():
-                current_fingerprint = quick_odb_fingerprint(path)
-                if current_fingerprint != fingerprint:
-                    item.update(
-                        status="invalid",
-                        message="ODB 文件在兼容性检测期间发生变化，请重新检测",
-                    )
-                else:
-                    item.update(
-                        {
-                            "path": path_key,
-                            "content_fingerprint": fingerprint,
-                            **odb_file_metadata(path),
-                        }
-                    )
-                    if item.get("status") in {
-                        "valid",
-                        "upgrade_required",
-                        "newer_release",
-                    }:
-                        save_json_cache(
-                            cache_dir,
-                            "compatibility",
-                            path,
-                            fingerprint,
-                            version,
-                            item,
-                            config_hash=config_hash,
-                            config_snapshot=snapshot,
-                        )
-            results[path_key] = item
+        check_cancelled()
+        checked = _check_uncached_odbs(abaqus_command, misses, cache_dir, log, controller, cache_hits)
+        results.update(zip(misses, checked, strict=True))
+    missing_cache_entries = set(misses)
+    for path in unique_paths:
+        check_cancelled()
+        item = results[path]
+        stamp = _compatibility_file_stamp(path)
+        fingerprint = fingerprints.get(path)
+        cache_result = path in missing_cache_entries and fingerprint is not None
+        if stamp != stamps[path] or (cache_result and quick_odb_fingerprint(path) != fingerprint):
+            results[path] = {
+                "path": str(path),
+                "status": "invalid",
+                "message": "ODB 文件在兼容性检测期间发生变化，请重新检测",
+                "size_bytes": stamp.size if stamp else 0,
+            }
+        elif cache_result:
+            item.update(content_fingerprint=fingerprint, **odb_file_metadata(path))
+            if item["status"] in {"valid", "upgrade_required", "newer_release"}:
+                save_json_cache(
+                    cache_dir, "compatibility", path, fingerprint, version, item,
+                    config_hash=config_hash, config_snapshot=snapshot,
+                )
 
-    ordered = [results[str(path)] for path in selected if str(path) in results]
     payload = {
         "mode": "check",
-        "results": ordered,
-        "cache_hits": len(selected) - len(misses),
+        "results": ordered_compatibility_rows(selected, {"results": list(results.values())}),
+        "cache_hits": cache_hits,
         "cache_misses": len(misses),
     }
-    save_json(output_path, payload)
+    output_path = cache_dir / "odb_compatibility_check_report.json"
+    with json_file_lock(output_path):
+        check_cancelled()
+        save_json(output_path, payload)
     return payload
 
 

@@ -50,6 +50,9 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         WorkbenchProfile.Current.StateDirectory, "postprocess-workspaces"));
     private readonly HashSet<string> _unreadableWorkspaces = new(StringComparer.OrdinalIgnoreCase);
     private bool _compatibilityBusy;
+    private bool _compatibilityNeedsLookup;
+    private string? _compatibilityRequestId;
+    private string? _compatibilityInputKey;
     private bool _postprocessBusy;
     private bool _cancelRequested;
     private bool _recoveryAttempted;
@@ -85,10 +88,20 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         OdbList.ItemsSource = _odbItems;
         UpdateRunScopeChoices();
         RootTextBox.TextChanged += (_, _) => RefreshInteractionState();
-        App.Current.Session.Register(this, "odb-postprocessing", ["RootTextBox", "RecursiveCheckBox", "GroupNameTextBox", "GroupOperationComboBox"], async () =>
+        var session = App.Current.Session;
+        if (session.State.Pages.TryGetValue("odb-postprocessing", out var saved))
+        {
+            saved.TryGetValue("CompatibilityRequestId", out _compatibilityRequestId);
+            saved.TryGetValue("CompatibilityInputKey", out _compatibilityInputKey);
+        }
+        session.Register(this, "odb-postprocessing", ["RootTextBox", "RecursiveCheckBox", "GroupNameTextBox", "GroupOperationComboBox"], async () =>
         {
             await WorkbenchSession.WaitForIdleAsync(() => _discoveryBusy || _postprocessRecoveryBusy, "后处理目录读取或恢复");
             if (!SaveWorkspace(forClose: true)) throw new IOException("后处理配置未能保存，关闭已取消。");
+        }, captureContext: fields =>
+        {
+            if (_compatibilityRequestId is not null) fields["CompatibilityRequestId"] = _compatibilityRequestId;
+            if (_compatibilityInputKey is not null) fields["CompatibilityInputKey"] = _compatibilityInputKey;
         });
         App.Current.Session.RegisterCheckpoint("postprocess-workspace", SavePostprocessDraftAsync);
         _groupQueueTimer.Tick += OnGroupQueueTick;
@@ -269,60 +282,86 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private async Task RecoverActiveCompatibilityOperationAsync()
     {
+        _compatibilityNeedsLookup = false;
         SetCompatibilityBusy(true);
         try
         {
-            var operationList = await App.Current.ControlPlane.ListOperationsAsync(activeOnly: true);
-            var snapshot = operationList.Operations.FirstOrDefault(
-                operation => string.Equals(
-                        operation.Kind,
-                        "odb.compatibility.check",
-                        StringComparison.Ordinal)
-                    && !operation.IsTerminal
-                    && operation.Request is { Paths.Count: > 0 });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var requested = _compatibilityRequestId;
+            var operations = await App.Current.ControlPlane.ListOperationsAsync(
+                activeOnly: requested is null, cancellationToken: timeout.Token, clientRequestId: requested);
+            var snapshot = requested is null
+                ? operations.Operations.FirstOrDefault(item => !item.IsTerminal && item.Request is { Paths.Count: > 0 })
+                : operations.Operations.SingleOrDefault(item => item.Request?.ClientRequestId == requested);
             if (snapshot?.Request is not { } request)
             {
+                if (requested is not null)
+                {
+                    CompatibilityStatusText.Text = "当前后台没有原检查记录，执行结果未确认。可选择文件重新检查。";
+                    MarkUnfinishedRows("未确认", CompatibilityStatusText.Text);
+                }
                 return;
             }
 
-            RestoreRowsFromOperationRequest(request);
-            _activeOperationId = snapshot.OperationId;
-            _activeAttemptId = snapshot.AttemptId;
-            _lastOperationVersion = -1;
-            _cancelRequested = string.Equals(snapshot.Status, "cancelling", StringComparison.Ordinal);
-            ApplyOperationSnapshot(snapshot);
-            App.Current.MainWindow.ReportPageStatus(
-                $"已恢复兼容性检查 · {snapshot.Progress.Completed} / {snapshot.Progress.Total}");
-
-            var progress = new Progress<OdbCompatibilityOperationSnapshot>(ApplyOperationSnapshot);
-            var finalSnapshot = await App.Current.ControlPlane.PollOperationUntilTerminalAsync(
-                snapshot,
-                progress);
-            ApplyOperationSnapshot(finalSnapshot);
-            CompleteCompatibilityOperation(finalSnapshot);
+            if (_activePathKeys.Count == 0)
+                RestoreRowsFromOperationRequest(request);
+            _compatibilityRequestId = request.ClientRequestId;
+            await ObserveCompatibilityAsync(snapshot);
         }
-        catch (OperationCanceledException)
+        catch (Exception error)
         {
-            CompatibilityStatusText.Text = "兼容性检查已取消";
-            MarkUnfinishedRows("未完成", "兼容性检查在完成前已取消。");
-        }
-        catch (ControlPlaneException exception)
-        {
-            ShowWarning(exception.ToDisplayMessage(), "未能恢复兼容性检查");
-        }
-        catch (Exception exception)
-        {
-            ShowWarning(exception.Message, "未能恢复兼容性检查");
+            if (_compatibilityRequestId is not null) CompatibilityUnconfirmed(error);
+            else ShowWarning(error.Message, "未能查询兼容性检查");
         }
         finally
         {
+            ReleaseCompatibilityMonitoring();
+        }
+    }
+
+    private async Task ObserveCompatibilityAsync(OdbCompatibilityOperationSnapshot initial)
+    {
+        if (initial.Request?.ClientRequestId != _compatibilityRequestId
+            || (_activeOperationId is not null && _activeOperationId != initial.OperationId)
+            || (_activeAttemptId is not null && _activeAttemptId != initial.AttemptId))
+            throw new InvalidDataException("后台返回的检查与原请求不一致。");
+        _activeOperationId = initial.OperationId;
+        _activeAttemptId = initial.AttemptId;
+        _cancelRequested = initial.Status == "cancelling";
+        ApplyOperationSnapshot(initial);
+        var progress = new Progress<OdbCompatibilityOperationSnapshot>(ApplyOperationSnapshot);
+        var final = await App.Current.ControlPlane.PollOperationUntilTerminalAsync(initial, progress);
+        if (final.Request?.ClientRequestId != _compatibilityRequestId
+            || final.OperationId != _activeOperationId || final.AttemptId != _activeAttemptId)
+            throw new InvalidDataException("后台终态与原检查不一致。");
+        ApplyOperationSnapshot(final);
+        CompleteCompatibilityOperation(final);
+        _compatibilityRequestId = null;
+        _compatibilityInputKey = null;
+    }
+
+    private void CompatibilityUnconfirmed(Exception error)
+    {
+        _compatibilityNeedsLookup = true;
+        CompatibilityProgress.IsIndeterminate = false;
+        CompatibilityStatusText.Text = "状态待确认 · 可点击“查询原检查”接回后台进度和结果";
+        var detail = error is ControlPlaneException api ? api.ToDisplayMessage() : error.Message;
+        ShowWarning(detail, "兼容性检查状态待确认");
+        App.Current.MainWindow.ReportPageStatus("兼容性检查状态待确认");
+    }
+
+    private void ReleaseCompatibilityMonitoring()
+    {
+        if (!_compatibilityNeedsLookup)
+        {
             _activeOperationId = null;
             _activeAttemptId = null;
-            _cancelRequested = false;
+            _lastOperationVersion = -1;
             _activePathKeys.Clear();
-            CompatibilityProgress.IsIndeterminate = false;
-            SetCompatibilityBusy(false);
+            _cancelRequested = false;
         }
+        CompatibilityProgress.IsIndeterminate = false;
+        SetCompatibilityBusy(_compatibilityNeedsLookup);
     }
 
     private void RestoreRowsFromOperationRequest(OdbCompatibilityOperationRequest request)
@@ -736,7 +775,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private async void OnCompatibilityCheckClicked(object sender, RoutedEventArgs e)
     {
-        await StartCompatibilityCheckAsync();
+        if (_compatibilityNeedsLookup)
+            await RecoverActiveCompatibilityOperationAsync();
+        else
+            await StartCompatibilityCheckAsync();
     }
 
     private async void OnOpenResultsClicked(object sender, RoutedEventArgs e)
@@ -1753,51 +1795,34 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         App.Current.MainWindow.ReportPageStatus(
             $"正在创建兼容性检查 · {selectedRows.Length} 个 ODB");
 
+        var paths = selectedRows.Select(row => row.Path).ToArray();
+        var forceRescan = ForceRescanCheckBox.IsChecked is true;
+        var inputKey = OdbPostprocessDraftRecovery.Fingerprint(new { root, paths, forceRescan });
+        var requestId = _compatibilityInputKey == inputKey && Guid.TryParse(_compatibilityRequestId, out var previous)
+            ? previous : Guid.NewGuid();
+        _compatibilityRequestId = requestId.ToString("D");
+        _compatibilityInputKey = inputKey;
         try
         {
-            var initialSnapshot = await App.Current.ControlPlane.StartOdbCompatibilityCheckAsync(
-                root,
-                selectedRows.Select(row => row.Path).ToArray(),
-                ForceRescanCheckBox.IsChecked is true,
-                Guid.NewGuid());
-            _activeOperationId = initialSnapshot.OperationId;
-            ApplyOperationSnapshot(initialSnapshot);
-
-            var progress = new Progress<OdbCompatibilityOperationSnapshot>(ApplyOperationSnapshot);
-            var finalSnapshot = await App.Current.ControlPlane.PollOperationUntilTerminalAsync(
-                initialSnapshot,
-                progress);
-            ApplyOperationSnapshot(finalSnapshot);
-            CompleteCompatibilityOperation(finalSnapshot);
+            var initial = await App.Current.ControlPlane.StartOdbCompatibilityCheckAsync(root, paths, forceRescan, requestId);
+            await ObserveCompatibilityAsync(initial);
         }
-        catch (OperationCanceledException)
+        catch (ControlPlaneException error) when (_activeOperationId is null
+            && error.StatusCode is >= 400 and < 500 and not 408)
         {
-            CompatibilityStatusText.Text = "兼容性检查已取消";
-            MarkUnfinishedRows("未完成", "兼容性检查在完成前已取消。");
-            App.Current.MainWindow.ReportPageStatus("兼容性检查已取消");
+            _compatibilityRequestId = null;
+            _compatibilityInputKey = null;
+            CompatibilityStatusText.Text = "兼容性检查请求未受理";
+            MarkUnfinishedRows("请求未受理", error.Message);
+            ShowError(error.ToDisplayMessage(), "兼容性检查请求未受理");
         }
-        catch (ControlPlaneException exception)
+        catch (Exception error)
         {
-            CompatibilityStatusText.Text = "兼容性检查失败";
-            MarkUnfinishedRows("检查失败", exception.Message);
-            ShowError(exception.ToDisplayMessage(), "兼容性检查失败");
-        }
-        catch (Exception exception)
-        {
-            CompatibilityStatusText.Text = "兼容性检查失败";
-            MarkUnfinishedRows("检查失败", exception.Message);
-            ShowError(
-                "ODB 兼容性检查失败。" + Environment.NewLine + exception.Message,
-                "兼容性检查失败");
+            CompatibilityUnconfirmed(error);
         }
         finally
         {
-            _activeOperationId = null;
-            _activeAttemptId = null;
-            _cancelRequested = false;
-            _activePathKeys.Clear();
-            CompatibilityProgress.IsIndeterminate = false;
-            SetCompatibilityBusy(false);
+            ReleaseCompatibilityMonitoring();
         }
     }
 
@@ -1816,30 +1841,21 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         try
         {
             var snapshot = await App.Current.ControlPlane.CancelOperationAsync(operationId);
-            ApplyOperationSnapshot(snapshot);
-        }
-        catch (OperationCanceledException)
-        {
-            // Host disposal cancels outstanding requests during safe shutdown.
-        }
-        catch (ControlPlaneException exception)
-        {
-            _cancelRequested = false;
-            ShowError(exception.ToDisplayMessage(), "无法取消兼容性检查");
-            RefreshInteractionState();
+            if (_activeOperationId == operationId) ApplyOperationSnapshot(snapshot);
         }
         catch (Exception exception)
         {
+            if (_activeOperationId != operationId) return;
             _cancelRequested = false;
-            ShowError(exception.Message, "无法取消兼容性检查");
+            ShowWarning(exception.Message, "取消请求尚未确认");
             RefreshInteractionState();
         }
     }
 
     private void ApplyOperationSnapshot(OdbCompatibilityOperationSnapshot snapshot)
     {
-        if (_activeOperationId is not null
-            && !string.Equals(_activeOperationId, snapshot.OperationId, StringComparison.Ordinal))
+        if (_compatibilityNeedsLookup || _compatibilityRequestId is null || snapshot.Request?.ClientRequestId != _compatibilityRequestId
+            || !_compatibilityBusy || _activeOperationId != snapshot.OperationId)
         {
             return;
         }
@@ -1856,7 +1872,6 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return;
         }
 
-        _activeOperationId ??= snapshot.OperationId;
         if (string.IsNullOrWhiteSpace(_activeAttemptId)
             && !string.IsNullOrWhiteSpace(snapshot.AttemptId))
         {
@@ -1915,6 +1930,11 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 CompatibilityStatusText.Text = $"兼容性检查已取消 · {FormatOperationId(snapshot.OperationId)}";
                 ShowWarning("已保留取消前返回的兼容性结果。", "兼容性检查已取消");
                 App.Current.MainWindow.ReportPageStatus("兼容性检查已取消");
+                break;
+            case "failed" when snapshot.Error?.Code == "COMPATIBILITY_CHECK_INTERRUPTED":
+                MarkUnfinishedRows("未确认", snapshot.Error.Message);
+                CompatibilityStatusText.Text = $"原后台已退出 · 执行结果未确认 · {FormatOperationId(snapshot.OperationId)}";
+                ShowWarning(snapshot.Error.Message, "可重新检查所选文件");
                 break;
             case "failed":
                 var errorMessage = FormatOperationError(snapshot.Error);
@@ -2015,7 +2035,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         SelectNoneButton.IsEnabled = idle && selectedCount > 0;
         InvertSelectionButton.IsEnabled = idle && hasItems;
         ForceRescanCheckBox.IsEnabled = idle && hasItems;
-        CompatibilityCheckButton.IsEnabled = canStartOtherOperation && selectedCount > 0;
+        CompatibilityCheckButton.IsEnabled = _compatibilityNeedsLookup || (canStartOtherOperation && selectedCount > 0);
+        CompatibilityCheckButton.Content = _compatibilityNeedsLookup ? "查询原检查" : "检查兼容性";
         UpgradeButton.IsEnabled = canStartOtherOperation && selectedCount > 0
             && selectedRows.All(row => row.CompatibilityStatus == "upgrade_required");
         RecoverUpgradeButton.IsEnabled = !GroupQueueBlocksOtherOperations && !_discoveryBusy && !_compatibilityBusy && !_postprocessBusy && !_upgradeBusy;
@@ -2054,6 +2075,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         TransparentBackgroundCheckBox.IsEnabled = idle;
         CancelCompatibilityButton.IsEnabled =
             _compatibilityBusy
+            && !_compatibilityNeedsLookup
             && !_cancelRequested
             && !string.IsNullOrWhiteSpace(_activeOperationId);
         CancelCompatibilityButton.Visibility = _compatibilityBusy

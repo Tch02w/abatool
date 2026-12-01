@@ -61,7 +61,7 @@ def check_one(path):
         return result
 
 
-def check_mode(request, output_path):
+def check_mode(request):
     paths = request.get("paths", [])
     results = []
     progress_start = int(request.get("progress_start", 0))
@@ -74,7 +74,6 @@ def check_mode(request, output_path):
             "ODB_CHECK|%d|%d|%s|%s"
             % (index, total, result.get("status", "invalid"), os.path.basename(path))
         )
-        write_report(output_path, {"mode": "check", "results": results})
     return {"mode": "check", "results": results}
 
 
@@ -197,7 +196,7 @@ def main():
     with open(arguments.request, "r") as stream:
         request = json.load(stream)
     if arguments.mode == "check":
-        payload = check_mode(request, arguments.output)
+        payload = check_mode(request)
     else:
         payload = upgrade_mode(request, arguments.output)
     write_report(arguments.output, payload)

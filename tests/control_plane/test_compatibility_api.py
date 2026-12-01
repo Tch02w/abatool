@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from modules.control_plane.compatibility import (
     ABAQUS_COMMAND_ENV,
@@ -65,6 +67,120 @@ def fake_settings() -> AbaqusCompatibilitySettings:
         release="2099",
         cache_version="2099|fake-abaqus.bat",
     )
+
+
+def test_cancel_after_report_publication_returns_published_result(tmp_path, monkeypatch):
+    from modules.postprocessor import runner as postprocessor
+
+    source = tmp_path / "case.odb"
+    source.touch()  # A genuinely empty input has a valid "empty" compatibility verdict.
+    published = threading.Event()
+    acknowledge = threading.Event()
+
+    def vendor(arguments, cwd, log, controller):
+        path = Path(arguments[arguments.index("--output") + 1])
+        postprocessor.save_json(path, {"results": [{"path": str(source), "status": "empty"}]})
+
+    def delayed_ack(*args, **kwargs):
+        report = postprocessor.check_odb_compatibility(*args, **kwargs)
+        published.set()
+        assert acknowledge.wait(5)
+        return report
+
+    monkeypatch.setattr(postprocessor, "run_process", vendor)
+    with running_control_plane(tmp_path, compatibility_runner=delayed_ack,
+                               compatibility_settings_provider=fake_settings) as runtime:
+        created = json_response(api_request(runtime, "/api/v1/odb-compatibility-checks", method="POST",
+                                            payload=compatibility_payload(tmp_path, [source])))
+        try:
+            assert published.wait(5)
+            report = postprocessor._load_json_report(tmp_path / "cache" / "odb_compatibility_check_report.json")
+            response = api_request(runtime, f"/api/v1/operations/{created['operationId']}/cancel", method="POST")
+            assert response[0] == 202
+        finally:
+            acknowledge.set()
+        final = wait_for_operation(runtime, created["operationId"], {"succeeded"})
+        assert report["results"][0]["status"] == final["results"][0]["status"] == "empty"
+
+
+def test_lookup_after_restart_preserves_identity_and_does_not_restart_worker(tmp_path):
+    source = tmp_path / "模型.odb"
+    source.touch()
+    calls = []
+
+    def empty_runner(command, paths, *args, **kwargs):
+        calls.append(tuple(paths))
+        return {"results": [{"path": str(path), "status": "empty"} for path in paths]}
+
+    request = compatibility_payload(tmp_path, [source], client_request_id="check + 回执")
+    query = "/api/v1/operations?" + urlencode({"clientRequestId": request["clientRequestId"]})
+    options = dict(compatibility_runner=empty_runner, compatibility_settings_provider=fake_settings)
+    with running_control_plane(tmp_path, **options) as first:
+        op = json_response(api_request(first, "/api/v1/odb-compatibility-checks", method="POST", payload=request))
+        final = wait_for_operation(first, op["operationId"], {"succeeded"})
+    source.unlink()  # Historical lookup must work even when the original has gone away.
+    with running_control_plane(tmp_path, **options) as second:
+        stored, = json_response(api_request(second, query))["operations"]
+        assert stored == dict(final, eventCursor=0)
+        replay = json_response(api_request(second, "/api/v1/odb-compatibility-checks", method="POST", payload=request))
+        assert replay == stored
+        assert json_response(api_request(second, "/api/v1/operations/" + op["operationId"])) == stored
+        assert json_response(api_request(second, "/api/v1/operations?clientRequestId=absent"))["operations"] == []
+        conflict = api_request(second, "/api/v1/odb-compatibility-checks", method="POST",
+                               payload=dict(request, forceRescan=True))
+        assert conflict[0] == 409
+    assert calls == [(source,)]
+
+
+def test_outstanding_receipt_after_owner_exit_is_unconfirmed_and_never_replayed(tmp_path):
+    from modules.control_plane.compatibility import CompatibilityOperation, validate_compatibility_request
+    from modules.control_plane.contracts import OdbCompatibilityCheckRequest
+
+    source = tmp_path / "pending.odb"
+    request = compatibility_payload(tmp_path, [source])
+    operation = CompatibilityOperation(validate_compatibility_request(OdbCompatibilityCheckRequest.from_payload(request)))
+    with running_control_plane(tmp_path) as first:
+        manager = first.operation_manager
+        # Persist the same acceptance checkpoint the manager writes immediately before scheduling.
+        manager._save_receipt_locked(manager._snapshot_locked(operation))
+    executions = []
+    with running_control_plane(tmp_path, compatibility_runner=lambda *a, **kw: executions.append(a)) as second:
+        query = "/api/v1/operations?clientRequestId=request-1"
+        recovered, = json_response(api_request(second, query))["operations"]
+        assert recovered["operationId"] == operation.operation_id
+        assert recovered["attemptId"] == operation.attempt_id
+        assert recovered["status"] == "failed" and recovered["results"] == []
+        assert recovered["error"]["code"] == "COMPATIBILITY_CHECK_INTERRUPTED"
+        assert json_response(api_request(second, query))["operations"] == [recovered]
+    with running_control_plane(tmp_path) as third:
+        assert json_response(api_request(third, query))["operations"] == [recovered]
+    assert executions == []
+
+
+def test_unreadable_receipt_is_not_treated_as_permission_to_execute_again(tmp_path):
+    source = tmp_path / "empty.odb"
+    source.touch()
+    request = compatibility_payload(tmp_path, [source])
+    def empty_runner(*args, **kwargs):
+        return {"results": [{"path": str(source), "status": "empty"}]}
+
+    with running_control_plane(tmp_path, compatibility_runner=empty_runner,
+                               compatibility_settings_provider=fake_settings) as first:
+        op = json_response(api_request(first, "/api/v1/odb-compatibility-checks", method="POST", payload=request))
+        wait_for_operation(first, op["operationId"], {"succeeded"})
+    history = tmp_path / "runtime" / "odb-compatibility-receipts.sqlite3"
+    database = sqlite3.connect(history)
+    try:
+        with database:
+            database.execute("UPDATE compatibility_receipts SET payload = ?", ("{}",))
+    finally:
+        database.close()
+    with running_control_plane(tmp_path) as second:
+        for response in (api_request(second, "/api/v1/operations?clientRequestId=request-1"),
+                         api_request(second, "/api/v1/odb-compatibility-checks", method="POST", payload=request)):
+            assert response[0] == 503
+            assert json_response(response)["error"]["code"] == "COMPATIBILITY_HISTORY_UNAVAILABLE"
+        assert json_response(api_request(second, "/api/v1/operations"))["operations"] == []
 
 
 def test_compatibility_operation_reports_progress_results_and_events(

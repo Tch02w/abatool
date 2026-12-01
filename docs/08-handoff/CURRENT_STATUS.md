@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-后处理页 GIF 时长的 0.1 秒步进已修正。实窗读回 3.7 秒，41 帧和 101 帧的两份工程云图在统一时长模式均播放 3.70 秒。[操作、输出与验收范围](ACTIVE_TASKS/TASK-001-postprocessing.md#gif-时长输入与工程动画)
+当前 Windows 成品 `f4b46a1` 已修正 GIF 时长的 0.1 秒步进。实窗读回 3.7 秒，41 帧和 101 帧的两份工程云图在统一时长模式均播放 3.70 秒。[操作与输出](ACTIVE_TASKS/TASK-001-postprocessing.md#gif-时长输入与工程动画) · [八页导航与回归](ACTIVE_TASKS/TASK-002-migration.md#f4b46a1-成品与八页导航) · [安装程序](../05-development/INSTALLATION.md)
 
 12 月 1 日的成品 `d182781` 在正式窗口实测了兼容性检查超时后查询、后台退出后重开及随包 worker 的强制重查。完整回归通过 1348 项及 9 个子检查。八页导航、正式队列浅底减加按钮和开发机八项安装生命周期均已复验。版本过新的真实 ODB 和无开发工具的独立 Windows 仍待实测。[检查恢复](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复) · [成品与回归](ACTIVE_TASKS/TASK-002-migration.md#d182781-成品八页导航及回归) · [安装程序](../05-development/INSTALLATION.md)
 

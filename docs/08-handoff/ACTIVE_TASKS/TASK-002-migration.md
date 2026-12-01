@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## f4b46a1 成品与八页导航
+
+Windows x64 成品 `f4b46a1` 在空配置下依次打开八个页面，选中页签、标题和主要业务控件吻合，前后台正常退出。回执为 `GPTWork/navigation-f4b46a1-20261201/native-09cf8ec7/verified.json`。完整回归通过 1348 项和 9 个子检查，用时 447.44 秒，独立的 PySide 原生窗口启动检查也已通过。分别见 `GPTWork/restart-page-20261128/regression-20261201-202252/results.xml` 和 `GPTWork/native-gif-timing-20261201/qt.xml`。
+
+安装版在开发机完成从 `d182781` 升级等八项生命周期检查。补入正式截图后，文档导航、安装清单和随包说明的 76 项检查通过，见 `GPTWork/native-gif-timing-20261201/final-docs.xml`。无开发工具 Windows 和较新版本 ODB 的实物验收继续保留。[安装记录](../../05-development/INSTALLATION.md) · [正式后处理输入与动画](TASK-001-postprocessing.md#gif-时长输入与工程动画)
+
 ## d182781 成品、八页导航及回归
 
 Windows x64 免安装程序和正式安装程序均来自干净应用提交 `d182781e63f72a4b15df957d84dbf53e77db0932`。在空配置下实际选中八个业务页，各页标题、选中页签和主要业务控件均吻合，前后台正常退出。八页导航回执为 `GPTWork/navigation-d182781-d8455f67/native-b87395b1/verified.json`。[安装、升级与卸载](../../05-development/INSTALLATION.md) · [正式队列样式](TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)

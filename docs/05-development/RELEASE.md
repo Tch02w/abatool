@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-0f43629d4458/AbaqusTools/AbaqusTools.WinUI.exe`，应用来自干净提交 `237da5d1a8554b666caa5bb4d74f058ae0ca725b`。已逐文件核对 1701 份负载，清单 SHA-256 为 `cc5e369b339f664c8f784709131b5af838a4fc1399fa6a2a090477eec450b88c`。随包后台的 7 项检查及 20 个 Abaqus 脚本均已核对。回执为 `GPTWork/post-parity-20261201/release.json`。[八页导航及功能核对](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#后处理页的大目录与两代前端核对) · [安装与升级](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-c86a16bad742/AbaqusTools/AbaqusTools.WinUI.exe`，应用来自干净提交 `d427a9a370e74da3affbcac19e8377c2dc8328ea`。已逐项核对 1701 份负载、20 个 Abaqus 脚本及随包后台的 7 项检查，清单 SHA-256 为 `e6e4df92d733333febdeb49ee6fa92db002d9b36cfc9ad338988f2ba34cd614a`。成品在空配置实际打开八个业务页，正式队列的数字框经两次截图和一次交互复验。回执为 `GPTWork/group-parity-20261201/release.json`。[工程与页面](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#独立模型和对比组的前端对照) · [安装与升级](INSTALLATION.md)
+
+### 历史版本 237da5d
+
+该版 Windows x64 免安装入口为 `GPTWork/release-win-x64-0f43629d4458/AbaqusTools/AbaqusTools.WinUI.exe`，应用来自干净提交 `237da5d1a8554b666caa5bb4d74f058ae0ca725b`。已逐文件核对 1701 份负载，清单 SHA-256 为 `cc5e369b339f664c8f784709131b5af838a4fc1399fa6a2a090477eec450b88c`。回执为 `GPTWork/post-parity-20261201/release.json`。[八页导航及功能核对](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#后处理页的大目录与两代前端核对)
 
 ### 历史版本 f4b46a1
 

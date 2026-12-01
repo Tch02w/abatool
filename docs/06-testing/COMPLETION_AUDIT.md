@@ -4,6 +4,8 @@
 
 两代前端已用同源 GJA、GJB 核对新目录和混合分组的默认顺序。按旧 WinUI 格式保存的工作区保留原成员和独立模型位置。两次独立发布均已完成，命名组的旧版 PNG 减色差异已用同一 Abaqus/CAE 渲染请求单独复现。[工程实测](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [调色板复现](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#云图颜色与导出调色板)
 
+成品 `d427a9a` 独立导出的两份工程共有 28 个 CSV，逐文件与同配置基准一致。成品仍需在首次使用时手工恢复 PySide 保存的分组。旧配置文件在新窗口运行前后摘要相同。[分组与历史配置](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序)
+
 第 7 页的模型字段、分组、图例、升级、提取和渲染已达到迁移阶段 3 首项要求。真实窗口提交 GJA 与 GJB 同组，自动与手动上下限均落实到两者的 Abaqus 视口。两份新结果在第 8 页分别打开了同名荷载 CSV。两代前端的默认值、输出命名、失败重试及大批量操作对照仍列在同阶段第二项。[数据与续接点](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)
 
 ## 2026-11-28 核对结论

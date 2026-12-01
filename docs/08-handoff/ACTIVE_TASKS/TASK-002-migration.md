@@ -2,6 +2,8 @@
 
 ## 独立模型和对比组的前端对照
 
+成品 `d427a9a` 从空配置依次进入八个业务页，窗口、后台和运行描述文件均已正常退出或移除，见 `GPTWork/navigation-d427a9a-20261201/native-39de42eb/verified.json`。完整 Python 回归 1349 项和 9 个子检查通过，用时 412.50 秒，报告为 `GPTWork/restart-page-20261128/regression-20261201-231739/results.xml`。开发机的隔离标识完成安装升级等八项检查。[安装记录](../../05-development/INSTALLATION.md) · [正式队列数字框](TASK-004-ui-interaction.md)
+
 WinUI Release 构建通过。新目录实际进入两个独立组，旧工作区恢复原有位置；两代前端对同一对工程的初始与混合分组顺序一致。新工作区的执行主名和运行中组快照另外通过 40 项组间顺序、38 项范围及 34 项恢复检查。文档、README、安装清单、WinUI 页面约定及发现接口合计 136 项通过，旧 Qt 原生提交窗口独立启动检查通过。首轮全套测试发现一条检查固化了旧函数签名，补上两个实际调用的检查后已通过定向回归。证据见 `GPTWork/group-parity-20261201/domain-run.log`、`release-docs.xml` 和 `qt-final.xml`。[实际窗口与导出记录](TASK-001-postprocessing.md#新发现的模型及历史工作区顺序)
 
 ## 后处理页的大目录与两代前端核对

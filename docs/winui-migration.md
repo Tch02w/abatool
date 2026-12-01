@@ -12,6 +12,8 @@ WinUI 结果浏览已接入索引分页，并使用原生单元格显示 CSV 和
 
 ## 2026-10-28 日志阅读、数字输入与窗口布局
 
+该节记录最初的交互方案。当前发布版已采用左减、居中输入、右加的布局，两端各有浅底圆角按键，说明图标为实心 **i**。SSH 端口可直接输入。[正式队列截图](repowiki/images/queue-parallel-limit.png) · [数字框使用说明](repowiki/user-guide.md)
+
 作业概览轮询保留选区并在取消选择后显示最新日志；15 处数字输入恢复常驻右侧下/上折线、数值居中，并按用户认可的预览统一输入框外观。参数说明使用小问号悬停显示，移入弹层保持、离开关闭，无确认按钮。资源表单采用两列对齐和窄屏换行；队列设置行垂直居中；关闭导航容器的裸 Ctrl+7 自动提示并保留快捷键。新增按页面约束、DPI 和显示器工作区计算的最小窗口限制。精确实现、最新构建与验证边界见 [TASK-004](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md) 和 [交互说明](03-features/UI_INTERACTION.md)；此前隐藏/Compact 数字输入记录已被本次交互选择取代。业务页原生验收与整体迁移仍未完成。
 
 ## 2026-10-28 通用对象目录与首批提取方法（整体仍未完成）
@@ -167,7 +169,7 @@ WinUI 3 页面只依赖 ViewModel 和带版本的 DTO，不得直接操作 Pytho
 
 - [x] 完成第 7 页 19 列任务模型、分组/对比组、图例、批处理、升级、提取和渲染流程。[字段对应、双模型原生提交与结果核对](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)
 - [ ] 任务顺序、默认值、输出命名、失败重试与 PySide6 基线一致；大批量操作不阻塞 UI。
-  已核对 2,400 个文件的批量选择、反选中关闭、单组失败重试、14 份 CSV，以及新目录中命名组优先和独立模型的文件名顺序。旧 WinUI 工作区保留原有位置。动画默认帧率、无纵筋集合建议、批次防重名和命名组的完整颜色为有意保留的差异。直接沿用旧 PySide 已保存分组的迁移路径仍待核对。[窗口响应](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [分组与顺序](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [工程默认值](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
+  已核对 2,400 个文件的批量选择、反选中关闭、失败重试、两份工程的 28 个 CSV，以及新目录中命名组优先和独立模型的文件名顺序。旧 WinUI 工作区保留原有位置。动画默认帧率、无纵筋集合建议、批次防重名和命名组的完整颜色为有意保留的差异。旧 PySide 单独保存的分组文件尚未自动导入，在当前成品上已复现。[窗口响应](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [分组与顺序](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [工程默认值](08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#pyside-与-winui-的工程参数和失败重试)
 
 ### 阶段 4：新建作业、队列与概览（P0）
 

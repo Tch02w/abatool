@@ -1,6 +1,10 @@
 # Windows 安装、升级与卸载（F026）
 
-当前 Windows x64 安装程序为 `GPTWork/installer-literals-bba95d9/source/GPTWork/installer-win-x64-2206e3dc1434/AbaqusTools-0.1.0-win-x64-setup.exe`，来自干净提交 `bba95d9`，版本 0.1.0。未签名安装包为 126761531 字节，SHA-256 为 `a913f5b714168798bed7f09767b1bb3089f64ca599a4562083bcba349acae1d9`。[免安装程序](RELEASE.md)
+当前 Windows x64 安装程序位于 `GPTWork/installer-workspace-collision-3ce1350/source/GPTWork/installer-win-x64-2dfc3f1ef832/AbaqusTools-0.1.0-win-x64-setup.exe`。版本 0.1.0，源提交 `3ce1350`，正式安装包未签名，共 126782233 字节，SHA-256 为 `06d3a51f6116059685bb491e43ed50cf44308f0a9a7c1630e0d855c542162939`。[免安装入口及清单](RELEASE.md)
+
+## 历史版本 bba95d9
+
+该版安装程序为 `GPTWork/installer-literals-bba95d9/source/GPTWork/installer-win-x64-2206e3dc1434/AbaqusTools-0.1.0-win-x64-setup.exe`，版本 0.1.0。未签名安装包为 126761531 字节，SHA-256 为 `a913f5b714168798bed7f09767b1bb3089f64ca599a4562083bcba349acae1d9`。
 
 开发机的隔离标识已从 `741dc4e` 升级到本版，八项安装检查及中文向导通过。核对 1701 份负载、67 份使用说明及 1149 个本地链接。升级和卸载后分别核对 1 份和 13 份用户文件，测试标识的注册、快捷方式和进程已清除。回执为 `GPTWork/installer-literals-bba95d9/verified.json`。正式标识、SmartScreen 和无开发工具的独立 Windows 机器仍待验证。
 

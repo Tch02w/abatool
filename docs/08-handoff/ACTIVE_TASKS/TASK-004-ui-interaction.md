@@ -67,6 +67,8 @@ WinUI 作业概览从没有远端缓存开始，在记录锁仍被持有时，13
 
 ## 队列工具栏的浅底增减按钮
 
+在 Windows 成品 `3ce1350` 中，侧栏展开和收起时的 516 × 48 像素工具栏均与[手册截图](../../repowiki/images/queue-parallel-limit.png)逐字节一致，显示缩放为 96 DPI。初始值为 3，依次右加、左减、中间输入 7、改回 3，控件和显示文字均为预期值。三次窗口及随包后台正常关闭。回执为 `GPTWork/style-workspace-3ce1350-1bf52ea0/verified.json`。另用新配置逐一打开八页并核对各页特有控件，记录为 `GPTWork/navigation-workspace-3ce1350-20261202/native-c2da183a/verified.json`。
+
 在 `273d867` 成品的空队列中实际点右加、左减，再在中央直接输入 7 并恢复为 3。控件数值和显示文字按操作依次为 3、4、3、7、3，队列始终为空，前后台正常退出。`GPTWork/queue-toolbar-index-273d867/case3/capture.json` 保存各步记录。
 
 成品 `273d867` 在 96 DPI、侧栏展开和收起的两种最小窗口宽度下，再次截取实际工具栏。两张图片与下方参考 PNG 均逐字节相同，回执位于 `GPTWork/queue-toolbar-index-273d867/case1/capture.json` 和 `case2/capture.json`。

@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-36368ab7669d/AbaqusTools/AbaqusTools.WinUI.exe`，源提交为 `bba95d97795bc9c37b82f6138519fde7643857fb`。清单 SHA-256 为 `a42f2722f6ca629339a9537f6b42f3c25ad51ad650f7402b6ea2a691c3c17897`。已逐项核对 1701 份负载、20 个 Abaqus 脚本和随包后台的 7 项检查。八页可从新配置打开，正式队列的两次工具栏截图均与用户手册一致。构建回执为 `GPTWork/literal-groups-20261202/release.json`。[窗口与回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#含分号组名版本的成品验收) · [安装与升级](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-0ec711ff48da/AbaqusTools/AbaqusTools.WinUI.exe`，对应干净提交 `3ce1350f13a567d6beae5ae4d104adbaf73cc22c`。清单 SHA-256 为 `810a95f6948a835e0c9946cbd242e674848424061d5ca5279cafee61ba254319`。已核对 1701 份负载、20 个 worker 脚本、随包后台的 7 项检查，以及新配置中的八个原生页面。构建回执为 `GPTWork/workspace-collision-20261202/release.json`。[窗口与回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件) · [安装程序](INSTALLATION.md)
+
+### 历史版本 bba95d9
+
+该版免安装入口为 `GPTWork/release-win-x64-36368ab7669d/AbaqusTools/AbaqusTools.WinUI.exe`，清单 SHA-256 为 `a42f2722f6ca629339a9537f6b42f3c25ad51ad650f7402b6ea2a691c3c17897`。构建回执为 `GPTWork/literal-groups-20261202/release.json`。[窗口与回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#含分号组名版本的成品验收)
 
 ### 历史版本 741dc4e
 

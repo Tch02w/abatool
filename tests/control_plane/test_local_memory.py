@@ -204,6 +204,70 @@ def test_observations_reach_api_queue_and_persisted_profile_without_new_scanner(
             release.set()
 
 
+def test_final_sample_and_completion_share_one_durable_write_across_retry(tmp_path, monkeypatch):
+    item = queue_item(tmp_path, "last_sample")
+    path = tmp_path / "joblist.json"
+    save_joblist_state([], [item], path)
+    finish = threading.Event()
+    allow_write = threading.Event()
+    attempts = []
+    writes = []
+
+    def runner(row, _policy, controller, progress, _log):
+        attempts.append(row.attempt_id)
+        progress("solving", "running", 50, "")
+        controller.observer(observation(GB))
+        assert finish.wait(10)
+        manager._receive_observation(row.item_id, "obsolete-attempt", observation(9 * GB))
+        controller.observer(observation(2 * GB))
+        return LocalJobExecutionResult(STATUS_COMPLETED, "done", str(tmp_path), "fixture")
+
+    with running_control_plane(tmp_path, joblist_path=path, local_job_runner=runner) as runtime:
+        manager = runtime.local_queue_runtime
+        original_save = runtime.job_queue_service._save
+
+        def save(candidates, items):
+            row = items[0]
+            if row.status == STATUS_COMPLETED and not allow_write.is_set():
+                raise OSError("terminal queue write busy")
+            original_save(candidates, items)
+            writes.append((row.status, row.memory_peak_bytes))
+
+        monkeypatch.setattr(runtime.job_queue_service, "_save", save)
+        try:
+            assert runtime_control(runtime, "start")[0] == 202
+            wait_until(lambda: (STATUS_RUNNING, GB) in writes)
+            with manager._lock:
+                # The second sample arrives after the periodic write, just as the worker returns.
+                manager._next_observation_flush = float("inf")
+                finish.set()
+            wait_until(lambda: manager._pending_results)
+            durable = load_joblist_state(path, restore_active_state=False)[1][0]
+            assert (durable.status, durable.memory_peak_bytes, durable.memory_sample_count) == (STATUS_RUNNING, GB, 1)
+            assert manager._scheduling.core.get(item.job_id).state.value == "RUNNING"
+            with manager._lock:
+                allow_write.set()
+                manager._retry_results_after = 0
+                manager._wake.set()
+            wait_until(lambda: not manager._pending_results)
+            terminal = load_joblist_state(path, restore_active_state=False)[1][0]
+            assert terminal.status == STATUS_COMPLETED and terminal.attempt_id == attempts[0]
+            assert (terminal.memory_sample_count, terminal.memory_peak_bytes) == (2, 2 * GB)
+            assert terminal.memory_estimated_bytes >= 2 * GB and terminal.memory_observation_status == "ended"
+            assert not terminal.pids and terminal.rss_bytes == 0
+            assert len(attempts) == 1 and writes.count((STATUS_COMPLETED, 2 * GB)) == 1
+            assert (STATUS_RUNNING, 2 * GB) not in writes
+            repository = manager._scheduling.repository
+            events = [event["event_type"] for event in repository.load_events(job_id=item.job_id)]
+            assert events.count("EXECUTION_SUCCEEDED") == 1
+            assert events.index("EXECUTION_STARTED") < events.index("EXECUTION_SUCCEEDED")
+            profile = json.loads(repository.load_memory_profiles()[memory_profile_key(item)])
+            assert profile["peak"] == 2 * GB and profile["samples"] == 2
+        finally:
+            allow_write.set()
+            finish.set()
+
+
 def test_stale_or_future_timestamp_is_not_displayed_as_current_rss():
     for stamp in (1, time.time() + 60):
         item = _project_item({"job_name": "sample", "memory_observation_status": "observed",

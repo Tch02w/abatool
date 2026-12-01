@@ -584,12 +584,16 @@ class OdbResultBatchManager:
                         identity=identities,
                         message=child["progress"]["phase"],
                     )
+                    if stage is item["stages"][-1] and not stopped.is_set():
+                        # The last verified result and successful batch form one checkpoint.
+                        self._succeed(record)
+                        return
                     self._save(record)
             with self._lock:
                 if stopped.is_set():
                     raise InterruptedError("批量任务已停止，已完成结果保留")
-                item.update(status="succeeded", phase="全部完整结果已生成并校验")
-                self._save(record)
+                # Resuming a saved batch may only require rechecking existing results.
+                self._succeed(record)
         except Exception as error:  # noqa: BLE001 - worker failures must produce a durable terminal state.
             if child and child["status"] in ACTIVE | {"starting"}:
                 self._merge.cancel(child["operationId"])
@@ -608,6 +612,10 @@ class OdbResultBatchManager:
                 )
                 if not self._storage_error:
                     self._save(record)
+
+    def _succeed(self, record):
+        record["snapshot"].update(status="succeeded", phase="全部完整结果已生成并校验")
+        self._save(record)
 
     @staticmethod
     def _check_sources(record):

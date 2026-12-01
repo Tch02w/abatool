@@ -166,11 +166,11 @@ def test_result_persistence_is_not_a_cancellable_attempt(tmp_path, monkeypatch):
         manager = runtime.local_queue_runtime
         flush = manager._flush_observations
 
-        def gated_flush(*, force=False):
+        def gated_flush(*, force=False, final_update=None):
             if force:
                 writing.set()
                 assert release.wait(10)
-            return flush(force=force)
+            return flush(force=force, final_update=final_update)
 
         monkeypatch.setattr(manager, "_flush_observations", gated_flush)
         try:

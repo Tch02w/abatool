@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -706,7 +707,6 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             # The worker has returned. A slow or retried disk write cannot make it cancellable again.
             record.finishing = True
         try:
-            self._flush_observations(force=True)
             self._update_queue_item(
                 item.item_id,
                 status=result.status,
@@ -771,9 +771,10 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             self._pending_observations[item_id] = (record, observation, peak)
         self._wake.set()
 
-    def _flush_observations(self, *, force=False):
+    def _flush_observations(self, *, force=False, final_update=None):
+        """Commit pending samples and, for a returned worker, its final queue state together."""
         with self._lock:
-            if self._scheduler_closed:
+            if self._scheduler_closed and final_update is None:
                 return
             if not force and time.monotonic() < self._next_observation_flush:
                 return
@@ -797,13 +798,18 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     if item.attempt_id == record.attempt_id and record.active:
                         self._scheduling.memory.apply(item, observation, peak)
                 active_attempts = {item.attempt_id for item in items if item.status in ACTIVE_STATUSES}
-                for attempt_id in list(self._scheduling.memory.live_estimates):
-                    if attempt_id not in active_attempts:
-                        self._scheduling.memory.finish(attempt_id)
+                if final_update is not None:
+                    final_update(_candidates, items)
+                return self._scheduling.memory.live_estimates.keys() - active_attempts
 
-            self.queue_service.runtime_transaction(mutation)
+            # Keep the sample available for retry until both the queue and scheduler commit.
+            scheduler_transaction = self._scheduling.core.transaction() if final_update is not None else nullcontext()
+            with scheduler_transaction:
+                ended_attempts = self.queue_service.runtime_transaction(mutation)
             for item_id in pending:
                 self._pending_observations.pop(item_id, None)
+            for attempt_id in ended_attempts:
+                self._scheduling.memory.finish(attempt_id)
             self._scheduling.memory.flush()
 
     def _update_queue_item(
@@ -852,8 +858,11 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     item.memory_observation_status = "ended"
                 return
 
-        with self._lock, self._scheduling.core.transaction():
-            self.queue_service.runtime_transaction(mutation)
+        if clear_active:
+            self._flush_observations(force=True, final_update=mutation)
+        else:
+            with self._lock, self._scheduling.core.transaction():
+                self.queue_service.runtime_transaction(mutation)
 
     def prepare_shutdown(self, *, reserve: bool = True) -> dict[str, Any]:
         with self._lock:

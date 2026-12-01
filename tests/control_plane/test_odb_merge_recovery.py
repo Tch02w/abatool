@@ -281,6 +281,7 @@ def test_progress_is_coalesced_and_terminal_log_tail_is_durable(tmp_path, monkey
     monkeypatch.setattr(operations, "time", SimpleNamespace(monotonic=lambda: 100.0))
 
     def runner(req, progress, log, controller):
+        assert [r["snapshot"]["status"] for r in saves] == ["queued", "running"]
         for index in range(600):
             log(f"line {index}")
         return result(req)
@@ -296,13 +297,52 @@ def test_progress_is_coalesced_and_terminal_log_tail_is_durable(tmp_path, monkey
     monkeypatch.setattr(active._journal, "save", counted)
     try:
         final = wait(active, active.create(request(tmp_path))["operationId"])
-        assert len(saves) == 4  # admission, starting, running, terminal
+        assert [r["snapshot"]["status"] for r in saves] == [
+            "queued",
+            "running",
+            "succeeded",
+        ]
+        events, _ = active._events.replay()
+        assert [event.kind for event in events[:3]] == [
+            "odb.merge.queued",
+            "odb.merge.starting",
+            "odb.merge.running",
+        ]
         assert final["logs"] == [f"line {index}" for index in range(400, 600)]
     finally:
         active.close()
     reopened = manager(tmp_path / "history.sqlite3")
     try:
         assert reopened.get(final["operationId"])["logs"] == final["logs"]
+    finally:
+        reopened.close()
+
+
+def test_failed_prelaunch_checkpoint_never_runs_or_replays(tmp_path, monkeypatch):
+    calls = []
+    path = tmp_path / "history.sqlite3"
+    active = manager(path, lambda *args: calls.append(True))
+    save = active._journal.save
+
+    def deny_running(record):
+        if record["snapshot"]["status"] == "running":
+            raise sqlite3.OperationalError("disk full before launch")
+        save(record)
+
+    monkeypatch.setattr(active._journal, "save", deny_running)
+    payload = request(tmp_path)
+    try:
+        initial = active.create(payload)
+        final = wait(active, initial["operationId"])
+        assert final["status"] == "cancelled" and final["persistenceWarning"]
+    finally:
+        active.close()
+    reopened = manager(path, lambda *args: calls.append(True))
+    try:
+        recovered = reopened.create(payload)
+        assert recovered["operationId"] == initial["operationId"]
+        assert recovered["error"]["code"] == "ODB_MERGE_INTERRUPTED"
+        assert calls == []
     finally:
         reopened.close()
 

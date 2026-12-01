@@ -542,7 +542,11 @@ class OdbMergeOperationManager:
                 if operation.controller.cancel_requested:
                     self._finish_cancelled_locked(operation)
                     return
-                self._transition_locked(operation, STARTING, "odb.merge.starting")
+                # No work happens between these events. Commit the running
+                # checkpoint before releasing the lock or calling the runner.
+                self._transition_locked(
+                    operation, STARTING, "odb.merge.starting", persist=False
+                )
                 self._transition_locked(operation, RUNNING, "odb.merge.running")
                 if operation.controller.cancel_requested:
                     self._finish_cancelled_locked(operation)
@@ -642,13 +646,15 @@ class OdbMergeOperationManager:
         operation: OdbMergeOperation,
         status: str,
         event_kind: str,
+        *,
+        persist: bool = True,
     ) -> None:
         if status not in OPERATION_STATUSES:
             raise ValueError(f"Unsupported operation status: {status}")
         operation.status = status
         operation.updated_at = utc_now_text()
         operation.version += 1
-        self._emit_locked(operation, event_kind)
+        self._emit_locked(operation, event_kind, persist=persist)
 
     def _finish_cancelled_locked(self, operation: OdbMergeOperation) -> None:
         if operation.status in TERMINAL_STATUSES:
@@ -660,7 +666,7 @@ class OdbMergeOperationManager:
     def _emit_locked(
         self, operation: OdbMergeOperation, event_kind: str, *, persist: bool = True
     ) -> None:
-        # Status boundaries always reach disk; coalesce busy progress/log streams.
+        # Coalesce busy progress/log streams between durable execution checkpoints.
         if persist and (
             event_kind not in {"odb.merge.progress", "odb.merge.log"}
             or time.monotonic() - operation.checkpoint_at >= 0.5

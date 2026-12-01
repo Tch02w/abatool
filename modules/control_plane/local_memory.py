@@ -101,9 +101,10 @@ class LocalMemoryMonitor:
         state = self.service.tracking_states.get(item.attempt_id) or self.begin(item)
         now = time.monotonic()
         new_peak = item.memory_peak_bytes > state.memory_peak
-        if observation.observed_at <= self.last_samples.get(item.attempt_id, 0):
-            return
-        if new_peak or now >= state.next_sample_at:
+        # A disk retry needs the same estimate on a freshly loaded queue row,
+        # while each timestamp may contribute at most one sample.
+        new_sample = observation.observed_at > self.last_samples.get(item.attempt_id, 0)
+        if new_sample and (new_peak or now >= state.next_sample_at):
             usage = JobMemoryUsage(state.job_name, rss_bytes=max(item.memory_peak_bytes, observation.rss_bytes or 0),
                                    process_count=len(observation.pids), process_names=observation.process_names,
                                    pids=observation.pids)

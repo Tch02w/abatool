@@ -332,7 +332,8 @@ def test_cli_contract_and_import_graph_are_qt_free(tmp_path: Path) -> None:
         "-c",
         (
             "import sys; import modules.control_plane; "
-            "assert not any(name.startswith('PySide6') for name in sys.modules)"
+            "unexpected = {'PySide6', 'matplotlib', 'numpy', 'xlsxwriter'}.intersection(sys.modules); "
+            "assert not unexpected, sorted(unexpected)"
         ),
     ]
     completed = subprocess.run(

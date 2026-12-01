@@ -1,5 +1,9 @@
 # 功能定位索引
 
+F001/F022 的绘图和 Excel 导出依赖由 `modules/postprocessor/postprocess_core.py` 在实际生成图表、处理 PNG 或写工作簿时加载。启动回归在 `tests/control_plane/test_api.py`，导出检查在 `tests/postprocessor/test_animation.py`、`test_moment.py` 和 `test_load_resistance.py`。[后台启动与文件生成](POSTPROCESSING.md#后台启动与文件生成)
+
+F004/F005 收尾时的内存采样及终态由 `LocalQueueRuntimeManager._flush_observations` 和 `LocalMemoryMonitor.apply` 保存。失败后重试的回归见 `tests/control_plane/test_local_memory.py`。F012/F013 的最终阶段与启动前检查点分别在 `OdbResultBatchManager._run`、`OdbMergeOperationManager._run_operation`，故障回归在 `tests/control_plane/test_odb_result_batches.py` 和 `tests/control_plane/test_odb_merge_recovery.py`。[存盘次数与恢复验证](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#后台启动和任务收尾的存盘开销)
+
 F012、F023 的多步合并验收用例在 `tests/control_plane/test_odb_result_batches.py`。公共等待函数 `wait` 观察批次记录中的子任务和已验证阶段。`test_batch_wait_observes_durable_progress` 核对持续进展与停滞的区别。[完整回归记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-保护版本的完整回归)
 
 F003/F005 的 SSD 同名 INP 与前置文件核对入口为 `modules/submitter/local_workspace.py` 的 `stage_workspace_inputs`，Qt 准备任务通过 `modules/submitter/workspace_prepare.py` 的 `execute_workspace_prepare` 复用。文件身份、逐块内容核对及并发创建的回归在 `tests/submitter/test_workspace_input_collisions.py`；取消和源变化在 `tests/submitter/test_local_workspace_safety.py`。[工作目录准备](LOCAL_WORKSPACE.md#文件写入和命令)

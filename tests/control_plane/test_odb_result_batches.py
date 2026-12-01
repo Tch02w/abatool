@@ -254,7 +254,8 @@ with managers(directory, service, runner) as (batch, merge):
     print(os.getpid(), flush=True)
     original = batch._save
     def checkpoint(record):
-        if record["snapshot"]["stages"][0]["result"] is not None:
+        stage_index = -1 if sys.argv[2] == "final" else 0
+        if record["snapshot"]["stages"][stage_index]["result"] is not None:
             os._exit(77)
         return original(record)
     batch._save = checkpoint
@@ -293,8 +294,9 @@ def crash(directory, mode="published"):
         process.communicate(timeout=10)
 
 
-def test_real_restart_reuses_published_child_then_continues(tmp_path):
-    crash(tmp_path)
+@pytest.mark.parametrize("mode,completed", [("published", 1), ("final", 3)])
+def test_real_restart_reuses_published_child_then_continues(tmp_path, mode, completed):
+    crash(tmp_path, mode)
     calls = []
 
     def runner(req, *args):
@@ -309,9 +311,50 @@ def test_real_restart_reuses_published_child_then_continues(tmp_path):
         assert initial["status"] == "suspended"
         done = wait(batch, batch.resume(initial["operationId"])["operationId"])
         assert done["status"] == "succeeded"
-        assert calls == ["left", "right"]
+        steps = ["common", "left", "right"]
+        assert done["completedSteps"] == 3
+        assert calls == steps[completed:]
         assert len(merge.list_snapshots()) == 3
-        assert (tmp_path / "calls.txt").read_text().splitlines() == ["common"]
+        assert (tmp_path / "calls.txt").read_text().splitlines() == steps[:completed]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_final_verified_result_and_terminal_checkpoint(tmp_path, monkeypatch, cancel):
+    import modules.control_plane.odb_result_batches as batches
+
+    service = graph(tmp_path)
+    payload = request()
+    payload["source"]["targetNodeIds"] = ["common"]
+    with managers(tmp_path, service) as (batch, _):
+        save = batch._journal.save
+        identity = batches._identity
+        complete_writes = []
+
+        def counted(record):
+            save(record)
+            snapshot = record["snapshot"]
+            if snapshot["stages"][-1]["result"]:
+                complete_writes.append(snapshot["status"])
+
+        def hash_then_cancel(path, stopped):
+            verified = identity(path, stopped)
+            if cancel and Path(path).suffix == ".json":
+                batch.cancel(batch.list_snapshots()[0]["operationId"])
+            return verified
+
+        monkeypatch.setattr(batch._journal, "save", counted)
+        monkeypatch.setattr(batches, "_identity", hash_then_cancel)
+        done = wait(batch, batch.create(payload)["operationId"])
+        status = "cancelled" if cancel else "succeeded"
+        assert done["completedSteps"] == 1 and done["status"] == status
+        assert complete_writes == (
+            ["cancelling", "cancelled"] if cancel else ["succeeded"]
+        )
+    with managers(
+        tmp_path, service, lambda *args: pytest.fail("Replayed completed child")
+    ) as (batch, _):
+        restored = batch.create(payload)
+        assert restored["status"] == status and restored["results"] == done["results"]
 
 
 def test_interrupted_child_is_never_relaunched(tmp_path):

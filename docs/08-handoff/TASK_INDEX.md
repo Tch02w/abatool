@@ -1,5 +1,7 @@
 # 任务索引
 
+F001/F004/F005/F012/F013/F022 的启动、收尾及故障恢复见[后台启动和任务收尾的存盘开销](ACTIVE_TASKS/TASK-002-migration.md#后台启动和任务收尾的存盘开销)。数字框的第 2 款布局和第 3 款浅底按钮见[正式窗口截图](../repowiki/images/queue-parallel-limit.png)。
+
 `11f5550` 的使用说明已按失败作业的实际恢复顺序随包验证。两端界面和正式后台的检查见[失败后在原行重试](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)，浅底加减键与八页复验见[正式窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)，安装及升级见[开发机实测](../05-development/INSTALLATION.md)。
 
 F003/F005 验收记录列出了 SSD 工作目录已有不同内容的同名文件时，两代界面的启动行为与重试步骤。[SSD 同名输入及前置文件](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)

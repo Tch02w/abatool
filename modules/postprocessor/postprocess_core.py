@@ -13,10 +13,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
 
-import numpy as np
-import xlsxwriter
-from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.figure import Figure
 from PIL import GifImagePlugin, Image, ImageChops
 
 from .file_attributes import hide_internal_result_json_files
@@ -24,6 +20,9 @@ from .file_attributes import hide_internal_result_json_files
 
 def _file_plot(figsize):
     """Export without GUI managers or changing the caller's Matplotlib backend."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
     figure = Figure(figsize=figsize, constrained_layout=True)
     FigureCanvasAgg(figure)
     return figure, figure.subplots()
@@ -42,6 +41,8 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 
 def normalize_white_backgrounds(output_dir: Path) -> int:
     """Make Abaqus near-white (254) pixels strict RGB white without touching #F2F2F2."""
+    import numpy as np
+
     paths = []
     for folder_name in ("frames", "contours"):
         root = output_dir / folder_name
@@ -55,6 +56,7 @@ def normalize_white_backgrounds(output_dir: Path) -> int:
 
 def build_transparent_backgrounds(output_dir: Path) -> int:
     """Create transparent PNG copies while preserving every Abaqus source PNG."""
+    import numpy as np
 
     count = 0
     for folder_name in ("frames", "contours"):
@@ -822,6 +824,8 @@ def _pile_axial_method_summary(method: str) -> str:
 
 
 def build_xlsx(output_dir: Path) -> Path:
+    import xlsxwriter
+
     target = output_dir/"summary.xlsx"; workbook = xlsxwriter.Workbook(target)
     title = workbook.add_format({"bold": True, "font_color": "white", "bg_color": "#134E4A", "font_size": 16})
     header = workbook.add_format({"bold": True, "font_color": "white", "bg_color": "#0F766E", "border": 1})

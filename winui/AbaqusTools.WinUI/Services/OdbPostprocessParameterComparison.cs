@@ -43,7 +43,17 @@ public sealed class OdbPostprocessParameterComparison
         new(nameof(OdbPostprocessJobDraft.RebarDiameterMm), "纵筋直径 (mm)", d => d.RebarDiameterMm.ToString("R", NumericCulture),
             (d, v) => d.RebarDiameterMm = double.Parse(v, NumberStyles.Float, NumericCulture)),
     ]);
-    private static readonly IReadOnlyDictionary<string, OdbComparisonField> ByKey = Fields.ToDictionary(f => f.Key);
+    private static readonly IReadOnlyDictionary<string, OdbComparisonField> ByKey = Fields.ToDictionary(f => f.Key, StringComparer.OrdinalIgnoreCase);
+
+    internal static void ApplyLegacyInputs(Dictionary<string, string?> inputs, OdbPostprocessJobDraft target, OdbPostprocessJobDraft suggested)
+    {
+        foreach (var (key, value) in inputs)
+        {
+            if (!ByKey.TryGetValue(key, out var field))
+                throw new InvalidDataException($"未识别的旧版提取参数：{key}");
+            field.Write(target, value ?? field.Read(suggested));
+        }
+    }
 
     private sealed record Model(OdbPostprocessScanItem Scan, OdbPostprocessJobDraft Original)
     {
@@ -121,7 +131,6 @@ public sealed class OdbPostprocessParameterComparison
             var actualChanges = model.Edits.Keys.Where(key => ByKey[key].Read(candidate) != ByKey[key].Read(model.Original)).ToArray();
             if (actualChanges.Length == 0) continue;
             problems.AddRange(ValidateDraft(path, model.Scan, candidate));
-            ValidateSequences(model.Scan, candidate, problems);
             if (candidate.ReinforcementMode == "none")
                 foreach (var key in actualChanges.Where(k => k is nameof(OdbPostprocessJobDraft.RebarSet)
                     or nameof(OdbPostprocessJobDraft.LongitudinalMaterial) or nameof(OdbPostprocessJobDraft.RebarDiameterMm)))
@@ -159,6 +168,7 @@ public sealed class OdbPostprocessParameterComparison
         if (d.PileType is not ("RC" or "CFST")) Add(nameof(d.PileType), "请选择桩体类型");
         if (!double.IsFinite(d.RebarDiameterMm) || d.RebarDiameterMm < 1 || d.RebarDiameterMm > 100)
             Add(nameof(d.RebarDiameterMm), "纵筋直径应为 1–100 mm");
+        ValidateSequences(scan, d, issues);
         return issues;
     }
 

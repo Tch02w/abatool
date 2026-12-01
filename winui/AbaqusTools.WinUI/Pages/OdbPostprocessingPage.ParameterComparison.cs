@@ -59,7 +59,7 @@ public sealed partial class OdbPostprocessingPage
                     if (!TrySaveWorkspaceChange(workspace =>
                     {
                         foreach (var saved in workspace.Rows)
-                            if (changes.TryGetValue(saved.Path, out var value)) saved.Draft = value;
+                            if (changes.TryGetValue(saved.Path, out var value)) saved.SetEditedDraft(value);
                     }, editor.ShowError))
                     {
                         return;

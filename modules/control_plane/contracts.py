@@ -69,10 +69,11 @@ class OdbDiscoveryRequest:
     root: str
     recursive: bool = True
     schema_version: int = SCHEMA_VERSION
+    include_legacy_workspace: bool = False
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> OdbDiscoveryRequest:
-        allowed_fields = {"schemaVersion", "root", "recursive"}
+        allowed_fields = {"schemaVersion", "root", "recursive", "includeLegacyWorkspace"}
         unknown_fields = sorted(set(payload) - allowed_fields)
         if unknown_fields:
             raise ApiProblem(
@@ -110,10 +111,14 @@ class OdbDiscoveryRequest:
                 "recursive 必须是布尔值",
             )
 
+        legacy = payload.get("includeLegacyWorkspace", False)
+        if not isinstance(legacy, bool):
+            raise ApiProblem(400, "INVALID_LEGACY_WORKSPACE_FLAG", "includeLegacyWorkspace 必须是布尔值")
         return cls(
             root=root.strip(),
             recursive=recursive,
             schema_version=SCHEMA_VERSION,
+            include_legacy_workspace=legacy,
         )
 
 
@@ -270,6 +275,7 @@ class OdbDiscoveryResponse:
     odbs: tuple[OdbFileDto, ...]
     warnings: tuple[str, ...] = ()
     event_cursor: int = 0
+    legacy_workspace: Mapping[str, Any] | None = None
 
     def as_payload(self) -> dict[str, Any]:
         return {
@@ -281,6 +287,7 @@ class OdbDiscoveryResponse:
             "count": len(self.odbs),
             "warnings": list(self.warnings),
             "eventCursor": self.event_cursor,
+            **({"legacyWorkspace": self.legacy_workspace} if self.legacy_workspace is not None else {}),
         }
 
 

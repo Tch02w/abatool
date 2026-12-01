@@ -211,7 +211,10 @@
                 <StackPanel Spacing="12">
                     <Border Padding="{StaticResource WorkbenchCardPadding}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
                         <StackPanel Spacing="10">
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="选择与对比组" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Text="选择与对比组" />
+                                <Button Grid.Column="1" x:Name="ImportLegacyButton" Content="从旧版导入…" Visibility="Collapsed" Click="OnImportLegacyClicked" />
+                            </Grid>
                             <TextBlock x:Name="SelectedPlanText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="选择 ODB 后可编辑参数" TextWrapping="Wrap" />
                             <Button x:Name="StructureBrowserButton" Content="浏览实例、集合与可用输出…" HorizontalAlignment="Stretch" Click="OnStructureBrowserClicked" IsEnabled="False" />
                             <Grid ColumnSpacing="6">

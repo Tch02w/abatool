@@ -49,6 +49,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private readonly Dictionary<string, List<string>> _groupMemberOrder = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _groupExecutionOrder = [];
     private List<string>? _groupCreationOrder = [];
+    private List<OdbPostprocessSavedRow> _unavailableRows = [];
+    private OdbLegacyPostprocessWorkspace? _legacyWorkspace;
     private readonly OdbPostprocessWorkspaceStore _workspaceStore = new(Path.Combine(
         WorkbenchProfile.Current.StateDirectory, "postprocess-workspaces"));
     private readonly HashSet<string> _unreadableWorkspaces = new(StringComparer.OrdinalIgnoreCase);
@@ -500,6 +502,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 && !_unreadableWorkspaces.Contains(PathKey(result.Root));
             var refreshed = OdbDiscoveryReconciler.Reconcile(result.Odbs, previousRows, selectedPaths, sameRoot);
             OdbPostprocessWorkspace? saved = null;
+            _legacyWorkspace = null;
+            try { _legacyWorkspace = OdbLegacyPostprocessWorkspace.Read(result.LegacyWorkspace, result.Root); }
+            catch (Exception error) { ShowWarning(error.Message, "旧版配置无法读取"); }
+            var autoImported = false;
             if (!sameRoot)
             {
                 try
@@ -511,6 +517,28 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 {
                     _unreadableWorkspaces.Add(PathKey(result.Root));
                     ShowWarning($"已保留原配置文件，未覆盖：{exception.Message}", "无法恢复后处理配置");
+                }
+                await LoadWorkspaceRecoveryAsync(result.Root, saved);
+                if (saved is null && _legacyWorkspace is not null && !DraftPending && !_unreadableWorkspaces.Contains(PathKey(result.Root)))
+                {
+                    var candidate = new OdbPostprocessWorkspace();
+                    try
+                    {
+                        _legacyWorkspace.ApplyTo(candidate, refreshed.Rows.Select(r => r.Path).ToArray());
+                        autoImported = _workspaceStore.TryCreate(result.Root, candidate);
+                        if (autoImported) saved = candidate;
+                        else
+                        {
+                            try { saved = _workspaceStore.Load(result.Root); }
+                            catch { _unreadableWorkspaces.Add(PathKey(result.Root)); throw; }
+                        }
+                        _workspaceBasis = OdbPostprocessDraftRecovery.Fingerprint(saved);
+                        _lastSavedOutput = saved?.Output ?? new();
+                    }
+                    catch (Exception error)
+                    {
+                        ShowWarning(error.Message, "旧版配置未能导入");
+                    }
                 }
             }
             ResetCompatibilityPresentation();
@@ -526,35 +554,32 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (!sameRoot) RestoreOutputOptions(saved?.Output ?? new OdbPostprocessOutputOptions());
             if (saved is not null)
                 foreach (var pair in saved.Legends) _legendOverridesByGroup[pair.Key] = pair.Value;
-            var savedRows = saved?.Rows.ToDictionary(item => PathKey(item.Path), StringComparer.OrdinalIgnoreCase);
-            if (savedRows is not null)
-            {
-                foreach (var row in refreshed.Rows)
-                {
-                    if (!savedRows.TryGetValue(PathKey(row.Path), out var previous)) continue;
-                    row.ComparisonGroup = previous.Group;
-                    if (previous.Draft is not null) row.UpdatePostprocessJob(previous.Draft);
-                    row.MarkStructureAnalysisIncomplete("已恢复参数草稿，请重新读取 ODB 结构。");
-                }
-            }
+            var discoveredPaths = refreshed.Rows.Select(r => PathKey(r.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var selectedBefore = selectedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var remembered = sameRoot ? _unavailableRows.Concat(previousRows.Where(r => !discoveredPaths.Contains(PathKey(r.Path)))
+                .Select(r => r.SaveSettings(selectedBefore.Contains(r.Path)))) : saved?.AllRows ?? [];
+            var savedRows = remembered.ToDictionary(item => PathKey(item.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var row in refreshed.Rows)
+                if (savedRows.TryGetValue(PathKey(row.Path), out var previous)) row.RestoreSettings(previous);
+            _unavailableRows = savedRows.Where(p => !discoveredPaths.Contains(p.Key)).Select(p => p.Value).ToList();
             ReplaceOdbRows(refreshed.Rows);
 
             // Old workspaces sometimes kept a group only on its members. Keep
             // its name available if a refresh no longer finds the last member.
             var previousGroups = sameRoot ? previousRows.Select(row => row.ComparisonGroup)
-                : saved?.Rows.Select(row => row.Group) ?? [];
+                : saved?.AllRows.Select(row => row.Group) ?? [];
             var memberGroups = _odbItems.SelectMany(row => ParseGroupNames(row.ComparisonGroup));
             foreach (var name in previousGroups.SelectMany(ParseGroupNames).Except(memberGroups, StringComparer.OrdinalIgnoreCase))
                 _groupMemberOrder.TryAdd(name, []);
 
-            var restoredSelection = savedRows is null ? refreshed.SelectedRows : refreshed.Rows.Where(row =>
-                savedRows.TryGetValue(PathKey(row.Path), out var previous) && previous.Selected).ToArray();
+            var discoverySelection = refreshed.SelectedRows.ToHashSet();
+            var restoredSelection = refreshed.Rows.Where(row => savedRows.TryGetValue(PathKey(row.Path), out var previous)
+                ? previous.Selected : (sameRoot || saved is null) && discoverySelection.Contains(row)).ToArray();
             await RestoreOdbSelectionAsync(restoredSelection);
 
             RootTextBox.Text = result.Root;
             _lastDiscoveryRoot = result.Root;
             _resultLocations.DiscoveryAccepted(result.Root);
-            if (!sameRoot) await LoadWorkspaceRecoveryAsync(result.Root, saved);
             ResultCountText.Text = $"{result.Count} 个";
             DiscoveryMetadataText.Text = $"游标 {result.EventCursor} · {FormatDiscoveryId(result.DiscoveryId)}";
             EmptyState.Visibility = result.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -566,6 +591,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                     string.Join(Environment.NewLine, result.Warnings),
                     "扫描完成，但有警告");
             }
+            else if (autoImported)
+                ShowSuccess($"已载入 {_legacyWorkspace!.Groups.Count} 个旧版对比组和 {_legacyWorkspace.Rows.Count} 份模型设置。请读取结构以核对参数。", "旧版后处理设置已导入");
             else if (requestedRoot is null)
                 App.Current.MainWindow.ShowFeedback("ODB 扫描完成", $"发现 {result.Count} 个 ODB。",
                     result.Count > 0 ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
@@ -687,11 +714,12 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (next.GroupCreationOrder is { } created)
             {
                 var names = next.GroupMemberOrder.Keys.Concat(next.Legends.Keys)
-                    .Concat(next.Rows.SelectMany(row => ParseGroupNames(row.Group)));
+                    .Concat(next.AllRows.SelectMany(row => ParseGroupNames(row.Group)));
                 next.GroupCreationOrder = [.. OdbComparisonGroups.OrderGroupNames(names, created)];
             }
             CommitWorkspace(_lastDiscoveryRoot, next);
             _groupCreationOrder = next.GroupCreationOrder;
+            _unavailableRows = next.UnavailableRows ?? [];
             return true;
         }
         catch (Exception error)
@@ -702,12 +730,13 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
     }
 
-    private void CommitWorkspace(string root, OdbPostprocessWorkspace workspace)
+    private string? CommitWorkspace(string root, OdbPostprocessWorkspace workspace, bool keepPrevious = false)
     {
         var basis = OdbPostprocessDraftRecovery.Fingerprint(workspace);
-        _workspaceStore.Save(root, workspace);
+        var backup = _workspaceStore.Write(root, workspace, keepPrevious);
         _workspaceBasis = basis;
         _lastSavedOutput = workspace.Output;
+        return backup;
     }
 
     private OdbPostprocessOutputOptions CaptureOutputOptions() => new()
@@ -1281,7 +1310,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         if (draft is not null)
         {
             if (!TrySaveWorkspaceChange(next =>
-                next.Rows.Single(saved => string.Equals(saved.Path, row.Path, StringComparison.OrdinalIgnoreCase)).Draft = draft)) return;
+                next.Rows.Single(saved => string.Equals(saved.Path, row.Path, StringComparison.OrdinalIgnoreCase)).SetEditedDraft(draft))) return;
             row.UpdatePostprocessJob(draft);
             if (await CompleteDialogDraftAsync("提取参数", PathKey(row.Path)))
                 ShowSuccess(row.Name, "提取参数已保存");
@@ -2088,6 +2117,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         GroupOrderButton.IsEnabled = idle && _odbItems.Any(row => ParseGroupNames(row.ComparisonGroup).Length > 0);
         CreateGroupsButton.IsEnabled = idle && _lastDiscoveryRoot is not null
             && !_unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot));
+        ImportLegacyButton.Visibility = _legacyWorkspace is not null && _lastDiscoveryRoot is not null ? Visibility.Visible : Visibility.Collapsed;
+        ImportLegacyButton.IsEnabled = canStartOtherOperation && CreateGroupsButton.IsEnabled
+            && string.Equals(OdbPostprocessResultLocations.FullPath(RootTextBox.Text),
+                OdbPostprocessResultLocations.FullPath(_lastDiscoveryRoot), StringComparison.OrdinalIgnoreCase);
         GroupExecutionOrderButton.IsEnabled = CreateGroupsButton.IsEnabled
             && string.Equals(OdbPostprocessResultLocations.FullPath(RootTextBox.Text),
                 OdbPostprocessResultLocations.FullPath(_lastDiscoveryRoot), StringComparison.OrdinalIgnoreCase)

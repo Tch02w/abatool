@@ -14,6 +14,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _comparisonGroup = "";
     private bool _hasPostprocessConfiguration;
     private bool _hasEditedPostprocessJob;
+    private Dictionary<string, string?>? _legacyInputs;
 
     public OdbFileRow(OdbDiscoveryItem item)
     {
@@ -38,6 +39,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             ComparisonGroup = ComparisonGroup,
             PostprocessJob = PostprocessJob?.Clone(),
             _hasEditedPostprocessJob = _hasEditedPostprocessJob,
+            _legacyInputs = _legacyInputs,
         };
         if (item.SizeBytes == SizeBytes && item.ModifiedAt == ModifiedAt)
         {
@@ -187,6 +189,8 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         ScanDetails = scan;
         var draft = _hasEditedPostprocessJob && PostprocessJob is not null
             ? PostprocessJob.Clone() : scan.Suggested.Clone();
+        if (_legacyInputs is not null && string.IsNullOrWhiteSpace(scan.Error))
+            OdbPostprocessParameterComparison.ApplyLegacyInputs(_legacyInputs, draft, scan.Suggested);
         draft.Path = Path;
         PostprocessJob = draft;
         RefreshConfigurationState();
@@ -211,9 +215,34 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         draft = draft.Clone();
         draft.Path = Path;
         PostprocessJob = draft;
+        _legacyInputs = null;
         _hasEditedPostprocessJob = true;
         RefreshConfigurationState();
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostprocessJob)));
+    }
+
+    internal OdbPostprocessSavedRow SaveSettings(bool selected) => new()
+    {
+        Path = Path, Group = ComparisonGroup, Selected = selected, Draft = PostprocessJob?.Clone(),
+        LegacyInputs = _legacyInputs is null ? null : new(_legacyInputs),
+    };
+
+    internal void RestoreSettings(OdbPostprocessSavedRow saved)
+    {
+        ComparisonGroup = saved.Group;
+        PostprocessJob = saved.Draft?.Clone();
+        if (PostprocessJob is not null) PostprocessJob.Path = Path;
+        _hasEditedPostprocessJob = PostprocessJob is not null;
+        _legacyInputs = saved.LegacyInputs;
+        MarkStructureAnalysisIncomplete(_legacyInputs is null ? "已恢复参数草稿，请重新读取 ODB 结构。" : "已载入旧版设置，请读取 ODB 结构以核对提取参数。");
+    }
+
+    internal OdbFileRow CopyWithSettings(OdbPostprocessSavedRow saved)
+    {
+        var copy = new OdbFileRow(new() { Path = Path, RelativePath = RelativePath, Name = Name,
+            SizeBytes = SizeBytes, ModifiedAt = ModifiedAt, FileNameOrder = FileNameOrder });
+        copy.RestoreSettings(saved);
+        return copy;
     }
 
     private void RefreshConfigurationState()

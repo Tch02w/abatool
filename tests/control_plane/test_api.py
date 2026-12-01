@@ -173,6 +173,29 @@ def test_health_requires_bearer_token_and_matches_descriptor(tmp_path: Path) -> 
     assert not runtime.descriptor_path.exists()
 
 
+def test_discovery_legacy_settings_are_optional_and_errors_do_not_hide_models(tmp_path, monkeypatch):
+    root = tmp_path / "当前工程"
+    root.mkdir()
+    profile = tmp_path / "legacy"
+    profile.mkdir()
+    monkeypatch.setenv("ABAQUS_POSTPROCESSOR_DATA_DIR", str(profile))
+    source = profile / "project_state.json"
+    source.write_text(json.dumps({"folders": {str(root): {"groups": {"a": {"name": "空组"}}}}}), encoding="utf8")
+    with running_control_plane(tmp_path) as runtime:
+        def discover(**options):
+            return api_request(runtime, "/api/v1/odb-discoveries", method="POST",
+                               payload={"schemaVersion": 1, "root": str(root), **options})
+        assert "odb.postprocess.legacy-workspace-v1" in json_response(api_request(runtime, "/healthz"))["capabilities"]
+        assert "legacyWorkspace" not in json_response(discover())
+        assert json_response(discover(includeLegacyWorkspace=True))["legacyWorkspace"]["groups"][0]["name"] == "空组"
+        assert discover(includeLegacyWorkspace=1)[0] == 400
+        source.write_bytes(b"{damaged")
+        assert not json_response(discover())["warnings"]
+        res = discover(includeLegacyWorkspace=True)
+        assert res[0] == 200 and "project_state.json" in json_response(res)["warnings"][0]
+        assert "legacyWorkspace" not in json_response(res) and source.read_bytes() == b"{damaged"
+
+
 def test_authentication_rejects_non_ascii_tokens_without_internal_error(
     tmp_path: Path,
 ) -> None:

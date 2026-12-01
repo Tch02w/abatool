@@ -10,6 +10,10 @@ public sealed class OdbPostprocessWorkspace
     public int Version { get; set; } = 1;
     public OdbPostprocessOutputOptions Output { get; set; } = new();
     public List<OdbPostprocessSavedRow> Rows { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<OdbPostprocessSavedRow>? UnavailableRows { get; set; }
+    [JsonIgnore]
+    public IEnumerable<OdbPostprocessSavedRow> AllRows => Rows.Concat(UnavailableRows ?? []);
     // Earlier WinUI workspaces interleaved independent models with named groups.
     // A new directory starts with an empty catalog and runs its named groups first.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -77,6 +81,21 @@ public sealed class OdbPostprocessSavedRow
     public string Group { get; set; } = "";
     public bool Selected { get; set; }
     public OdbPostprocessJobDraft? Draft { get; set; }
+    // Null entries mean "use the next structure scan's suggested value".
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string?>? LegacyInputs { get; set; }
+
+    internal void SetEditedDraft(OdbPostprocessJobDraft draft)
+    {
+        Draft = draft;
+        LegacyInputs = null;
+    }
+
+    internal OdbPostprocessSavedRow Copy() => new()
+    {
+        Path = Path, Selected = Selected, Group = Group, Draft = Draft?.Clone(),
+        LegacyInputs = LegacyInputs is null ? null : new(LegacyInputs),
+    };
 }
 
 /// <summary>Only editable drafts are persisted; never persist structure validity.</summary>
@@ -107,17 +126,29 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
             || state.GroupExecutionOrder.Any(string.IsNullOrWhiteSpace)
             || state.GroupCreationOrder?.Any(string.IsNullOrWhiteSpace) == true
             || state.GroupMemberOrder.Any(pair => pair.Value is null || pair.Value.Any(string.IsNullOrWhiteSpace))
-            || state.Rows.Any(row => row is null || string.IsNullOrWhiteSpace(row.Path) || row.Group is null)
+            || state.AllRows.Any(row => row is null || string.IsNullOrWhiteSpace(row.Path) || row.Group is null)
             || state.Legends.Any(group => group.Value is null || group.Value.Any(field => field.Value is null)))
             throw new InvalidDataException("后处理配置版本或内容无效。");
         state.Output.Validate();
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in state.Rows)
+        foreach (var row in state.AllRows)
+        {
             if (!paths.Add(System.IO.Path.GetFullPath(row.Path)))
                 throw new InvalidDataException("后处理配置包含重复的 ODB 路径。");
+            if (row.LegacyInputs is not null)
+                OdbPostprocessParameterComparison.ApplyLegacyInputs(row.LegacyInputs, new(), new());
+        }
     }
 
-    public void Save(string root, OdbPostprocessWorkspace state)
+    public void Save(string root, OdbPostprocessWorkspace state) => Write(root, state, false);
+
+    internal bool TryCreate(string root, OdbPostprocessWorkspace state)
+    {
+        try { Write(root, state, false, createOnly: true); return true; }
+        catch (IOException) when (File.Exists(FilePath(root))) { return false; }
+    }
+
+    internal string? Write(string root, OdbPostprocessWorkspace state, bool keepPrevious, bool createOnly = false)
     {
         Validate(state);
         var json = JsonSerializer.Serialize(state, JsonOptions);
@@ -127,7 +158,14 @@ public sealed class OdbPostprocessWorkspaceStore(string directory)
         try
         {
             File.WriteAllText(temporary, json);
-            File.Move(temporary, path, overwrite: true);
+            if (keepPrevious && File.Exists(path))
+            {
+                var backup = path + "." + Guid.NewGuid().ToString("N") + ".before-pyside.bak";
+                File.Replace(temporary, path, backup);
+                return backup;
+            }
+            File.Move(temporary, path, overwrite: !keepPrevious && !createOnly);
+            return null;
         }
         finally
         {

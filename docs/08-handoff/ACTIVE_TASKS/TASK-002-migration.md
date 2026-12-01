@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 旧后处理工程的窗口验收与回归
+
+旧版实窗保存的两份实际工程设置已在新版 WinUI 通过调用随项目的 Abaqus 2025 工具完成提取。首次迁入、已有工作区优先、确认/取消、备份、过滤后的成员恢复见[旧工程导入验收](TASK-001-postprocessing.md#从-pyside-恢复旧工程)。现有 WinUI 参数编辑或草稿恢复入口继续使用相同的模型与工作区存储。
+
+完整回归通过 1356 项和 9 个子检查，用时 389.14 秒。报告为 `GPTWork/legacy-workspace-20261202/regression-20261202-003010/results.xml`。文档导航单独通过 52 项。C# 领域检查在 `domain-run.log`，第一轮发现测试中一个可空集合缺少标注，修正后所有领域检查通过。旧版原生窗口和开发机发行包另外核验。独立无开发工具 Windows、真实硬件和跨环境验证仍见[完整交付清单](../../06-testing/COMPLETION_AUDIT.md)。
+
 ## 独立模型和对比组的前端对照
 
 成品 `d427a9a` 从空配置依次进入八个业务页，窗口、后台和运行描述文件均已正常退出或移除，见 `GPTWork/navigation-d427a9a-20261201/native-39de42eb/verified.json`。完整 Python 回归 1349 项和 9 个子检查通过，用时 412.50 秒，报告为 `GPTWork/restart-page-20261128/regression-20261201-231739/results.xml`。开发机的隔离标识完成安装升级等八项检查。[安装记录](../../05-development/INSTALLATION.md) · [正式队列数字框](TASK-004-ui-interaction.md)

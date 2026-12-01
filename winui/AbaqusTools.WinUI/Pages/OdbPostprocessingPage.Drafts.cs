@@ -81,8 +81,8 @@ public sealed partial class OdbPostprocessingPage
             GroupMemberOrder = _groupMemberOrder.ToDictionary(pair => pair.Key, pair => pair.Value.ToList(), StringComparer.OrdinalIgnoreCase),
             GroupExecutionOrder = [.. _groupExecutionOrder],
             GroupCreationOrder = _groupCreationOrder?.ToList(),
-            Rows = _odbItems.Select(row => new OdbPostprocessSavedRow { Path = row.Path, Group = row.ComparisonGroup,
-                Selected = selection.Contains(row), Draft = row.PostprocessJob?.Clone() }).ToList(),
+            Rows = _odbItems.Select(row => row.SaveSettings(selection.Contains(row))).ToList(),
+            UnavailableRows = _unavailableRows.Count == 0 ? null : _unavailableRows.Select(row => row.Copy()).ToList(),
             Legends = _legendOverridesByGroup.ToDictionary(pair => pair.Key, pair => pair.Value.ToDictionary(), StringComparer.OrdinalIgnoreCase),
         };
     }
@@ -164,11 +164,12 @@ public sealed partial class OdbPostprocessingPage
         finally { _draftActionBusy = false; RefreshInteractionState(); }
     }
 
-    private Task ApplyRecoveredWorkspaceAsync(OdbPostprocessWorkspace workspace, IReadOnlyDictionary<string, string> inputs,
+    private Task ApplyRecoveredWorkspaceAsync(OdbPostprocessWorkspace workspace, IReadOnlyDictionary<string, string>? inputs,
         IReadOnlyList<OdbFileRow> rows)
     {
         RestoreOutputOptions(workspace.Output);
-        RestoreInputs(OutputDraftFields(), inputs);
+        if (inputs is not null) RestoreInputs(OutputDraftFields(), inputs);
+        _unavailableRows = workspace.UnavailableRows ?? [];
         _groupMemberOrder.Clear();
         _groupExecutionOrder = [.. workspace.GroupExecutionOrder];
         _groupCreationOrder = workspace.GroupCreationOrder?.ToList();

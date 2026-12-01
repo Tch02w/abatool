@@ -31,7 +31,7 @@ def batch_temp_dir(batch_id: str) -> Path:
     return path
 
 
-def state_file() -> Path:
+def state_file(*, create_parent: bool = True) -> Path:
     path = (
         resolve_app_data_dir(
             APP_NAME,
@@ -40,7 +40,8 @@ def state_file() -> Path:
         )
         / "project_state.json"
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if create_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
     return path
 
 

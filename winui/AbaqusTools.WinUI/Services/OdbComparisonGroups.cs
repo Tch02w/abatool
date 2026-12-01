@@ -19,7 +19,7 @@ public static class OdbComparisonGroups
 
     public static void ChangeGroup(OdbPostprocessWorkspace workspace, string oldName, string? newName)
     {
-        ChangeGroup(workspace.Rows, row => row.Group, (row, value) => row.Group = value,
+        ChangeGroup(workspace.AllRows, row => row.Group, (row, value) => row.Group = value,
             oldName, newName, workspace.Legends, workspace.GroupMemberOrder, workspace.GroupExecutionOrder);
         if (workspace.GroupCreationOrder is { } created)
         {

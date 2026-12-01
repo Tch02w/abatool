@@ -44,6 +44,7 @@ from .contracts import (
 )
 from .descriptor import remove_descriptor_if_owned, write_descriptor_atomic
 from .discovery import discover_odb_files
+from .legacy_postprocess import read_legacy_workspace
 from .events import EventStore
 from .job_drafts import preview_local_job_draft
 from .job_notifications import JobNotificationManager
@@ -689,7 +690,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             "status": "ok",
             "capabilities": ["jobQueue.scanExternalJobs", "job.execution-options-v1", "job.notifications-v1",
                              "odb.resultGraph", "odb.resultBatch.history-v1", "odb.upgrade.safe-v1",
-                             "odb.upgrade.history-v1", "odb.postprocess.group-queue-v1", "result.index.batch-v1",
+                             "odb.upgrade.history-v1", "odb.postprocess.group-queue-v1", "odb.postprocess.legacy-workspace-v1", "result.index.batch-v1",
                              "controlPlane.shutdown.all-workers-v1", "controlPlane.shutdown.protocol-v1"],
             "instanceId": self.context.instance_id,
             "pid": os.getpid(),
@@ -728,6 +729,11 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             )
             raise
 
+        legacy_workspace = None
+        if request.include_legacy_workspace:
+            legacy_workspace, warning = read_legacy_workspace(root)
+            if warning:
+                warnings = (*warnings, warning)
         completed = self.context.event_store.append(
             aggregate_type="odbDiscovery",
             aggregate_id=discovery_id,
@@ -747,6 +753,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             odbs=odbs,
             warnings=warnings,
             event_cursor=completed.sequence,
+            legacy_workspace=legacy_workspace,
         )
         self._send_json(HTTPStatus.OK, response.as_payload(), trace_id)
 

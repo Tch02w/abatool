@@ -576,7 +576,20 @@ def _parse_group(
             "对比组包含不在 jobs 中的 ODB",
             details={"paths": unknown},
         )
-    overrides = raw.get("legendOverrides")
+    normalized_overrides = parse_legend_overrides(raw.get("legendOverrides"))
+    standalone = _flag(raw, "standalone")
+    if standalone and len(members) != 1:
+        raise ApiProblem(400, "INVALID_STANDALONE_GROUP", "独立结果必须且只能包含一个 ODB")
+    return PostprocessGroup(
+        group_id=_text(raw, "id"),
+        name=_text(raw, "name"),
+        members=members,
+        standalone=standalone,
+        legend_overrides=normalized_overrides,
+    )
+
+
+def parse_legend_overrides(overrides: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(overrides, Mapping):
         raise ApiProblem(400, "INVALID_LEGEND_OVERRIDES", "legendOverrides 必须是对象")
     normalized_overrides: dict[str, dict[str, Any]] = {}
@@ -594,16 +607,7 @@ def _parse_group(
             "min": minimum,
             "max": maximum,
         }
-    standalone = _flag(raw, "standalone")
-    if standalone and len(members) != 1:
-        raise ApiProblem(400, "INVALID_STANDALONE_GROUP", "独立结果必须且只能包含一个 ODB")
-    return PostprocessGroup(
-        group_id=_text(raw, "id"),
-        name=_text(raw, "name"),
-        members=members,
-        standalone=standalone,
-        legend_overrides=normalized_overrides,
-    )
+    return normalized_overrides
 
 
 @dataclass

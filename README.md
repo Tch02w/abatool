@@ -4,6 +4,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 ## 第一次启动
 
+已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
+
 | 你拿到的文件 | Windows x64 上的操作 |
 |---|---|
 | 安装程序 `AbaqusTools-…-win-x64-setup.exe` | 运行安装向导，随后从 Windows 开始菜单打开工作台。[安装与升级](docs/05-development/INSTALLATION.md) |

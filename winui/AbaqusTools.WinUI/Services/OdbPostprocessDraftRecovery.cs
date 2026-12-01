@@ -88,16 +88,7 @@ public static class OdbPostprocessDraftRecovery
         if (SourceKey(draft.Sources) != SourceKey(rows.Select(row => new OdbDraftSource(row.Path, row.SizeBytes, row.ModifiedAt.UtcDateTime.Ticks))))
             throw new InvalidDataException("ODB列表已变化，未套用旧草稿。");
         var saved = draft.Workspace.Rows.ToDictionary(row => RootKey(row.Path), StringComparer.Ordinal);
-        return rows.Select(row =>
-        {
-            var state = saved[RootKey(row.Path)];
-            var restored = new OdbFileRow(new OdbDiscoveryItem { Path = row.Path, Name = row.Name, RelativePath = row.RelativePath,
-                SizeBytes = row.SizeBytes, ModifiedAt = row.ModifiedAt, FileNameOrder = row.FileNameOrder });
-            restored.ComparisonGroup = state.Group;
-            if (state.Draft is not null) restored.UpdatePostprocessJob(state.Draft.Clone());
-            restored.MarkStructureAnalysisIncomplete("已恢复配置草稿，请重新读取ODB结构后核对。");
-            return restored;
-        }).ToArray();
+        return rows.Select(row => row.CopyWithSettings(saved[RootKey(row.Path)])).ToArray();
     }
 
     public static string RootKey(string root) => Path.GetFullPath(root).TrimEnd('\\', '/').ToUpperInvariant();

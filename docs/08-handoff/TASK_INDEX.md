@@ -1,5 +1,7 @@
 # 任务索引
 
+F014/F020/F022 的旧版工程导入已核对首次读取、手动确认、取消、缺席成员返回、实际提取和原文件摘要。[操作及回执](ACTIVE_TASKS/TASK-001-postprocessing.md#从-pyside-恢复旧工程)
+
 成品 `d427a9a` 的八页导航、正式工具栏截图和开发机安装升级验收已完成。[发布与回归](ACTIVE_TASKS/TASK-002-migration.md#独立模型和对比组的前端对照) · [安装说明](../05-development/INSTALLATION.md)
 
 F014/F022 已核对大目录反选、正常关闭、新目录默认独立和历史工作区顺序。F017/F020 已用两代前端核对失败重试、数值输出和云图调色板差异。[选择与关闭](ACTIVE_TASKS/TASK-001-postprocessing.md#批量选择与关闭期间的保存) · [分组顺序](ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [颜色复验](ACTIVE_TASKS/TASK-001-postprocessing.md#云图颜色与导出调色板)

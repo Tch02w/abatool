@@ -85,6 +85,9 @@ internal sealed class OdbDiscoveryRequest
 
     [JsonPropertyName("recursive")]
     public bool Recursive { get; init; } = true;
+
+    [JsonPropertyName("includeLegacyWorkspace"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeLegacyWorkspace { get; init; }
 }
 
 internal sealed class OdbCompatibilityCheckRequest
@@ -127,6 +130,9 @@ public sealed class OdbDiscoveryResponse
 
     [JsonPropertyName("warnings")]
     public IReadOnlyList<string> Warnings { get; init; } = [];
+
+    [JsonPropertyName("legacyWorkspace")]
+    public System.Text.Json.JsonElement? LegacyWorkspace { get; init; }
 
     [JsonPropertyName("eventCursor")]
     public long EventCursor { get; init; }

@@ -4,7 +4,7 @@ Windows x64 成品已更新至 `d427a9a`。空配置下实际打开八页，正�
 
 后处理页首次发现的模型各用自己的色标。显式分组后，新工作区按建组顺序运行，独立模型按文件名运行。两个工程的实际窗口、重开和既有 WinUI 工作区已经核对。同一命名组的 11 张静态图、1,111 张源帧及 11 个 GIF 在采用相同的减色选项后逐字节相同。[分组与历史顺序](ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序) · [云图颜色](ACTIVE_TASKS/TASK-001-postprocessing.md#云图颜色与导出调色板)
 
-从 PySide 首次迁入时，旧版 `project_state.json` 中单独保存的对比组目前需要在 WinUI 重新指定。已用旧版实窗生成的两组配置复现，原文件内容完整。待接入旧文件的成员、组序和手动图例。[实窗与续接点](ACTIVE_TASKS/TASK-001-postprocessing.md#新发现的模型及历史工作区顺序)
+从 PySide 首次打开同一工程会载入原组序、成员、手动色标和模型设置。已在 WinUI 实窗核对空组、双重归属、重开、取消导入、原配置备份，以及 GJA、GJB 实际出图的共同范围 0–110。[两代窗口及工程输出](ACTIVE_TASKS/TASK-001-postprocessing.md#从-pyside-恢复旧工程)
 
 成品 `f4b46a1` 已从 WinUI 提交 GJA、GJB 同一对比组，实测自动与手动色标、20 个等时长 GIF，以及两份同名 CSV 的 1729 个原生预览单元格。迁移阶段 3 的首项已完成，下一项为两代前端的行为及大批量操作对照。[工程数据与回执](ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取) · [迁移清单](../winui-migration.md)
 

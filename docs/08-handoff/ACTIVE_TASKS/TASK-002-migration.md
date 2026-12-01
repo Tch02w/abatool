@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 273d867 成品、八页导航及回归
+
+正式 x64 成品在新建的空配置下启动，实际依次选中八个业务页，每页核对了页签选中、窗口标题与该页业务控件，最后前后台正常退出。原始证据为 `GPTWork/navigation-eight-273d867/native-cf81959e/verified.json`。本项检验导航及各页加载，具体业务功能分别见[八页实测](../../06-testing/NATIVE_ACCEPTANCE.md)。
+
+同一版整套回归通过 1335 项及 9 个子检查，耗时 527.91 秒，另行启动的原生 PySide 窗口通过。回执为 `GPTWork/restart-page-20261128/regression-20261128-183430/results.xml` 和 `GPTWork/release-queue-portable-273d867-20261128-183431/qt-startup.xml`。开发机隔离标识的安装生命周期八项通过，详见[安装交付](../../05-development/INSTALLATION.md)。
+
 ## 从作业菜单或正式队列终止整队
 
 ### 73d4711 成品与回归

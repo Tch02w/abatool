@@ -1,5 +1,7 @@
 # 任务索引
 
+成品 `273d867` 的八页导航顺序、原生 Qt 回滚窗口及 1335 项回归见[成品核对](ACTIVE_TASKS/TASK-002-migration.md#273d867-成品八页导航及回归)。
+
 单目录索引后台继续、重开窗口的进度反馈及发布计数见 [F021 验收](ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行)。使用 Abaqus 2025 实测已有五种兼容性状态，详见 [F014 回执](ACTIVE_TASKS/TASK-001-postprocessing.md#真实-abaqus-2025-兼容性状态)。
 
 成品 `73d4711` 的整队取消、外部进程保留、重启后重复确认见[正式队列实测](ACTIVE_TASKS/TASK-002-migration.md#从作业菜单或正式队列终止整队)。最小窗口和两端浅底按钮见[工具栏测量](ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)。安装器的同名进程复查及后台断线补读分别见[安装位置检查](ACTIVE_TASKS/TASK-002-migration.md#安装器复查同名进程的位置)和[事件重放](ACTIVE_TASKS/TASK-002-migration.md#本机后台的监听范围与事件重放)。

@@ -1,6 +1,12 @@
 # Windows 安装、升级与卸载（F026）
 
-当前 Windows x64 安装程序为 `GPTWork/installer-whole-queue-20261128/source/GPTWork/installer-win-x64-f160f0cb5067/AbaqusTools-0.1.0-win-x64-setup.exe`。应用与安装器均来自干净提交 `73d4711`。版本 0.1.0，文件 126703224 字节，SHA-256 为 `d888d8c8a654ba7247d9b9267582f813b9a06f3beace867860f577c01c42916a`，尚未签名。[免安装程序](RELEASE.md)
+当前 Windows x64 安装程序为 `GPTWork/installer-workbench-273d867-20261128/source/GPTWork/installer-win-x64-f8fd91d7009a/AbaqusTools-0.1.0-win-x64-setup.exe`。应用与安装器来自干净提交 `273d867`，版本 0.1.0，文件 126706519 字节，SHA-256 为 `3cf45c20a13b6b3bdcda5a67b32b62d6c9a2be4f058fd197acce2c9031e24ad5`，尚未签名。[免安装程序](RELEASE.md)
+
+在开发机独立标识下，从 `73d4711` 升级、运行中保护和卸载等八项通过，安装后的 1700 个负载文件、67 份文档内的 1043 个链接经过核对。升级前的 1 份及卸载前的 12 份应用数据摘要一致。中文安装向导和旧设置往返均通过。回执为 `GPTWork/installer-workbench-273d867-20261128/verified.json`。无开发工具的独立 Windows、正式标识和 SmartScreen 仍待验证。
+
+## 历史版本 73d4711
+
+该版 Windows x64 安装程序为 `GPTWork/installer-whole-queue-20261128/source/GPTWork/installer-win-x64-f160f0cb5067/AbaqusTools-0.1.0-win-x64-setup.exe`。应用与安装器均来自干净提交 `73d4711`。版本 0.1.0，文件 126703224 字节，SHA-256 为 `d888d8c8a654ba7247d9b9267582f813b9a06f3beace867860f577c01c42916a`。
 
 在开发机独立安装标识下，从 `175e683` 升级及卸载等八项检查通过。中文安装向导实测覆盖 G 盘安装目录、1700 个负载文件、67 份文档及 1025 个本地链接。升级前后 1 份、卸载前后 12 份测试数据保持原摘要。程序运行时会阻止升级和卸载，正常退出后可以继续。回执为 `GPTWork/installer-whole-queue-20261128/verified.json`。无开发工具的独立 Windows、正式安装标识及 SmartScreen 尚待实测。
 

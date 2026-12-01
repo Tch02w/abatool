@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-1063286508d9/AbaqusTools/AbaqusTools.WinUI.exe`。应用来自干净提交 `73d471176a0605a62c7f593d84ca2f7ace9b0c49`，1700 个负载文件和编译后的前端、后台、界面资源已核对。清单 SHA-256 为 `feabaed1c1e9733b7dbe30ac3a8d1bd31deda463f852e03f18c105e432a7f3bc`，回执为 `GPTWork/release-queue-portable-73d4711-20261128-181555/verification.json`。[整队终止](../03-features/LOCAL_SCHEDULING.md#终止整个本机队列) · [安装与升级](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-d46a4759b030/AbaqusTools/AbaqusTools.WinUI.exe`。应用来自干净提交 `273d867de23b71f683c97dc02198baaeeb8dc774`。已核对 1700 个负载文件，清单 SHA-256 为 `36ec3d2d78dc6543630874c90199f72ab779a9978b2d00261aa3d1ce9c694ff2`。回执为 `GPTWork/release-queue-portable-273d867-20261128-183431/verification.json`。[索引运行中重开窗口](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行) · [安装与升级](INSTALLATION.md)
+
+### 历史版本 73d4711
+
+该版 Windows x64 免安装入口为 `GPTWork/release-win-x64-1063286508d9/AbaqusTools/AbaqusTools.WinUI.exe`。应用来自干净提交 `73d471176a0605a62c7f593d84ca2f7ace9b0c49`，1700 个负载文件和编译后的前端、后台、界面资源已核对。清单 SHA-256 为 `feabaed1c1e9733b7dbe30ac3a8d1bd31deda463f852e03f18c105e432a7f3bc`，回执为 `GPTWork/release-queue-portable-73d4711-20261128-181555/verification.json`。[整队终止](../03-features/LOCAL_SCHEDULING.md#终止整个本机队列)
 
 ### 历史版本 175e683
 

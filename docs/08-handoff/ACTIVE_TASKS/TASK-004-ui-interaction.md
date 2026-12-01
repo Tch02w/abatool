@@ -30,6 +30,10 @@ WinUI 作业概览从没有远端缓存开始，在记录锁仍被持有时，13
 
 ## 队列工具栏的浅底增减按钮
 
+在 `273d867` 成品的空队列中实际点右加、左减，再在中央直接输入 7 并恢复为 3。控件数值和显示文字按操作依次为 3、4、3、7、3，队列始终为空，前后台正常退出。`GPTWork/queue-toolbar-index-273d867/case3/capture.json` 保存各步记录。
+
+成品 `273d867` 在 96 DPI、侧栏展开和收起的两种最小窗口宽度下，再次截取实际工具栏。两张图片与下方参考 PNG 均逐字节相同，回执位于 `GPTWork/queue-toolbar-index-273d867/case1/capture.json` 和 `case2/capture.json`。
+
 在成品 `73d4711` 的正式队列页分别收起和展开侧栏，窗口缩至允许的最小宽度。两次截取的工具栏都与[下图](../../repowiki/images/queue-parallel-limit.png)逐像素一致。两端是方案 2 的左减右加，按钮使用方案 3 的浅底色，中央保留独立输入区。96 DPI 实测回执为 `GPTWork/queue-layout-whole-20261128/case1/capture.json` 和 `case2/capture.json`。
 
 在相同免安装成品的独立空队列中，点击右加将 3 改为 4，点击左减恢复为 3，再在中央直接输入 7 并移开焦点，最后同法恢复为 3。每一步均核对控件数值和显示文字，退出后独立配置也保存为 3。队列始终为空，未启动调度或求解。回执为 `GPTWork/queue-number-interaction-175e683-20261128/case1/capture.json`。

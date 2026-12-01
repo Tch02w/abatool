@@ -1,8 +1,8 @@
 # 当前状态与接续点
 
-结果浏览的单目录索引已修复重开窗口时的进度条和成功处理数，源码相关回归 62 项通过。重连和数据库逐条核对的前后对照见[结果页任务](ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行)。成品兼容性检查的五种真实状态及剩余验证范围见[兼容性记录](ACTIVE_TASKS/TASK-001-postprocessing.md#真实-abaqus-2025-兼容性状态)。
+当前成品 `273d867` 已实测 96002 条结果索引期间重开窗口。进度条与取消按钮恢复，完成计数、发布元数据、SQLite 行数一致，逐条路径、大小和修改时间吻合。已复验正式队列浅底按钮和八项安装生命周期。[结果页记录](ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行) · [按钮实图](../repowiki/images/queue-parallel-limit.png) · [安装程序](../05-development/INSTALLATION.md) · [兼容性检查的五种实际状态](ACTIVE_TASKS/TASK-001-postprocessing.md#真实-abaqus-2025-兼容性状态)
 
-当前成品 `73d4711` 已在正式窗口核对整队终止，外部作业仍运行，重开后台后重复确认得到原回执。侧栏展开和收起时，最小窗口下的浅底加减按钮均与参考实图一致。开发机从前版升级及卸载等八项安装检查通过，另核对 67 份随包文档中的 1025 个链接。[本机队列](ACTIVE_TASKS/TASK-002-migration.md#从作业菜单或正式队列终止整队) · [按钮实图](../repowiki/images/queue-parallel-limit.png) · [安装器](../05-development/INSTALLATION.md)
+前版 `73d4711` 已在正式窗口核对整队终止，外部作业仍运行，重开后台后重复确认得到原回执。侧栏展开和收起时，最小窗口下的浅底加减按钮均与参考实图一致。开发机从前版升级及卸载等八项安装检查通过，另核对 67 份随包文档中的 1025 个链接。[本机队列](ACTIVE_TASKS/TASK-002-migration.md#从作业菜单或正式队列终止整队) · [安装器](../05-development/INSTALLATION.md)
 
 `175e683` 的安装版已在开发机隔离标识下完成从 `cf58e9e` 升级的八项安装、运行中保护和卸载检查，核对安装后的 67 份文档及 989 个链接。整套回归通过 1318 项与 9 个子检查，另行检查的 PySide 原生窗口已通过。首次升级的进程位置检查曾中止，重新验收后通过。[安装程序及记录](../05-development/INSTALLATION.md) · [回归](ACTIVE_TASKS/TASK-002-migration.md#175e683-成品与回归)
 

@@ -15,7 +15,7 @@ from modules.submitter import local_workspace as workspace
 from modules.submitter.models import QueueItem
 
 
-def fixture(tmp_path):
+def fixture(tmp_path, *, existing=True):
     source = tmp_path / "source"
     work = tmp_path / "ssd" / "case"
     source.mkdir()
@@ -23,9 +23,10 @@ def fixture(tmp_path):
     (source / "case.inp").write_bytes(b"new input")
     (source / "parent.odb").write_bytes(b"new parent odb")
     (source / "parent.res").write_bytes(b"new parent restart")
-    (work / "case.inp").write_bytes(b"existing input")
-    (work / "parent.odb").write_bytes(b"existing parent odb")
-    (work / "parent.res").write_bytes(b"existing parent restart")
+    if existing:
+        (work / "case.inp").write_bytes(b"existing input")
+        (work / "parent.odb").write_bytes(b"existing parent odb")
+        (work / "parent.res").write_bytes(b"existing parent restart")
     item = QueueItem(inp_path=str(source / "case.inp"), source_inp_path=str(source / "case.inp"),
                      job_name="case", oldjob_path=str(source / "parent.odb"),
                      calculation_root_dir=str(work.parent), cores=1, abaqus_command="abaqus2025.bat")
@@ -104,7 +105,7 @@ def test_cancel_before_preparation_does_not_change_files_or_start_solver(tmp_pat
 
 @pytest.mark.parametrize("stage", ["copy", "starting"])
 def test_cancel_during_preparation_or_at_launch_gate_never_starts_solver(tmp_path, monkeypatch, stage):
-    _source, work, item = fixture(tmp_path)
+    _source, work, item = fixture(tmp_path, existing=False)
     controller = execution.LocalJobProcessController()
     before = content(work)
     original_copy = workspace.shutil.copy2
@@ -128,10 +129,11 @@ def test_cancel_during_preparation_or_at_launch_gate_never_starts_solver(tmp_pat
 
 
 @pytest.mark.parametrize("kind", ["input", "restart"])
-def test_failed_copy_keeps_preexisting_target(tmp_path, monkeypatch, kind):
-    _source, work, item = fixture(tmp_path)
+def test_failed_copy_keeps_existing_files_and_unpublished_destination(tmp_path, monkeypatch, kind):
+    source, work, item = fixture(tmp_path, existing=False)
+    (work / "unrelated.inp").write_bytes(b"existing input")
     if kind == "restart":
-        item.source_inp_path = item.inp_path = str(work / "case.inp")
+        (work / "case.inp").write_bytes((source / "case.inp").read_bytes())
         monkeypatch.setattr(workspace.os, "link", lambda *a: (_ for _ in ()).throw(OSError("no hardlinks")))
     before = content(work)
 
@@ -145,20 +147,21 @@ def test_failed_copy_keeps_preexisting_target(tmp_path, monkeypatch, kind):
     assert content(work) == before
 
 
-def test_replacing_hardlinked_input_does_not_write_through_to_another_original(tmp_path):
+def test_conflicting_hardlinked_input_and_its_other_name_are_both_preserved(tmp_path):
     source, work, item = fixture(tmp_path)
     other = tmp_path / "other-original.inp"
     other.write_bytes(b"another original")
     (work / "case.inp").unlink()
     os.link(other, work / "case.inp")
-    execution._prepare_workspace(item)
+    with pytest.raises(FileExistsError, match="case.inp"):
+        execution._prepare_workspace(item)
     assert other.read_bytes() == b"another original"
-    assert (work / "case.inp").read_bytes() == (source / "case.inp").read_bytes()
-    assert not other.samefile(work / "case.inp")
+    assert (source / "case.inp").read_bytes() == b"new input"
+    assert other.samefile(work / "case.inp")
 
 
 def test_changed_source_is_not_published(tmp_path, monkeypatch):
-    _source, work, item = fixture(tmp_path)
+    _source, work, item = fixture(tmp_path, existing=False)
     original_copy = workspace.shutil.copy2
     before = content(work)
 
@@ -230,14 +233,15 @@ def test_relative_subroutine_is_resolved_before_changing_working_directory(tmp_p
 
 @pytest.mark.parametrize("restart", [False, True])
 def test_existing_temporary_name_is_neither_overwritten_nor_cleaned(tmp_path, monkeypatch, restart):
-    _source, work, item = fixture(tmp_path)
+    source, work, item = fixture(tmp_path, existing=False)
     if restart:
-        item.source_inp_path = item.inp_path = str(work / "case.inp")
+        (work / "case.inp").write_bytes((source / "case.inp").read_bytes())
     filename = "parent.odb" if restart else "case.inp"
     temporary = work / f".{filename}.prepare-fixed.tmp"
     temporary.write_bytes(b"belongs to another operation")
     monkeypatch.setattr(workspace, "uuid4", lambda: SimpleNamespace(hex="fixed"))
     before = content(work)
-    with pytest.raises(FileExistsError):
+    with pytest.raises(FileExistsError) as error:
         execution._prepare_workspace(item)
+    assert Path(error.value.filename2 or error.value.filename) == temporary
     assert content(work) == before

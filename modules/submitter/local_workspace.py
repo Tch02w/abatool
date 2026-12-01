@@ -51,6 +51,38 @@ def restart_reference(oldjob: Path, work_dir: Path, stage_files: bool) -> str:
     return str(oldjob.with_suffix(""))
 
 
+def restart_inputs(oldjob, work_dir):
+    """Match the complete oldjob stem and suffix without relying on filesystem case rules."""
+    if not oldjob.parent.is_dir():
+        return []
+    family = {}
+    for path in oldjob.parent.iterdir():
+        extension = path.suffix.casefold()
+        if path.stem.casefold() != oldjob.stem.casefold() or extension not in RESTART_EXTENSIONS:
+            continue
+        if _linked(path):
+            raise ValueError(f"Restart 前置文件是链接，无法安全暂存：{path}")
+        if path.is_file():
+            if extension in family:
+                raise ValueError(f"源目录中存在大小写冲突的 Restart 文件：{family[extension]}、{path}")
+            family[extension] = path
+    return [(family[ext], work_dir / family[ext].name) for ext in RESTART_EXTENSIONS if ext in family]
+
+
+def _check_restart_members(plan):
+    if plan.oldjob is None or not plan.copies or not plan.work_dir.is_dir():
+        return
+    members = {target.name.casefold(): target for _, target in plan.copies[1:]}
+    for path in plan.work_dir.iterdir():
+        if path.stem.casefold() != plan.oldjob.stem.casefold() or path.suffix.casefold() not in RESTART_EXTENSIONS:
+            continue
+        target = members.get(path.name.casefold())
+        if target is None:
+            raise FileExistsError(f"工作目录中已有源目录未提供的同名前置文件：{path}。请另选计算根目录或核对前置文件。")
+        if not target.exists() or not path.samefile(target):
+            raise FileExistsError(f"工作目录中存在大小写冲突的前置文件：{path}、{target}")
+
+
 def check_existing_results(work_dir, job_name, policy):
     if policy not in {"backup", "overwrite", "cancel"}:
         raise ValueError("existing result policy must be backup, overwrite, or cancel")
@@ -114,8 +146,7 @@ def plan_workspace(item, policy="backup"):
         if os.path.normcase(oldjob.stem) == os.path.normcase(item.job_name):
             raise ValueError("当前作业名称不能与 oldjob 名称相同。")
         if item.calculation_root_dir:
-            copies.extend((path, work_dir / path.name) for extension in RESTART_EXTENSIONS
-                          if (path := oldjob.with_suffix(extension)).is_file())
+            copies.extend(restart_inputs(oldjob, work_dir))
         oldjob_arg = restart_reference(oldjob, work_dir, bool(item.calculation_root_dir))
     plan = LocalWorkspacePlan(item.job_name, source_inp, prepared, work_dir, oldjob, oldjob_arg, tuple(copies))
     check_plan_available(plan, policy)
@@ -127,11 +158,46 @@ def _identity(path):
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns
 
 
-def _copy_file(source, target, *, link, check):
-    if target.exists() and source.samefile(target):
-        return
+def _same_contents(source, target, source_id, target_id, check_cancelled):
+    if source_id[1] and source_id[:2] == target_id[:2]:
+        return True
+    if source_id[2] != target_id[2]:
+        return False
+    with source.open("rb") as left, target.open("rb") as right:
+        while True:
+            check_cancelled()
+            block = left.read(1024 * 1024)
+            if block != right.read(1024 * 1024):
+                return False
+            if not block:
+                return True
+
+
+def _verified_target(source, target, source_id, check_cancelled):
+    if _linked(target) or (target.exists() and not target.is_file()):
+        raise ValueError(f"准备目标不是普通文件，拒绝使用：{target}")
+    try:
+        target_id = _identity(target)
+    except FileNotFoundError:
+        return None
+    matches = _same_contents(source, target, source_id, target_id, check_cancelled)
+    if _identity(source) != source_id or _identity(target) != target_id or _linked(target):
+        raise RuntimeError(f"核对期间源文件或准备目标发生变化，请重试：{source} → {target}")
+    if not matches:
+        raise FileExistsError(f"工作目录中的同名输入与源文件内容不同：{target}。请另选计算根目录或核对该文件后重试。")
+    return target_id
+
+
+def _publish_new(temporary, target):
+    # Windows rename fails on an existing name. POSIX rename can overwrite it.
+    if os.name == "nt":
+        os.rename(temporary, target)
+    else:
+        os.link(temporary, target)
+
+
+def _copy_file(source, target, *, link, check, source_id, check_cancelled):
     temporary = target.with_name(f".{target.name}.prepare-{uuid4().hex}.tmp")
-    before = _identity(source)
     owned = False
     try:
         if link:
@@ -148,10 +214,19 @@ def _copy_file(source, target, *, link, check):
             temporary.open("xb").close()
             owned = True
             shutil.copy2(source, temporary)
-        if _identity(source) != before:
-            raise RuntimeError(f"准备期间源文件发生变化，未替换目标：{source}")
         check()
-        os.replace(temporary, target)
+        published_id = _identity(temporary)
+        try:
+            _publish_new(temporary, target)
+        except FileExistsError:
+            identical_id = _verified_target(source, target, source_id, check_cancelled)
+            if identical_id is None:
+                raise RuntimeError(f"准备期间目标文件出现后又消失，请重试：{target}") from None
+            return identical_id, False
+        # After a Windows rename, the temporary name no longer belongs to us.
+        if os.name == "nt":
+            owned = False
+        return published_id, True
     finally:
         # Only this call's unique temporary file is removed; no recursive cleanup.
         if owned:
@@ -167,15 +242,55 @@ def prepare_workspace(item, *, policy="backup", plan=None, cancelled=lambda: Fal
 
 
 def prepare_workspace_plan(plan, *, policy="backup", cancelled=lambda: False):
-    def check():
+    stage_workspace_inputs(plan, policy=policy, cancelled=cancelled)
+    return plan.prepared_inp, plan.work_dir, plan.oldjob_arg
+
+
+def stage_workspace_inputs(plan, *, policy="backup", cancelled=lambda: False):
+    """Check every existing destination before publishing anything. Return only newly created paths."""
+    def check_cancelled():
         if cancelled():
             raise WorkspacePreparationCancelled("已取消准备，未启动 Abaqus")
+
+    sources = {}
+    targets = {}
+
+    def check():
+        check_cancelled()
         check_plan_available(plan, policy)
+        for path, identity in sources.items():
+            if _identity(path) != identity:
+                raise RuntimeError(f"准备期间源文件发生变化：{path}")
+        for path, identity in targets.items():
+            if identity is not None and _identity(path) != identity:
+                raise RuntimeError(f"准备期间同名输入发生变化：{path}")
 
     check()
-    plan.work_dir.mkdir(parents=True, exist_ok=True)
-    for index, (source, target) in enumerate(plan.copies):
-        check()
-        _copy_file(source, target, link=index > 0, check=check)
+    _check_restart_members(plan)
+    for source, target in plan.copies:
+        if target in targets:
+            raise ValueError(f"准备计划中有多个输入指向同一目标：{target}")
+        sources[source] = _identity(source)
+        targets[target] = _verified_target(source, target, sources[source], check_cancelled)
     check()
-    return plan.prepared_inp, plan.work_dir, plan.oldjob_arg
+    plan.work_dir.mkdir(parents=True, exist_ok=True)
+    created = []
+    try:
+        for index, (source, target) in enumerate(plan.copies):
+            check()
+            if targets[target] is None:
+                identity, published = _copy_file(
+                    source, target, link=index > 0, check=check,
+                    source_id=sources[source], check_cancelled=check_cancelled,
+                )
+                targets[target] = identity
+                if published:
+                    created.append(target)
+        check()
+        _check_restart_members(plan)
+    except OSError as exc:
+        if plan.prepared_inp in created:
+            # Legacy queue workers report the already-staged input on a later I/O error.
+            exc.copied_inp_path = str(plan.prepared_inp)
+        raise
+    return created

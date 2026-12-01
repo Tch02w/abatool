@@ -1,6 +1,8 @@
 """Production preparation refusal through HTTP, queue persistence and restart."""
 from __future__ import annotations
 
+import pytest
+
 from modules.submitter.constants import STATUS_FAILED, STATUS_PENDING_RUN
 from modules.submitter.local_job_execution import execute_local_job
 from modules.submitter.queue_store import save_joblist_state
@@ -13,9 +15,11 @@ from tests.control_plane.test_local_queue_runtime_api import (
 from tests.submitter.test_local_workspace_safety import content, fixture
 
 
-def test_locked_workspace_refusal_is_persisted_without_mutation_or_automatic_retry(tmp_path):
+@pytest.mark.parametrize("locked", [True, False], ids=["active-lock", "existing-input"])
+def test_workspace_refusal_is_persisted_without_mutation_or_automatic_retry(tmp_path, locked):
     source, work, item = fixture(tmp_path)
-    (work / "case.lck").touch()
+    if locked:
+        (work / "case.lck").touch()
     item.status = STATUS_PENDING_RUN
     joblist = tmp_path / "joblist.json"
     save_joblist_state([], [item], joblist)
@@ -41,7 +45,8 @@ def test_locked_workspace_refusal_is_persisted_without_mutation_or_automatic_ret
         wait_until(lambda: runtime_snapshot(runtime)["queue"]["statusCounts"] == {STATUS_FAILED: 1}, timeout=10)
         wait_until(lambda: not runtime_snapshot(runtime)["active"])
         failed = runtime_snapshot(runtime)["queue"]["queueItems"][0]
-        assert "同名 LCK" in failed["message"] and failed["attemptId"]
+        expected = "同名 LCK" if locked else str(work / "case.inp")
+        assert expected in failed["message"] and failed["attemptId"]
     assert content(source) == before_source and content(work) == before_work
     assert calls == [failed["attemptId"]]
     with running_control_plane(tmp_path, **options) as runtime:

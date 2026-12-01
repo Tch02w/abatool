@@ -2,29 +2,16 @@
 
 from __future__ import annotations
 
-import os
-import shutil
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-from .local_workspace import LocalWorkspacePlan, prepare_workspace_plan
-from .qt_compat import QtCore, Signal, Slot
-
-
-RESTART_DEPENDENCY_EXTENSIONS = (
-    ".odb",
-    ".res",
-    ".stt",
-    ".sim",
-    ".mdl",
-    ".prt",
-    ".sta",
-    ".msg",
-    ".dat",
-    ".log",
-    ".com",
+from .local_workspace import (
+    LocalWorkspacePlan,
+    restart_inputs,
+    stage_workspace_inputs,
 )
+from .qt_compat import QtCore, Signal, Slot
 
 
 @dataclass(frozen=True)
@@ -47,94 +34,27 @@ class WorkspacePrepareResult:
     copied_oldjob_files: tuple[str, ...] = ()
 
 
-def restart_dependency_target_is_current(source: Path, target: Path) -> bool:
-    if not target.exists() or not target.is_file():
-        return False
-    try:
-        if source.samefile(target):
-            return True
-    except OSError:
-        pass
-    try:
-        source_stat = source.stat()
-        target_stat = target.stat()
-    except OSError:
-        return False
-    return source_stat.st_size == target_stat.st_size and source_stat.st_mtime_ns == target_stat.st_mtime_ns
-
-
-def prepare_restart_dependency_file(source: Path, target: Path) -> bool:
-    if restart_dependency_target_is_current(source, target):
-        return False
-    if target.exists():
-        target.unlink()
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copy2(source, target)
-    return True
-
-
-def copy_restart_dependency_files(source_dir: Path, target_dir: Path, oldjob_name: str) -> list[Path]:
-    """Copy restart dependency files by exact stem match only."""
-    if not oldjob_name or not source_dir:
-        return []
-    if not source_dir.exists():
-        return []
-
-    copied = []
-    for extension in RESTART_DEPENDENCY_EXTENSIONS:
-        source = source_dir / f"{oldjob_name}{extension}"
-        if not source.exists() or not source.is_file():
-            continue
-        target = target_dir / source.name
-        if source.resolve() == target.resolve():
-            continue
-        if prepare_restart_dependency_file(source, target):
-            copied.append(target)
-    return copied
-
-
 def execute_workspace_prepare(plan: WorkspacePreparePlan) -> WorkspacePrepareResult:
     """Execute the file I/O part of preparing a calculation workspace."""
     if not plan.enabled:
         return WorkspacePrepareResult(prepared_inp_path=plan.source_inp_path)
-    if plan.local_plan is not None:
-        local_plan = plan.local_plan
-        prepared, work_dir, _ = prepare_workspace_plan(local_plan)
-        return WorkspacePrepareResult(
-            prepared_inp_path=str(prepared),
-            prepared_work_dir=str(work_dir),
-            copied_inp_path=str(prepared),
-            copied_oldjob_files=tuple(str(target) for _, target in local_plan.copies[1:]),
-        )
-
-    source_inp = Path(plan.source_inp_path)
-    calc_dir = Path(plan.target_work_dir)
-    calc_dir.mkdir(parents=True, exist_ok=True)
-
-    copied_inp = calc_dir / source_inp.name
-    copied_inp_done = False
-    try:
-        shutil.copy2(source_inp, copied_inp)
-        copied_inp_done = True
-        copied_oldjob_files = []
-        if plan.copy_oldjob_dependencies:
-            copied_oldjob_files = copy_restart_dependency_files(
-                Path(plan.oldjob_source_dir),
-                calc_dir,
-                plan.oldjob_name,
-            )
-    except OSError as exc:
-        if copied_inp_done:
-            setattr(exc, "copied_inp_path", str(copied_inp))
-        raise
-
+    local_plan = plan.local_plan
+    if local_plan is None:
+        source_inp = Path(plan.source_inp_path)
+        work_dir = Path(plan.target_work_dir)
+        oldjob = None
+        copies = [(source_inp, work_dir / source_inp.name)]
+        if plan.copy_oldjob_dependencies and plan.oldjob_name and plan.oldjob_source_dir:
+            source_dir = Path(plan.oldjob_source_dir)
+            oldjob = source_dir / f"{plan.oldjob_name}.odb"
+            copies.extend(restart_inputs(oldjob, work_dir))
+        local_plan = LocalWorkspacePlan(plan.job_name, source_inp, copies[0][1], work_dir, oldjob, "", tuple(copies))
+    created = stage_workspace_inputs(local_plan)
     return WorkspacePrepareResult(
-        prepared_inp_path=str(copied_inp),
-        prepared_work_dir=str(calc_dir),
-        copied_inp_path=str(copied_inp),
-        copied_oldjob_files=tuple(str(path) for path in copied_oldjob_files),
+        prepared_inp_path=str(local_plan.prepared_inp),
+        prepared_work_dir=str(local_plan.work_dir),
+        copied_inp_path=str(local_plan.prepared_inp) if local_plan.prepared_inp in created else "",
+        copied_oldjob_files=tuple(str(target) for target in created if target != local_plan.prepared_inp),
     )
 
 
@@ -160,7 +80,7 @@ class WorkspacePrepareWorker(QtCore.QObject):
     def run(self) -> None:
         try:
             result = execute_workspace_prepare(self.task.plan)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - deliver preparation failures to the Qt thread.
             self.failed.emit(self.task, str(exc), str(getattr(exc, "copied_inp_path", "")))
         else:
             self.succeeded.emit(self.task, result)
@@ -181,7 +101,7 @@ class SerialTaskService(QtCore.QObject):
         self._active_worker: QtCore.QObject | None = None
         self._closing = False
 
-    def enqueue(self, task) -> bool:  # noqa: ANN001
+    def enqueue(self, task) -> bool:
         if self._closing:
             return False
         self._pending_tasks.append(task)
@@ -203,7 +123,7 @@ class SerialTaskService(QtCore.QObject):
         self._closing = True
         self._pending_tasks.clear()
 
-    def _create_worker(self, task) -> QtCore.QObject:  # noqa: ANN001
+    def _create_worker(self, task) -> QtCore.QObject:
         raise NotImplementedError
 
     def _connect_worker_signals(self, worker: QtCore.QObject) -> None:

@@ -1,5 +1,7 @@
 # 任务索引
 
+F003/F005 验收记录列出了 SSD 工作目录已有不同内容的同名文件时，两代界面的启动行为与重试步骤。[SSD 同名输入及前置文件](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)
+
 F003/F004/F005 已核对新建作业、队列及概览的阶段 4 项目。Windows 子进程的四组启动参数、两套前端和反序 24 层依赖的计时见[本机草稿、命令与失败依赖](ACTIVE_TASKS/TASK-002-migration.md#本机草稿命令与失败依赖)。队列文件占用及控制子进程的退出状态见[真实窗口与写入测试](ACTIVE_TASKS/TASK-004-ui-interaction.md)。阶段 5 的最新进展见[作业概览恢复归档](ACTIVE_TASKS/TASK-002-migration.md#在作业概览恢复中断的归档)。
 
 F014/F020/F022 已用旧版实际创建的五个组验证含分号组名的恢复。WinUI 通过组名分别提交两个真实队列，已核对成员和云图上下限。[恢复及提取记录](ACTIVE_TASKS/TASK-001-postprocessing.md#完整组名的恢复和提取)

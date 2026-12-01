@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F003/F005 的 SSD 同名 INP 与前置文件核对入口为 `modules/submitter/local_workspace.py` 的 `stage_workspace_inputs`，Qt 准备任务通过 `modules/submitter/workspace_prepare.py` 的 `execute_workspace_prepare` 复用。文件身份、逐块内容核对及并发创建的回归在 `tests/submitter/test_workspace_input_collisions.py`；取消和源变化在 `tests/submitter/test_local_workspace_safety.py`。[工作目录准备](LOCAL_WORKSPACE.md#文件写入和命令)
+
 F004 的队列文件写入由 `modules/submitter/queue_store.py` 的 `save_joblist_state` 和 `atomic_write_json` 完成。文件占用的真实请求回归为 `tests/control_plane/test_queue_write_contention.py`。[短时与持续占用](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
 
 F008/F012 与共享设置保存使用 `modules/common/json_io.py` 的 `json_file_lock`。空锁文件已有其他持有者时的 Windows 测试在 `tests/common/test_shared_infrastructure.py`，同一结果图版本的并发保存见 `tests/control_plane/test_odb_result_graphs_api.py`。

@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017/F020/F022 双模型同组提交从 `winui/AbaqusTools.WinUI/Services/OdbScopedRunPlan.cs` 的 `BuildRequest` 进入后台。静态与完整时程范围分别由 `modules/postprocessor/legends.py` 的 `aggregate_group_ranges` 和 `aggregate_group_animation_ranges` 汇总。回归入口为 `tests/postprocessor/test_group_render_limits.py`、`tests/postprocessor/test_legends.py`、`tests/postprocessor/test_groups.py` 和 `tests/winui_postprocess/ParameterComparisonChecks.cs`。F021 发布后跳转及两份同名 CSV 的原生预览见[双模型实测](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)。
+
 F021 单目录索引接回由 `ResultBrowserPage.RecoverActiveIndexOperationAsync` 获取活动任务，`RefreshInteractionState` 根据任务类型更新进度条。成功计数来自 `ResultIndexOperationManager._run_operation` 收到的发布记录数。回归位于 `tests/control_plane/test_result_index_api.py` 和 `tests/winui/test_shell_contract.py`。[结果索引与实窗记录](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#单目录索引在关闭前台后继续运行)
 
 F004/F005 整队终止入口为 `winui/AbaqusTools.WinUI/Pages/JobQueuePage.xaml.cs` 的 `TerminateEntireQueueAsync`；同页及顶栏菜单使用 `WorkbenchCommandState.CanTerminateEntireQueue`。预览、确认范围和回执在 `modules/control_plane/local_queue_termination.py`，实际停止及终态判定在 `modules/submitter/local_job_execution.py`。回归见 `tests/control_plane/test_local_queue_termination.py`、`tests/winui_host/WorkbenchCommandChecks.cs` 及[菜单与正式队列实测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#从作业菜单或正式队列终止整队)。

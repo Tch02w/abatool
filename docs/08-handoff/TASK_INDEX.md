@@ -1,5 +1,7 @@
 # 任务索引
 
+F017/F020/F021/F022 的双模型分组提取、统一色标、20 个动画和结果实窗逐格核对已完成。[两份工程的输入、输出及复核记录](ACTIVE_TASKS/TASK-001-postprocessing.md#正式窗口双模型分组提取)
+
 F020/F022/F025 的 GIF 时长小数步进、工作区保存和八份双模式动画实测见 [TASK-001](ACTIVE_TASKS/TASK-001-postprocessing.md#gif-时长输入与工程动画)。
 
 成品 `d182781` 的 F014 超时查询、跨后台恢复、并发目录发布与中断验收已完成。高于本机版本的 ODB 样例仍待实测。[检查回执与续接点](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复) · [八页导航、安装及回归](ACTIVE_TASKS/TASK-002-migration.md#d182781-成品八页导航及回归)

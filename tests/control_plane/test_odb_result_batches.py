@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -85,13 +86,37 @@ def managers(directory, service, runner=publish):
 
 
 def wait(manager, identifier):
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        item = manager.get(identifier)
-        if item["status"] in {"succeeded", "failed", "cancelled"}:
+    idle_limit = 30
+    started = last_progress = time.monotonic()
+    item = manager.get(identifier)
+    total = item["totalSteps"]
+    # Two milestones per planned stage (child registered, result verified),
+    # plus entering running/cancelling and a final interval for completion.
+    total_limit = idle_limit * (2 * total + 3)
+    furthest = 0
+    while True:
+        now = time.monotonic()
+        status = item["status"]
+        registered = sum(bool(stage["childOperationId"]) for stage in item["stages"])
+        completed = item["completedSteps"]
+        progress = registered + completed + {"running": 1, "cancelling": 2}.get(status, 0)
+        if now - started >= total_limit:
+            reason = f"exceeded the {total_limit}s total limit"
+            break
+        if status in {"succeeded", "failed", "cancelled"}:
             return item
+        if progress > furthest:
+            furthest = progress
+            last_progress = now
+        elif now - last_progress >= idle_limit:
+            reason = f"made no stage progress for {idle_limit}s"
+            break
         time.sleep(0.01)
-    raise AssertionError("Batch did not finish")
+        item = manager.get(identifier)
+    raise AssertionError(
+        f"Batch {identifier} {reason}: status={status}, registered={registered}/{total}, "
+        f"completed={completed}/{total}, elapsed={now - started:.1f}s"
+    )
 
 
 def test_shares_only_ancestors_uses_actual_output_and_freezes_options(tmp_path):
@@ -451,3 +476,41 @@ def test_api_idempotency_auth_history_and_joint_shutdown(tmp_path):
         fresh = request()
         fresh["clientRequestId"] = "new"
         assert api_request(runtime, path, method="POST", payload=fresh)[0] == 503
+
+
+@pytest.mark.parametrize("case", ["idle", "heartbeats", "slow_stages", "late_poll"])
+def test_batch_wait_observes_durable_progress(monkeypatch, case):
+    seconds = 0
+
+    def advance(_):
+        nonlocal seconds
+        seconds += 270 if case == "late_poll" else 1
+
+    def snapshot(_):
+        # The three children register and finish at alternating 20s intervals.
+        work_time = seconds if case in {"slow_stages", "late_poll"} else 0
+        completed = min(3, work_time // 40)
+        return {
+            "status": "succeeded" if completed == 3 else "running",
+            "totalSteps": 3,
+            "completedSteps": completed,
+            "stages": [
+                {"childOperationId": f"child-{i}" if work_time >= 20 + 40 * i else None}
+                for i in range(3)
+            ],
+            "version": seconds if case == "heartbeats" else 1,
+        }
+
+    clock = SimpleNamespace(monotonic=lambda: seconds, sleep=advance)
+    monkeypatch.setattr(sys.modules[__name__], "time", clock)
+    manager = SimpleNamespace(get=snapshot)
+    if case == "slow_stages":
+        assert wait(manager, "example")["status"] == "succeeded"
+        assert seconds == 120
+    elif case == "late_poll":
+        with pytest.raises(AssertionError, match="270s total limit"):
+            wait(manager, "example")
+    else:
+        with pytest.raises(AssertionError, match="no stage progress for 30s: status=running"):
+            wait(manager, "example")
+        assert seconds == 30

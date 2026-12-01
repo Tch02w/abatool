@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-0ec711ff48da/AbaqusTools/AbaqusTools.WinUI.exe`，对应干净提交 `3ce1350f13a567d6beae5ae4d104adbaf73cc22c`。清单 SHA-256 为 `810a95f6948a835e0c9946cbd242e674848424061d5ca5279cafee61ba254319`。已核对 1701 份负载、20 个 worker 脚本、随包后台的 7 项检查，以及新配置中的八个原生页面。构建回执为 `GPTWork/workspace-collision-20261202/release.json`。[窗口与回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件) · [安装程序](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-c92d2fae8c5c/AbaqusTools/AbaqusTools.WinUI.exe`，源提交 `11f5550d3d7e67a2728f48784d5a9d4f21e22391`。清单 SHA-256 为 `c3e1bbb6e3213cfac584e3015a9082b2ab7fa151cf520b5fdbf1f83fae08f2c4`。已核对 1701 份负载、20 个 Abaqus 脚本及 7 项随包检查，新配置中的八个页面和数字框实窗均已复查。构建回执为 `GPTWork/workspace-guide-20261202/release.json`。[窗口实测](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮) · [安装程序](INSTALLATION.md)
+
+### 历史版本 3ce1350
+
+该版的程序代码与 `11f5550` 相同。旧包随附的手册写反了重新排队与编辑的先后。免安装入口为 `GPTWork/release-win-x64-0ec711ff48da/AbaqusTools/AbaqusTools.WinUI.exe`，构建回执为 `GPTWork/workspace-collision-20261202/release.json`。[作业恢复记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)
 
 ### 历史版本 bba95d9
 

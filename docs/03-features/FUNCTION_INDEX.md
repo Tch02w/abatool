@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F012、F023 的多步合并验收用例在 `tests/control_plane/test_odb_result_batches.py`。公共等待函数 `wait` 观察批次记录中的子任务和已验证阶段。`test_batch_wait_observes_durable_progress` 核对持续进展与停滞的区别。[完整回归记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-保护版本的完整回归)
+
 F003/F005 的 SSD 同名 INP 与前置文件核对入口为 `modules/submitter/local_workspace.py` 的 `stage_workspace_inputs`，Qt 准备任务通过 `modules/submitter/workspace_prepare.py` 的 `execute_workspace_prepare` 复用。文件身份、逐块内容核对及并发创建的回归在 `tests/submitter/test_workspace_input_collisions.py`；取消和源变化在 `tests/submitter/test_local_workspace_safety.py`。[工作目录准备](LOCAL_WORKSPACE.md#文件写入和命令)
 
 F004 的队列文件写入由 `modules/submitter/queue_store.py` 的 `save_joblist_state` 和 `atomic_write_json` 完成。文件占用的真实请求回归为 `tests/control_plane/test_queue_write_contention.py`。[短时与持续占用](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)

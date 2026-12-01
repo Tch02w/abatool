@@ -1,5 +1,7 @@
 # 任务索引
 
+`11f5550` 的使用说明已按失败作业的实际恢复顺序随包验证。两端界面和正式后台的检查见[失败后在原行重试](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)，浅底加减键与八页复验见[正式窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)，安装及升级见[开发机实测](../05-development/INSTALLATION.md)。
+
 F003/F005 验收记录列出了 SSD 工作目录已有不同内容的同名文件时，两代界面的启动行为与重试步骤。[SSD 同名输入及前置文件](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件)
 
 F003/F004/F005 已核对新建作业、队列及概览的阶段 4 项目。Windows 子进程的四组启动参数、两套前端和反序 24 层依赖的计时见[本机草稿、命令与失败依赖](ACTIVE_TASKS/TASK-002-migration.md#本机草稿命令与失败依赖)。队列文件占用及控制子进程的退出状态见[真实窗口与写入测试](ACTIVE_TASKS/TASK-004-ui-interaction.md)。阶段 5 的最新进展见[作业概览恢复归档](ACTIVE_TASKS/TASK-002-migration.md#在作业概览恢复中断的归档)。

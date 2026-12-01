@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## d182781 成品、八页导航及回归
+
+Windows x64 免安装程序和正式安装程序均来自干净应用提交 `d182781e63f72a4b15df957d84dbf53e77db0932`。在空配置下实际选中八个业务页，各页标题、选中页签和主要业务控件均吻合，前后台正常退出。八页导航回执为 `GPTWork/navigation-d182781-d8455f67/native-b87395b1/verified.json`。[安装、升级与卸载](../../05-development/INSTALLATION.md) · [正式队列样式](TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)
+
+完整回归通过 1348 项测试和 9 个子检查，用时 414.72 秒。另行运行的 PySide 原生回滚窗口通过。回执为 `GPTWork/restart-page-20261128/regression-20261201-192426/results.xml` 和 `GPTWork/compatibility-recovery-20261201/qt-native.xml`。随包兼容性检查与独立后台中断的真实边界见[检查恢复](TASK-001-postprocessing.md#兼容性检查超时和中断恢复)。
+
+文档、安装清单和随包 README 的最终专项通过 76 项，回执为 `GPTWork/compatibility-recovery-20261201/final-docs.xml`。最初指定了不存在的打包测试目录，没有执行用例。最终复核使用功能索引中的安装清单和 README 测试文件。所有本轮测试实例已退出。[完整迁移待验范围](../../06-testing/COMPLETION_AUDIT.md)
+
 ## 273d867 成品、八页导航及回归
 
 正式 x64 成品在新建的空配置下启动，实际依次选中八个业务页，每页核对了页签选中、窗口标题与该页业务控件，最后前后台正常退出。原始证据为 `GPTWork/navigation-eight-273d867/native-cf81959e/verified.json`。本项检验导航及各页加载，具体业务功能分别见[八页实测](../../06-testing/NATIVE_ACCEPTANCE.md)。

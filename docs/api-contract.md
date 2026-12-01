@@ -367,7 +367,7 @@ queued → starting → running → succeeded
 GET /api/v1/operations?activeOnly=true
 ```
 
-`activeOnly` 可省略，默认 `false`；只接受小写 `true` 或 `false`。响应按创建时间从新到旧返回 `operations` 数组及当前全局 `eventCursor`。WinUI 页面加载时查询活动操作，利用快照中的 `request.root` 与 `request.paths` 重建列表，然后从最新版本继续轮询。操作历史和请求元数据只保存在当前控制面进程内。
+`activeOnly` 可省略，默认 `false`，可选值为小写 `true` 和 `false`。响应按创建时间从新到旧返回本次后台的 `operations` 数组及当前全局 `eventCursor`。有原请求编号时，单独使用 `?clientRequestId=<编号>` 查询本次执行或已落盘的回执。WinUI 以快照中的 `request.root` 和 `request.paths` 恢复所选文件，仅对仍在进行的检查继续轮询。
 
 ```http
 GET /api/v1/operations/<operationId>
@@ -381,7 +381,7 @@ GET /api/v1/operations/<operationId>
 POST /api/v1/operations/<operationId>/cancel
 ```
 
-取消不需要请求正文，返回 `202 Accepted` 和最新快照。非终态先进入 `cancelling`；控制面调用该操作持有的 `ProcessController.cancel()`，终止已经 attach 的 Abaqus 进程树，随后进入 `cancelled`。在 attach 前取消也会让后续进程立即终止。重复取消以及对终态取消均为幂等操作，不改变已有终态；若取消先进入 `cancelling`，随后到达的 runner payload 会被丢弃，不得覆盖为 `succeeded`。
+取消不需要请求正文，返回 `202 Accepted` 和最新快照。非终态先进入 `cancelling`。控制面通知该检查的 `ProcessController` 终止已关联的进程树，在关联前收到取消也会立即停止后续进程。发布前处理了取消时，终态为 `cancelled`。若完整报告已进入最终发布，即使确认应答晚于取消请求，仍会返回已经发布的结果和 `succeeded`。重复取消保留原终态。
 
 兼容性操作发布：
 

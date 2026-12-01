@@ -1,5 +1,6 @@
 # TASK-004：日志选区稳定与数字输入样式
 
+12 月 1 日在成品 `d182781` 使用随包后台复验。侧栏展开和收起时，两张 516 × 48 的正式队列截图均与已选的左减、右加、浅底色和实心信息图标逐像素一致。实际操作依次得到 3 → 4 → 3 → 7 → 3，覆盖两端按钮和居中直接输入。实测比例为 96 DPI，三组窗口与后台均退出。回执为 `GPTWork/style-d182781-1eaf754d/verified.json`。[正式截图](../../repowiki/images/queue-parallel-limit.png)
 ## 作业概览的下拉列表与轮询
 
 用未加测试探针的 `175e683` 正式窗口读取日志选区，分别选中本机的 `initial-local-message` 和模拟远端的 `REMOTE_ALPHA_001`。后台更新后，Windows 文本接口仍读到原选区；解除选择后分别显示新消息及新增行。后台使用生产源码和模拟的远端传输。窗口正常退出，无求解或 ODB 写入。记录在 `GPTWork/overview-log-choice-20261128/frozen-a1b926f7/verified.json`。

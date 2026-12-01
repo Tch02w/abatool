@@ -1,6 +1,6 @@
 # 任务索引
 
-F014 的超时查询、跨后台恢复、并发目录发布与中断验收已完成。高于本机版本的 ODB 样例仍待实测。[检查回执与续接点](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复)
+成品 `d182781` 的 F014 超时查询、跨后台恢复、并发目录发布与中断验收已完成。高于本机版本的 ODB 样例仍待实测。[检查回执与续接点](ACTIVE_TASKS/TASK-001-postprocessing.md#兼容性检查超时和中断恢复) · [八页导航、安装及回归](ACTIVE_TASKS/TASK-002-migration.md#d182781-成品八页导航及回归)
 
 成品 `273d867` 的八页导航顺序、原生 Qt 回滚窗口及 1335 项回归见[成品核对](ACTIVE_TASKS/TASK-002-migration.md#273d867-成品八页导航及回归)。
 

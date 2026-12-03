@@ -1,8 +1,10 @@
 # 当前状态与接续点
 
-本轮已验证后台按需加载绘图和工作簿组件、本机作业收尾的内存采样，以及合并任务检查点的磁盘写入和恢复。测试使用 G 盘隔离目录。[启动、写盘与恢复记录](ACTIVE_TASKS/TASK-002-migration.md#后台启动和任务收尾的存盘开销)
+本机使用 Abaqus 2025 时可从「ODB 后处理」运行结果提取。2026 年 12 月 3 日，当前成品在 GJA 与 GJB 同组发布 20 个 GIF，两个模型的位移云图和动画均采用所设的 0 至 110 范围。[工程回执与验证范围](ACTIVE_TASKS/TASK-001-postprocessing.md#60b4882-成品的工程提取与组色标)
 
-Windows x64 成品为 `11f5550`。两代界面均已验证 SSD 暂存的同名 INP、前置 ODB 和现有硬链接得到保护，内容相同可复用。正式队列已验证重新排队、更换根目录、保存和启动；独立安装中随附的手册已核对这一顺序。数字框的两端使用浅底减加键，中间支持直接输入。八页导航、开发机隔离升级及卸载均已核对。[文件冲突与重试](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件) · [数字框实图](../repowiki/images/queue-parallel-limit.png) · [安装程序与适用环境](../05-development/INSTALLATION.md)
+Windows x64 免安装成品为 `60b4882`。该版已用 G 盘隔离配置打开八个页面，并用三个已有的实体 ODB 完成两次连续合并，最终结果的三个分析步、15 帧及历史输出已只读核对。合并回执为 `GPTWork/merge-package-check-20261202/433b9c9ca8/verified.json`。后台按需加载绘图和工作簿组件，本机作业在收尾时合并保存最后一次内存采样。[当前可执行文件](../05-development/RELEASE.md) · [启动、写盘与恢复记录](ACTIVE_TASKS/TASK-002-migration.md#后台启动和任务收尾的存盘开销)
+
+上一版 `11f5550` 随包手册已核对正式队列的重新排队、更换根目录、保存和启动顺序。两代界面均已验证 SSD 暂存的同名 INP、前置 ODB 和现有硬链接得到保护，内容相同可复用。数字框的两端使用浅底减加键，中间支持直接输入。[文件冲突与重试](ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件) · [数字框实图](../repowiki/images/queue-parallel-limit.png) · [安装程序与适用环境](../05-development/INSTALLATION.md)
 
 最新整套回归通过 1390 项及 13 个子检查，另有 15 项等待超时。这 15 项以原断言和原时限复测全部通过。慢速环境下整套连续通过、同时冷启动及独立 Windows 环境仍有待验项。[完整及复测记录](ACTIVE_TASKS/TASK-002-migration.md#ssd-保护版本的完整回归)
 

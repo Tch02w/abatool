@@ -1,6 +1,10 @@
 # Windows 安装、升级与卸载（F026）
 
-当前 Windows x64 安装程序位于 `GPTWork/installer-workspace-guide-11f5550/source/GPTWork/installer-win-x64-d0e68dcbbc98/AbaqusTools-0.1.0-win-x64-setup.exe`，版本 0.1.0。正式安装包未签名，共 126784715 字节，SHA-256 为 `cb4348be2ffd0d65c54ae56de29ff80c1873221ec4cab70ef478c26ba4335ca3`。[免安装入口及清单](RELEASE.md)
+当前 Windows x64 安装程序位于 `GPTWork/installer-runtime-perf-60b4882/source/GPTWork/installer-win-x64-3dd5f508190b/AbaqusTools-0.1.0-win-x64-setup.exe`，版本 0.1.0，源码为 `60b4882`。安装程序未签名，共 126789287 字节，SHA-256 为 `6bf9e26fff6427627dde52f3039853d551f063146337b69646036dbbc83f7df3`。开发机使用独立安装标识从 `11f5550` 升级，已核对八项安装生命周期、中文向导、随包手册和 1701 份负载。回执为 `GPTWork/installer-runtime-perf-60b4882/verified.json`。独立无 SDK 机器仍待核验。[免安装入口及清单](RELEASE.md)
+
+## 历史版本 11f5550
+
+该版安装程序位于 `GPTWork/installer-workspace-guide-11f5550/source/GPTWork/installer-win-x64-d0e68dcbbc98/AbaqusTools-0.1.0-win-x64-setup.exe`，SHA-256 为 `cb4348be2ffd0d65c54ae56de29ff80c1873221ec4cab70ef478c26ba4335ca3`。
 
 开发机使用独立测试标识，从 `bba95d9` 升级到 `11f5550`。八项安装生命周期和中文向导均通过。已核对 1701 份负载、67 份说明及 1194 个本地链接，并在实际安装的手册中核对「重新排队 → 编辑目录 → 保存 → 开始队列」。升级和卸载后分别核对 1 份、13 份用户数据，卸载后相关进程、快捷方式、测试登记均已清除。回执为 `GPTWork/installer-workspace-guide-11f5550/verified.json`。无开发环境的独立 Windows、正式标识安装及签名信誉仍待验。
 

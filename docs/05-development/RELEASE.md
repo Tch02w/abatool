@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-c92d2fae8c5c/AbaqusTools/AbaqusTools.WinUI.exe`，源提交 `11f5550d3d7e67a2728f48784d5a9d4f21e22391`。清单 SHA-256 为 `c3e1bbb6e3213cfac584e3015a9082b2ab7fa151cf520b5fdbf1f83fae08f2c4`。已核对 1701 份负载、20 个 Abaqus 脚本及 7 项随包检查，新配置中的八个页面和数字框实窗均已复查。构建回执为 `GPTWork/workspace-guide-20261202/release.json`。[窗口实测](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮) · [安装程序](INSTALLATION.md)
+当前 Windows x64 免安装入口为 `GPTWork/release-win-x64-055f46b37ef4/AbaqusTools/AbaqusTools.WinUI.exe`，源提交 `60b48820dbc27cd2b143331997666f49e51883f8`。清单 SHA-256 为 `2f2fea30b9a325403224bd2d335d81bcd1adba3e203bf91729ff7abbe35a1d7a`。构建回执 `GPTWork/runtime-perf-release-20261202/release.json` 核对了 1701 份负载、20 个 Abaqus 脚本和 7 项随包检查。八页原生导航回执为 `GPTWork/navigation-runtime-perf-60b4882/native-e6929a9d/verified.json`。[使用手册](../repowiki/user-guide.md) · [安装程序](INSTALLATION.md)
+
+### 历史版本 11f5550
+
+免安装入口为 `GPTWork/release-win-x64-c92d2fae8c5c/AbaqusTools/AbaqusTools.WinUI.exe`。八页导航和浅底加减按钮已在原生窗口核对。构建回执为 `GPTWork/workspace-guide-20261202/release.json`。[窗口实测](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮)
 
 ### 历史版本 3ce1350
 

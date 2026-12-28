@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 TASK-002 [长表末页和相邻页复用](ACTIVE_TASKS/TASK-002-migration.md#长表末页和相邻页复用)记录 CSV 和工作表的末页读取、相邻页复用、解析器关闭、慢请求显示与来源变更复核。
+2026-12-29 TASK-002 [长表优化成品实测](ACTIVE_TASKS/TASK-002-migration.md#长表优化成品实测)对照两个 Windows 包的完整响应，并区分首次进入末页、连续操作和返回首页。[计时和范围](../06-testing/VALIDATION.md#长表翻页计时)
 
 2026-12-29 TASK-002 [019da4c 实窗和安装验收](ACTIVE_TASKS/TASK-002-migration.md#随包自检的实窗和安装验收)已核对免安装和安装版报告、九项安装生命周期和数据保留。
 

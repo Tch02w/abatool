@@ -1,5 +1,11 @@
 # Windows 安装、升级与卸载（F026）
 
+## 开发机候选包 e9c5f18
+
+2026-12-29。与[长表优化版](RELEASE.md#开发机候选包-e9c5f18)配套的安装候选为 `GPTWork/installer-win-x64-d812f216cad2/AbaqusTools-0.1.0-win-x64-setup.exe`，127,095,407 字节。SHA-256 为 `bc4ae4fcfc99af4d631a37ba77d754ed300b0c6164a436aa366b384187c89514`。这是本地候选，仍未运行正式标识安装程序或完成签名验收。
+
+开发机以测试标识从 019da4c 升级到 e9c5f18。安装、升级、运行中保护、安装目录八页、正常关闭、卸载及数据保留共九项通过。升级前 2 个文件和卸载前 15 个文件保留原摘要。无异常、被压下的安装对话框、强制清理、残留进程或注册。详见[本版实测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#长表优化成品实测)。
+
 ## 开发机候选包 019da4c
 
 2026-12-29。安装候选为 `GPTWork/installer-win-x64-92fabf98337d/AbaqusTools-0.1.0-win-x64-setup.exe`，127,085,671 字节，SHA-256 为 `06546b1c27665e76ba56be3d2f8240ffb139a5dfbb330c5efcc81f5508a34466`。源码和负载同[免安装版](RELEASE.md#开发机候选包-019da4c)。仅在本地构建，未安装正式标识或公开发布二进制。

@@ -9,7 +9,23 @@
 - 复用 `GPTWork/table-pages-1229/long-528c72a3` 内 500,003 条 CSV 和 100,003 行 Excel 合成样本。旧版服务函数计时见 `baseline.json`。初次增加相邻页复用后，`initial.json` 记录 Excel 100 轮操作私有内存由 43,642,880 增至 63,516,672 字节。检查 Python 3.14 解析器代码后显式关闭提前返回的 XML 迭代器。随后 `closed.json` 覆盖两个样本各 1,000 轮，每轮上一页、下一页、首页、末页各一次。Excel 首尾样本约 41.0 和 42.0 MiB，句柄均为 156。这是独立 Python 进程的短时采样，不代表长期桌面内存。
 - `build.log` 为 WinUI Release x64 零警告、零错误。`native-4133e2a7/verified.json` 核对开发窗口。读取 350,003 行 Excel 时原表第 9–10 列仍可见，标题提示正在读取末页。核对末行 J 列值 700006。CSV 先访问末页后退回，向隔离副本追加第 500,004 行，再点末页被拒绝并保留原页。重新选取文件后读到追加的记录。前后台和连接文件均已退出或清除。
 - `reg.log` 首次扩大回归时引用了不存在的测试名，改为 `tests/postprocessor/test_result_browser.py`。`reg2.log` 中新增 XML 测试的尾部有一个重复函数声明，删除后 `reg3.xml` 共 119 项通过，含客户端、控制面、预览、旧版浏览器和导出检查。
-- 上一版 019da4c 的随包后台接口基线在 `http-019da4c-b9fca0d/timings.json`。采用默认页大小，七轮往返，关闭走正式 C# 客户端的 idle 模式。续接时使用相同文件、相同请求在新包上比对回执摘要。
+- 随包后台使用默认页大小，关闭走正式 C# 客户端的 idle 模式。
+
+### 长表优化成品实测
+
+2026-12-29，[免安装版 e9c5f18](../../05-development/RELEASE.md#开发机候选包-e9c5f18) 与[升级后的安装版](../../05-development/INSTALLATION.md#开发机候选包-e9c5f18)均为自包含程序。使用开发机 G 盘的 `GPTWork`，下列长表证据位于其中的 `fast-preview-1229`。
+
+- `package-verified.json` 核对 1,704 个清单项和 1,618 个本地文档链接。测试标识安装报告从 `installer-win-x64-2634d573fc73` 到 `installer-win-x64-ea37939afa65`。九项升级及卸载检查在 `GPTWork/installer-lifecycle-565dcddc985f/verification.json`，安装后完整八页报告在其中的 `workbench-check-9c993b5b9e1d4720b105c5ecca977c97/report.json`。确认提交、清单、依赖、八页、连接文件清除及退出。测试标识已卸载。
+- `http-019da4c-b9fca0d/timings.json` 与 `http-e9c5f18-7bda228/timings.json` 使用同一对文件，依次请求首页、末页，随后七轮上一页、下一页、首页和末页。另用 `fresh-*` 目录核对每版 12 次重新选取后的末页，`home-*` 目录核对每版 240 次首页。每个目录的 `timings.json` 保留完整回执的摘要、耗时和关闭结果。`compare.json` 为汇总。[计时条件及结果](../../06-testing/VALIDATION.md#长表翻页计时)
+- `native-ec74a50b/verified.json` 在 1258 × 850 成品窗口核对既有工程表副本及 CSV 的 101 行数据。实际检查 34 列工作表的第 9–16 列、末行八个值、切回短表时隐藏按钮、窄窗口两排控件边界和 CSV 末行。向额外的合成 CSV 副本追加一行后，旧版本请求得到提示，重新选择后可读第 102 行。
+- 计时副本在 `instrumented`，由已跟踪的 WinUI 源文件复制后加入计时，仅用于区分自动化和界面耗时。第一次 `native-6d49c512` 被测试器误判为自包含包而拒绝连接。改回开发模式后，`native-776770a4` 和成品 `native-1ec4042d` 的临时脚本在重新选文件后多执行了一次要求保留第 9–10 列的循环，实际已按设计回到第 1–8 列。移除重复循环后 `native-872e7655` 的页面切换完成，但测试读取第 499,992 行过早，取到空的自动化列表。增加等待全部五个单元格可读的检查。
+- `native-143503d3/verified.json` 通过。计时明细在 `profile/render.jsonl`，取 350,003 行工作表的 5 轮共 20 次翻页。自事件处理开始至服务返回、表格更新返回、下一次渲染回调的中位耗时分别为 4.86、7.11、31.30 毫秒。同批 UI Automation 调用返回中位数 2,011 毫秒。渲染回调不代表物理屏幕已经显示，计时代码没有进入成品。
+
+- `native-2db97d62/verified.json` 和 `samples.json` 记录未经插桩的免安装版。连续 34 轮共 136 次 Excel 翻页，逐次核对行区间和第 9–10 列，核对第 350,003 行 J 列为 700006。CSV 在缓存已有末页时追加一行，旧请求被拒绝并保留原页。重新选择后确认第 500,004 行的新增值。自动化循环耗时 282.844 秒，含工具调用和等待。第 1 轮和第 34 轮的前台私有内存分别为 152.23、162.88 MiB，最高 164.88 MiB。后台为 44.18、45.65 MiB。前台句柄 1,493 到 1,461，后台 216 到 214。仅此短测无法判定长期内存趋势。
+
+### 长表优化全套回归
+
+使用项目虚拟环境运行 `tests`，正常 Windows 环境下单独执行 `tests/common/test_workbench_check.py` 和 `tests/submitter/test_native_window_startup.py`。主套件 1,788 项和 13 个子检查用时 688.46 秒，另 11 项用时 10.78 秒。总计 1,799 项及 13 个子检查，均无失败、错误或跳过。回执在 `GPTWork/fast-preview-1229-suite/suite.xml` 与 `GPTWork/fast-preview-1229-extra/extra.xml`。前者的 XML 用例数 1,801 已包含子检查。
 
 ## Windows 随包自检与安装后复核
 
@@ -30,6 +46,10 @@
 2026-12-29，F026 补充[随包自检](../../05-development/RELEASE.md#随包自检)和[安装后检查](../../05-development/INSTALLATION.md#在目标机检查随包程序)。此前净机验收需要开发环境的测试驱动。现可从程序目录直接运行 Windows PowerShell。报告分别记录文件、依赖、八个页面和前后台退出，安装验收可选 `--check-desktop` 比对升级后实际负载。
 
 开发机在 `GPTWork/portable-smoke-1229` 隔离临时路径和配置。未操作日常配置、真实作业或用户模型。首次脚本在沙箱内受执行策略限制，使用正常 Windows 会话按现有策略执行。开发副本首次实窗检查在 `try1/ui.log` 提示找不到 `Get-FileHash`，改用 .NET 文件流计算 SHA-256 后，`try2` 和 `try3` 用 Windows PowerShell 5.1 核对了八页。后一次额外检查结束前仍连接及关闭后连接文件清除。两次均为 e6cc542 的测试副本，正式构建须另验。独立 Windows 目标机尚无实测。
+
+本轮十个接口计时进程、所有成功和未通过的自有窗口、后台及桌面控制进程均已核对退出，连接文件已清除。临时脚本 19 份按摘要转存至 `GPTWork/Temp/fast-preview-1229-tools`，记录为 `GPTWork/fast-preview-1229/test-tools.json`。未向 C 盘放置 ODB，未启动求解或操作原始模型。
+
+准确续接点为大表首次跳末页的顺序读取开销、长期现场运行及[迁移验收清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。多次跳转的结果不能用于推断首次读取或原始 ODB 提取耗时。独立净机、正式安装标识及签名、不同 DPI 显示器、物理断网、整机关闭与真实 GPU/MPI 工程仍未完成，不切换默认入口或删除 PySide6。
 
 ## 结果预览行翻页
 

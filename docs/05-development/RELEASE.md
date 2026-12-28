@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 e9c5f18
+
+2026-12-29。干净提交 `e9c5f18f61bcceeebec692bcfc1a3f733eabdc7b` 的 Windows x64 目录为 `GPTWork/release-win-x64-577d38339c51/AbaqusTools`。清单列出 1,704 个文件，清单自身 SHA-256 为 `d63209fced9c7604113b1d88401d2f9d5d7e62d265dea5cc05e7402fd324b305`。已逐项检查程序文件、86 份 Markdown 的 1,618 处本地链接，复核随包控制面返回的长表数据和工作表切换。升级后的测试安装版也已核对相同清单、7 项依赖和 8 页。详见[成品实测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#长表优化成品实测)和[安装生命周期](INSTALLATION.md#开发机候选包-e9c5f18)。
+
 ## 开发机候选包 019da4c
 
 2026-12-29。干净提交 `019da4c1a15ca0550061bfe392ddacb4c955b202` 的 Windows x64 目录为 `GPTWork/release-win-x64-964dd299427a/AbaqusTools`。发布清单 SHA-256 为 `7d6bbcf415583f497d125ac969ca5984a9687915fc3fd7feacfc64bd42d9b0f2`。清单列出 1,704 份文件。已用构建校验器检查所有文件并解析 86 份 Markdown 中 1,604 处本地链接。随包启动检查在免安装版和[升级后的测试版](INSTALLATION.md#开发机候选包-019da4c)各通过一次。两版自检报告均对应上述提交和清单。独立机器、签名及正式标识验收仍待完成。

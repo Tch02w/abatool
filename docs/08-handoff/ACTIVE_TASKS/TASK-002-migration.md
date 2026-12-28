@@ -2,6 +2,25 @@
 
 ## 结果预览行翻页
 
+### 表格翻页成品验收
+
+2026-12-29，`e6cc542` 在开发机通过[目录包](../../05-development/RELEASE.md)和[隔离安装升级](../../05-development/INSTALLATION.md)检查。使用项目虚拟环境在 G 盘 GPTWork 下隔离配置、临时目录、测试缓存和输出。
+
+- `table-pages-1229/native-de2bcceb/verified.json` 记录正式免安装版 1258 × 850 实窗。验证发布清单的 EXE、DLL、结果页、表格 XBF 及随包后台。读取工程工作簿及 CSV 副本，核对末页数据和切表。另向独立合成 CSV 追加第 102 条记录，直接点末页出现「无法读取预览页」并保留旧第一页。切到其他文件再选回后，末页显示 101–102 行，新增值核对一致。窗口和后台已退出，原始测试表摘要不变。
+- `table-pages-1229/reg.log` 首次扩大回归时，文档路径检查将带双冒号的用例名识别为路径。分开书写路径与名称后，同组 164 项通过，18.19 秒，见 `reg2.xml`。随包校验见 `package-verified.json` 和 `probe.log`。四份临时脚本完成后移入 `GPTWork/Temp/table-pages-1229-tools`，对应摘要见 `test-tools.json`。
+- 使用 `installer-win-x64-97a238fb599b` 和 `installer-win-x64-66f2a02f6621` 的测试标识安装报告，实际安装、升级、占用保护、卸载和数据检查见 `GPTWork/installer-lifecycle-452bd3d11a56/verification.json`。8 项完成，无强制清理进程、残留注册或未退出进程。未操作正式安装。
+
+- `table-turns-1229/native-df84bead/samples.json` 记录同一免安装版前进、末页、后退、首页共 12 轮 48 次翻页。每次范围与第 9–16 列的摘要一致。119.322 秒包含桌面自动化查找、等待、记录的开销。按每轮回到首页取样，前台私有字节折合从 166.55 到 184.22 MiB，最高 184.78 MiB，句柄从 1,507 到 1,472。后台相同采样的私有字节为 45.76–47.42 MiB。此短测不足以判断长期内存趋势。已核对末页数据及进程退出，见同目录 `verified.json`。三个测试脚本转存至 `GPTWork/Temp/table-turns-1229-tools`。
+- 项目虚拟环境的 PySide6 结果窗口以离屏方式加载同一工程表和 CSV。核对 Excel 首张工作表 10 行 6 列及 A1 内容，CSV 前 50 行 9 列共 450 个值逐项一致。见 `table-pages-1229/native-de2bcceb/qt/receipt.json`。旧版仍使用首屏预览。
+
+### 翻页版本全量验证与续接
+
+在 `e6cc542` 的代码上用本项目解释器运行 `-m pytest tests --ignore=tests/submitter/test_native_window_startup.py -q --tb=short --durations=18`，1,775 项及 13 个子检查通过，657.26 秒。Windows 原生回退启动单列 1 项通过，3.21 秒。两份 XML 的错误、失败和跳过均为零，见 `GPTWork/table-pages-1229-suite/suite.xml` 和 `GPTWork/table-pages-1229-qt/qt.xml`。定向测试与其重叠，不累加。
+
+准确续接点见[迁移验收清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。全部自有测试窗口、安装进程、后台和验证会话已退出。下一次应在长期现场使用中复测翻页的内存趋势和大文件深页延迟。独立无 SDK 设备、真实不同 DPI、整机关闭、物理断网和 GPU 或 MPI 工程验收仍待补齐。PySide6 回退入口保留。
+
+### 读取器和开发窗口对照
+
 2026-12-29，F021。CSV 和 XLSX 从首屏预览扩展到首、上、下、末页。保留文件列表分页、表格列组、工作表选择和旧版单页接口。见[使用说明](../../repowiki/user-guide.md#怎么直接看最后一级荷载)、[实现](../../03-features/POSTPROCESSING.md#预览长表的首末页f021)、[接口](../../api-contract.md#表格预览翻页f021)。全部证据在 G 盘 `GPTWork/table-pages-1229`。
 
 - 首次新增的 `tests/control_plane/test_results_api.py` 的 `test_result_preview_row_navigation_and_file_identity` 在旧接口缺失 rowOffset，见 `before.log`。接入后首轮 40 项通过。第一次 C# 客户端与 HTTP 对照验出未声明总列数的工作簿翻到末页由 9 列缩为 2 列，见 `native-checks.log`。读取时记录已扫描的列范围，丢弃整页行节点时不保留共享文本引用。修复后同组 105 项通过，覆盖 1,048,576 行号处稀疏数据，见 `native2.xml`。追加编码和同长度替换用例后，11 项预览通过，见 `extra.xml`。C# 表格、目录、回收与异步检查见 `cstable.log`。

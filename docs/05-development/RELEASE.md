@@ -1,6 +1,12 @@
 # Windows 发布构建（F026）
 
-## 开发机候选包 76b8c80
+## 开发机候选包 e6cc542
+
+Windows x64 免安装入口为 `GPTWork/release-win-x64-ee0be000cea8/AbaqusTools/AbaqusTools.WinUI.exe`。源码提交 `e6cc5425de9f86dfc9054fd7a5ea7669eb1a9210`，清单 SHA-256 为 `857219a4a6776a83a148aa5e64c2247af50e96a20254b982f37d10c0b0fa0d39`。已核对 1,703 份文件（另有清单）、86 份 Markdown 中的 1,574 处本地链接、22 份工作脚本与 7 项随包自检。
+
+在开发机用 WinUI 和随包后台核对了 CSV 与 Excel 直达末页、保留列组、文件更新拦截和重读。参考[长表使用说明](../repowiki/user-guide.md#怎么直接看最后一级荷载)、[实测记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#表格翻页成品验收)及[隔离安装升级](INSTALLATION.md)。
+
+## 历史候选包 76b8c80
 
 Windows x64 免安装入口为 `GPTWork/release-win-x64-08c3e59d1ce0/AbaqusTools/AbaqusTools.WinUI.exe`。源码提交 `76b8c801298e9efc39dae88cd428c727f0f23ac2`，清单 SHA-256 为 `ac80f788979cd9fe19b79506a364d45f5256cbde0bad482b1981fd6eb4821192`。已核对 1,703 份文件（另有清单）、86 份 Markdown 中的 1,537 处本地链接、22 份工作脚本与 7 项随包自检。
 

@@ -10,13 +10,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from .cache import load_json_cache, save_json_cache, stable_config_hash
+from .cache import cache_entry_dir, load_json_cache, save_json_cache, stable_config_hash
 from .config import abaqus_script, save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import file_digest
 from .output_selection import normalize_selection
 from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
+from .render_subset import narrow_output, projected_config
 from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER
 
 _INVALID = (
@@ -122,17 +123,22 @@ def _original(out, ref):
     return src, manifest, meta
 
 
-def _prepare(stage, out, config, ref, check_cancelled, *, legacy):
+def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False):
     start = perf_counter()
     src, manifest, meta = _original(out, ref)
     original = manifest.get("outputSelection")
     current = config.get("output_selection")
-    if original != current:
+    if subset:
+        verify_render_manifest(src, selection=original, check_cancelled=check_cancelled)
+        narrow_output(manifest, meta, config)
+    elif original != current:
         if (legacy or not original or not current
                 or _visual_selection(original) != _visual_selection(current)):
             raise ValueError("图像选择已变化")
         manifest["outputSelection"] = current
     paths = render_image_paths(src, check_cancelled=check_cancelled)
+    if subset:
+        paths = {name: path for name, path in paths.items() if name in manifest["files"]}
     if not paths or paths.keys() != manifest["files"].keys():
         raise ValueError("原批次图像清单不一致")
     # Use enumerated names only. Never follow a file name from the index.
@@ -183,11 +189,14 @@ def _prepare(stage, out, config, ref, check_cancelled, *, legacy):
         "source_request_id": ref["request"],
         "source_batch": ref["batch"],
     }
-    if original != current:
+    different_data = original != current and original["data"] != current["data"]
+    if different_data:
         meta["group_render_receipt"]["source_data"] = original["data"]
+    if subset:
+        meta["group_render_receipt"]["source_fields"] = _visual_selection(original)
     save_json(stage / "metadata.json", meta)
     save_json(stage / MANIFEST, manifest)
-    return manifest, changed, original != current
+    return manifest, changed, different_data
 
 
 class RenderCache:
@@ -221,6 +230,47 @@ class RenderCache:
             verify_snapshot=True,
         )
 
+    def _larger_original(self, check_cancelled):
+        """Look up a strict superset only after both exact keys miss.
+
+        Reconstruct the original v2 key using the current timeline and worker
+        digests. No file path from the old job configuration is ever opened.
+        """
+        directory = cache_entry_dir(self.root, "render", self.source.fingerprint)
+        if not directory.is_dir() or directory.is_symlink() or directory.is_junction():
+            return None
+        for entry in directory.iterdir():
+            check_cancelled()
+            if not re.fullmatch("[0-9a-f]{64}", entry.name):
+                continue
+            try:
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                ref = self._lookup(entry.name)
+                if not ref:
+                    continue
+                src, manifest, _ = _original(self.out, ref)
+                old = manifest.get("outputSelection")
+                if not old:
+                    continue
+                path = src / "job_config.json"
+                if path.is_symlink() or not path.is_file():
+                    continue
+                previous = json.loads(path.read_bytes())
+                if previous["output_selection"] != old or previous["render_request_id"] != ref["request"]:
+                    continue
+                narrowed = projected_config(previous, self.config["output_selection"])
+                if narrowed is None:
+                    continue
+                original = dict(self.snapshot, inputs=_input_hash(previous, visual_only=True))
+                if stable_config_hash(original) != entry.name:
+                    continue
+                if _input_hash(narrowed, visual_only=True) == self.snapshot["inputs"]:
+                    return ref
+            except _INVALID:
+                continue
+        return None
+
     def restore(self, check_cancelled):
         if self.key is None:
             return None
@@ -230,6 +280,10 @@ class RenderCache:
             legacy = ref is None and self.legacy_key is not None
             if legacy:
                 ref = self._lookup(self.legacy_key)
+            subset = ref is None and self.legacy_key is not None
+            if subset:
+                legacy = False
+                ref = self._larger_original(check_cancelled)
         except _INVALID:
             return None
         if ref is None:
@@ -238,7 +292,7 @@ class RenderCache:
             stage = Path(temp)
             try:
                 manifest, changed, different_data = _prepare(
-                    stage, self.out, self.config, ref, check_cancelled, legacy=legacy
+                    stage, self.out, self.config, ref, check_cancelled, legacy=legacy, subset=subset
                 )
             except _INVALID as error:
                 self.log(f"无法复用原图，重新渲染：{error}")
@@ -254,6 +308,8 @@ class RenderCache:
             # It must point to the original batch, never to this new copy.
             self._store(ref)
         note = "仅调整 GIF 播放时间并逐帧校验" if changed else "图像逐文件校验通过"
+        if subset:
+            note += "，仅保留本次勾选的静图和动画"
         if different_data:
             note += "，数据按本次选择输出"
         self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")

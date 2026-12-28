@@ -60,7 +60,7 @@ def noop():
     pass
 
 
-def setup(tmp_path, full=False, still=True, animation=True, *, scan=False):
+def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     source = capture_odb_identity(odb)
@@ -96,6 +96,14 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False):
     if scan:
         config["scan_fields"] = [FIELD]
         config["legend_scan_sequences"] = {FIELD: [0, 2]}
+    if published_config:
+        config["animation_legend_ranges"] = {FIELD: {"min": 0, "max": 12}}
+        (out / "job_config.json").write_text(json.dumps(config))
+        meta = json.loads((out / "metadata.json").read_bytes())
+        meta["contour_sequences"] = [FIELD]
+        for rule in meta["applied_legend_ranges"].values():
+            rule[FIELD]["mode"] = "fixed"
+        (out / "metadata.json").write_text(json.dumps(meta))
     log = []
     producer = RenderCache(cache, source, "2025", config, log.append)
     receipt = finalize_render_output(out, 25, render_config=config)
@@ -198,6 +206,113 @@ def test_changed_data_cannot_bypass_visual_checks(tmp_path, change):
         (out / GIF).write_bytes(b"corrupt")
     assert consume() is None
     assert not list(target.iterdir())
+
+
+@pytest.mark.parametrize("only_gif", [True, False])
+def test_narrowing_drops_other_outputs_and_regenerates_receipts(tmp_path, only_gif):
+    consume, out, target, cfg, original, log = setup(tmp_path, scan=True, published_config=True)
+    before = (out / MANIFEST).read_bytes()
+    selection = cfg["output_selection"]
+    selection["data"] = ["U3"]
+    if only_gif:
+        selection["staticFields"] = []
+        cfg["legend_ranges"] = {}
+        cfg["settings"]["animation_fps"] = 50
+    else:
+        selection["animationFields"] = []
+        cfg["animation_legend_ranges"] = {}
+        cfg["legend_scan_sequences"][FIELD] = [2]
+    result = consume()
+    assert "仅保留本次勾选" in log[-1]
+    assert result["outputSelection"] == selection
+    verify_render_manifest(target, selection=selection)
+    assert (out / MANIFEST).read_bytes() == before
+    assert set(result["files"]) == {
+        k for k in original["files"] if k.endswith(".gif") == only_gif
+    }
+    meta = json.loads((target / "metadata.json").read_bytes())
+    assert meta["group_render_receipt"]["source_fields"] == {
+        "staticFields": [FIELD], "animationFields": [FIELD],
+    }
+    assert meta["group_render_receipt"]["source_data"] == []
+    assert meta["legend_ranges"] == cfg["legend_ranges"]
+    assert meta["animation_legend_ranges"] == cfg["animation_legend_ranges"]
+    assert meta["contour_sequences"] == selection["animationFields"]
+    assert set(meta["applied_legend_ranges"]["animation"]) == set(selection["animationFields"])
+    assert set(meta["applied_legend_ranges"]["static"]) == set(selection["staticFields"])
+    assert result["white_png_count"] == result["transparent_png_count"] == int(not only_gif)
+    assert result["export_white_background_png"] is (not only_gif)
+    assert result["export_transparent_background_png"] is (not only_gif)
+    assert set(result["gif_layouts"]) == set(result["animations"]) == set(selection["animationFields"])
+    if only_gif:
+        assert meta["static_contour_legend_mode"] == "not_rendered"
+        assert result["animation_timing"]["fields"][FIELD]["seconds"] == 0.04
+        assert (out / GIF).read_bytes() != (target / GIF).read_bytes()
+    else:
+        assert meta["animation_legend_mode"] == "not_rendered"
+        assert result["animation_timing"]["fields"] == {}
+        for name in result["files"]:
+            assert (target / name).read_bytes() == (out / name).read_bytes()
+    assert len(list((tmp_path / "cache").rglob("payload.json"))) == 1
+
+
+@pytest.mark.parametrize("defect", [
+    "bad_config", "forged", "missing_config", "other_group", "image", "discarded_file",
+    "coverage", "camera", "range", "new_variable", "source", "timeline", "version", "interrupted",
+])
+def test_reduced_selection_fails_closed_on_mismatched_original(tmp_path, defect):
+    consume, out, target, cfg, _, _ = setup(tmp_path, scan=True, published_config=True)
+    cfg["output_selection"]["animationFields"] = []
+    cfg["animation_legend_ranges"] = {}
+    source_config = out / "job_config.json"
+    if defect in ("bad_config", "forged"):
+        original = json.loads(source_config.read_bytes())
+        original["settings"]["image_width"] = cfg["settings"]["image_width"] = 700
+        if defect == "bad_config":
+            cfg["settings"]["image_width"] = 900
+        # Open the hidden receipt in place, preserving its Windows attributes.
+        with source_config.open("r+b") as stream:
+            stream.write(b"not JSON" if defect == "bad_config" else json.dumps(original).encode())
+            stream.truncate()
+    elif defect == "missing_config":
+        source_config.unlink()
+    elif defect == "other_group":
+        cfg["comparison_group"] = "other"
+    elif defect == "image":
+        (out / f"contours/{FIELD}_LAST.png").write_bytes(b"corrupt")
+    elif defect == "discarded_file":
+        (out / GIF).write_bytes(b"corrupt")
+    elif defect == "coverage":
+        cfg["legend_scan_sequences"][FIELD] = [0]
+    elif defect == "camera":
+        cfg["settings"]["camera_up_vector"] = [0, 1, 0]
+    elif defect == "range":
+        cfg["legend_ranges"][FIELD]["max"] = 111
+    elif defect == "new_variable":
+        cfg["output_selection"]["staticFields"].append("SOIL_PEEQ_XZ")
+    elif defect == "source":
+        Path(cfg["odb_path"]).write_bytes(b"changed")
+    elif defect == "timeline":
+        (out / "asset/data/timeline_alignment.csv").write_bytes(b"changed")
+    elif defect == "interrupted":
+        (out / INCOMPLETE_OUTPUT_MARKER).touch()
+    assert consume(version="2024" if defect == "version" else "2025") is None
+    assert not list(target.iterdir())
+
+
+def test_cancel_while_checking_reduced_selection_leaves_no_partial_copy(tmp_path):
+    consume, out, target, cfg, _, _ = setup(tmp_path, scan=True, published_config=True)
+    cfg["output_selection"]["staticFields"] = []
+    cfg["legend_ranges"] = {}
+
+    def cancel():
+        if list(target.glob(".render-*")):
+            raise ProcessCancelled("stop")
+
+    with pytest.raises(ProcessCancelled):
+        consume(cancel)
+    assert not list(target.iterdir())
+    verify_render_manifest(out)
 
 
 def test_v1_exact_validation_seeds_visual_cache_without_chaining_copies(tmp_path):

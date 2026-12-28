@@ -42,6 +42,7 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 | 取第 3 方向的荷载和位移 | 点「仅 U3 + RF3」，保存后确认「数据 2 · 静图 0 · GIF 0」。在「结果浏览」选 `load_point_raw.csv` 或 Excel 的 `Load_Raw` 表，点[预览末页](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)查看加载终点。 |
 | 只比较几帧的应力 | 给目标变量只勾「静图」。手动选 `0,1,2`，组色标使用这三帧，图片显示第 2 号帧。[静图选帧和色标](docs/repowiki/postprocessor.md#减少只画静图时的等待) |
 | 换一批数据并保留图 | 点「清空数据勾选」，再勾选新的数据。程序会[核对原图](docs/repowiki/postprocessor.md#只换数据保留静图和动画)并[补读新增变量](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)。 |
+| 保留部分静图或动画 | 在原对比组取消不需要的图像，重新运行。满足[复用条件](docs/repowiki/postprocessor.md#减少出图变量)时，程序只复制本次选中的图。 |
 | 改变 GIF 速度 | 在「GIF 播放方式」选择帧率或时长后重新运行。[播放速度与重绘条件](docs/repowiki/postprocessor.md#只改-gif-播放速度) |
 | 只查纵筋内力或荷载分担 | 清空输出选择，再勾选需要的[工程表](docs/repowiki/postprocessor.md#怎样减少工程表的等待时间)。轴力和弯矩另见[截面计算日志](docs/repowiki/postprocessor.md#首次计算轴力和弯矩时怎么看日志)。 |
 | 查看处理进度 | 运行日志会显示[预扫描进度、缺场和重试](docs/repowiki/postprocessor.md#预扫描进行到哪里了)及[每项绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)。单选模型可点「补全结构并浏览可用输出…」查看实际场目录。 |

@@ -161,6 +161,14 @@ static class PostprocessDraftChecks
         var time = File.GetLastWriteTimeUtc(path);
         await store.SaveAsync(restored);
         Check(File.GetLastWriteTimeUtc(path) == time, "Unchanged checkpoint rewrote file");
+        var guard = new RecoveryDraftFile<string>(Path.Combine(directory, "guard.json"), _ => { });
+        await guard.SaveAsync("original");
+        File.WriteAllText(guard.FilePath, "\"changed\"");
+        await Reject(() => guard.ArchiveAndClearIfUnchangedAsync("original"));
+        Check(guard.Load() == "changed", "Must not clear a newer bookmark");
+        var preserved = await guard.ArchiveAndClearIfUnchangedAsync("changed");
+        Check(preserved is not null && File.ReadAllText(preserved) == "\"changed\"" && guard.Load() is null,
+            "Confirmed withdrawal must preserve the original bytes");
         archive = await store.ArchiveAndClearAsync();
         Check(archive is not null && Store(archive).Load()!.Dialogs.Count == 4 && store.Load() is null, "Preserve and clear lost pending dialogs");
         Check(formalBytes.SequenceEqual(File.ReadAllBytes(formalPath)) && Directory.GetFiles(directory, "*.odb", SearchOption.AllDirectories).Length == 0,

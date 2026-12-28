@@ -11,7 +11,13 @@ internal static class PostprocessGroupQueueChecks
             JsonSerializer.Deserialize<OdbPostprocessRunCreateRequest>(
                 File.ReadAllText(Path.Combine(fixture, name + ".json")), options)!;
         var first = Read("initial");
+        var missing = Guid.NewGuid().ToString("D");
+        await host.WithdrawMissingGroupQueueAsync(first.Root, missing, null);
+        await host.WithdrawMissingGroupQueueAsync(first.Root, missing, null);
+        Check((await host.ListPostprocessGroupQueuesAsync()).Operations.Count == 0,
+            "Withdrawing an absent request must not publish a queue.");
         var created = await host.StartPostprocessGroupQueueAsync(first);
+        await ConflictAsync(() => host.WithdrawMissingGroupQueueAsync(first.Root, first.ClientRequestId, null));
         var id = created.OperationId;
         var replay = await host.StartPostprocessGroupQueueAsync(first);
         Check(replay.OperationId == id, "Replaying creation must reuse the queue.");
@@ -103,7 +109,7 @@ internal static class PostprocessGroupQueueChecks
         }
     }
 
-    private static async Task ConflictAsync(Func<Task<OdbPostprocessGroupQueueSnapshot>> command)
+    private static async Task ConflictAsync(Func<Task> command)
     {
         try { await command(); }
         catch (ControlPlaneException e) when (e.Code == "POSTPROCESS_QUEUE_CONFLICT" && e.StatusCode == 409) { return; }

@@ -59,6 +59,12 @@ Content-Type: application/json
 
 新生成的动画在 `processing_ms.gifWall` 记录整个 GIF 编码、解码核对和写入阶段的实际用时（毫秒）。`gifEncode` 和 `gifVerify` 保留各变量累计耗时，并行时会重叠。旧回执没有 `gifWall`，读取时不把缺失值补成零。透明处理与动画调度见[多变量图像整理](03-features/POSTPROCESSING.md#多变量图像整理)。
 
+## 撤回未受理的提取请求
+
+仅在用户确认原进程已经退出、完整历史未找到原队列后调用 `POST /api/v1/odb-postprocess-group-queues/withdraw-missing`。必填 `schemaVersion` 为 1、原 `clientRequestId`、绝对目录 `root` 及 `operationId`。从未收到队列编号时传空串，否则传原 32 位小写十六进制编号。成功返回 HTTP 200，含上述四个字段及 `withdrawn: true`。客户端核对全部字段后才允许归档。
+
+同一后台重复确认同一记录返回相同回执。原请求或队列已存在（包括终态）、同目录仍有执行或暂停队列、同请求改换目录或编号时返回 409。历史不可用或正在关闭返回 503。此动作不修改持久队列，不发起、取消或恢复任何提取。对迟到提交的拦截仅覆盖当前后台会话，重启后禁止重放旧的创建请求，新任务使用新的请求编号。
+
 ## 结构读取与分组回执
 
 F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、并行数和重扫选项。操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。

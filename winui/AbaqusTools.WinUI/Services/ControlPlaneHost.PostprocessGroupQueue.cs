@@ -5,6 +5,18 @@ public sealed partial class ControlPlaneHost
     private const string GroupQueueEndpoint = "/api/v1/odb-postprocess-group-queues";
     private readonly HashSet<string> _activePostprocessGroupQueues = new(StringComparer.Ordinal);
 
+    private sealed record WithdrawalReceipt(int SchemaVersion, string ClientRequestId, string Root, string OperationId, bool Withdrawn);
+
+    public async Task WithdrawMissingGroupQueueAsync(string root, string clientRequestId, string? operationId,
+        CancellationToken cancellationToken = default)
+    {
+        var body = new { schemaVersion = 1, root, clientRequestId, operationId = operationId ?? "" };
+        var receipt = await SendGroupQueueAsync<WithdrawalReceipt>(HttpMethod.Post,
+            GroupQueueEndpoint + "/withdraw-missing", body, cancellationToken);
+        if (receipt != new WithdrawalReceipt(1, clientRequestId, root, body.operationId, true))
+            throw new ControlPlaneException("未能核对撤回回执，已保留恢复记录。");
+    }
+
     public Task<OdbPostprocessGroupQueueSnapshot> StartPostprocessGroupQueueAsync(
         OdbPostprocessRunCreateRequest run, CancellationToken cancellationToken = default) =>
         SubmitGroupQueueAsync(GroupQueueEndpoint, run, null, run.ClientRequestId, cancellationToken);

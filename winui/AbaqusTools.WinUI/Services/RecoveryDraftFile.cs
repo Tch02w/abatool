@@ -45,18 +45,27 @@ public class RecoveryDraftFile<T>(string path, Action<T> validate, int maximumBy
 
     public Task<string?> ArchiveAndClearAsync() => ArchiveAsync(clear: true);
 
-    private Task<string?> ArchiveAsync(bool clear)
+    public Task<string?> ArchiveAndClearIfUnchangedAsync(T expected) =>
+        ArchiveAsync(clear: true, expected: JsonSerializer.Serialize(expected, Options));
+
+    private Task<string?> ArchiveAsync(bool clear, string? expected = null)
     {
         lock (_gate)
         {
             var task = _tail.ContinueWith(_ =>
             {
                 string? archive = null;
-                if (File.Exists(path))
+                if (expected is not null || File.Exists(path))
                 {
                     archive = path + ".preserved-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".json";
                     // Finish preserving and flushing before clearing the active checkpoint.
                     using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (expected is not null)
+                    {
+                        if (input.Length > maximumBytes || JsonSerializer.Serialize(JsonSerializer.Deserialize<T>(input, Options), Options) != expected)
+                            throw new IOException("恢复记录已变化，请重新打开应用核对。");
+                        input.Position = 0;
+                    }
                     using var output = new FileStream(archive, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     input.CopyTo(output);
                     output.Flush(flushToDisk: true);

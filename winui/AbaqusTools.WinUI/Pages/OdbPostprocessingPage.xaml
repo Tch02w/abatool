@@ -340,6 +340,7 @@
                             </Grid>
                             <Button x:Name="RecoverPostprocessButton" HorizontalAlignment="Stretch" Click="OnRecoverPostprocessClicked" Content="查询原操作状态" IsEnabled="False" Visibility="Collapsed" />
                             <StackPanel x:Name="GroupQueuePanel" Spacing="6" Visibility="Collapsed">
+                                <TextBlock x:Name="GroupQueueRecoveryHint" Text="队列状态待确认。请点“刷新队列状态”核对原请求，暂勿重复提交。" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <TextBlock x:Name="GroupQueueSummary" TextWrapping="Wrap" />
                                 <TextBlock x:Name="GroupQueueEditHint" Text="工作区改动用于新任务。已排队组的成员、参数和图例可在“编辑等待组”中修改或同步。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <ComboBox x:Name="GroupQueueEntries" Header="提取队列" HorizontalAlignment="Stretch" SelectionChanged="OnGroupQueueSelectionChanged" />

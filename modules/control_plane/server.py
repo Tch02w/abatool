@@ -544,6 +544,10 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 snapshot = self.context.postprocess_group_queue.create(self._read_json_object())
                 self._send_json(HTTPStatus.ACCEPTED, snapshot, trace_id)
                 return
+            if target.path == POSTPROCESS_GROUP_QUEUES + "/withdraw-missing" and not target.query:
+                receipt = self.context.postprocess_group_queue.withdraw_missing(self._read_json_object())
+                self._send_json(HTTPStatus.OK, receipt, trace_id)
+                return
             if target.path.startswith(POSTPROCESS_GROUP_QUEUES + "/") and not target.query:
                 parts = target.path[len(POSTPROCESS_GROUP_QUEUES) + 1:].split("/")
                 if len(parts) == 2 and all(parts):

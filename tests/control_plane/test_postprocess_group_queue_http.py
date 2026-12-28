@@ -36,6 +36,18 @@ def _wait(runtime, path, predicate):
     pytest.fail(f"分组队列未到达预期状态：{state}")
 
 
+def test_withdraw_missing_bookmark_requires_explicit_identity_and_writes_no_queue(tmp_path):
+    path = BASE + "/withdraw-missing"
+    body = dict(schemaVersion=1, clientRequestId="missing", operationId="a" * 32, root=str(tmp_path))
+    with running_control_plane(tmp_path) as runtime:
+        for invalid in (dict(operationId="wrong"), dict(root="relative"), dict(clientRequestId=""),
+                        dict(schemaVersion=2), dict(extra=True), dict(operationId=None)):
+            _request(runtime, path, dict(body, **invalid), 400)
+        assert _request(runtime, path, body) == dict(body, withdrawn=True)
+        assert _request(runtime, BASE)["operations"] == []
+        _request(runtime, BASE, {"clientRequestId": "missing"}, 409)
+
+
 def test_shutdown_waits_for_the_running_group_and_never_starts_the_next(tmp_path):
     if tmp_path.drive.upper() == "C:":
         pytest.skip("请使用非 C 盘的 --basetemp 运行 ODB 测试")
@@ -65,6 +77,10 @@ def test_shutdown_waits_for_the_running_group_and_never_starts_the_next(tmp_path
             queue = _request(runtime, BASE, payload, 202)
             path = BASE + "/" + queue["operationId"]
             assert entered.wait(5)
+            missing = dict(schemaVersion=1, clientRequestId="missing", operationId="", root=str(tmp_path))
+            _request(runtime, BASE + "/withdraw-missing", missing, 409)
+            _request(runtime, BASE + "/withdraw-missing",
+                     dict(missing, root=str(tmp_path / "other"), operationId=queue["operationId"]), 409)
             assert _request(runtime, BASE + "?activeOnly=true")["operations"][0]["operationId"] == queue["operationId"]
             current = _wait(runtime, path, lambda item: bool(item["groups"][0]["childOperationId"]))
             version = current["version"]

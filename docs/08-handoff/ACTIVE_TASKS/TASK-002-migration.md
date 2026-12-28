@@ -1,5 +1,14 @@
 # TASK-002：后续迁移、完善与整理
 
+## 提交中断后的队列恢复
+
+2026-12-29，F022。对应[操作说明](../../repowiki/postprocessor.md#刷新后仍找不到原提取队列)和[撤回接口](../../api-contract.md#撤回未受理的提取请求)。证据目录相对 `GPTWork/queue-recovery-1229`。
+
+- 旧包 dc7aec0 在独立配置中预置只有目录和请求编号的恢复文件，后台历史为空。`native-f82999a7/proof.json` 核对原生八页导航、两次手动刷新后根目录及发现按钮依然锁定。首次验收工具 `native-1b6494d4` 因隔离桌面缺少 Get-FileHash 中止，已改为读取原文件内容并在 Python 对照字节。两个窗口与专用后台均确认退出。
+- 新增手动确认、后台锁内复核、当前会话迟到请求拦截和原记录备份。查询命中时先核对身份，不能凭超时或单项 404 解除。没有修改队列库结构。
+- `queue.xml` 的 35 项覆盖真实 HTTP、原生 C# 客户端、校验期间迟到的创建、暂停和重启。执行 `tests/control_plane/test_postprocess_group_queue.py`、同目录 `test_postprocess_group_queue_http.py` 及 `tests/winui_host/test_postprocess_group_queue_api.py`。`winui.xml` 的 65 项通过，`drafts.log` 含 44 项恢复草稿检查，`build.log` 的 x64 Release 为 0 警告、0 错误。
+- 准确续接点为新版候选包实窗。使用空目录分别预置已知及未知队列编号，核对保留、归档、恢复目录选择及正常退出。没有使用用户模型、远端服务或启动求解。
+
 ## 多变量图像整理候选包
 
 2026-12-29，F020、F022、F026、F030。源提交 `dc7aec0c1f7b12acfa1cc5e1eba5a279b5b6262a`。以下记录相对项目 `GPTWork/render-flow-1229`。详见[实现和两种分辨率的比较](#多变量图像整理与取消)。

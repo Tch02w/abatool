@@ -65,6 +65,22 @@ def test_postprocess_group_queue_poll_preserves_controls_and_updates_both_progre
     assert "finally { _groupQueueReadBusy = false; }" in poll
 
 
+def test_missing_queue_release_requires_manual_confirmation_and_a_verified_server_receipt() -> None:
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
+    restore = page.split("private async Task<bool> RestoreGroupQueueAsync()", 1)[1].split(
+        "private async Task ConfirmMissingQueueAsync(", 1)[0]
+    assert "WithdrawMissingGroupQueueAsync" not in restore and "ArchiveAndClear" not in restore
+    assert 'Code: "POSTPROCESS_QUEUE_NOT_FOUND"' in restore
+    assert "ListPostprocessGroupQueuesAsync()" in restore and "VerifyQueueIdentity(found)" in restore
+    assert "if (explicitRead) await ConfirmMissingQueueAsync(saved);" in page
+    prompt = page.split("private async Task ConfirmMissingQueueAsync(", 1)[1].split("private void StartGroupQueuePolling", 1)[0]
+    assert "DefaultButton = ContentDialogButton.Close" in prompt
+    assert prompt.index("ContentDialogResult.Primary") < prompt.index("WithdrawMissingGroupQueueAsync")
+    assert prompt.index("WithdrawMissingGroupQueueAsync") < prompt.index("ArchiveAndClearIfUnchangedAsync")
+    assert prompt.index("ArchiveAndClearIfUnchangedAsync") < prompt.index("_queueUnconfirmed = false")
+    assert "StartPostprocessGroupQueueAsync" not in prompt and "ChangePostprocessGroupQueueAsync" not in prompt
+
+
 def test_terminal_queue_log_is_read_after_startup_checks_for_an_active_scan() -> None:
     queue = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")

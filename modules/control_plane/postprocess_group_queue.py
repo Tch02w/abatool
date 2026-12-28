@@ -37,7 +37,7 @@ from modules.postprocessor.source_identity import (
 
 from .contracts import ApiProblem, utc_now_text
 from .operation_journal import OperationJournal
-from .postprocessing import _client_request_id, _validate_fields
+from .postprocessing import _client_request_id, _text, _validate_fields
 
 KIND = "odb.postprocess.group-queue"
 ACTIVE = {"queued", "running", "cancelling"}
@@ -294,6 +294,9 @@ class PostprocessGroupQueueManager:
         self._condition = threading.Condition(self._lock)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="postprocess-group-queue")
         self._records = {}
+        # Only this authenticated server can still receive a delayed POST from
+        # its session. Existing queues and their durable receipts are immutable here.
+        self._withdrawn_requests = {}
         self._futures = {}
         self._observations = {}
         self._journal = None
@@ -380,8 +383,36 @@ class PostprocessGroupQueueManager:
             return [_snapshot(r) for r in reversed(list(self._records.values()))
                     if not active_only or r["snapshot"]["status"] in ACTIVE]
 
+    def withdraw_missing(self, payload):
+        """Fence an unacknowledged creation without stopping or modifying a queue."""
+        _validate_fields(payload, {"schemaVersion", "clientRequestId", "root", "operationId"})
+        rid = _client_request_id(payload)
+        root = _text(payload, "root")
+        oid = _text(payload, "operationId", allow_empty=True)
+        if not Path(root).is_absolute() or "\x00" in root or (oid and not re.fullmatch("[0-9a-f]{32}", oid)):
+            raise ApiProblem(400, "INVALID_QUEUE_BOOKMARK", "分组队列恢复记录无效")
+        try:
+            key = _key(Path(root).resolve(strict=False))
+        except (OSError, RuntimeError, ValueError) as error:
+            raise _conflict("无法核对分组队列目录") from error
+        with self._condition:
+            self._admit()
+            # Serialized with both checks in create(), including after ODB validation.
+            for record in self._records.values():
+                saved = record["snapshot"]
+                if saved["clientRequestId"] == rid or saved["operationId"] == oid:
+                    raise _conflict("已找到原队列记录，请刷新队列状态")
+                if saved["status"] not in TERMINAL and _key(saved["root"]) == key:
+                    raise _conflict("此工作区还有执行中或待核对的队列，已保留恢复记录")
+            if self._withdrawn_requests.setdefault(rid, (key, oid)) != (key, oid):
+                raise _conflict("原请求对应的恢复记录不一致")
+            return {"schemaVersion": 1, "clientRequestId": rid, "root": root, "operationId": oid,
+                    "withdrawn": True}
+
     def _existing(self, rid, signature):
         self._admit()
+        if rid in self._withdrawn_requests:
+            raise _conflict("该请求已在当前后台撤回，请核对工作区后使用新的请求编号")
         for record in self._records.values():
             if record["snapshot"]["clientRequestId"] == rid:
                 if record["signature"] != signature:

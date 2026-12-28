@@ -17,7 +17,8 @@ public sealed partial class OdbPostprocessingPage
         Path.Combine(WorkbenchProfile.Current.StateDirectory, "postprocess-group-queue.json"),
         bookmark =>
         {
-            if (!Path.IsPathFullyQualified(bookmark.Root) || !Guid.TryParse(bookmark.RequestId, out _))
+            if (!Path.IsPathFullyQualified(bookmark.Root) || !Guid.TryParse(bookmark.RequestId, out _)
+                || (bookmark.OperationId is not null && !Guid.TryParseExact(bookmark.OperationId, "N", out _)))
                 throw new InvalidDataException("分组队列恢复记录无效。");
         });
     private readonly DispatcherTimer _groupQueueTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -27,6 +28,7 @@ public sealed partial class OdbPostprocessingPage
     private long _groupQueueCommandEpoch;
     private bool _groupQueueReadBusy;
     private bool _queueUnconfirmed;
+    private bool _bookmarkUnreadable;
     private bool _groupQueueUnavailable;
     private readonly OdbPostprocessGroupLogReader _groupLogs = new();
     private string? _childLogId;
@@ -108,11 +110,17 @@ public sealed partial class OdbPostprocessingPage
         finally { _groupQueueCommandBusy = false; RefreshInteractionState(); }
     }
 
-    private async Task AttachGroupQueueAsync(OdbPostprocessGroupQueueSnapshot snapshot, bool deferLog = false)
+    private void VerifyQueueIdentity(OdbPostprocessGroupQueueSnapshot snapshot)
     {
         if (_queueBookmark is { } expected && (expected.RequestId != snapshot.ClientRequestId
+            || (expected.OperationId is not null && expected.OperationId != snapshot.OperationId)
             || !PathKey(expected.Root).Equals(PathKey(snapshot.Root), StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("返回的提取队列与保存的请求不一致。");
+            throw new InvalidDataException("目录、请求或队列编号不一致，已保留原恢复记录。");
+    }
+
+    private async Task AttachGroupQueueAsync(OdbPostprocessGroupQueueSnapshot snapshot, bool deferLog = false)
+    {
+        VerifyQueueIdentity(snapshot);
         _queueBookmark = new(snapshot.Root, snapshot.ClientRequestId, snapshot.OperationId);
         ApplyGroupQueue(snapshot, deferLog);
         await _queueFile.SaveAsync(_queueBookmark);
@@ -123,7 +131,8 @@ public sealed partial class OdbPostprocessingPage
     {
         try
         {
-            _queueBookmark = _queueFile.Load();
+            try { _queueBookmark = _queueFile.Load(); }
+            catch { _bookmarkUnreadable = true; throw; }
             var queue = await FindGroupQueueAsync();
             _groupQueueUnavailable = false;
             if (queue is null)
@@ -161,15 +170,65 @@ public sealed partial class OdbPostprocessingPage
     private async Task<OdbPostprocessGroupQueueSnapshot?> FindGroupQueueAsync()
     {
         var host = App.Current.ControlPlane;
-        if (_queueBookmark?.OperationId is { Length: > 0 } id) return await host.GetPostprocessGroupQueueAsync(id);
+        if (_bookmarkUnreadable)
+            throw new InvalidDataException($"请检查无法读取的恢复记录，然后重新打开应用。{_queueFile.FilePath}");
+        if (_queueBookmark?.OperationId is { Length: > 0 } id)
+        {
+            try
+            {
+                var found = await host.GetPostprocessGroupQueueAsync(id);
+                VerifyQueueIdentity(found);
+                return found;
+            }
+            catch (ControlPlaneException error) when (error is { StatusCode: 404, Code: "POSTPROCESS_QUEUE_NOT_FOUND" })
+            {
+                // Only a successful full history lookup can establish absence.
+            }
+        }
         var queues = (await host.ListPostprocessGroupQueuesAsync()).Operations;
         if (_queueBookmark is { } saved)
-            return queues.FirstOrDefault(queue => queue.ClientRequestId == saved.RequestId
-                && PathKey(queue.Root).Equals(PathKey(saved.Root), StringComparison.OrdinalIgnoreCase));
+        {
+            var match = queues.SingleOrDefault(queue => queue.ClientRequestId == saved.RequestId
+                || queue.OperationId == saved.OperationId);
+            if (match is not null) VerifyQueueIdentity(match);
+            else if (queues.Any(queue => !queue.IsTerminal
+                && PathKey(queue.Root).Equals(PathKey(saved.Root), StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("此目录还有其他运行中或待核对的队列，已保留恢复记录。");
+            return match;
+        }
         // Without a bookmark, only reconnect to an unfinished queue in the displayed workspace.
         if (!Path.IsPathFullyQualified(RootTextBox.Text)) return null;
         return queues.SingleOrDefault(queue => !queue.IsTerminal
             && PathKey(queue.Root).Equals(PathKey(RootTextBox.Text), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task ConfirmMissingQueueAsync(QueueBookmark saved)
+    {
+        _groupQueueTimer.Stop();
+        _queueUnconfirmed = true;
+        RefreshInteractionState();
+        if (!IsLoaded || _groupQueue is { IsTerminal: false } || _postprocessBusy || _compatibilityBusy
+            || UpgradeBlocksEditing || _discoveryBusy)
+            throw new InvalidDataException("仍有任务需要核对，已保留恢复记录。");
+        var confirm = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "未找到原提取队列",
+            Content = $"目录  {saved.Root}\n请求  {saved.RequestId}\n\n请先核实原 Abaqus 后处理进程已退出，并检查已有输出。"
+                + "确认后会备份本地恢复记录，阻止本次请求延迟入队。不会停止任务、删除结果或自动重提。",
+            PrimaryButtonText = "已核实，归档并解除",
+            CloseButtonText = "保留记录",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await confirm.ShowAsync() != ContentDialogResult.Primary || !IsLoaded || _queueBookmark != saved) return;
+
+        // Recheck atomically with admission. A timed-out create can still be validating inputs.
+        await App.Current.ControlPlane.WithdrawMissingGroupQueueAsync(saved.Root, saved.RequestId, saved.OperationId);
+        await _queueFile.ArchiveAndClearIfUnchangedAsync(saved);
+        _queueBookmark = null;
+        _queueUnconfirmed = false;
+        RefreshInteractionState();
+        ShowSuccess("原恢复记录已备份。请检查目录和参数后再提交。", "已解除提取队列锁定");
     }
 
     private void StartGroupQueuePolling()
@@ -197,8 +256,11 @@ public sealed partial class OdbPostprocessingPage
                 || !ReferenceEquals(_groupQueue, known)) return;
             if (queue is null)
             {
-                if (_queueBookmark is not null)
-                    throw new InvalidDataException("尚未找到原队列，请用“刷新队列状态”重新查询。");
+                if (_queueBookmark is { } saved)
+                {
+                    if (explicitRead) await ConfirmMissingQueueAsync(saved);
+                    return;
+                }
                 if (_queueUnconfirmed) { _queueUnconfirmed = false; RefreshInteractionState(); }
                 if (explicitRead) App.Current.MainWindow.ShowFeedback("已查询分组队列", "当前工作区未找到相应的分组队列。",
                     InfoBarSeverity.Informational);
@@ -258,6 +320,7 @@ public sealed partial class OdbPostprocessingPage
 
     private void ApplyGroupQueue(OdbPostprocessGroupQueueSnapshot queue, bool deferLog = false)
     {
+        VerifyQueueIdentity(queue);
         if (_queueBookmark?.OperationId != queue.OperationId || (_groupQueue?.OperationId == queue.OperationId
             && _groupQueue.Version > queue.Version)) return;
         var wasUnconfirmed = _queueUnconfirmed;
@@ -322,7 +385,8 @@ public sealed partial class OdbPostprocessingPage
         var canControl = !_groupQueueCommandBusy && !_queueUnconfirmed && !_draftActionBusy && !_updatingSelection
             && !_postprocessBusy && !_compatibilityBusy && !_discoveryBusy && !_upgradeBusy;
         GroupQueuePanel.Visibility = queue is not null || _queueUnconfirmed ? Visibility.Visible : Visibility.Collapsed;
-        GroupQueueEditHint.Visibility = queue is { IsTerminal: false } ? Visibility.Visible : Visibility.Collapsed;
+        GroupQueueRecoveryHint.Visibility = _queueUnconfirmed ? Visibility.Visible : Visibility.Collapsed;
+        GroupQueueEditHint.Visibility = !_queueUnconfirmed && queue is { IsTerminal: false } ? Visibility.Visible : Visibility.Collapsed;
         RunPostprocessButton.Content = queue is { IsTerminal: false } ? "追加到队列" : "运行后处理";
         var canChangePending = canControl && AcceptsPendingChanges(queue);
         RunPostprocessButton.IsEnabled &= !_queueUnconfirmed && !_groupQueueUnavailable && (queue is null || queue.IsTerminal || canChangePending);

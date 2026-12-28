@@ -93,6 +93,40 @@ def manager(source, runner):
         children.close()
 
 
+def test_missing_bookmark_fences_delayed_creation_after_input_validation(source, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from modules.control_plane import postprocess_group_queue as module
+
+    payload = run(source, "A")
+    missing = dict(schemaVersion=1, root=str(source.parent), clientRequestId=payload["clientRequestId"], operationId="")
+    parsed, proceed = threading.Event(), threading.Event()
+    original = module._group_inputs
+
+    def delayed(*args):
+        validated = original(*args)
+        parsed.set()
+        assert proceed.wait(10)
+        return validated
+
+    monkeypatch.setattr(module, "_group_inputs", delayed)
+    with manager(source, None) as queues, ThreadPoolExecutor(1) as pool:
+        submission = pool.submit(queues.create, payload)
+        try:
+            assert parsed.wait(5)
+            assert queues.withdraw_missing(missing) == dict(missing, withdrawn=True)
+            assert queues.withdraw_missing(missing) == dict(missing, withdrawn=True)
+            with pytest.raises(ApiProblem, match="不一致"):
+                queues.withdraw_missing(dict(missing, operationId=uuid4().hex))
+        finally:
+            proceed.set()
+        with pytest.raises(ApiProblem, match="已在当前后台撤回"):
+            submission.result(timeout=5)
+        with pytest.raises(ApiProblem, match="已在当前后台撤回"):
+            queues.create(payload)
+        assert queues.list_snapshots() == []
+
+
 def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL, *, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -331,6 +365,10 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
         state = restored.get(oid)
         assert not restored.list_snapshots(active_only=True)
         assert state["status"] == "suspended" and state["groups"][0]["status"] == "interrupted"
+        with pytest.raises(ApiProblem, match="待核对"):
+            restored.withdraw_missing(dict(schemaVersion=1, root=str(source.parent),
+                                           clientRequestId=uuid4().hex, operationId=""))
+        assert restored.get(oid) == state
         assert state["groups"][1]["run"]["groups"][0]["name"] == "B"
         if damage in {"none", "ack-intact", "versioned"}:
             if damage == "ack-intact":

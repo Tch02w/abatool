@@ -43,6 +43,8 @@ public sealed class OdbPostprocessWorkspace
 
 public sealed class OdbPostprocessOutputOptions
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OdbOutputSelection? OutputSelection { get; set; }
     public int ParallelWorkers { get; set; } = 2;
     public bool FullTimehistory { get; set; }
     public string RebarMethod { get; set; } = "element_cut";
@@ -70,6 +72,7 @@ public sealed class OdbPostprocessOutputOptions
 
     public void Validate()
     {
+        OutputSelection?.Validate();
         var (min, max) = ImageLimits(ImageUnit);
         // Saved workspaces may come from a larger machine; clamp on restore.
         if (ParallelWorkers < 1 || ExpectedRebarCount is < 0 or > 10000

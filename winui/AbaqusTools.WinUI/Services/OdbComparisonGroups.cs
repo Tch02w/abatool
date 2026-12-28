@@ -7,6 +7,20 @@ namespace AbaqusTools.WinUI.Services;
 public sealed record OdbExecutionGroup(string Name, IReadOnlyList<OdbFileRow> Members, bool Standalone);
 public sealed record OdbBrowserGroup(string Name, IReadOnlyList<OdbFileRow> Members, bool Unassigned = false);
 
+internal sealed record OdbMembershipEdit(OdbFileRow Row, IReadOnlyList<string> Before, IReadOnlyList<string> After);
+
+internal sealed record OdbGroupRemovalUndo(string Root, IReadOnlyList<OdbMembershipEdit> Original)
+{
+    internal bool CanRestore(string? root, IReadOnlyDictionary<string, OdbFileRow> rows, HashSet<string> names) =>
+        string.Equals(root, Root, StringComparison.OrdinalIgnoreCase) && Original.All(edit =>
+            rows.TryGetValue(Path.GetFullPath(edit.Row.Path), out var current) && ReferenceEquals(current, edit.Row)
+            && current.ComparisonGroups.SequenceEqual(edit.After, StringComparer.Ordinal)
+            && edit.Before.All(names.Contains));
+
+    internal OdbMembershipEdit[] Reverse() =>
+        Original.Select(edit => new OdbMembershipEdit(edit.Row, edit.After, edit.Before)).ToArray();
+}
+
 public static class OdbComparisonGroups
 {
     internal static bool TryParseLegendBound(string text, out double value) =>
@@ -156,6 +170,15 @@ public static class OdbComparisonGroups
             }
         }
         return result;
+    }
+
+    public static IReadOnlyDictionary<string, int> MembershipCounts(IEnumerable<OdbFileRow> rows)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+            foreach (var name in row.ComparisonGroups)
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+        return counts;
     }
 
     public static string[] UpdateMembership(IReadOnlyList<string> current, IReadOnlyList<string> requested, string operation)

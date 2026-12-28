@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
 
@@ -42,6 +43,29 @@ internal static class ScopedRunChecks
         Check(subset.CanRun && subset.Rows.SequenceEqual([shared]) && subset.Groups.Count == 1, "Filtered jobs leaked outside the group.");
         Check(subset.Summary.Contains("1 / 2"), "Partial group preview lost denominator.");
         var selectedGroup = Request(subset);
+        Check(!JsonSerializer.Serialize(selectedGroup).Contains("outputSelection"),
+            "A previous workspace must send an unchanged full-output request.");
+        var output = new OdbPostprocessOutputOptions
+        {
+            OutputSelection = new() { Data = ["U3", "H_CFN3", "PILE_U_MAG"], StaticFields = ["PILE_U_MAG"],
+                AnimationFields = ["PILE_CON_S_MISES"] },
+        };
+        var store = new OdbPostprocessWorkspaceStore(Path.Combine(root, Guid.NewGuid().ToString("N")));
+        store.Save(root, new() { Output = output });
+        var restored = store.Load(root)!.Output;
+        var custom = OdbScopedRunPlan.BuildRequest(root, subset.Rows, subset.Groups, restored, false, order, namedLegends);
+        var plan = JsonSerializer.SerializeToElement(custom).GetProperty("outputSelection");
+        Check(plan.GetProperty("data").GetArrayLength() == 3 &&
+              plan.GetProperty("staticFields")[0].GetString() == "PILE_U_MAG" &&
+              plan.GetProperty("animationFields")[0].GetString() == "PILE_CON_S_MISES", "Lost custom output choices.");
+        foreach (var bad in new string[][] { [], ["FULL", "U3"], ["U3", "U3"], ["RF9"], ["H_CFN"] })
+        {
+            output.OutputSelection = new() { Data = bad, StaticFields = [], AnimationFields = [] };
+            try { store.Save(root, new() { Output = output }); throw new InvalidOperationException("Invalid output accepted."); }
+            catch (InvalidDataException) { checks++; }
+        }
+        Check(store.Load(root)!.Output.OutputSelection!.Data.SequenceEqual(["U3", "H_CFN3", "PILE_U_MAG"]),
+            "Failed selection save overwrote good workspace.");
         var selectedMember = selectedGroup.Groups.Single();
         Check(!selectedMember.Standalone && selectedMember.Members.SequenceEqual([shared.Path]) &&
               selectedGroup.Jobs.Select(job => job.Path).SequenceEqual([shared.Path]), "Member paths and job snapshots disagree.");

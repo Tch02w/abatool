@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Callable
 
 from .config import abaqus_script
+from .parallel_activity import ParallelActivity
 from .process_runner import ProcessCancelled, run_process
-
 
 LogCallback = Callable[[str], None]
 
@@ -20,19 +20,24 @@ class MultiProcessController:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._processes: set[subprocess.Popen[str]] = set()
+        self._processes: set[subprocess.Popen[bytes]] = set()
+        self.activity: ParallelActivity | None = None
         self.cancel_requested = False
 
-    def attach(self, process: subprocess.Popen[str]) -> None:
+    def attach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
             self._processes.add(process)
+            if self.activity:
+                self.activity.track(process)
             cancel_now = self.cancel_requested
         if cancel_now:
             self._terminate_tree(process)
 
-    def detach(self, process: subprocess.Popen[str]) -> None:
+    def detach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
             self._processes.discard(process)
+            if self.activity:
+                self.activity.untrack(process)
 
     @property
     def active_count(self) -> int:
@@ -47,7 +52,7 @@ class MultiProcessController:
             self._terminate_tree(process)
 
     @staticmethod
-    def _terminate_tree(process: subprocess.Popen[str]) -> None:
+    def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
         if process.poll() is not None:
             return
         subprocess.run(
@@ -66,6 +71,14 @@ def scan_field_ranges(
     controller: MultiProcessController | None = None,
 ) -> dict:
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    config = json.loads(job_config_path.read_bytes())
+    if config.get("scan_fields") == []:
+        run_process(
+            [abaqus_command, "python", str(abaqus_script("selected_values.py")),
+             str(job_config_path), str(output_path)],
+            job_config_path.parent, log, controller,
+        )
+        return json.loads(output_path.read_bytes())
     run_process(
         [
             abaqus_command,

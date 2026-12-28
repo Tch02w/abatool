@@ -1,0 +1,212 @@
+"""Match group renders to their requested fields and timeline before publication."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections import Counter
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, ImageSequence
+
+MANIFEST = "render_postprocess_manifest.json"
+WHITE = ("frames", "contours")
+TRANSPARENT = ("frames_transparent", "contours_transparent")
+
+# Keep these roles aligned with render_group_contours_core.py. The worker runs
+# inside CAE, so importing its module to get the list would also open an ODB.
+FIELD_SETS = {
+    "PILE_U_MAG": "pile_display_set",
+    "PILE_CON_S_MISES": "pile_concrete_set",
+    "PILE_STEEL_S_MISES": "pile_steel_set",
+    "PILE_CON_DAMAGET": "pile_concrete_set",
+    "PILE_CON_DAMAGEC": "pile_concrete_set",
+    "SOIL_PEEQ_XZ": "soil_set",
+    "SOIL_PEMAG_XZ": "soil_set",
+    "SOIL_S33_XZ": "soil_set",
+    "SOIL_S_MISES_XZ": "soil_set",
+    "REBAR_LONG_S_MISES_UNDEFORMED": None,
+    "REBAR_LONG_S11_UNDEFORMED": None,
+}
+
+
+def _expected_pngs(root: Path, config: dict) -> set[str]:
+    metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
+    receipt = metadata["group_render_receipt"]
+    if receipt["request_id"] != config["render_request_id"] or receipt["status"] != "succeeded":
+        raise ValueError("云图渲染回执与本次请求不一致")
+    absent = metadata["unavailable_fields"]
+    if "unavailable_fields" in config and config["unavailable_fields"] != absent:
+        raise ValueError("云图缺失场记录与预扫描不一致")
+    data = Path(config["source_output_dir"]) / "data"
+    with (data / "timeline_alignment.csv").open(encoding="utf-8-sig", newline="") as stream:
+        timeline = list(csv.DictReader(stream))
+    indices = [int(row["SequenceIndex"]) for row in timeline]
+    requested = set(map(int, config.get("selected_sequence_indices", indices)))
+    if not requested or not requested.issubset(indices) or len(set(indices)) != len(indices):
+        raise ValueError("渲染时间轴重复或缺少所选帧")
+    # The static image uses the last *selected* frame, not the last available
+    # frame for that field. Animations retain the complete canonical timeline.
+    selected = [i for i in indices if i in requested]
+    selected_file = data / "selected_timeline_alignment.csv"
+    if selected_file.is_file():
+        with selected_file.open(encoding="utf-8-sig", newline="") as stream:
+            if list(csv.DictReader(stream)) != [row for row, i in zip(timeline, indices) if i in requested]:
+                raise ValueError("静态云图选帧与请求不一致")
+    frames = set()
+    static = set()
+    result = set()
+    selection = config.get("output_selection")
+    for field, role in FIELD_SETS.items():
+        enabled = config.get(role) if role else config.get("reinforcement_mode", "required") != "none"
+        if not enabled:
+            continue
+        skipped = {int(i) for missing in absent.get(field, {}).values() for i in missing}
+        for n, row in enumerate(timeline):
+            if indices[n] not in skipped and (not selection or field in selection["animationFields"]):
+                frames.add(field)
+                result.add(f"frames/{field}/{n:04d}_{row['StepName']}_F{int(row['FrameIndex']):04d}.png")
+        if selected[-1] not in skipped and (not selection or field in selection["staticFields"]):
+            static.add(field)
+            result.add(f"contours/{field}_LAST.png")
+    applied = metadata["applied_legend_ranges"]
+    if frames != set(applied["animation"]) or static != set(applied["static"]):
+        raise ValueError("云图实际渲染场量与请求不一致")
+    return result
+
+
+def _images(root: Path, folders: tuple[str, ...]) -> dict[str, Path]:
+    files = {}
+    for name in folders:
+        folder = root / name
+        if folder.is_symlink() or folder.is_junction():
+            raise ValueError(f"图像目录不允许链接 {name}")
+        if not folder.exists():
+            continue
+        if not folder.is_dir():
+            raise ValueError(f"图像目录无效 {name}")
+        suffix = ".gif" if name == "animations" else ".png"
+        for path in folder.rglob("*"):
+            if path.is_symlink() or path.is_junction():
+                raise ValueError(f"图像路径不允许链接 {path.name}")
+            if path.suffix.lower() == suffix and path.is_file():
+                files[path.relative_to(root).as_posix()] = path
+    return files
+
+
+def _check_paths(actual: set[str], expected: set[str]) -> None:
+    if actual != expected:
+        if missing := expected - actual:
+            raise ValueError(f"缺少渲染输出 {min(missing)}")
+        raise ValueError(f"多余或重复的渲染输出 {min(actual - expected)}")
+
+
+def source_pngs(root: Path, config: dict | None, *, discard_white: bool) -> set[str]:
+    images = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+    names = {name for name in images if name.partition("/")[0] in WHITE}
+    if not names:
+        raise ValueError("未生成任何云图或动画帧 PNG，无法确认渲染完成")
+    if config is not None:
+        try:
+            _check_paths(names, _expected_pngs(root, config))
+        except (KeyError, AttributeError, TypeError) as exc:
+            raise ValueError("渲染回执或帧记录格式无效") from exc
+    if discard_white:
+        # Transparency conversion can silently repair a truncated PNG trailer.
+        # Validate the worker files before conversion when we cannot do it later.
+        for name in names:
+            _file_record(images[name], decode=True)
+    return names
+
+
+def frame_digest(image: Image.Image) -> bytes:
+    # Compare colours, not palette indices. Keep memory bounded for large CAE exports.
+    digest = hashlib.sha256()
+    for y in range(0, image.height, 256):
+        with image.crop((0, y, image.width, min(y + 256, image.height))) as band:
+            with band.convert("RGBA") as rgba:
+                digest.update(rgba.tobytes())
+    return digest.digest()
+
+
+def check_gif(path: Path, expected: list[tuple[int, bytes]], size: tuple[int, int]) -> None:
+    """Decode the temporary GIF and compare its actual runs before replacement."""
+    try:
+        with path.open("rb") as stream:
+            stream.seek(-1, 2)
+            if stream.read(1) != b";":
+                raise ValueError("GIF 文件未完整写入")
+            stream.seek(0)
+            with Image.open(stream, formats=["GIF"]) as animation:
+                observed = []
+                for frame in ImageSequence.Iterator(animation):
+                    frame.load()
+                    if frame.size != size:
+                        raise ValueError("GIF 帧尺寸不一致")
+                    observed.append((frame.info.get("duration"), frame_digest(frame)))
+                if observed != expected:
+                    raise ValueError("GIF 帧内容、顺序或时长与编码序列不一致")
+    except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"GIF 无法完整解码 {path.name}") from exc
+
+
+def _file_record(path: Path, *, decode: bool) -> dict:
+    if decode and path.suffix.lower() == ".png":
+        # Decode and hash the same bytes. verify() checks chunk CRCs but does
+        # not fully decode pixels or require all bytes of the terminal chunk.
+        raw = path.read_bytes()
+        if not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+            raise ValueError(f"PNG 空白或被截断 {path.name}")
+        try:
+            with Image.open(BytesIO(raw), formats=["PNG"]) as image:
+                image.verify()
+            with Image.open(BytesIO(raw), formats=["PNG"]) as image:
+                image.load()
+        except (OSError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+            raise ValueError(f"PNG 无法完整解码 {path.name}") from exc
+        return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    with path.open("rb") as stream:
+        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+def render_files(root: Path, originals: set[str], manifest: dict) -> dict[str, dict]:
+    frames = Counter(Path(name).parent.name for name in originals if name.startswith("frames/"))
+    if frames != manifest["animations"]:
+        raise ValueError("GIF 场量或源帧数与请求不一致")
+    if manifest.get("outputSelection"):
+        originals = {name for name in originals if name.startswith("contours/")}
+    expected = set(originals) if manifest["export_white_background_png"] else set()
+    if manifest["export_transparent_background_png"]:
+        expected.update(name.replace("/", "_transparent/", 1) for name in originals)
+    expected.update(f"animations/{field}.gif" for field in manifest["animations"])
+    files = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+    _check_paths(set(files), expected)
+    return {name: _file_record(path, decode=True) for name, path in sorted(files.items())}
+
+
+def verify_render_manifest(root: Path, *, expected_digest: str | None = None, selection=None) -> None:
+    """Revalidate exact contents, without following paths supplied by the receipt."""
+    path = root / MANIFEST
+    if path.is_symlink():
+        raise ValueError("渲染清单不能是链接")
+    payload = path.read_bytes()
+    if expected_digest is not None and hashlib.sha256(payload).hexdigest() != expected_digest:
+        raise ValueError("渲染清单与原组发布记录不一致")
+    manifest = json.loads(payload)
+    records = manifest.get("files") if isinstance(manifest, dict) else None
+    if selection and not selection["staticFields"] and not selection["animationFields"]:
+        if (not selection["data"] or records != {} or manifest.get("dataOnly") is not True
+                or manifest.get("outputSelection") != selection or _images(root, (*WHITE, *TRANSPARENT, "animations"))):
+            raise ValueError("纯数据回执与原始请求不符")
+        return
+    if selection and manifest.get("outputSelection") != selection:
+        raise ValueError("渲染清单与原始变量选择不符")
+    if not isinstance(records, dict) or not records:
+        raise ValueError("渲染清单缺少逐文件校验信息，请人工复核")
+    files = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+    _check_paths(set(files), set(records))
+    for name, image in files.items():
+        if records[name] != _file_record(image, decode=False):
+            raise ValueError(f"云图或动画内容与发布时不一致 {name}")

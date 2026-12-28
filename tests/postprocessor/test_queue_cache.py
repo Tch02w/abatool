@@ -14,7 +14,11 @@ from modules.postprocessor.app import MainWindow
 from modules.postprocessor.cache import NUMERIC_PAYLOAD_REQUIRED_CSV_COLUMNS
 from modules.postprocessor.config import save_json
 from modules.postprocessor.models import OdbScan
-from modules.postprocessor.result_assets import ASSET_MANIFEST_NAME, resolve_group_member_asset
+from modules.postprocessor.postprocess_core import build_xlsx
+from modules.postprocessor.result_assets import (
+    ASSET_MANIFEST_NAME,
+    resolve_group_member_asset,
+)
 from modules.postprocessor.runner_parallel import MultiProcessController
 
 
@@ -166,7 +170,7 @@ def test_sequential_groups_reuse_prescan_and_numeric_cache(
     monkeypatch.setattr(batch_module, "render_group_contours", fake_render)
 
     def fake_finalize_numeric(output_dir):
-        (Path(output_dir) / "summary.xlsx").write_bytes(b"xlsx")
+        build_xlsx(Path(output_dir))
 
     monkeypatch.setattr(
         batch_module, "finalize_numeric_output", fake_finalize_numeric
@@ -222,8 +226,7 @@ def test_sequential_groups_reuse_prescan_and_numeric_cache(
     assert (first_asset / "summary.xlsx").is_file()
 
     # An incomplete shared asset can be rebuilt from a valid persistent cache.
-    # A sentinel proves that the deterministic shared directory is cleaned
-    # before the cache payload is restored.
+    # The old directory must remain intact for earlier group references.
     (first_asset / "freebody" / "rebar_section_diagnostics.csv").write_text(
         "SequenceIndex\n0\n", encoding="utf-8"
     )
@@ -239,12 +242,14 @@ def test_sequential_groups_reuse_prescan_and_numeric_cache(
         logs.append,
     )
     third_asset = resolve_group_member_asset(Path(third_outputs[0]))
-    assert third_asset == first_asset
-    assert not (first_asset / "stale-from-interrupted-run.txt").exists()
+    assert third_asset is not None and third_asset != first_asset
+    assert (first_asset / "stale-from-interrupted-run.txt").exists()
+    assert not (third_asset / "stale-from-interrupted-run.txt").exists()
+    assert resolve_group_member_asset(first_output) == first_asset
     assert calls == {"prescan": 1, "extract": 1, "render": 3}
 
     # If both copies are stale, neither may suppress a fresh Abaqus extraction.
-    (first_asset / "freebody" / "rebar_section_diagnostics.csv").write_text(
+    (third_asset / "freebody" / "rebar_section_diagnostics.csv").write_text(
         "SequenceIndex\n0\n", encoding="utf-8"
     )
     (first_asset / "stale-from-interrupted-run.txt").write_text(
@@ -264,27 +269,28 @@ def test_sequential_groups_reuse_prescan_and_numeric_cache(
 
     assert calls == {"prescan": 1, "extract": 2, "render": 4}
     fourth_asset = resolve_group_member_asset(Path(fourth_outputs[0]))
-    assert fourth_asset == first_asset
-    assert not (first_asset / "stale-from-interrupted-run.txt").exists()
+    assert fourth_asset and fourth_asset not in (first_asset, third_asset)
+    assert not (fourth_asset / "stale-from-interrupted-run.txt").exists()
     assert any("命中预扫描缓存" in message for message in logs)
     assert any("从持久缓存恢复 ODB 公共数据" in message for message in logs)
     assert any("复用 ODB 公共数据" in message for message in logs)
 
     # A project with only its old publication can regenerate the workbook offline.
     old_asset = first_asset.with_name(first_asset.name.rsplit("-w", 1)[0])
-    first_asset.rename(old_asset)
+    fourth_asset.rename(old_asset)
     manifest_path = old_asset / ASSET_MANIFEST_NAME
     manifest = json.loads(manifest_path.read_bytes())
     del manifest["workbook_version"]
     manifest["asset_id"] = old_asset.name
     save_json(manifest_path, manifest)
-    (old_asset / "summary.xlsx").write_bytes(b"legacy workbook fixture")
+    legacy_workbook = (old_asset / "summary.xlsx").read_bytes()
     numeric_entries[0].rename(tmp_path / "unused-cache")
     outputs = window._execute_group_task(
         task("e", "组E", "20260723_120004_000001"), 1, MultiProcessController(), logs.append
     )
-    assert resolve_group_member_asset(Path(outputs[0])) == first_asset
-    assert (old_asset / "summary.xlsx").read_bytes() == b"legacy workbook fixture"
-    assert (first_asset / "summary.xlsx").read_bytes() == b"xlsx"
+    new_asset = resolve_group_member_asset(Path(outputs[0]))
+    assert new_asset and new_asset != old_asset
+    assert (old_asset / "summary.xlsx").read_bytes() == legacy_workbook
+    assert (new_asset / "summary.xlsx").read_bytes().startswith(b"PK")
     assert calls == {"prescan": 1, "extract": 2, "render": 5}
     window.close()

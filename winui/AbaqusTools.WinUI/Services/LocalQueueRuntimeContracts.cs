@@ -97,6 +97,78 @@ public sealed class QueueTerminationReceipt
 
 public sealed class LocalQueueRuntimeSnapshot
 {
+    [JsonPropertyName("revision")]
+    public string Revision { get; init; } = "";
+
+    [JsonPropertyName("baseRevision")]
+    public string? BaseRevision { get; init; }
+
+    [JsonPropertyName("unchanged")]
+    public bool Unchanged { get; init; }
+
+    [JsonPropertyName("candidateOrder")]
+    public string[]? CandidateOrder { get; init; }
+
+    [JsonPropertyName("queueOrder")]
+    public string[]? QueueOrder { get; init; }
+
+    // Stage both lists before changing anything. A missing ID or stale baseline
+    // must never remove rows, change selection, or overwrite the current view.
+    internal bool TryApplyChanges(string requested, IReadOnlyList<JobQueueItem> candidates,
+        IReadOnlyList<JobQueueItem> formal)
+    {
+        if (SchemaVersion != 1 || string.IsNullOrEmpty(Revision)
+            || !System.Text.RegularExpressions.Regex.IsMatch(Revision, @"^[0-9a-f]{32}-[1-9][0-9]{0,18}$"))
+            return false;
+        if (Unchanged) return Revision == requested && BaseRevision is null;
+        if (Queue is not { SchemaVersion: 1, Candidates: not null, QueueItems: not null }) return false;
+        if (BaseRevision is null)
+            return CandidateOrder is null && QueueOrder is null && ValidFull(Queue.Candidates, Queue.CandidateCount)
+                && ValidFull(Queue.QueueItems, Queue.QueueCount);
+        // A patch can only advance one revision in the same backend process.
+        if (BaseRevision != requested || requested.Length < 34
+            || !Revision.AsSpan(0, 33).SequenceEqual(requested.AsSpan(0, 33))
+            || !long.TryParse(requested.AsSpan(33), out var before)
+            || !long.TryParse(Revision.AsSpan(33), out var after) || after - 1 != before)
+            return false;
+        var nextCandidates = Merge(candidates, Queue.Candidates, CandidateOrder, Queue.CandidateCount);
+        var nextItems = Merge(formal, Queue.QueueItems, QueueOrder, Queue.QueueCount);
+        if (nextCandidates is null || nextItems is null) return false;
+        Queue.Candidates = nextCandidates;
+        Queue.QueueItems = nextItems;
+        return true;
+    }
+
+    private static bool ValidFull(IReadOnlyList<JobQueueItem> rows, int count)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return rows.Count == count && rows.All(row => row is not null && !string.IsNullOrWhiteSpace(row.ItemId)
+            && seen.Add(row.ItemId) && row.Index == seen.Count);
+    }
+
+    private static IReadOnlyList<JobQueueItem>? Merge(IReadOnlyList<JobQueueItem> previous,
+        IReadOnlyList<JobQueueItem> updates, string[]? order, int count)
+    {
+        if ((order?.Length ?? previous.Count) != count) return null;
+        if (order is null && updates.Count == 0) return previous.ToArray();
+        var rows = previous.ToDictionary(row => row.ItemId, StringComparer.Ordinal);
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in updates)
+        {
+            if (row is null || string.IsNullOrWhiteSpace(row.ItemId) || !changed.Add(row.ItemId)) return null;
+            rows[row.ItemId] = row;
+        }
+        var result = new JobQueueItem[count];
+        for (var index = 0; index < count; index++)
+        {
+            var id = order is null ? previous[index].ItemId : order[index];
+            if (string.IsNullOrWhiteSpace(id) || !rows.Remove(id, out var row)) return null;
+            if (changed.Remove(id) && row.Index != index + 1) return null;
+            result[index] = row.WithIndex(index + 1);
+        }
+        return changed.Count == 0 ? result : null;
+    }
+
     [JsonPropertyName("refreshPending")]
     public bool RefreshPending { get; init; }
 

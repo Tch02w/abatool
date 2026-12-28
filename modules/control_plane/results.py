@@ -13,7 +13,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from itertools import chain, islice
 from operator import itemgetter
 from pathlib import Path
 from typing import Any
@@ -46,10 +45,11 @@ from modules.postprocessor.result_index import (
     ResultIndexInvalid,
     index_path,
     is_result_index_artifact,
-    read_result_index,
+    read_result_snapshot,
 )
 
 from .contracts import SCHEMA_VERSION, ApiProblem
+from .result_pages import select_index_page
 
 MAX_RESULT_PAGE_SIZE = 500
 MAX_TEXT_PREVIEW_BYTES = 256 * 1024
@@ -199,6 +199,8 @@ def discover_result_scopes(payload: Mapping[str, Any]) -> dict[str, Any]:
         _child_directories(root, warnings),
         key=lambda path: natural_sort_key(path.name),
     ):
+        if group.name in {"_numeric_staging", "_numeric_locks"}:
+            continue
         if group.name.startswith("_") and not include_internal:
             continue
         if group.name == SHARED_DATA_ROOT_NAME:
@@ -239,16 +241,14 @@ def discover_result_scopes(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _indexed_records(batch: Path, scope: Path, rows: sqlite3.Cursor) -> Iterator[ResultRecord]:
-    whole_batch = scope == batch
-    for row in rows:
-        path = batch / row["relative_path"]
-        if whole_batch or path.is_relative_to(scope):
-            yield ResultRecord(
-                path=path, use_case=str(row["use_case"]), description=str(row["description"]),
-                recommended=bool(row["recommended"]), section=str(row["section"]),
-                size=int(row["size"]), mtime_ns=int(row["mtime_ns"]), error=str(row["error"]),
-            )
+def _page_record(row: sqlite3.Row, extra: list[ResultRecord]) -> ResultRecord:
+    if row["live"]:
+        return extra[row["ordinal"]]
+    return ResultRecord(
+        path=Path(row["full_path"]), use_case=row["use_case"], description=row["description"],
+        recommended=bool(row["recommended"]), section=row["category"],
+        size=int(row["size"]), mtime_ns=int(row["mtime_ns"]), error=row["error"],
+    )
 
 
 def _shared_record_metadata(record: ResultRecord) -> ResultRecord:
@@ -634,21 +634,22 @@ def list_result_records(payload: Mapping[str, Any]) -> dict[str, Any]:
         _require_below(batch, root, field="timeDirectory")
         _require_below(scope, batch, field="scope")
         try:
-            with read_result_index(batch) as (metadata, indexed_count, rows):
+            with read_result_snapshot(batch) as snapshot:
+                metadata = snapshot.metadata
                 extra = collect_shared_asset_records(scope)
                 if include_internal and scope == batch:
                     extra.append(index_diagnostic_record(index_path(batch), metadata))
-                matches = matching_records(chain(_indexed_records(batch, scope, rows), extra))
-                tail = indexed_count + len(extra) - offset
-                if tail < offset + limit:
-                    # Count all matches even for a jump beyond the end. The ordinal
-                    # preserves stable ordering of equal keys when reading the tail backwards.
-                    ranked = heapq.nlargest(max(1, tail), enumerate(matches),
-                                            key=lambda pair: (sort.catalog_key(pair[1]), pair[0]))
-                    skip = min(len(ranked), max(0, offset - (filtered_count - len(ranked))))
-                    page = [record for _, record in islice(reversed(ranked), skip, skip + limit)]
-                else:
-                    page = heapq.nsmallest(offset + limit, matches, key=sort.catalog_key)[offset:]
+                extra = list(matching_records(extra))
+                counts, rows = select_index_page(
+                    snapshot, batch, scope, extra, section=section, use_case=use_case_text, query=query_text,
+                    field=sort.field, descending=sort.descending, offset=offset, limit=limit,
+                )
+                total_count += sum(counts.sections.values())
+                primary_counts.update(counts.sections)
+                recommended_count += counts.recommended
+                use_cases.update(counts.use_cases)
+                filtered_count += counts.filtered
+                page = [_page_record(row, extra) for row in rows]
         except ResultIndexInvalid as exc:
             code = "RESULT_INDEX_MISSING" if not index_path(batch).is_file() else "RESULT_INDEX_INVALID"
             raise ApiProblem(409, code, str(exc), retryable=True, details={"timeDirectory": str(batch)}) from exc

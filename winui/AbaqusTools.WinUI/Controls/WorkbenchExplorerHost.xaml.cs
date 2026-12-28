@@ -243,7 +243,16 @@ public sealed partial class WorkbenchExplorerHost : UserControl
                     nodes.RemoveAt(existingIndex);
                     nodes.Insert(index, node);
                 }
-                node.Content = item;
+                if (!ReferenceEquals(node.Content, item))
+                {
+                    // Search can project a resource onto a subset of its jobs.
+                    // Keep that projection bound while only the live values change.
+                    if (item.Kind == ExplorerItemKind.ResourceNode && node.Content is ExplorerItem current
+                        && current.Title == item.Title && current.Path == item.Path
+                        && current.Children.Select(job => job.StableId).SequenceEqual(item.Children.Select(job => job.StableId)))
+                        current.UpdateDetails(item.Subtitle, item.Status, item.Badge);
+                    else node.Content = item;
+                }
                 SynchronizeNodes(node.Children, item.Children, contextKey);
             }
         }
@@ -300,6 +309,8 @@ public sealed partial class WorkbenchExplorerHost : UserControl
             return null;
         }
 
+        // Keep the live leaf when filtering. ODB status updates must reach the same bound object.
+        if (item.Kind == ExplorerItemKind.OdbFile && item.Children.Count == 0) return item;
         var clone = new ExplorerItem
         {
             StableId = item.StableId,
@@ -379,12 +390,11 @@ public sealed partial class WorkbenchExplorerHost : UserControl
     {
         if (_snapshot is null || ExplorerTree.SelectedNode?.Content is not ExplorerItem item)
         {
+            ExplorerSelectionCard.DataContext = null;
             ExplorerSelectionCard.Visibility = Visibility.Collapsed;
             return;
         }
-        ExplorerSelectionTitleText.Text = item.Title;
-        ExplorerSelectionSubtitleText.Text = item.Subtitle;
-        ExplorerSelectionStatusText.Text = item.Status;
+        ExplorerSelectionCard.DataContext = item;
         ExplorerSelectionCard.Visibility = item.Kind == ExplorerItemKind.Group
             ? Visibility.Collapsed
             : Visibility.Visible;

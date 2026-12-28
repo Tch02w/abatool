@@ -15,6 +15,8 @@ from modules.postprocessor.main_window import FRAME_MODE_LABELS
 from modules.postprocessor.models import OdbScan
 from modules.postprocessor.postprocess_execution import PostprocessJob, PostprocessOptions, _job_payload
 from modules.postprocessor import batch_window, postprocess_execution
+from modules.postprocessor import numeric_publication
+from modules.postprocessor.postprocess_core import build_xlsx
 from modules.postprocessor.runner_parallel import MultiProcessController
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.result_assets import INCOMPLETE_OUTPUT_MARKER, GROUP_MEMBER_MANIFEST_NAME
@@ -65,10 +67,11 @@ def test_native_worker_payload_matches_legacy(tmp_path, monkeypatch, pile_type, 
         for label, module in (("legacy", batch_window), ("native", postprocess_execution)):
             def record(stage, config_path, label=label):
                 payload = json.loads(config_path.read_text(encoding="utf-8"))
+                if stage == "render":
+                    assert len(payload.pop("render_request_id")) == 32
                 if label == "native" and stage == "render":
                     assert payload.pop("require_fixed_legends") is True
                     assert payload.pop("legend_scan_sequences") == {"PILE_U_MAG": list(range(5))}
-                    assert len(payload.pop("render_request_id")) == 32
                 normalized = {key: value for key, value in payload.items() if key not in ("output_dir", "source_output_dir")}
                 traces[label].append((stage, normalized))
                 return Path(payload["output_dir"])
@@ -93,9 +96,9 @@ def test_native_worker_payload_matches_legacy(tmp_path, monkeypatch, pile_type, 
             monkeypatch.setattr(module, "scan_field_ranges", prescan)
             monkeypatch.setattr(module, "run_job", extract)
             monkeypatch.setattr(module, "render_group_contours", render)
-            monkeypatch.setattr(module, "numeric_asset_is_valid", lambda *a, **kw: False)
-            monkeypatch.setattr(module, "numeric_cache_is_valid", lambda *a, **kw: False)
-            monkeypatch.setattr(module, "finalize_numeric_output", lambda folder: (Path(folder) / "summary.xlsx").write_bytes(b"fixture"))
+            monkeypatch.setattr(numeric_publication, "numeric_asset_is_valid", lambda *a, **kw: False)
+            monkeypatch.setattr(numeric_publication, "numeric_cache_is_valid", lambda *a, **kw: False)
+            monkeypatch.setattr(module, "finalize_numeric_output", build_xlsx)
             monkeypatch.setattr(module, "finalize_render_output", lambda *a, **kw: None)
             monkeypatch.setattr(module, "batch_temp_dir", lambda batch: tmp_path / "scratch" / batch)
 

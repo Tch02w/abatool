@@ -24,9 +24,11 @@ public sealed partial class OdbPostprocessingPage
     private QueueBookmark? _queueBookmark;
     private OdbPostprocessGroupQueueSnapshot? _groupQueue;
     private bool _groupQueueCommandBusy;
+    private long _groupQueueCommandEpoch;
     private bool _groupQueueReadBusy;
     private bool _queueUnconfirmed;
     private bool _groupQueueUnavailable;
+    private readonly OdbPostprocessGroupLogReader _groupLogs = new();
     private string? _childLogId;
     private long _childLogVersion = -1;
 
@@ -71,6 +73,7 @@ public sealed partial class OdbPostprocessingPage
             }
             return;
         }
+        _groupQueueCommandEpoch++;
         _groupQueueCommandBusy = true;
         var submitted = false;
         var previous = _queueBookmark;
@@ -105,13 +108,13 @@ public sealed partial class OdbPostprocessingPage
         finally { _groupQueueCommandBusy = false; RefreshInteractionState(); }
     }
 
-    private async Task AttachGroupQueueAsync(OdbPostprocessGroupQueueSnapshot snapshot)
+    private async Task AttachGroupQueueAsync(OdbPostprocessGroupQueueSnapshot snapshot, bool deferLog = false)
     {
         if (_queueBookmark is { } expected && (expected.RequestId != snapshot.ClientRequestId
             || !PathKey(expected.Root).Equals(PathKey(snapshot.Root), StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("返回的提取队列与保存的请求不一致。");
         _queueBookmark = new(snapshot.Root, snapshot.ClientRequestId, snapshot.OperationId);
-        ApplyGroupQueue(snapshot);
+        ApplyGroupQueue(snapshot, deferLog);
         await _queueFile.SaveAsync(_queueBookmark);
         StartGroupQueuePolling();
     }
@@ -134,7 +137,9 @@ public sealed partial class OdbPostprocessingPage
                 if (!string.Equals(_lastDiscoveryRoot, queue.Root, StringComparison.OrdinalIgnoreCase))
                     await DiscoverCoreAsync(queue.Root);
             }
-            await AttachGroupQueueAsync(queue);
+            // A terminal queue can coexist with a separate active scan. Let startup
+            // resolve ownership of the log box before requesting the old child's log.
+            await AttachGroupQueueAsync(queue, deferLog: queue.IsTerminal);
             return !queue.IsTerminal;
         }
         catch (ControlPlaneException error) when (error.StatusCode == 404 && _queueBookmark is null)
@@ -177,19 +182,24 @@ public sealed partial class OdbPostprocessingPage
 
     private async Task ReadGroupQueueAsync(bool explicitRead)
     {
-        if (_groupQueueReadBusy || _groupQueueCommandBusy) return;
+        if (_groupQueueReadBusy || _groupQueueCommandBusy || (_queueUnconfirmed && !explicitRead)) return;
         _groupQueueReadBusy = true;
         var expectedRequest = _queueBookmark?.RequestId;
+        var known = _groupQueue;
+        // An earlier GET cannot resolve a later POST whose outcome is unknown.
+        var epoch = _groupQueueCommandEpoch;
         try
         {
-            var known = _groupQueue;
             var queue = !explicitRead && !_queueUnconfirmed && known is not null && known.OperationId == _queueBookmark?.OperationId
                 ? await App.Current.ControlPlane.GetPostprocessGroupQueueIfChangedAsync(known.OperationId, known.Version) ?? known
                 : await FindGroupQueueAsync();
-            if (_queueBookmark?.RequestId != expectedRequest || _groupQueueCommandBusy) return;
+            if (epoch != _groupQueueCommandEpoch || _queueBookmark?.RequestId != expectedRequest
+                || !ReferenceEquals(_groupQueue, known)) return;
             if (queue is null)
             {
-                if (_queueBookmark is null && _queueUnconfirmed) { _queueUnconfirmed = false; RefreshInteractionState(); }
+                if (_queueBookmark is not null)
+                    throw new InvalidDataException("尚未找到原队列，请用“刷新队列状态”重新查询。");
+                if (_queueUnconfirmed) { _queueUnconfirmed = false; RefreshInteractionState(); }
                 if (explicitRead) App.Current.MainWindow.ShowFeedback("已查询分组队列", "当前工作区未找到相应的分组队列。",
                     InfoBarSeverity.Informational);
                 return;
@@ -197,31 +207,10 @@ public sealed partial class OdbPostprocessingPage
             if (_queueBookmark?.OperationId != queue.OperationId) await AttachGroupQueueAsync(queue);
             else ApplyGroupQueue(queue);
             StartGroupQueuePolling();
-            var group = queue.Groups.FirstOrDefault(item => item.GroupId == queue.CurrentGroupId)
-                ?? queue.Groups.LastOrDefault(item => !string.IsNullOrEmpty(item.ChildOperationId));
-            if (group?.ChildOperationId is { Length: > 0 } childId && !_postprocessBusy)
-            {
-                var child = await App.Current.ControlPlane.GetOdbPostprocessOperationAsync(childId);
-                if (_groupQueue?.OperationId != queue.OperationId || _groupQueue.Version != queue.Version || _postprocessBusy) return;
-                if (_childLogId != childId || child.Version != _childLogVersion)
-                {
-                    _childLogId = childId;
-                    _childLogVersion = child.Version;
-                    var log = string.Join(Environment.NewLine, child.Logs);
-                    if (PostprocessLogTextBox.Text != log) PostprocessLogTextBox.Text = log;
-                    if (queue.IsActive && group.GroupId == queue.CurrentGroupId)
-                    {
-                        var percent = Math.Clamp(child.Progress.Percent, 0, 100);
-                        PostprocessProgress.Value = percent;
-                        PostprocessPercentText.Text = $"{percent}%";
-                        PostprocessPhaseText.Text = $"{group.Name} · {child.Progress.Phase}";
-                    }
-                }
-            }
         }
         catch (Exception error)
         {
-            if (_queueBookmark?.RequestId != expectedRequest || _groupQueueCommandBusy) return;
+            if (epoch != _groupQueueCommandEpoch || _queueBookmark?.RequestId != expectedRequest) return;
             _groupQueueTimer.Stop();
             _queueUnconfirmed = true;
             ShowWarning(QueueError(error), "分组队列状态待确认，请刷新队列状态");
@@ -230,7 +219,44 @@ public sealed partial class OdbPostprocessingPage
         finally { _groupQueueReadBusy = false; }
     }
 
-    private void ApplyGroupQueue(OdbPostprocessGroupQueueSnapshot queue)
+    private async Task RefreshGroupLogAsync(OdbPostprocessGroupQueueSnapshot queue)
+    {
+        try
+        {
+            await _groupLogs.ReadAsync(queue,
+                (childId, token) => App.Current.ControlPlane.GetOdbPostprocessOperationAsync(childId, token),
+                () => IsLoaded && !_queueUnconfirmed && !_postprocessBusy && _queueBookmark?.OperationId == _groupQueue?.OperationId
+                    ? _groupQueue : null,
+                (group, child) =>
+                {
+                    if (LiveGroupChildId() == group.ChildOperationId)
+                    {
+                        if (child is null) ClearLiveParallelism();
+                        else ShowLiveParallelism(child);
+                    }
+                    if (child is null && _childLogId == group.ChildOperationId && _childLogVersion >= 0
+                        && PostprocessLogTextBox.Text.Length > 0) return;
+                    if (child is not null && _childLogId == group.ChildOperationId && child.Version <= _childLogVersion) return;
+                    _childLogId = group.ChildOperationId;
+                    _childLogVersion = child?.Version ?? -1;
+                    var log = child is null ? $"实时日志不可用，显示队列记录。{Environment.NewLine}{OdbPostprocessGroupLogReader.Receipt(group)}"
+                        : string.Join(Environment.NewLine, child.DisplayLogLines());
+                    if (PostprocessLogTextBox.Text != log) PostprocessLogTextBox.Text = log;
+                    if (!queue.IsActive || group.GroupId != queue.CurrentGroupId || child is null) return;
+                    var percent = Math.Clamp(child.Progress.Percent, 0, 100);
+                    PostprocessProgress.Value = percent;
+                    PostprocessPercentText.Text = $"{percent}%";
+                    PostprocessPhaseText.Text = $"{group.Name} · {child.Progress.Phase}";
+                });
+        }
+        catch (Exception error)
+        {
+            // A detached log refresh must never invalidate a confirmed parent.
+            System.Diagnostics.Debug.WriteLine($"分组日志显示失败：{error.GetType().Name}");
+        }
+    }
+
+    private void ApplyGroupQueue(OdbPostprocessGroupQueueSnapshot queue, bool deferLog = false)
     {
         if (_queueBookmark?.OperationId != queue.OperationId || (_groupQueue?.OperationId == queue.OperationId
             && _groupQueue.Version > queue.Version)) return;
@@ -239,7 +265,10 @@ public sealed partial class OdbPostprocessingPage
         var changed = _groupQueue?.OperationId != queue.OperationId || _groupQueue.Version != queue.Version;
         var finished = _groupQueue is { IsActive: true } previous && previous.OperationId == queue.OperationId && !queue.IsActive;
         _groupQueue = queue;
+        if (!_postprocessBusy && _liveParallelism.Current is { } live && live.OperationId != LiveGroupChildId())
+            ClearLiveParallelism();
         if (!queue.IsActive) _groupQueueTimer.Stop();
+        if (!_postprocessBusy && !deferLog) _ = RefreshGroupLogAsync(queue);
         if (!changed)
         {
             if (wasUnconfirmed) RefreshInteractionState();
@@ -267,9 +296,9 @@ public sealed partial class OdbPostprocessingPage
             }
             else if (string.IsNullOrEmpty(current.ChildOperationId) || current.ChildOperationId != _childLogId)
             {
-                PostprocessPhaseText.Text = $"{current.Name} · {QueueStatus(current.Status)}";
-                PostprocessProgress.Value = 0;
-                PostprocessPercentText.Text = "";
+                PostprocessPhaseText.Text = $"{current.Name} · {current.ChildSummary?.Phase ?? QueueStatus(current.Status)}";
+                PostprocessProgress.Value = Math.Clamp(current.ChildSummary?.Percent ?? 0, 0, 100);
+                PostprocessPercentText.Text = current.ChildSummary is null ? "" : $"{PostprocessProgress.Value}%";
             }
         }
         RefreshInteractionState();
@@ -281,7 +310,8 @@ public sealed partial class OdbPostprocessingPage
     private void OnGroupQueueSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (GroupQueueDetail is null) return;
-        GroupQueueDetail.Text = SelectedQueueGroup is { } item ? $"{item.Members.Count} 个 ODB · {item.Message}" : "";
+        GroupQueueDetail.Text = SelectedQueueGroup is { } item
+            ? $"{item.Members.Count} 个 ODB · {OdbPostprocessGroupLogReader.Receipt(item)}" : "";
         RefreshInteractionState();
     }
 
@@ -316,6 +346,7 @@ public sealed partial class OdbPostprocessingPage
         PostprocessGroupQueueAction action, OdbPostprocessRunCreateRequest? run = null, string? groupId = null)
     {
         if (_queueUnconfirmed || _groupQueueCommandBusy || _groupQueue?.OperationId != queue.OperationId) return false;
+        _groupQueueCommandEpoch++;
         _groupQueueCommandBusy = true;
         RefreshInteractionState();
         try

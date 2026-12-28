@@ -11,6 +11,7 @@ from modules.postprocessor.cache import (
     NUMERIC_PIPELINE_VERSION,
 )
 from modules.postprocessor.file_attributes import clear_windows_hidden
+from modules.postprocessor.postprocess_core import build_xlsx
 from modules.postprocessor.result_assets import (
     ASSET_MANIFEST_NAME,
     RESULT_LAYOUT_VERSION,
@@ -21,6 +22,7 @@ from modules.postprocessor.result_assets import (
     write_group_member_manifest,
     write_numeric_asset_manifest,
 )
+from modules.postprocessor.source_identity import capture_odb_identity
 
 
 def write_valid_numeric_payload(root: Path) -> None:
@@ -87,15 +89,20 @@ def write_valid_numeric_payload(root: Path) -> None:
         encoding="utf-8",
     )
     (root / "metadata.json").write_text("{}", encoding="utf-8")
-    (root / "summary.xlsx").write_bytes(b"xlsx")
+    build_xlsx(root)
 
 
 def test_new_workbook_can_reuse_old_numbers_without_changing_previous_outputs(tmp_path: Path):
-    identity = dict(content_fingerprint="a" * 64, numeric_config_hash="b" * 64, abaqus_version="2025")
-    target = numeric_asset_dir(tmp_path, tmp_path / "A.odb", "a" * 64, "b" * 64)
-    legacy = target.with_name("aaaaaaaaaaaa-bbbbbbbbbbbb")
+    odb = tmp_path / "A.odb"
+    odb.write_bytes(b"synthetic")
+    source = capture_odb_identity(odb)
+    identity = dict(content_fingerprint=source.fingerprint, numeric_config_hash="b" * 64,
+                    abaqus_version="2025", source_identity=source)
+    target = numeric_asset_dir(tmp_path, odb, source.fingerprint, "b" * 64)
+    legacy = target.with_name(f"{source.fingerprint[:12]}-bbbbbbbbbbbb")
     write_valid_numeric_payload(legacy)
-    manifest = write_numeric_asset_manifest(legacy, odb_path=tmp_path / "A.odb", **identity)
+    old_workbook = (legacy / "summary.xlsx").read_bytes()
+    manifest = write_numeric_asset_manifest(legacy, odb_path=odb, **identity)
     clear_windows_hidden(manifest)
     metadata = json.loads(manifest.read_bytes())
     metadata.pop("workbook_version")
@@ -107,8 +114,58 @@ def test_new_workbook_can_reuse_old_numbers_without_changing_previous_outputs(tm
     assert restore_previous_numeric_payload(target, **identity)
     assert (target / "data/timeline_alignment.csv").read_bytes() == (legacy / "data/timeline_alignment.csv").read_bytes()
     (target / "summary.xlsx").write_bytes(b"updated")
-    assert (legacy / "summary.xlsx").read_bytes() == b"xlsx"
+    assert (legacy / "summary.xlsx").read_bytes() == old_workbook
     assert not (target / ASSET_MANIFEST_NAME).exists()
+
+
+@pytest.mark.parametrize("missing", ["source_identity", "files"])
+def test_unverified_legacy_payload_cannot_seed_new_publication(tmp_path, missing):
+    odb = tmp_path / "B.odb"
+    odb.write_bytes(b"synthetic")
+    source = capture_odb_identity(odb)
+    identity = dict(content_fingerprint=source.fingerprint, numeric_config_hash="b" * 64,
+                    abaqus_version="2025", source_identity=source)
+    legacy = tmp_path / f"{source.fingerprint[:12]}-bbbbbbbbbbbb"
+    write_valid_numeric_payload(legacy)
+    manifest = write_numeric_asset_manifest(legacy, odb_path=odb, **identity)
+    clear_windows_hidden(manifest)
+    receipt = json.loads(manifest.read_bytes())
+    receipt.pop("workbook_version")
+    receipt.pop(missing)
+    manifest.write_text(json.dumps(receipt), encoding="utf-8")
+    target = tmp_path / "new"
+    assert not restore_previous_numeric_payload(target, **identity)
+    assert not target.exists()
+    assert (legacy / "summary.xlsx").is_file()
+
+
+@pytest.mark.parametrize("damage", ["duplicate-frame", "unknown-sequence", "missing-sheet", "partial-row", "missing-load", "bad-step"])
+def test_invalid_first_publication_does_not_issue_a_numeric_receipt(tmp_path, damage):
+    asset = tmp_path / "in-progress"
+    write_valid_numeric_payload(asset)
+    timeline = asset / "data/timeline_alignment.csv"
+    stress = asset / "rebar/rebar_element_stress_force_timehistory.csv"
+    if damage == "duplicate-frame":
+        with timeline.open("a", encoding="utf-8") as stream:
+            stream.write("1,0,Load,0,0.0\n")
+    elif damage == "unknown-sequence":
+        stress.write_bytes(stress.read_bytes().replace(b"0,REBAR", b"9,REBAR"))
+    elif damage == "missing-sheet":
+        from openpyxl import Workbook
+        Workbook().save(asset / "summary.xlsx")
+    elif damage == "partial-row":
+        with stress.open("a", encoding="utf-8") as stream:
+            stream.write("0,REBAR-2,1\n")
+    elif damage == "missing-load":
+        (asset / "metadata.json").write_text('{"load_timehistory_points":1}', encoding="utf-8")
+    else:
+        selected = timeline.with_name("selected_timeline_alignment.csv")
+        selected.write_bytes(timeline.read_bytes().replace(b"Load", b"Wrong"))
+    with pytest.raises(ValueError, match="不完整"):
+        write_numeric_asset_manifest(asset, odb_path=tmp_path / "A.odb",
+                                     content_fingerprint="a" * 64, numeric_config_hash="b" * 64,
+                                     abaqus_version="2025")
+    assert not (asset / ASSET_MANIFEST_NAME).exists()
 
 
 def test_group_member_resolves_shared_numeric_asset(tmp_path: Path) -> None:

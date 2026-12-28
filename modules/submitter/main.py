@@ -118,7 +118,7 @@ from .queue_scheduler import (
     queue_status_counts as scheduler_queue_status_counts,
     submit_conflict_key as scheduler_submit_conflict_key,
 )
-from .queue_store import load_joblist_state, save_joblist_state
+from .queue_store import load_joblist_snapshot, save_joblist_state
 from .ui_components import (
     duplicated_runtime_job_names as ui_duplicated_runtime_job_names,
     FilePickerRow,
@@ -1859,12 +1859,17 @@ class MainWindow(QtWidgets.QMainWindow):
         }
 
     def restore_joblist_state(self) -> None:
-        candidates, queue_items, error = load_joblist_state()
-        self.candidate_queue_items = candidates
-        self.queue_items = queue_items
-        self.restart_dependencies.replace_queue_items(queue_items)
+        try:
+            state = load_joblist_snapshot()
+        except OSError as exc:
+            self.joblist_load_error = str(exc)
+            return
+        self.joblist_load_error = ""
+        self._joblist_revision = state.revision
+        self.candidate_queue_items = state.candidates
+        self.queue_items = state.queue_items
+        self.restart_dependencies.replace_queue_items(self.queue_items)
         self.reconcile_scheduler_state()
-        self.joblist_load_error = error
 
     def reconcile_scheduler_state(self) -> None:
         estimates = {
@@ -1969,8 +1974,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._joblist_save_timer.start(FORMAL_QUEUE_SAVE_DEBOUNCE_MS)
 
     def save_joblist_state_now(self) -> None:
+        if self.joblist_load_error:
+            return
         try:
-            save_joblist_state(self.candidate_queue_items, self.queue_items)
+            self._joblist_revision = save_joblist_state(
+                self.candidate_queue_items, self.queue_items, expected_revision=self._joblist_revision,
+            )
         except OSError as exc:
             if hasattr(self, "history"):
                 self.append_history(f"保存 joblist.json 失败：{exc}")

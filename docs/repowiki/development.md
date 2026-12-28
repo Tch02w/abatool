@@ -10,9 +10,14 @@
 
 ```powershell
 $verificationTemp = Join-Path (Get-Location) ('GPTWork/test-' + [guid]::NewGuid().ToString('N'))
+if ((Get-Location).Drive.Name -ne 'G') { throw '请在 G 盘项目目录验收' }
+New-Item -ItemType Directory -Path .\GPTWork -Force | Out-Null
+if ((Get-Item -LiteralPath .\GPTWork).LinkType) { throw '检查 GPTWork 路径' }
 New-Item -ItemType Directory -Path $verificationTemp | Out-Null
+if ((Resolve-Path $verificationTemp).Path -ne $verificationTemp) { throw '临时目录解析异常' }
 $env:TEMP = $verificationTemp
 $env:TMP = $verificationTemp
+$env:TMPDIR = $verificationTemp
 $env:ABAQUS_SUBMITTER_DATA_DIR = Join-Path $verificationTemp 'submitter'
 $env:ABAQUS_POSTPROCESSOR_DATA_DIR = Join-Path $verificationTemp 'postprocessor'
 $env:QT_QPA_PLATFORM = 'offscreen'

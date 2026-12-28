@@ -23,7 +23,7 @@ public static class QueueListUpdates
             if (existing.TryGetValue(snapshot.ItemId, out var row))
             {
                 if (!ReferenceEquals(rows[index], row)) rows.Move(rows.IndexOf(row), index);
-                row.UpdateFrom(snapshot);
+                if (!ReferenceEquals(row, snapshot)) row.UpdateFrom(snapshot);
             }
             else rows.Insert(index, snapshot);
         }

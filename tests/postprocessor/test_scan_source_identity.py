@@ -1,0 +1,277 @@
+"""The same canonical source must survive lookup, worker reads and cache publication."""
+
+import json
+import os
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+
+import pytest
+
+from modules.postprocessor import cache, runner
+from modules.postprocessor.source_identity import capture_odb_identity
+
+
+def _scan(source, *, version="A", **kwargs):
+    return runner.scan_folder(
+        "unused", source.parent, source.parent / "cache", selected_paths=[source],
+        abaqus_version=version, **kwargs,
+    )
+
+
+def _worker_paths(arguments):
+    selection = Path(arguments[arguments.index("--selection") + 1])
+    return (Path(json.loads(selection.read_bytes())["paths"][0]),
+            Path(arguments[arguments.index("--output") + 1]))
+
+
+def _reply(arguments, *_):
+    source, report = _worker_paths(arguments)
+    runner.save_json(report, {"odbs": [{"path": str(source), "marker": source.read_text()}]})
+
+
+@pytest.mark.parametrize("change", ["rewrite", "replace_same_stat", "delete", "other_path"])
+def test_changed_source_cannot_poison_initial_cache(tmp_path, monkeypatch, change):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    previous = tmp_path / "cache" / "scan_report.json"
+    runner.save_json(previous, {"previous": True})
+
+    def changed(arguments, *_):
+        _, report = _worker_paths(arguments)
+        if change == "delete":
+            _reply(arguments)
+            source.unlink()
+        elif change == "other_path":
+            runner.save_json(report, {"odbs": [{"path": str(tmp_path / "foreign.odb")}]})
+        else:
+            if change == "rewrite":
+                source.write_bytes(b"replacement")
+            else:
+                replacement = tmp_path / "replaced.odb"
+                replacement.write_bytes(source.read_bytes())
+                stat = source.stat()
+                os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                replacement.replace(source)
+            _reply(arguments)
+
+    monkeypatch.setattr(runner, "run_process", changed)
+    with pytest.raises(RuntimeError, match="case.odb"):
+        _scan(source)
+    assert json.loads(previous.read_bytes()) == {"previous": True}
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    result = _scan(source)
+    assert result["cache_hits"] == 0
+    assert result["odbs"][0]["marker"] == "original"
+
+
+@pytest.mark.parametrize("event", ["SCAN_START", "CACHE_HIT", "SCAN_DONE"])
+def test_change_during_lookup_or_scan_does_not_publish_report(tmp_path, monkeypatch, event):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    if event == "CACHE_HIT":
+        _scan(source)
+    report = tmp_path / "cache" / "scan_report.json"
+    runner.save_json(report, {"last": True})
+
+    def on_log(line):
+        if line.startswith(event):
+            source.write_bytes(b"modified")
+
+    with pytest.raises(RuntimeError, match="case.odb"):
+        _scan(source, log=on_log)
+    assert json.loads(report.read_bytes()) == {"last": True}
+
+
+def test_changed_member_does_not_invalidate_independent_scan(tmp_path, monkeypatch):
+    good = tmp_path / "good.odb"
+    bad = tmp_path / "bad.odb"
+    good.write_bytes(b"valid")
+    bad.write_bytes(b"old")
+
+    def changed(arguments, *_):
+        source, _ = _worker_paths(arguments)
+        if source == bad:
+            bad.write_bytes(b"replacement")
+        _reply(arguments)
+
+    monkeypatch.setattr(runner, "run_process", changed)
+    with pytest.raises(RuntimeError, match="bad.odb"):
+        runner.scan_folder("unused", tmp_path, tmp_path / "cache", selected_paths=[good, bad],
+                           abaqus_version="A")
+    assert _scan(good)["cache_hits"] == 1
+
+
+def test_same_path_rewritten_outside_sample_misses_cache(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"A" * (1024 * 1024))
+
+    def sample(arguments, *_):
+        path, report = _worker_paths(arguments)
+        runner.save_json(report, {"odbs": [{"path": str(path), "marker": path.read_text()[200_000]}]})
+
+    monkeypatch.setattr(runner, "run_process", sample)
+    before = _scan(source)["odbs"][0]
+    with source.open("r+b") as stream:
+        stream.seek(200_000)
+        stream.write(b"B")
+    changed_mtime = before["mtime_ns"] + 2_000_000_000
+    os.utime(source, ns=(changed_mtime, changed_mtime))
+    assert cache.quick_odb_fingerprint(source) == before["content_fingerprint"]
+    after = _scan(source)
+    assert after["cache_hits"] == 0
+    assert after["odbs"][0]["marker"] == "B"
+
+
+def test_replacement_is_not_a_rename_even_if_hash_and_mtime_match(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    duplicate = tmp_path / "copy.odb"
+    shutil.copy2(source, duplicate)
+    assert _scan(duplicate)["cache_hits"] == 1
+    duplicate.replace(source)
+    assert _scan(source)["cache_hits"] == 0
+
+
+def test_preflight_pin_cannot_be_replaced_by_fresh_scan(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    pins = {source: capture_odb_identity(source)}
+    source.write_bytes(b"replacement")
+    monkeypatch.setattr(runner, "run_process", lambda *_: pytest.fail("source no longer matches"))
+    with pytest.raises(RuntimeError, match="case.odb"):
+        _scan(source, source_identities=pins)
+    assert not list(tmp_path.rglob("payload.json"))
+
+
+@pytest.mark.parametrize("kind", ["initial", "prescan"])
+def test_source_change_during_cache_commit_preserves_valid_entry(tmp_path, monkeypatch, kind):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    identity = capture_odb_identity(source)
+    root = tmp_path / "cache"
+    args = (root, kind, source, identity.fingerprint)
+    cache.save_json_cache(*args, "A", {"version": "A"}, source_identity=identity)
+    real_save = cache.save_json
+
+    def replace_at_metadata(path, content):
+        real_save(path, content)
+        if path.name == "cache_metadata.json":
+            source.write_bytes(b"replacement")
+
+    monkeypatch.setattr(cache, "save_json", replace_at_metadata)
+    with pytest.raises(RuntimeError, match="case.odb"):
+        cache.save_json_cache(*args, "B", {"version": "B"}, source_identity=identity)
+    assert cache.load_json_cache(root, kind, identity.fingerprint, "A") == {"version": "A"}
+    assert cache.load_json_cache(root, kind, identity.fingerprint, "B") is None
+
+
+def test_incomplete_or_overwritten_scan_cache_rebuilt(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    payload = next(tmp_path.rglob("payload.json"))
+    payload.write_bytes(b'{"marker":"from other task"}')
+    result = _scan(source)
+    assert result["cache_hits"] == 0 and result["odbs"][0]["marker"] == "original"
+    metadata = payload.with_name("cache_metadata.json")
+    previous = json.loads(metadata.read_bytes())
+    del previous["source_identity"]
+    cache.save_json(metadata, previous)
+    assert _scan(source)["cache_hits"] == 0
+    assert _scan(source)["cache_hits"] == 1
+
+
+@pytest.mark.parametrize("kind", ["initial", "prescan"])
+def test_stopped_writer_cannot_pair_new_payload_with_old_version(tmp_path, monkeypatch, kind):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    args = (tmp_path / "cache", kind)
+    fingerprint = cache.quick_odb_fingerprint(source)
+    cache.save_json_cache(*args, source, fingerprint, "A", {"version": "A"})
+    real_save = cache.save_json
+
+    def fail_metadata(path, content):
+        if path.name == "cache_metadata.json":
+            raise OSError("simulated write error")
+        real_save(path, content)
+
+    monkeypatch.setattr(cache, "save_json", fail_metadata)
+    with pytest.raises(OSError, match="simulated write error"):
+        cache.save_json_cache(*args, source, fingerprint, "B", {"version": "B"})
+    assert cache.load_json_cache(*args, fingerprint, "A") in (None, {"version": "A"})
+    assert cache.load_json_cache(*args, fingerprint, "B") is None
+
+
+def test_overlapping_scans_have_private_worker_reports(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    waiting, finish = Event(), Event()
+    directories = set()
+
+    def overlap(arguments, cwd, *_):
+        directories.add(cwd)
+        _reply(arguments)
+        if not waiting.is_set():
+            waiting.set()
+            assert finish.wait(10)
+
+    monkeypatch.setattr(runner, "run_process", overlap)
+    with ThreadPoolExecutor(1) as pool:
+        worker = pool.submit(_scan, source)
+        try:
+            assert waiting.wait(10)
+            assert _scan(source, version="B")["completed_count"] == 1
+        finally:
+            finish.set()
+        assert worker.result(timeout=10)["completed_count"] == 1
+    assert len(directories) == 2
+
+
+def test_verified_report_published_once_and_not_overwritten_by_cancel(tmp_path, monkeypatch):
+    sources = [tmp_path / f"{i}.odb" for i in range(8)]
+    for source in sources:
+        source.write_bytes(source.name.encode())
+    report = tmp_path / "cache" / "scan_report.json"
+    monkeypatch.setattr(runner, "run_process", _reply)
+    writes = []
+    save_report = runner.save_json
+
+    def record(path, data):
+        if path.name == report.name and "completed_count" in data:
+            writes.append(data["completed_count"])
+        save_report(path, data)
+
+    monkeypatch.setattr(runner, "save_json", record)
+    batch = runner.scan_folder("unused", tmp_path, report.parent, selected_paths=sources, parallel_workers=3)
+    assert writes == [len(sources)]
+    assert json.loads(report.read_bytes()) == batch
+    controller = runner.MultiProcessController()
+    result = _scan(sources[0], controller=controller,
+                   log=lambda line: controller.cancel() if line.startswith("SCAN_DONE") else None)
+    assert result["cancelled"]
+    assert json.loads(report.read_bytes()) == batch
+    assert not list(report.parent.glob(".odb-scan-*"))
+
+
+def test_whole_folder_scan_checks_sources_before_replacing_report(tmp_path, monkeypatch):
+    source = tmp_path / "legacy.odb"
+    source.write_bytes(b"original")
+    report = tmp_path / "cache" / "scan_report.json"
+    runner.save_json(report, {"last": True})
+
+    def legacy(arguments, *_):
+        output = Path(arguments[arguments.index("--output") + 1])
+        source.write_bytes(b"modified")
+        runner.save_json(output, {"odbs": [{"path": str(source)}]})
+
+    monkeypatch.setattr(runner, "run_process", legacy)
+    with pytest.raises(RuntimeError, match="legacy.odb"):
+        runner.scan_folder("unused", tmp_path, report.parent)
+    assert json.loads(report.read_bytes()) == {"last": True}

@@ -9,8 +9,12 @@ from uuid import uuid4
 
 from modules.common.json_io import save_json_mapping
 from modules.submitter.constants import (
-    ACTIVE_STATUSES, STATUS_CANCELED, STATUS_COMPLETED, STATUS_PENDING_RUN,
-    STATUS_TERMINATING, STATUS_WAITING_DEPENDENCY,
+    ACTIVE_STATUSES,
+    STATUS_CANCELED,
+    STATUS_COMPLETED,
+    STATUS_PENDING_RUN,
+    STATUS_TERMINATING,
+    STATUS_WAITING_DEPENDENCY,
 )
 from modules.submitter.scheduler_adapter import queue_item_to_job_specification
 from modules.submitter.scheduling import ExecutionEventKind, JobState

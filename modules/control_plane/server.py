@@ -44,11 +44,11 @@ from .contracts import (
 )
 from .descriptor import remove_descriptor_if_owned, write_descriptor_atomic
 from .discovery import discover_odb_files
-from .legacy_postprocess import read_legacy_workspace
 from .events import EventStore
 from .job_drafts import preview_local_job_draft
 from .job_notifications import JobNotificationManager
 from .job_queue_commands import JobQueueService
+from .legacy_postprocess import read_legacy_workspace
 from .local_queue_runtime import LocalJobRunner, LocalQueueRuntimeManager
 from .odb_merge_drafts import preview_odb_merge_draft
 from .odb_merge_operations import (
@@ -253,9 +253,19 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                     trace_id,
                 )
                 return
-            if target.path == "/api/v1/local-queue-runtime" and not target.query:
+            if target.path == "/api/v1/local-queue-runtime":
                 wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
-                snapshot = self.context.local_queue_runtime.snapshot(wait=wait)
+                after = None
+                if target.query:
+                    query = parse_qs(target.query, keep_blank_values=True)
+                    values = query.get("afterRevision", [])
+                    if (set(query) != {"afterRevision"} or len(values) != 1
+                            or not re.fullmatch(r"0|[0-9a-f]{32}-[1-9][0-9]{0,18}", values[0])):
+                        raise ApiProblem(400, "INVALID_QUERY", "作业队列修订号无效")
+                    after = values[0]
+                manager = self.context.local_queue_runtime
+                snapshot = (manager.snapshot(wait=wait) if after is None
+                            else manager.snapshot(wait=wait, after_revision=after))
                 self._send_json(
                     HTTPStatus.OK,
                     snapshot if snapshot is not None else {"schemaVersion": SCHEMA_VERSION, "refreshPending": True},
@@ -330,8 +340,8 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 self._handle_get_odb_merge_operation(odb_merge_id, trace_id)
                 return
             postprocess_id = self._postprocess_id_from_get_path(target.path)
-            if postprocess_id is not None and not target.query:
-                self._handle_get_postprocess_operation(postprocess_id, trace_id)
+            if postprocess_id is not None:
+                self._handle_get_postprocess_operation(postprocess_id, target.query, trace_id)
                 return
             operation_id = self._operation_id_from_get_path(target.path)
             if operation_id is not None and not target.query:
@@ -586,6 +596,15 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             if odb_merge_id is not None and not target.query:
                 self._handle_cancel_odb_merge_operation(odb_merge_id, trace_id)
                 return
+            if target.path.endswith("/parallelism") and not target.query:
+                postprocess_id = self._postprocess_id_from_get_path(target.path.removesuffix("/parallelism"))
+                if postprocess_id:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        self.context.postprocess_manager.resize(postprocess_id, self._read_json_object()),
+                        trace_id,
+                    )
+                    return
             postprocess_id = self._postprocess_id_from_cancel_path(target.path)
             if postprocess_id is not None and not target.query:
                 self._send_json(
@@ -892,11 +911,20 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
     def _handle_get_postprocess_operation(
         self,
         operation_id: str,
+        raw_query: str,
         trace_id: str,
     ) -> None:
+        after = None
+        if raw_query:
+            query = parse_qs(raw_query, keep_blank_values=True)
+            values = query.get("afterScanSequence", [])
+            if (set(query) != {"afterScanSequence"} or len(values) != 1
+                    or not re.fullmatch(r"[0-9]{1,19}", values[0])):
+                raise ApiProblem(400, "INVALID_QUERY", "afterScanSequence 必须是一个非负整数")
+            after = int(values[0])
         self._send_json(
             HTTPStatus.OK,
-            self.context.postprocess_manager.get(operation_id),
+            self.context.postprocess_manager.get(operation_id, after_scan_sequence=after),
             trace_id,
         )
 

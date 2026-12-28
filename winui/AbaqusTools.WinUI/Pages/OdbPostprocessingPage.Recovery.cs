@@ -12,6 +12,7 @@ public sealed partial class OdbPostprocessingPage
 
     private void BeginPostprocessMonitoring(string requestId, string kind)
     {
+        ClearLiveParallelism();
         _postprocessTracking.Begin(requestId, kind);
         _resultLocations.Begin(requestId, kind, RootTextBox.Text);
         _postprocessMonitoringSource = new CancellationTokenSource();
@@ -44,6 +45,7 @@ public sealed partial class OdbPostprocessingPage
 
     private void ReleasePostprocessMonitoring()
     {
+        ClearLiveParallelism();
         if (_postprocessTracking.NeedsRecovery)
         {
             SetPostprocessBusy(true);
@@ -52,6 +54,7 @@ public sealed partial class OdbPostprocessingPage
         _postprocessTracking.Reset();
         _activePostprocessOperationId = null;
         _activePostprocessKind = null;
+        _scanProgress = null;
         _activePathKeys.Clear();
         SetPostprocessBusy(_postprocessCancelInFlight);
     }
@@ -77,6 +80,8 @@ public sealed partial class OdbPostprocessingPage
                 ShowWarning("当前控制面没有返回原请求记录。后台是否执行尚未确认，已保留请求编号，可稍后再次查询。", "原操作尚未确认");
                 return;
             }
+            if (_activePostprocessOperationId is null && snapshot.Kind == "odb.postprocess.scan")
+                snapshot = await App.Current.ControlPlane.GetOdbPostprocessOperationAsync(snapshot.OperationId, timeout.Token);
             ApplyPostprocessSnapshot(snapshot, recovered: true);
             if (snapshot.IsTerminal)
                 CompletePostprocessOperation(snapshot);

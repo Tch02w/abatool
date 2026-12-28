@@ -85,6 +85,8 @@ def test_all_groups_are_validated_before_any_extraction(tmp_path, monkeypatch, i
 
     job, scan = fixture()
     paths = [tmp_path / "first.odb", tmp_path / "second.odb"]
+    for path in paths:
+        path.write_bytes(path.name.encode())
     jobs = {path: replace(job, path=path) for path in paths}
     reports = [dict(scan, path=str(path)) for path in paths]
     if invalid_second:

@@ -195,10 +195,10 @@ def _read_legacy_server(path: Path) -> tuple[dict, ServerProfileDraft | None]:
     except FileNotFoundError:
         return {}, None
     if not isinstance(settings, dict):
-        raise ValueError("旧版配置文件格式无效")
+        raise TypeError("旧版配置文件格式无效")
     values = settings.get("remote_server", {})
     if not isinstance(values, dict):
-        raise ValueError("旧版服务器配置格式无效")
+        raise TypeError("旧版服务器配置格式无效")
     if not any(values.get(field) for field in ("profile_name", "host", "username")):
         return {}, None
     profile = _profile_from_payload({
@@ -239,7 +239,7 @@ class RemoteServerService:
         if self._profiles_path.resolve() != self._legacy_path.resolve():
             try:
                 self._legacy_values, self._legacy_profile = _read_legacy_server(self._legacy_path)
-            except (OSError, ValueError, ApiProblem) as exc:
+            except (OSError, TypeError, ValueError, ApiProblem) as exc:
                 self._legacy_error = f"无法读取旧版服务器配置：{exc}"
         self._profiles = self._combined_profiles()
         self._connection_status = "disconnected"
@@ -472,7 +472,7 @@ class RemoteServerService:
         if self._is_legacy_entry(profile.profile_name):
             try:
                 _, current = _read_legacy_server(self._legacy_path)
-            except (OSError, ValueError, ApiProblem) as exc:
+            except (OSError, TypeError, ValueError, ApiProblem) as exc:
                 raise ApiProblem(409, "REMOTE_PROFILE_CHANGED", "旧版服务器配置无法读取，请检查文件后重开应用。") from exc
             if current != self._legacy_profile:
                 raise ApiProblem(409, "REMOTE_PROFILE_CHANGED", "设置已被其他窗口更改，请重开应用后再操作。")

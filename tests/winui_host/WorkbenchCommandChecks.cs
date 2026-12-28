@@ -7,6 +7,7 @@ internal static class WorkbenchCommandChecks
         var state = new WorkbenchCommandState();
         var count = 0;
         void Check(bool value, string label) { if (!value) throw new Exception(label); count++; }
+        QueueRevisionChecks.Run(Check);
         RemoteServersSnapshot Remote(string profile, string status = "connected", bool busy = false) => new()
         { Connection = new() { ProfileName = profile, Status = status, IsBusy = busy },
             Profiles = [new() { ProfileName = profile }] };

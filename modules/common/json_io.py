@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 
 @contextmanager
-def json_file_lock(path: Path) -> Iterator[None]:
+def json_file_lock(path: Path, *, check_wait: Callable[[], None] | None = None) -> Iterator[None]:
     """Serialize revision checks across threads and separate control-plane processes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a+b") as stream:
@@ -19,11 +20,31 @@ def json_file_lock(path: Path) -> Iterator[None]:
         if os.name == "nt":
             import msvcrt
 
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            if check_wait is None:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                # LK_LOCK times out after ten attempts. A numeric extraction can
+                # take hours, and another group must remain cancellable while waiting.
+                while True:
+                    check_wait()
+                    try:
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except PermissionError:
+                        time.sleep(0.1)
         else:
             import fcntl
 
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            if check_wait is None:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            else:
+                while True:
+                    check_wait()
+                    try:
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        time.sleep(0.1)
         try:
             # The byte-range lock can extend beyond EOF. Initialize the legacy
             # marker under that lock so first-time writers cannot race.

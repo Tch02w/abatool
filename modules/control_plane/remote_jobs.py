@@ -25,6 +25,7 @@ from modules.submitter.remote_connection import (
     RemoteTransferCancelled,
 )
 
+from . import remote_job_receipts as receipts
 from .compatibility import (
     CANCELLED,
     CANCELLING,
@@ -442,7 +443,11 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                     operation.status, operation.phase = previous_control[1:]
                 raise
         if action != "cancel":
-            self._execute_control(operation, action)
+            try:
+                self._execute_control(operation, action)
+            except (RemoteConnectionError, OSError, ValueError) as exc:
+                raise ApiProblem(502, "REMOTE_JOB_CONTROL_UNCONFIRMED",
+                                 "远端控制结果未确认，请核对原任务。") from exc
             with self._lock:
                 if operation.status not in TERMINAL_STATUSES:
                     operation.paused = action == "pause"
@@ -458,7 +463,9 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             self._stop_event.set()
         # Closing the desktop app must not terminate remote solver jobs.
         self._executor.shutdown(wait=False, cancel_futures=True)
-        wait(tuple(self._futures.values()), timeout=2)
+        with self._lock:
+            futures = tuple(self._futures.values())
+        wait(futures, timeout=2)
         self._maintenance.join(timeout=2)
         self._close_journal_if_idle()
 
@@ -469,32 +476,17 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             operation.phase = "正在准备服务器工作目录"
             operation.percent = 2
             self._touch_locked(operation, "remote.job.starting")
-        try:
-            self._prepare_and_start(operation)
-            self._monitor(operation)
-        except RemoteTransferCancelled:
-            with self._lock:
-                operation.status = CANCELLED
-                operation.phase = "远端作业已取消"
-                self._touch_locked(operation, "remote.job.cancelled")
-        except (RemoteConnectionError, OSError, ValueError, ApiProblem) as exc:
-            with self._lock:
-                if operation.launch_state != "preparing":
-                    self._tracking_lost(operation, exc)
-                    return
-                operation.status = FAILED
-                operation.phase = "远端作业失败"
-                operation.error = {
-                    "code": "REMOTE_JOB_FAILED",
-                    "message": str(exc).strip() or "远端作业失败",
-                }
-                self._append_log_locked(operation, operation.error["message"])
-                self._touch_locked(operation, "remote.job.failed")
+        self._prepare_and_start(operation)
+        self._monitor(operation)
 
     def _tracking_lost(self, operation, error):
         operation.status = CANCELLING if operation.cancel_event.is_set() else RUNNING
-        operation.tracking_state = "reconnecting"
-        operation.phase = "连接中断或回执未确认，请连接原服务器继续核对；不会重复提交"
+        if operation.launch_state == "intent" and isinstance(error, receipts.InvalidRemoteReceipt):
+            operation.tracking_state = "submission_unknown"
+            operation.phase = "启动回执尚未确认，请在原服务器核对，未重复提交"
+        else:
+            operation.tracking_state = "reconnecting"
+            operation.phase = "连接中断或回执未确认，请连接原服务器继续核对，不会重复提交"
         operation.error = {"code": "REMOTE_JOB_TRACKING_INTERRUPTED", "message": str(error)}
         operation.completion.signature = ""
         operation.completion.stable_inactive_polls = 0
@@ -502,33 +494,24 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
 
     def _resume(self, operation_id):
         operation = self._operations[operation_id]
-        try:
-            if operation.launch_state != "started":
-                result = self._run_json_script(_recover_launch_script(), {
-                    "work_directory": operation.work_directory, "operation_id": operation.operation_id,
-                }, expected_profile=operation.server_identity)
-                if result.get("state") != "started":
-                    with self._lock:
-                        operation.tracking_state = "submission_unknown"
-                        operation.phase = "启动回执尚未确认，请在原服务器核对；未重复提交"
-                        self._persist_locked(operation)
-                    self._stop_event.wait(3)
-                    return
+        if operation.launch_state != "started":
+            result = self._run_json_script(_recover_launch_script(), {
+                "work_directory": operation.work_directory, "operation_id": operation.operation_id,
+            }, expected_profile=operation.server_identity)
+            if result.get("state") in ("unknown", "starting"):
                 with self._lock:
-                    self._accept_start(operation, result)
-            self._monitor(operation)
-        except (RemoteConnectionError, OSError, ValueError) as exc:
+                    if operation.tracking_state != "submission_unknown":
+                        self._tracking_lost(operation, receipts.InvalidRemoteReceipt("原作业启动回执尚未就绪。"))
+                self._stop_event.wait(3)
+                return
             with self._lock:
-                self._tracking_lost(operation, exc)
+                self._accept_start(operation, result)
+        self._monitor(operation)
 
     def _accept_start(self, operation, payload):
-        if (payload.get("operation_id") != operation.operation_id or payload.get("state") != "started"
-                or int(payload.get("process_id") or 0) <= 0 or not payload.get("process_start_ticks")):
-            raise RemoteConnectionError("远端启动回执不完整，未重复提交")
-        operation.process_id = int(payload["process_id"])
-        operation.process_start_ticks = str(payload["process_start_ticks"])
+        operation.process_id, operation.process_start_ticks = receipts.start_identity(payload, operation.operation_id)
         operation.launch_state, operation.tracking_state = "started", "tracking"
-        operation.status = RUNNING
+        operation.status = CANCELLING if operation.cancel_event.is_set() else RUNNING
         operation.error = None
         self._persist_locked(operation)
 
@@ -542,7 +525,7 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             {"compute_root": profile.compute_root, "job_name": operation.request.job_name, "operation_id": operation.operation_id},
             expected_profile=operation.server_identity,
         )
-        returned = self._service.validate_remote_path(str(workspace_payload["work_directory"]), operation.server_identity)
+        returned = self._service.validate_remote_path(receipts.work_directory(workspace_payload), operation.server_identity)
         if ntpath.normcase(returned) != ntpath.normcase(work_directory):
             raise RemoteConnectionError("远端目录与本次任务身份不一致")
         with self._lock:
@@ -601,14 +584,43 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         )
         with self._lock:
             self._accept_start(operation, start_payload)
-            operation.status = RUNNING
-            operation.phase = "远端 Abaqus 运行中"
+            operation.phase = "正在请求 Abaqus 温和终止" if operation.cancel_event.is_set() else "远端 Abaqus 运行中"
             operation.percent = 50
             self._append_log_locked(
                 operation,
                 f"远端作业已启动：{work_directory}",
             )
             self._touch_locked(operation, "remote.job.running")
+
+    def _upload(
+        self, operation: RemoteJobOperation, source: Path, destination: str,
+        start_percent: int, end_percent: int,
+    ) -> None:
+        active = True
+        size = source.stat().st_size
+        profile_name = self._service.connected_profile(operation.server_identity).profile_name
+
+        def progress(completed: int, total: int) -> None:
+            with self._lock:
+                if not active:
+                    return
+                if type(completed) is not int or type(total) is not int or not 0 <= completed <= total:
+                    raise receipts.InvalidRemoteReceipt("文件上传进度回执无效。")
+                ratio = completed / total if total else 0
+                operation.percent = start_percent + round((end_percent - start_percent) * ratio)
+                operation.updated_at = utc_now_text()
+                operation.version += 1
+
+        try:
+            result = self._service.transfer_file(
+                direction="upload", source=str(source), destination=destination, overwrite=True,
+                progress=progress, cancel_requested=operation.cancel_event.is_set,
+                expected_profile=operation.server_identity,
+            )
+        finally:
+            with self._lock:
+                active = False
+        receipts.check_upload(result, source, destination, size, profile_name)
 
     def _stage_file(
         self,
@@ -621,34 +633,18 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         if operation.request.input_mode == "upload":
             local = Path(source).expanduser().resolve()
             destination = ntpath.join(work_directory, local.name)
-
-            def progress(completed: int, total: int) -> None:
-                ratio = completed / total if total else 0
-                with self._lock:
-                    operation.percent = start_percent + round(
-                        (end_percent - start_percent) * ratio
-                    )
-                    operation.updated_at = utc_now_text()
-                    operation.version += 1
-
-            self._service.transfer_file(
-                direction="upload",
-                source=str(local),
-                destination=destination,
-                overwrite=True,
-                progress=progress,
-                cancel_requested=operation.cancel_event.is_set,
-                expected_profile=operation.server_identity,
-            )
+            self._upload(operation, local, destination, start_percent, end_percent)
             return local.name
 
         validated = self._service.validate_remote_path(source, operation.server_identity)
         name = ntpath.basename(validated)
-        self._run_json_script(
+        copied = self._run_json_script(
             _copy_remote_file_script(),
             {"source": validated, "destination": ntpath.join(work_directory, name)},
             expected_profile=operation.server_identity,
         )
+        if copied.get("copied") is not True:
+            raise receipts.InvalidRemoteReceipt(f"服务器未确认输入文件复制完成：{name}")
         return name
 
     def _stage_restart_family(
@@ -661,7 +657,7 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             validated = self._service.validate_remote_path(oldjob_path, operation.server_identity)
             source_directory = ntpath.dirname(validated)
             source_stem = ntpath.splitext(ntpath.basename(validated))[0]
-            self._run_json_script(
+            result = self._run_json_script(
                 _copy_restart_family_script(),
                 {
                     "source_directory": source_directory,
@@ -671,6 +667,9 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                 },
                 expected_profile=operation.server_identity,
             )
+            copied = result.get("copied")
+            if type(copied) is not int or not 0 < copied <= len(RESTART_DEPENDENCY_EXTENSIONS):
+                raise receipts.InvalidRemoteReceipt("服务器未确认重启动文件的复制数量。")
             return
         source = Path(oldjob_path).expanduser().resolve()
         total_files = [
@@ -678,20 +677,12 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             for extension in RESTART_DEPENDENCY_EXTENSIONS
             if (candidate := source.with_suffix(extension)).is_file()
         ]
-        for index, candidate in enumerate(total_files, start=1):
+        if not total_files:
+            raise RemoteConnectionError("找不到可上传的重启动文件。")
+        for index, candidate in enumerate(total_files):
             destination = ntpath.join(work_directory, candidate.name)
-            self._service.transfer_file(
-                direction="upload",
-                source=str(candidate),
-                destination=destination,
-                overwrite=True,
-                progress=lambda _done, _total: None,
-                cancel_requested=operation.cancel_event.is_set,
-                expected_profile=operation.server_identity,
-            )
-            with self._lock:
-                operation.percent = 30 + round(8 * index / max(1, len(total_files)))
-                operation.updated_at = utc_now_text()
+            self._upload(operation, candidate, destination, 30 + round(8 * index / len(total_files)),
+                         30 + round(8 * (index + 1) / len(total_files)))
 
     def _monitor(self, operation: RemoteJobOperation) -> None:
         terminate_sent = False
@@ -709,6 +700,9 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                 },
                 expected_profile=operation.server_identity or None,
             )
+            if not receipts.valid_status(snapshot):
+                # Incomplete probes cannot authorize a control or count as completion evidence.
+                snapshot = {"probe_complete": False}
             # A lost terminate acknowledgement must not make us resend control
             # forever after the original job has already ended.
             if (operation.cancel_event.is_set() and not terminate_sent and snapshot.get("probe_complete") is True
@@ -756,7 +750,7 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             },
             expected_profile=operation.server_identity,
         )
-        if result.get("exit_code") != 0:
+        if type(result.get("exit_code")) is not int or result["exit_code"] != 0:
             raise RemoteConnectionError("远端控制命令未成功，不能据此确认暂停或终止")
 
     def _run_json_script(self, script: str, config: Mapping[str, Any], *, expected_profile=None) -> dict[str, Any]:
@@ -773,12 +767,14 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             + script
         )
         output = self._service.execute_powershell(wrapped, timeout=45, expected_profile=expected_profile)
+        if not isinstance(output, str):
+            raise receipts.InvalidRemoteReceipt("服务器作业命令未返回 JSON 文本。")
         try:
             result = json.loads(output.strip())
         except json.JSONDecodeError as exc:
-            raise RemoteConnectionError("服务器作业命令未返回有效 JSON。") from exc
+            raise receipts.InvalidRemoteReceipt("服务器作业命令未返回有效 JSON。") from exc
         if not isinstance(result, dict):
-            raise RemoteConnectionError("服务器作业命令返回格式无效。")
+            raise receipts.InvalidRemoteReceipt("服务器作业命令返回格式无效。")
         return result
 
     def _require_locked(self, operation_id: str) -> RemoteJobOperation:

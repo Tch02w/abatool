@@ -487,7 +487,13 @@ def test_unreadable_queue_keeps_backend_available_and_can_be_repaired(tmp_path):
         assert api_request(runtime, "/api/v1/local-queue-runtime")[0] == 500
         assert path.read_text(encoding="utf-8") == "{broken"
         item = queue_item(tmp_path, "repaired")
+        # Only an explicit repair may retire an unreadable queue. Normal saves
+        # must leave the damaged file intact for recovery.
+        with pytest.raises(OSError):
+            save_joblist_state([], [item], path)
+        backup = path.rename(path.with_suffix(".broken"))
         save_joblist_state([], [item], path)
+        assert backup.read_text(encoding="utf-8") == "{broken"
         assert runtime_control(runtime, "start")[0] == 202
         wait_until(lambda: not runtime_snapshot(runtime)["active"])
         assert calls == [item.item_id]

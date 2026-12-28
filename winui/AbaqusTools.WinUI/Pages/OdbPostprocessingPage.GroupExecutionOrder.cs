@@ -15,7 +15,7 @@ public sealed partial class OdbPostprocessingPage
         const string title = "对比组执行顺序";
         var root = _lastDiscoveryRoot;
         var catalog = KnownGroupNames();
-        var selected = OdbList.SelectedItems.OfType<OdbFileRow>();
+        var selected = SelectedOdbRows();
         var occurrences = selected.Concat(_odbItems).SelectMany(row => row.ComparisonGroups);
         var defaultNames = OdbComparisonGroups.OrderGroupNames(occurrences.Concat(catalog), _groupCreationOrder ?? []);
         var draft = new ObservableCollection<string>(OdbComparisonGroups.OrderGroupNames(defaultNames, _groupExecutionOrder));
@@ -138,7 +138,7 @@ public sealed partial class OdbPostprocessingPage
 
     private async void OnRunOrderPreviewClicked(object sender, RoutedEventArgs args)
     {
-        var plan = ResolveRunScope(OdbList.SelectedItems.OfType<OdbFileRow>());
+        var plan = ResolveRunScope(SelectedOdbRows());
         if (!plan.CanRun) { ShowWarning(plan.Summary, "本次执行顺序"); return; }
         var entries = plan.Groups.Select((group, index) => group.Standalone
             ? $"{index + 1}.  独立模型 · {group.Members[0].RelativePath}"

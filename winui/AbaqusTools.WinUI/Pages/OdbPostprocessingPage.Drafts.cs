@@ -74,7 +74,7 @@ public sealed partial class OdbPostprocessingPage
 
     private OdbPostprocessWorkspace CaptureEditableWorkspace(OdbPostprocessOutputOptions output)
     {
-        var selection = OdbList.SelectedItems.OfType<OdbFileRow>().ToHashSet();
+        var selection = SelectedOdbRows().ToHashSet();
         return new OdbPostprocessWorkspace
         {
             Output = output,

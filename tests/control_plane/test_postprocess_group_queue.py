@@ -1,6 +1,7 @@
 """Exercise durable group dispatch with the real parser, child manager and publication layout."""
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -10,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from modules.control_plane.contracts import ApiProblem
 from modules.control_plane.events import EventStore
@@ -19,16 +21,21 @@ from modules.control_plane.postprocess_group_queue import (
 )
 from modules.control_plane.postprocessing import PostprocessOperationManager
 from modules.control_plane.results import discover_result_scopes
+from modules.postprocessor import postprocess_execution as execution
 from modules.postprocessor.cache import abaqus_cache_version, quick_odb_fingerprint
 from modules.postprocessor.file_attributes import clear_windows_hidden
+from modules.postprocessor.postprocess_core import build_xlsx, finalize_render_output
 from modules.postprocessor.postprocess_execution import safe_folder_name
 from modules.postprocessor.process_runner import ProcessCancelled
+from modules.postprocessor.render_integrity import FIELD_SETS
 from modules.postprocessor.result_assets import (
     GROUP_MEMBER_MANIFEST_NAME,
     numeric_asset_dir,
+    resolve_group_member_asset,
     write_group_member_manifest,
     write_numeric_asset_manifest,
 )
+from modules.postprocessor.source_identity import capture_odb_identity
 from tests.control_plane.test_postprocessing_api import _run_payload, _settings
 from tests.postprocessor.test_result_assets import write_valid_numeric_payload
 
@@ -49,25 +56,26 @@ def run(source, *groups):
     return payload
 
 
-def publish(plan):
+def publish(plan, *, versioned=False):
     group = plan.groups[0]
     outputs = []
     for source in group.members:
         root = source.parent / "AbaqusODBPostProcessor_Results"
         fingerprint = quick_odb_fingerprint(source)
         config_hash = "c" * 64
-        asset = numeric_asset_dir(root, source, fingerprint, config_hash)
+        version = abaqus_cache_version(dict(plan.options.settings))
+        asset = numeric_asset_dir(root, source, fingerprint, config_hash, version if versioned else None)
         if not asset.is_dir():
             write_valid_numeric_payload(asset)
             write_numeric_asset_manifest(asset, odb_path=source, content_fingerprint=fingerprint,
                                          numeric_config_hash=config_hash,
-                                         abaqus_version=abaqus_cache_version(dict(plan.options.settings)))
+                                         source_identity=capture_odb_identity(source) if versioned else None,
+                                         abaqus_version=version)
         folder = "未分组" if group.standalone else safe_folder_name(group.name)
         output = root / folder / (plan.batch_id + "_01") / safe_folder_name(source.stem)
-        (output / "frames").mkdir(parents=True)
-        (output / "frames" / "frame.png").write_bytes(b"test frame")
-        receipt = {"white_png_count": 1, "transparent_png_count": 0, "animations": {}}
-        (output / "render_postprocess_manifest.json").write_text(json.dumps(receipt), encoding="utf-8")
+        (output / "frames" / "U").mkdir(parents=True)
+        Image.new("RGB", (8, 8), "red").save(output / "frames/U/0000.png")
+        finalize_render_output(output, export_transparent_background_png=False)
         write_group_member_manifest(output, asset_dir=asset, odb_path=source, comparison_group=group.name,
                                     content_fingerprint=fingerprint, numeric_config_hash=config_hash)
         outputs.append(str(output))
@@ -85,8 +93,8 @@ def manager(source, runner):
         children.close()
 
 
-def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL):
-    deadline = time.monotonic() + 10
+def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL, *, timeout=10):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         state = queues.get(oid)
         if predicate(state):
@@ -97,6 +105,63 @@ def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL):
 
 def command(state, **extra):
     return dict(schemaVersion=1, clientRequestId=uuid4().hex, expectedVersion=state["version"], **extra)
+
+
+def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_reference(source, monkeypatch):
+    """Use real preflight, caches, publication, GIF encoding and queue checks, with no CAE process."""
+    def scan(*args, **kwargs):
+        assert kwargs["source_identities"][source] == capture_odb_identity(source)
+        return {"odbs": [{
+            "path": str(source), "steps": ["Load-1", "Load-2"], "assembly_node_sets": ["SET-LOAD"],
+            "assembly_element_sets": ["SET-PILE", "SET-PILE_CON", "SET-SOIL_CUT", "SET-REBAR"],
+        }]}
+
+    fields = {name: {"min": 0, "max": 1} for name, role in FIELD_SETS.items() if role != "pile_steel_set"}
+    extractions = []
+
+    def extract(command, config, *args):
+        extractions.append(config)
+        write_valid_numeric_payload(config.parent)
+
+    def render(command, config, *args):
+        payload = json.loads(config.read_bytes())
+        root = config.parent
+        metadata = {
+            "group_render_receipt": {"request_id": payload["render_request_id"], "status": "succeeded"},
+            "applied_legend_ranges": {"static": fields, "animation": fields}, "unavailable_fields": {},
+        }
+        (root / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+        (root / "contours").mkdir()
+        for field in fields:
+            frames = root / "frames" / field
+            frames.mkdir(parents=True)
+            Image.new("RGB", (8, 8), "red").save(frames / "0000_Load_F0000.png")
+            Image.new("RGB", (8, 8), "red").save(root / "contours" / f"{field}_LAST.png")
+
+    monkeypatch.setattr(execution, "scan_folder", scan)
+    monkeypatch.setattr(execution, "batch_temp_dir", lambda batch: source.parent / "scratch" / batch)
+    monkeypatch.setattr(execution, "scan_field_ranges", lambda *args: {
+        "frame_catalog": [{"SequenceIndex": 0, "ranges": fields}],
+    })
+    monkeypatch.setattr(execution, "run_job", extract)
+    monkeypatch.setattr(execution, "finalize_numeric_output", build_xlsx)
+    monkeypatch.setattr(execution, "render_group_contours", render)
+    with manager(source, execution.execute_postprocess_plan) as queues:
+        def submit(name):
+            oid = queues.create(run(source, name))["operationId"]
+            state = until(queues, oid, timeout=30)
+            assert state["status"] == "succeeded", state["groups"][0]["message"]
+            return Path(state["result"]["outputs"][0])
+
+        first = submit("first")
+        previous = resolve_group_member_asset(first)
+        (previous / "summary.xlsx").write_bytes(b"truncated")
+        repaired = resolve_group_member_asset(submit("second"))
+        assert repaired != previous and repaired.name.startswith(previous.name + "-r")
+        assert len(extractions) == 1
+        assert resolve_group_member_asset(first) == previous
+        assert (previous / "summary.xlsx").read_bytes() == b"truncated"
+        assert (repaired / "summary.xlsx").read_bytes().startswith(b"PK")
 
 
 def test_fifo_live_append_update_skip_and_stale_commands(source):
@@ -197,7 +262,11 @@ def _interrupt_checkpoint(source, oid):
         conn.execute("UPDATE postprocess_group_queues SET payload=? WHERE operation_id=?", (json.dumps(record), oid))
 
 
-@pytest.mark.parametrize("damage", ["none", "ack-intact", "missing-image", "empty-folder", "missing-csv", "external-asset", "changed-source"])
+@pytest.mark.parametrize("damage", [
+    "none", "ack-intact", "missing-image", "empty-folder", "missing-csv", "external-asset", "changed-source",
+    "empty-png", "replaced-png", "damaged-gif", "replaced-gif", "legacy-render-receipt",
+    "versioned", "replaced-source", "truncated-workbook", "changed-numeric-receipt",
+])
 def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(source, damage):
     started = []
 
@@ -206,7 +275,7 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
         started.append(name)
         if name == "B" and started == ["A", "B"]:
             raise ValueError("first B not published")
-        return publish(plan)
+        return publish(plan, versioned=damage in {"versioned", "truncated-workbook", "changed-numeric-receipt"})
 
     with manager(source, runner) as first:
         oid = first.create(run(source, "A", "B"))["operationId"]
@@ -217,9 +286,37 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
     if damage == "missing-image":
         (member / "frames").rename(member / "removed-frames")
     elif damage == "empty-folder":
-        (member / "frames" / "frame.png").rename(member / "missing.png")
+        (member / "frames/U/0000.png").rename(member / "missing.png")
+    elif damage == "empty-png":
+        (member / "frames/U/0000.png").write_bytes(b"")
+    elif damage == "replaced-png":
+        Image.new("RGB", (8, 8), "blue").save(member / "frames/U/0000.png")
+    elif damage == "damaged-gif":
+        (member / "animations/U.gif").write_bytes(b"GIF89a")
+    elif damage == "replaced-gif":
+        Image.new("RGB", (8, 8), "blue").save(member / "animations/U.gif", duration=200)
+    elif damage == "legacy-render-receipt":
+        receipt = member / "render_postprocess_manifest.json"
+        clear_windows_hidden(receipt)
+        receipt.write_text(json.dumps({"white_png_count": 1, "transparent_png_count": 0, "animations": {"U": 1}}))
+        data.pop("render_manifest_sha256", None)
+        clear_windows_hidden(manifest)
+        manifest.write_text(json.dumps(data), encoding="utf-8")
     elif damage == "changed-source":
         source.write_bytes(b"different")
+    elif damage == "replaced-source":
+        before = source.stat()
+        replacement = source.with_suffix(".replacement")
+        replacement.write_bytes(source.read_bytes())
+        os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+        replacement.replace(source)
+    elif damage == "truncated-workbook":
+        workbook = Path(data["shared_data_absolute_path"]) / "summary.xlsx"
+        workbook.write_bytes(workbook.read_bytes()[:64])
+    elif damage == "changed-numeric-receipt":
+        receipt = Path(data["shared_data_absolute_path"]) / "_odb_data_manifest.json"
+        clear_windows_hidden(receipt)
+        receipt.write_bytes(receipt.read_bytes() + b"\n")
     elif damage == "missing-csv":
         asset = Path(data["shared_data_absolute_path"])
         (asset / "data" / "timeline_alignment.csv").rename(asset / "timeline-removed.csv")
@@ -235,7 +332,7 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
         assert not restored.list_snapshots(active_only=True)
         assert state["status"] == "suspended" and state["groups"][0]["status"] == "interrupted"
         assert state["groups"][1]["run"]["groups"][0]["name"] == "B"
-        if damage in {"none", "ack-intact"}:
+        if damage in {"none", "ack-intact", "versioned"}:
             if damage == "ack-intact":
                 state = restored.command(oid, "acknowledge-interrupted", command(state, expectedGroupId=state["currentGroupId"]))
                 assert state["groups"][0]["status"] == "succeeded" and not state["currentGroupId"]
@@ -353,6 +450,120 @@ def test_history_corruption_blocks_admission_and_idle_shutdown(source):
         assert error.value.status == 503
         shutdown = queues.prepare_shutdown()
         assert not shutdown["safeToStop"] and shutdown["operations"][0]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_parent_retains_bounded_receipt_without_child_or_raw_worker_log(source, failure):
+    def runner(plan, progress, log, controller):
+        for i in range(511):
+            log(f"private-output-{i}")
+        log("INDEX_INCREMENTAL|private-output-final")
+        if failure:
+            raise RuntimeError("private-output-error")
+        return publish(plan)
+
+    with manager(source, runner) as queues:
+        oid = queues.create(run(source, "A"))["operationId"]
+        done = until(queues, oid)
+        child_id = done["groups"][0]["childOperationId"]
+        child = queues._children.get(child_id)
+        assert child["logOffset"] > 0
+    with manager(source, lambda *_: pytest.fail("must not re-run")) as restored:
+        assert restored.get(oid) == done
+        assert done["status"] == ("failed" if failure else "succeeded")
+        summary = done["groups"][0]["childSummary"]
+        assert summary["logPosition"] == 512
+        assert summary["lastLogAt"] == child["logTimestamps"][-1]
+        assert summary["logSummary"] == "已发布成员结果"
+        assert summary["percent"] == (0 if failure else 100)
+        assert "private-output" not in json.dumps(restored._journal.get(oid))
+        with pytest.raises(ApiProblem) as error:
+            restored._children.get(child_id)
+        assert error.value.status == 404
+        assert restored.prepare_shutdown()["safeToStop"]
+
+
+def test_running_checkpoint_survives_restart_and_acknowledgement_without_invalidating_commands(source, monkeypatch):
+    release = threading.Event()
+    stored = threading.Event()
+    checkpoints = []
+
+    def runner(plan, progress, log, controller):
+        progress(31, "对比组 A · 预扫描 · private-output")
+        log("SCAN_DONE|2|5|private-output")
+        assert release.wait(10)
+        raise ProcessCancelled("fixture stopped before publication")
+
+    with manager(source, runner) as queues:
+        original = queues._journal.save
+
+        def save(record):
+            original(record)
+            summary = record["snapshot"]["groups"][0].get("childSummary")
+            if summary and summary["logPosition"]:
+                checkpoints.append(record["snapshot"]["version"])
+                stored.set()
+
+        monkeypatch.setattr(queues._journal, "save", save)
+        oid = queues.create(run(source, "A", "B"))["operationId"]
+        try:
+            current = until(queues, oid, lambda s: s["groups"][0]["childOperationId"])
+            assert stored.wait(4)
+            child_id = current["groups"][0]["childOperationId"]
+            queues._children._on_log(child_id, "private-output-2")
+            time.sleep(.55)
+            assert checkpoints == [current["version"]]
+            assert queues.get_if_changed(oid, current["version"]) is None
+            checkpoint = queues._journal.get(oid)
+            assert "private-output" not in json.dumps(checkpoint)
+            captured = checkpoint["snapshot"]["groups"][0]["childSummary"]
+            assert captured["phase"] == "预扫描" and captured["percent"] == 31
+            assert captured["logPosition"] == 1 and captured["logSummary"] == "已读取模型结构"
+            queues.command(oid, "clear-pending", command(current))
+        finally:
+            release.set()
+        until(queues, oid)
+
+    # Reopen a copy of the actual in-flight checkpoint, with no child manager
+    # history. Its member directory is deliberately absent to prevent adoption.
+    with sqlite3.connect(source.parent / "queues.sqlite3") as conn:
+        conn.execute("UPDATE postprocess_group_queues SET payload=? WHERE operation_id=?", (json.dumps(checkpoint), oid))
+    with manager(source, lambda *_: pytest.fail("no auto-replay")) as restored:
+        interrupted = restored.get(oid)
+        assert interrupted["status"] == "suspended" and interrupted["currentGroupId"]
+        assert interrupted["groups"][0]["childSummary"] == captured
+        with pytest.raises(ApiProblem, match="不会再提交"):
+            restored.command(oid, "resume", command(interrupted))
+        paused = restored.command(oid, "acknowledge-interrupted",
+                                  command(interrupted, expectedGroupId=interrupted["currentGroupId"]))
+    with manager(source, lambda plan, *_: publish(plan)) as restarted:
+        assert restarted.get(oid) == paused
+        assert not paused["currentGroupId"] and paused["status"] == "suspended"
+        assert paused["groups"][0]["childSummary"] == captured
+        restarted.command(oid, "resume", command(paused))
+        done = until(restarted, oid)
+        assert done["status"] == "partial"
+        assert [g["status"] for g in done["groups"]] == ["interrupted", "succeeded"]
+        assert done["groups"][0]["childSummary"] == captured
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_legacy_or_invalid_optional_child_diagnostics_do_not_block_parent(source, old):
+    with manager(source, lambda plan, *_: publish(plan)) as queues:
+        oid = queues.create(run(source, "A"))["operationId"]
+        done = until(queues, oid)
+    with sqlite3.connect(source.parent / "queues.sqlite3") as conn:
+        record = json.loads(conn.execute("SELECT payload FROM postprocess_group_queues").fetchone()[0])
+        group = record["snapshot"]["groups"][0]
+        if old:
+            group.pop("childSummary")
+        else:
+            group["childSummary"]["lastLogAt"] = "not-a-time"
+        conn.execute("UPDATE postprocess_group_queues SET payload=?", (json.dumps(record),))
+    with manager(source, lambda *_: pytest.fail("no auto-replay")) as restored:
+        done["groups"][0].pop("childSummary")
+        assert restored.get(oid) == done
+        assert restored.prepare_shutdown()["safeToStop"]
 
 
 def test_stopping_a_waiting_workspace_does_not_wait_for_another_workspace(source):

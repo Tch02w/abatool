@@ -1,0 +1,241 @@
+"""Per-operation admission limits and measurements. No worker or GUI imports."""
+
+from __future__ import annotations
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event, Lock, Thread
+from time import monotonic
+
+import psutil
+
+from .process_runner import ProcessCancelled
+
+
+class ParallelActivity:
+    """The request remains immutable. A separate revision protects live edits."""
+
+    def __init__(self, limit: int, maximum: int, retried_paths: int = 0):
+        self.maximum = maximum
+        self._retried_paths = retried_paths
+        self._limit = limit
+        self._revision = 1
+        self._lock = Lock()
+        self.wake = Event()
+        self._start = self._phase_start = monotonic()
+        self._end = None
+        self._history = []
+        self._phase = ""
+        self._peak = 0
+        self._results = {}
+        self._roots = set()
+        self._stop = Event()
+        self._sampler = None
+        self._reads = {}
+        self._rss = None
+        self._peak_processes = 0
+
+    def resize(self, expected_revision: int, limit: int) -> bool:
+        with self._lock:
+            if self._end is not None or not 1 <= limit <= self.maximum or self._revision != expected_revision:
+                return False
+            if limit != self._limit:
+                self._limit = limit
+                self._revision += 1
+                self.wake.set()
+            return True
+
+    def begin(self, phase, total):
+        with self._lock:
+            now = monotonic()
+            if self._phase:
+                self._history.append(self._summary(now))
+            self._phase, self._phase_start, self._total = phase, now, total
+            self._results = {}
+            self._queue_wait = 0.0
+            self._phase_peak = 0
+            self._process_peak = 0
+            self._phase_rss = None
+            self._phase_reads = {}
+            self._active = 0
+            self._timings = Counter()
+            self._cache_hits = set()
+
+    def claim(self, key):
+        with self._lock:
+            if self._active >= self._limit or self._end is not None:
+                return False
+            self._active += 1
+            self._phase_peak = max(self._phase_peak, self._active)
+            self._peak = max(self._peak, self._active)
+            self._results[key] = "active"
+            self._queue_wait += monotonic() - self._phase_start
+            return True
+
+    def report(self, key, status):
+        with self._lock:
+            if not self._phase or self._end is not None:
+                return
+            if self._results.get(key) == "active":
+                self._active -= 1
+            self._results[key] = status
+            if status == "cached":
+                self._cache_hits.add(key)
+            elif status in ("failed", "cancelled"):
+                self._cache_hits.discard(key)
+
+    def hit(self, key):
+        with self._lock:
+            self._cache_hits.add(key)
+
+    @contextmanager
+    def timed(self, name):
+        start = monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._timings[name] += monotonic() - start
+
+    def track(self, process):
+        with self._lock:
+            self._roots.add(process.pid)
+            size = len(self._roots)
+            self._peak_processes = max(self._peak_processes, size)
+            if self._phase:
+                self._process_peak = max(self._process_peak, size)
+            if self._sampler is None:
+                self._sampler = Thread(target=self._sample, daemon=True, name="odb-process-samples")
+                self._sampler.start()
+
+    def untrack(self, process):
+        with self._lock:
+            self._roots.discard(process.pid)
+
+    def _sample(self):
+        # Do not walk the process tree while holding a scheduling or HTTP lock.
+        while not self._stop.is_set():
+            with self._lock:
+                roots = tuple(self._roots)
+                phase_start = self._phase_start
+            samples = {}
+            for pid in roots:
+                try:
+                    root = psutil.Process(pid)
+                    children = [root, *root.children(recursive=True)]
+                except (psutil.Error, OSError):
+                    continue
+                for child in children:
+                    try:
+                        with child.oneshot():
+                            samples[child.pid, child.create_time()] = (
+                                child.io_counters().read_bytes, child.memory_info().rss,
+                            )
+                    except (psutil.Error, OSError, AttributeError):
+                        continue
+            if samples:
+                with self._lock:
+                    if self._end is not None:
+                        return
+                    current = self._phase and self._phase_start == phase_start
+                    rss = sum(memory for _, memory in samples.values())
+                    for key, (size, _) in samples.items():
+                        self._reads[key] = max(size, self._reads.get(key, 0))
+                        if current:
+                            self._phase_reads[key] = max(size, self._phase_reads.get(key, 0))
+                    self._rss = max(self._rss or 0, rss)
+                    if current:
+                        self._phase_rss = max(self._phase_rss or 0, rss)
+            self._stop.wait(1)
+
+    def finish(self):
+        with self._lock:
+            self._end = monotonic()
+            self._stop.set()
+            self.wake.set()
+
+    def _summary(self, now):
+        counts = Counter(self._results.values())
+        ok, failed = counts["cached"] + counts["succeeded"], counts["failed"]
+        active = self._active if self._end is None else 0
+        waiting = self._total - len(self._results) if self._end is None else 0
+        return dict(phase=self._phase, total=self._total, completed=ok, failed=failed,
+                    cancelled=self._total - ok - failed - active - waiting,
+                    active=active, waiting=waiting, cacheHits=len(self._cache_hits),
+                    elapsedMs=round(1000 * (now - self._phase_start)), peakActive=self._phase_peak,
+                    peakProcesses=self._process_peak, peakWorkingSetBytes=self._phase_rss,
+                    readBytes=sum(self._phase_reads.values()) if self._phase_reads else None,
+                    queueWaitMs=round(1000 * self._queue_wait),
+                    taskMs={k: round(v * 1000) for k, v in self._timings.items()})
+
+    def snapshot(self):
+        with self._lock:
+            now = self._end or monotonic()
+            stages = [*self._history, self._summary(now)] if self._phase else []
+            last = stages[-1] if stages else {}
+            active, waiting = last.get("active", 0), last.get("waiting", 0)
+            reason = ""
+            if active > self._limit:
+                reason = "已调低上限，等待在途任务自然结束"
+            elif waiting and active >= self._limit:
+                reason = "已达并发上限"
+            elif waiting:
+                reason = "正在核对输入或准备派发"
+            elif self._end is None and active and active > len(self._roots):
+                reason = "含缓存核对、启动或文件整理"
+            return dict(revision=self._revision, limit=self._limit, maximum=self.maximum,
+                        phase=self._phase or "等待调度", active=active, waiting=waiting,
+                        processes=len(self._roots), waitReason=reason, peakActive=self._peak,
+                        peakProcesses=self._peak_processes, retriedPaths=self._retried_paths,
+                        completed=last.get("completed", 0), failed=last.get("failed", 0),
+                        elapsedMs=round((now - self._start) * 1000),
+                        readBytes=sum(self._reads.values()) if self._reads else None,
+                        peakWorkingSetBytes=self._rss, stages=stages)
+
+
+def dispatch(items, workers, controller, name, work, receive, *, on_start=None):
+    """Submit only admitted items. A changed limit wakes a completely occupied pool."""
+    activity = getattr(controller, "activity", None)
+    capacity = min(len(items), activity.maximum if activity else workers)
+    if not capacity:
+        return
+    wake = activity.wake if activity else Event()
+    pending = {}
+    index = 0
+    with ThreadPoolExecutor(max_workers=capacity, thread_name_prefix=name) as pool:
+        try:
+            while True:
+                wake.clear()
+                while index < len(items) and len(pending) < capacity:
+                    if (controller and controller.cancel_requested) or any(f.done() for f in pending):
+                        break
+                    key = items[index]
+                    if activity and not activity.claim(key):
+                        break
+                    index += 1
+                    if on_start:
+                        on_start(key)
+                    future = pool.submit(work, index, key)
+                    pending[future] = key
+                    future.add_done_callback(lambda _: wake.set())
+                if not pending:
+                    break
+                ready = [future for future in pending if future.done()]
+                if not ready:
+                    wake.wait()
+                    continue
+                for future in ready:
+                    key = pending.pop(future)
+                    error = future.exception()
+                    if activity:
+                        activity.report(key, "cancelled" if isinstance(error, ProcessCancelled)
+                                        else "failed" if error else "succeeded")
+                    if receive(key, future) is False:
+                        index = len(items)
+        except Exception:
+            for future in pending:
+                future.cancel()
+            if controller:
+                controller.cancel()
+            raise

@@ -18,6 +18,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
     private readonly QueueExplorerAdapter _queueExplorerAdapter;
     private bool _busy;
     private bool _runtimeRefreshBusy;
+    private string _runtimeRevision = "0";
     private bool _hasReadQueue;
     private string? _lastSchedulerMessage;
     private bool _applyingSnapshot;
@@ -74,6 +75,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         _runtimeTimer.Stop();
+        _runtimeRevision = "0";
         _menuReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -580,7 +582,8 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
         var revision = App.Current.Commands.QueueRevision;
         try
         {
-            var runtime = await App.Current.ControlPlane.GetLocalQueueRuntimeAsync(deferIfBusy: true);
+            var runtime = await App.Current.ControlPlane.GetLocalQueueUpdateAsync(
+                App.Current.Commands.QueueKnown ? _runtimeRevision : "0", _candidates, _queueItems);
             if (!IsLoaded || App.Current.Session.IsClosing || !App.Current.Commands.QueueObservationIsCurrent(revision)) return;
             if (runtime.RefreshPending)
             {
@@ -589,7 +592,15 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
                     FormalQueueSummaryText.Text += " · 正在更新";
                 return;
             }
+            if (runtime.Unchanged)
+            {
+                const string pending = " · 正在更新";
+                if (FormalQueueSummaryText.Text.EndsWith(pending, StringComparison.Ordinal))
+                    FormalQueueSummaryText.Text = FormalQueueSummaryText.Text[..^pending.Length];
+                return;
+            }
             ApplyRuntime(runtime);
+            _runtimeRevision = string.IsNullOrEmpty(runtime.Revision) ? "0" : runtime.Revision;
             if (!_hasReadQueue)
             {
                 _hasReadQueue = true;
@@ -657,6 +668,8 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
 
     private void ApplySnapshot(JobQueueSnapshot snapshot)
     {
+        // Manual refreshes and command results are not based on the polling cursor.
+        _runtimeRevision = "0";
         _externalScanActive = snapshot.ExternalManualScanActive;
         var scanLabel = _externalScanActive ? "扫描中…" : "扫描";
         if (!Equals(ScanExternalJobsButton.Content, scanLabel)) ScanExternalJobsButton.Content = scanLabel;

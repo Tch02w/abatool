@@ -1,0 +1,59 @@
+using AbaqusTools.WinUI.Models;
+using AbaqusTools.WinUI.Services;
+
+internal static class OdbScanProgressChecks
+{
+    public static void Run()
+    {
+        static void Check(bool ok, string detail)
+        {
+            if (!ok) throw new InvalidOperationException(detail);
+        }
+        static OdbFileRow Row(string path) => new(new() { Name = "same.odb", Path = path, RelativePath = path });
+        static OdbPostprocessScanItem Item(string path) => new()
+        {
+            Path = path, Steps = ["Load"], AssemblyNodeSets = ["LoadSet"],
+            AssemblyElementSets = ["Pile", "Concrete", "Soil", "Rebar"],
+            Suggested = new() { StartStep = "Load", EndStep = "Load", LoadDirection = "1",
+                LoadSet = "LoadSet", PileDisplaySet = "Pile", PileConcreteSet = "Concrete",
+                SoilSet = "Soil", RebarSet = "Rebar" }
+        };
+        var a = Row(@"G:\fixture\A\same.odb");
+        var b = Row(@"G:\fixture\B\same.odb");
+        var c = Row(@"G:\fixture\C\same.odb");
+        var draft = Item(a.Path).Suggested;
+        draft.LoadDirection = "3";
+        a.UpdatePostprocessJob(draft);
+        var progress = new OdbScanProgress([a, b, c]);
+        Check(progress.DisplayPhase("旧版进度") == "旧版进度", "Older control planes provide a batch phase");
+        progress.Apply([new() { Sequence = 1, Path = b.Path, Status = "running" }]);
+        Check(b.PostprocessStatusDisplay == "正在分析" && a.PostprocessStatusDisplay == "等待分析",
+            "Waiting and running paths must differ even for identical file names");
+        progress.Apply([new() { Sequence = 2, Path = a.Path, Status = "cached", Item = Item(a.Path) }]);
+        Check(progress.DisplayPhase("旧版进度") == "已读取 1 / 3 · 正在读取 same.odb",
+            "Show the running operation instead of reporting the last cache hit as running");
+        Check(a.HasPostprocessConfiguration && a.PostprocessJob?.LoadDirection == "3"
+            && a.PostprocessSummary.Contains("缓存") && a.CompatibilityStatusDisplay == "未检查",
+            "An early cache hit must retain the edited direction and keep compatibility independent");
+        progress.Apply([new() { Sequence = 1, Path = a.Path, Status = "running" }]);
+        Check(a.HasPostprocessConfiguration && a.PostprocessStatusDisplay != "正在分析", "Late update");
+        progress.Apply([new() { Sequence = 3, Path = b.Path, Status = "failed", Message = "读取失败" }]);
+        progress.FinishIncomplete("已取消", "取消");
+        Check(a.HasPostprocessConfiguration && !a.NeedsStructureRetry && b.NeedsStructureRetry
+            && b.PostprocessSummary == "读取失败" && c.NeedsStructureRetry, "Keep good rows on cancellation");
+        var retry = new OdbScanProgress([b, c]);
+        retry.Apply([new() { Sequence = 1, Path = b.Path, Status = "succeeded", Item = Item(b.Path) }]);
+        Check(b.HasPostprocessConfiguration && !b.NeedsStructureRetry, "Successful retry");
+        retry.Apply([new() { Sequence = 2, Path = b.Path, Status = "failed", Message = "源已变化" }]);
+        Check(b.ScanDetails is null && !b.HasPostprocessConfiguration && b.NeedsStructureRetry,
+            "Final revalidation must revoke an earlier success");
+        var mismatched = new OdbScanChange { Sequence = 3, Path = c.Path, Status = "succeeded", Item = Item(a.Path) };
+        Check(!mismatched.IsValid && !(new OdbScanChange { Sequence = 1, Status = "cached", Path = c.Path }).IsValid,
+            "Reject cross-path results and success without a structure");
+        retry.Apply([new() { Sequence = 4, Path = c.Path, Status = "succeeded", Item = Item(c.Path) }]);
+        retry.FinishSuccess([Item(c.Path)]);
+        Check(c.HasPostprocessConfiguration && b.NeedsStructureRetry && !c.NeedsStructureRetry,
+            "An incomplete success receipt must mark missing rows");
+        Console.WriteLine("10 incremental ODB structure checks passed");
+    }
+}

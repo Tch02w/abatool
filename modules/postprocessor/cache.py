@@ -12,17 +12,30 @@ import hashlib
 import json
 import os
 import shutil
-from contextlib import nullcontext
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from modules.common.json_io import json_file_lock
 
 from .config import save_json
+from .numeric_integrity import (
+    inventory_matches,
+    numeric_inventory,
+    validate_numeric_tables,
+)
+from .source_identity import (
+    SAMPLE_SIZE,
+    OdbSourceChangedError,
+    OdbSourceIdentity,
+    capture_odb_identity,
+    require_odb_identity,
+    source_matches,
+    source_record,
+)
 
 CACHE_SCHEMA_VERSION = 2
 NUMERIC_PIPELINE_VERSION = 3
-SAMPLE_SIZE = 64 * 1024
 CACHE_KINDS = ("compatibility", "initial", "prescan", "numeric")
 
 # A successful current numeric extraction must expose both the element-cut
@@ -107,26 +120,7 @@ NUMERIC_PAYLOAD_REQUIRED_REBAR_METADATA_FIELDS = (
 def quick_odb_fingerprint(path: Path, sample_size: int = SAMPLE_SIZE) -> str:
     """Hash file size plus fixed head/middle/tail samples with SHA-256."""
 
-    source = path.resolve()
-    before = source.stat()
-    size = before.st_size
-    digest = hashlib.sha256()
-    digest.update(str(size).encode("ascii"))
-    offsets = (0, max((size - sample_size) // 2, 0), max(size - sample_size, 0))
-    with source.open("rb") as stream:
-        for offset in offsets:
-            stream.seek(offset)
-            block = stream.read(sample_size)
-            digest.update(offset.to_bytes(8, "big", signed=False))
-            digest.update(len(block).to_bytes(8, "big", signed=False))
-            digest.update(block)
-    after = source.stat()
-    if (
-        after.st_size != before.st_size
-        or after.st_mtime_ns != before.st_mtime_ns
-    ):
-        raise RuntimeError(f"ODB 文件在生成缓存指纹时发生变化：{source}")
-    return digest.hexdigest()
+    return capture_odb_identity(path, sample_size).fingerprint
 
 
 def stable_config_hash(payload: Any) -> str:
@@ -232,7 +226,7 @@ def _diagnostic_values_error(path: Path, *, unreinforced: bool = False) -> str |
                             ).strip()
                         )
                     )
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     return f"{path}:{row_number} 缺少 S11 交叉诊断"
                 crossing_count = crossing_values["CrossingT3D2ElementCount"]
                 with_s11_count = crossing_values["CrossingT3D2WithS11Count"]
@@ -259,6 +253,10 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
     """Return reasons why a numeric payload cannot be reused safely."""
 
     payload_root = Path(root)
+    metadata = _load_json_mapping(payload_root / "metadata.json")
+    if metadata and "selected_data" in metadata:
+        error = validate_numeric_tables(payload_root, metadata)
+        return [error] if error else []
     errors: list[str] = []
     rebar_metadata = _load_json_mapping(payload_root / "rebar" / "rebar_metadata.json")
     unreinforced = bool(rebar_metadata and rebar_metadata.get("reinforcement_mode") == "none"
@@ -277,7 +275,8 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
                 errors.append(diagnostic_error)
 
     metadata_path = payload_root / "metadata.json"
-    if _load_json_mapping(metadata_path) is None:
+    metadata = _load_json_mapping(metadata_path)
+    if metadata is None:
         errors.append(f"缺少或无法读取：{metadata_path}")
 
     rebar_metadata_path = payload_root / "rebar" / "rebar_metadata.json"
@@ -302,6 +301,10 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
         summary_ready = False
     if not summary_ready:
         errors.append(f"缺少或为空：{summary_path}")
+    if not errors and metadata is not None:
+        error = validate_numeric_tables(payload_root, metadata)
+        if error:
+            errors.append(error)
     return errors
 
 
@@ -348,6 +351,7 @@ def cache_metadata(
     abaqus_version: str,
     config_hash: str,
     config_snapshot: Any,
+    source_identity: OdbSourceIdentity | None = None,
 ) -> dict[str, Any]:
     metadata = {
         "schema_version": CACHE_SCHEMA_VERSION,
@@ -356,8 +360,15 @@ def cache_metadata(
         "abaqus_version": str(abaqus_version),
         "config_hash": config_hash,
         "config_snapshot": config_snapshot,
-        **odb_file_metadata(odb_path),
     }
+    if source_identity is None:
+        metadata.update(odb_file_metadata(odb_path))
+    else:
+        metadata.update(
+            odb_path=str(source_identity.path), source_identity=source_record(source_identity),
+            file_size=source_identity.size,
+            mtime_ns=source_identity.mtime_ns,
+        )
     if kind == "numeric":
         metadata["numeric_pipeline_version"] = NUMERIC_PIPELINE_VERSION
     return metadata
@@ -401,6 +412,8 @@ def load_json_cache(
     content_fingerprint: str,
     abaqus_version: str,
     config_hash: str = "",
+    *,
+    source_identity: OdbSourceIdentity | None = None,
 ) -> dict[str, Any] | None:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     metadata_path = entry / "cache_metadata.json"
@@ -408,7 +421,7 @@ def load_json_cache(
     if not metadata_path.is_file() or not payload_path.is_file():
         return None
     try:
-        with json_file_lock(metadata_path) if kind == "compatibility" else nullcontext():
+        with json_file_lock(metadata_path):
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             if not metadata_matches(
                 metadata,
@@ -418,7 +431,13 @@ def load_json_cache(
                 config_hash=config_hash,
             ):
                 return None
-            return json.loads(payload_path.read_text(encoding="utf-8"))
+            if not source_matches(metadata, source_identity):
+                return None
+            data = payload_path.read_bytes()
+            if "payload_sha256" in metadata and hashlib.sha256(data).hexdigest() != metadata["payload_sha256"]:
+                return None
+            payload = json.loads(data)
+            return payload if isinstance(payload, dict) else None
     except (OSError, ValueError, TypeError):
         return None
 
@@ -433,11 +452,14 @@ def save_json_cache(
     *,
     config_hash: str = "",
     config_snapshot: Any = None,
+    source_identity: OdbSourceIdentity | None = None,
 ) -> Path:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     entry.mkdir(parents=True, exist_ok=True)
     metadata_path = entry / "cache_metadata.json"
-    with json_file_lock(metadata_path) if kind == "compatibility" else nullcontext():
+    with tempfile.TemporaryDirectory(dir=entry, prefix=".new-") as staging:
+        if source_identity is not None and source_identity.fingerprint != content_fingerprint:
+            raise OdbSourceChangedError(f"ODB 文件与缓存指纹不一致：{odb_path}")
         metadata = cache_metadata(
             kind=kind,
             odb_path=odb_path,
@@ -445,12 +467,24 @@ def save_json_cache(
             abaqus_version=abaqus_version,
             config_hash=config_hash,
             config_snapshot=config_snapshot,
+            source_identity=source_identity,
         )
-        if kind == "compatibility":
-            # A stopped writer must not pair new results with a previous release's metadata.
+        staged_payload = Path(staging) / "payload.json"
+        staged_metadata = Path(staging) / "cache_metadata.json"
+        save_json(staged_payload, payload)
+        with staged_payload.open("rb") as stream:
+            metadata["payload_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        save_json(staged_metadata, metadata)
+        with json_file_lock(metadata_path):
+            if source_identity is not None:
+                require_odb_identity(odb_path, source_identity)
+            elif kind in ("initial", "prescan") and quick_odb_fingerprint(odb_path) != content_fingerprint:
+                raise OdbSourceChangedError(f"ODB 文件在写入缓存前发生变化：{odb_path}")
+            # Readers require both files. If interrupted, leave a miss, never a
+            # payload from the new release paired with the previous metadata.
             metadata_path.unlink(missing_ok=True)
-        save_json(entry / "payload.json", payload)
-        save_json(metadata_path, metadata)
+            staged_payload.replace(entry / "payload.json")
+            staged_metadata.replace(metadata_path)
     return entry
 
 
@@ -490,6 +524,8 @@ def numeric_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "numeric_pipeline_version": NUMERIC_PIPELINE_VERSION,
         **{key: payload.get(key) for key in keys},
+        **({"selected_data_v1": payload["output_selection"]["data"]}
+           if "output_selection" in payload and payload["output_selection"]["data"] != ["FULL"] else {}),
         "settings": {
             key: settings.get(key) for key in numeric_setting_keys
         },
@@ -519,6 +555,8 @@ def prescan_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "prescan_pipeline_version": 2,
+        **({"scan_fields_v1": payload["scan_fields"], "load_set": payload["load_set"],
+            "read_values": payload["output_selection"]["data"]} if "scan_fields" in payload else {}),
         **{key: payload.get(key) for key in keys},
         "settings": {
             key: settings.get(key) for key in prescan_setting_keys
@@ -532,9 +570,10 @@ def numeric_cache_is_valid(
     content_fingerprint: str,
     abaqus_version: str,
     config_hash: str,
+    source_identity: OdbSourceIdentity | None = None,
 ) -> bool:
     metadata_path = entry / "cache_metadata.json"
-    if not metadata_path.is_file() or not numeric_payload_is_valid(entry):
+    if not metadata_path.is_file():
         return False
     try:
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -546,7 +585,7 @@ def numeric_cache_is_valid(
         content_fingerprint=content_fingerprint,
         abaqus_version=abaqus_version,
         config_hash=config_hash,
-    )
+    ) and source_matches(metadata, source_identity) and inventory_matches(entry, metadata.get("files")) and numeric_payload_is_valid(entry)
 
 
 def write_numeric_cache_metadata(
@@ -557,19 +596,16 @@ def write_numeric_cache_metadata(
     abaqus_version: str,
     config_hash: str,
     config_snapshot: dict[str, Any],
+    source_identity: OdbSourceIdentity | None = None,
 ) -> None:
     entry.mkdir(parents=True, exist_ok=True)
-    save_json(
-        entry / "cache_metadata.json",
-        cache_metadata(
-            kind="numeric",
-            odb_path=odb_path,
-            content_fingerprint=content_fingerprint,
-            abaqus_version=abaqus_version,
-            config_hash=config_hash,
-            config_snapshot=config_snapshot,
-        ),
+    metadata = cache_metadata(
+        kind="numeric", odb_path=odb_path, content_fingerprint=content_fingerprint,
+        abaqus_version=abaqus_version, config_hash=config_hash, config_snapshot=config_snapshot,
+        source_identity=source_identity,
     )
+    metadata["files"] = numeric_inventory(entry)
+    save_json(entry / "cache_metadata.json", metadata)
 
 
 def abaqus_cache_version(defaults: dict[str, Any]) -> str:

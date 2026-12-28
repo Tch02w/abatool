@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using AbaqusTools.WinUI.Services;
 using AbaqusTools.WinUI.Explorer;
 using Microsoft.UI.Xaml;
@@ -19,6 +20,7 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
     private bool _busy;
     private bool _backgroundRefreshBusy;
     private bool _resourceRowsInitialized;
+    private readonly Dictionary<string, ExplorerItem> _resourceItems = new(StringComparer.Ordinal);
     private readonly ResourceExplorerAdapter _explorerAdapter;
     private TaskCompletionSource<bool> _menuReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1026,19 +1028,31 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         var filter = (ResourceStatusFilter.SelectedItem as ComboBoxItem)?.Tag as string;
         if (filter == "online") incoming.RemoveAll(row => !row.IsConnected);
         if (filter == "offline") incoming.RemoveAll(row => row.IsLocal || row.IsConnected);
+        // Refresh values in the existing rows. Replacing even one selected item
+        // causes WinUI to deselect it, recycle its container and scroll to it.
+        var visibleKeys = incoming.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+        for (var i = ResourceNodes.Count - 1; i >= 0; i--)
+        {
+            if (visibleKeys.Contains(ResourceNodes[i].Key)) continue;
+            _resourceItems.Remove(ResourceNodes[i].Key);
+            ResourceNodes.RemoveAt(i);
+        }
         for (var i = 0; i < incoming.Count; i++)
         {
             var next = incoming[i];
-            if (i == ResourceNodes.Count) ResourceNodes.Add(next);
-            else
+            if (i == ResourceNodes.Count || ResourceNodes[i].Key != next.Key)
             {
-                var previous = ResourceNodes[i];
-                if (next.ActiveJobs.SequenceEqual(previous.ActiveJobs)) next.ActiveJobs = previous.ActiveJobs;
-                if (previous != next) ResourceNodes[i] = next;
+                var existing = ResourceNodes.FirstOrDefault(row => row.Key == next.Key);
+                if (existing is null) ResourceNodes.Insert(i, next);
+                else ResourceNodes.Move(ResourceNodes.IndexOf(existing), i);
             }
+            var current = ResourceNodes[i];
+            if (current.ComputeRoot != next.ComputeRoot || !current.ActiveJobs.SequenceEqual(next.ActiveJobs))
+                _resourceItems.Remove(next.Key);
+            if (!ReferenceEquals(current, next)) current.UpdateFrom(next);
         }
-        while (ResourceNodes.Count > incoming.Count) ResourceNodes.RemoveAt(ResourceNodes.Count - 1);
-        ResourceList.SelectedItem = ResourceNodes.FirstOrDefault(item => item.Key == selectedKey);
+        var selected = ResourceNodes.FirstOrDefault(item => item.Key == selectedKey);
+        if (!ReferenceEquals(ResourceList.SelectedItem, selected)) ResourceList.SelectedItem = selected;
         NoMatchingResourcesText.Visibility = ResourceNodes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplySelection();
         UpdateExplorer();
@@ -1059,15 +1073,21 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
             ]);
     }
 
-    private static ExplorerItem ResourceItem(ResourceNodeRow row)
+    private ExplorerItem ResourceItem(ResourceNodeRow row)
     {
+        var subtitle = $"{row.StatusDisplay} · CPU {row.CpuDisplay} · 内存 {row.MemoryDisplay}";
+        if (_resourceItems.TryGetValue(row.Key, out var existing))
+        {
+            existing.UpdateDetails(subtitle, row.StatusDisplay, row.StatusDisplay);
+            return existing;
+        }
         var item = new ExplorerItem
         {
             StableId = $"resource:{row.Key}",
             Kind = ExplorerItemKind.ResourceNode,
             EntityId = row.Key,
             Title = row.Name,
-            Subtitle = $"{row.StatusDisplay} · CPU {row.CpuDisplay} · 内存 {row.MemoryDisplay}",
+            Subtitle = subtitle,
             Status = row.StatusDisplay,
             Badge = row.StatusDisplay,
             Path = row.ComputeRoot,
@@ -1084,8 +1104,12 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
                 IconGlyph = "\uE9D5",
             });
         }
+        _resourceItems[row.Key] = item;
         return item;
     }
+
+    private void OnResourceViewportSizeChanged(object sender, SizeChangedEventArgs args) =>
+        ResourceTable.Width = Math.Max(ResourceTable.MinWidth, args.NewSize.Width);
 
     private void SelectExplorerResource(ExplorerItem item)
     {
@@ -1173,8 +1197,29 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         bool Connect);
 }
 
-public sealed record ResourceNodeRow
+public sealed class ResourceNodeRow : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    internal void UpdateFrom(ResourceNodeRow next)
+    {
+        // Key and name identify this row. Only the six fields used by the
+        // table have bindings; the details pane reads the other values directly.
+        if (Endpoint != next.Endpoint) { Endpoint = next.Endpoint; Changed(nameof(Endpoint)); }
+        if (StatusDisplay != next.StatusDisplay) { StatusDisplay = next.StatusDisplay; Changed(nameof(StatusDisplay)); }
+        if (CpuDisplay != next.CpuDisplay) { CpuDisplay = next.CpuDisplay; Changed(nameof(CpuDisplay)); }
+        if (MemoryDisplay != next.MemoryDisplay) { MemoryDisplay = next.MemoryDisplay; Changed(nameof(MemoryDisplay)); }
+        if (QueueDisplay != next.QueueDisplay) { QueueDisplay = next.QueueDisplay; Changed(nameof(QueueDisplay)); }
+        if (ComputeRoot != next.ComputeRoot) { ComputeRoot = next.ComputeRoot; Changed(nameof(ComputeRoot)); }
+        AbaqusDisplay = next.AbaqusDisplay;
+        Fingerprint = next.Fingerprint;
+        UpdatedDisplay = next.UpdatedDisplay;
+        ActiveJobs = next.ActiveJobs;
+        IsConnected = next.IsConnected;
+    }
+
+    private void Changed(string name) => PropertyChanged?.Invoke(this, new(name));
+
     public string Key { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Endpoint { get; set; } = string.Empty;

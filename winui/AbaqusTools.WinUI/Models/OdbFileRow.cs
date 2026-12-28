@@ -46,6 +46,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         if (item.SizeBytes == SizeBytes && item.ModifiedAt == ModifiedAt)
         {
             refreshed.ScanDetails = ScanDetails;
+            refreshed.NeedsStructureRetry = NeedsStructureRetry;
             refreshed.HasPostprocessConfiguration = HasPostprocessConfiguration;
             refreshed.PostprocessStatusDisplay = PostprocessStatusDisplay;
             refreshed.PostprocessSummary = PostprocessSummary;
@@ -88,6 +89,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     }
 
     public OdbPostprocessScanItem? ScanDetails { get; private set; }
+    public bool NeedsStructureRetry { get; private set; }
 
     public OdbPostprocessJobDraft? PostprocessJob { get; private set; }
 
@@ -184,6 +186,9 @@ public sealed class OdbFileRow : INotifyPropertyChanged
 
     public void MarkStructureAnalysisPending()
     {
+        ScanDetails = null;
+        HasPostprocessConfiguration = false;
+        NeedsStructureRetry = false;
         PostprocessStatusDisplay = "等待分析";
         PostprocessSummary = "已加入 ODB 结构读取队列";
     }
@@ -194,9 +199,15 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         PostprocessSummary = "Abaqus 正在读取分析步、集合与场输出";
     }
 
-    public void ApplyPostprocessScan(OdbPostprocessScanItem scan)
+    public void ApplyPostprocessScan(OdbPostprocessScanItem scan, bool cached = false)
     {
         ScanDetails = scan;
+        NeedsStructureRetry = !string.IsNullOrWhiteSpace(scan.Error);
+        if (NeedsStructureRetry)
+        {
+            RefreshConfigurationState();
+            return;
+        }
         var draft = _hasEditedPostprocessJob && PostprocessJob is not null
             ? PostprocessJob.Clone() : scan.Suggested.Clone();
         if (_legacyInputs is not null && string.IsNullOrWhiteSpace(scan.Error))
@@ -204,6 +215,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         draft.Path = Path;
         PostprocessJob = draft;
         RefreshConfigurationState();
+        if (cached) PostprocessSummary = $"缓存命中 · {PostprocessSummary}";
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostprocessJob)));
     }
 
@@ -213,11 +225,12 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         PostprocessSummary = message;
     }
 
-    public void MarkStructureAnalysisIncomplete(string message)
+    public void MarkStructureAnalysisIncomplete(string message, string status = "无结构结果", bool retry = false)
     {
         ScanDetails = null;
         HasPostprocessConfiguration = false;
-        MarkPostprocessIncomplete("无结构结果", message);
+        NeedsStructureRetry = retry;
+        MarkPostprocessIncomplete(status, message);
     }
 
     public void UpdatePostprocessJob(OdbPostprocessJobDraft draft)

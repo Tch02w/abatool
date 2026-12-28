@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import copy
-import json
 import math
-import shutil
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -31,17 +30,12 @@ from PySide6.QtWidgets import (
 
 from . import comparison_groups as _base
 from .cache import (
-    NUMERIC_PIPELINE_VERSION,
     abaqus_cache_version,
-    cache_entry_dir,
     load_json_cache,
-    numeric_cache_is_valid,
     numeric_config_snapshot,
     prescan_config_snapshot,
-    quick_odb_fingerprint,
     save_json_cache,
     stable_config_hash,
-    write_numeric_cache_metadata,
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
@@ -51,17 +45,10 @@ from .legends import (
     choose_sequences,
 )
 from .naming import OdbNameInfo, natural_sort_key, parse_odb_name
+from .numeric_publication import prepare_numeric_asset
 from .paths import batch_temp_dir, result_root_for_odb, scan_cache_dir
 from .postprocess import finalize_numeric_output, finalize_render_output
-from .result_assets import (
-    RESULT_LAYOUT_VERSION,
-    copy_numeric_payload,
-    numeric_asset_dir,
-    numeric_asset_is_valid,
-    restore_previous_numeric_payload,
-    write_group_member_manifest,
-    write_numeric_asset_manifest,
-)
+from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
 from .result_browser import (
     RESULT_ROOT_NAME,
     ResultBrowserDialog,
@@ -74,6 +61,7 @@ from .runner_parallel import (
     run_job,
     scan_field_ranges,
 )
+from .source_identity import capture_odb_identity, require_odb_identity
 
 AUTO_DIRECTION = "自动"
 UNRECOGNIZED_DIRECTION = "（未识别）"
@@ -1102,7 +1090,8 @@ class MainWindow(_base.MainWindow):
             payload = copy.deepcopy(item["snapshots"][path])
             # Re-sample at execution time so an ODB changed after the initial
             # GUI scan can never reuse stale prescan or numeric results.
-            fingerprint = quick_odb_fingerprint(Path(path))
+            source = capture_odb_identity(Path(path))
+            fingerprint = source.fingerprint
             snapshot = prescan_config_snapshot(payload)
             config_hash = stable_config_hash(snapshot)
             range_scan = None
@@ -1113,6 +1102,7 @@ class MainWindow(_base.MainWindow):
                     fingerprint,
                     abaqus_version,
                     config_hash,
+                    source_identity=source,
                 )
             if range_scan is not None:
                 tagged(
@@ -1146,7 +1136,9 @@ class MainWindow(_base.MainWindow):
                     range_scan,
                     config_hash=config_hash,
                     config_snapshot=snapshot,
+                    source_identity=source,
                 )
+            require_odb_identity(Path(path), source)
             indices = choose_sequences(
                 range_scan,
                 payload["frame_mode"],
@@ -1170,7 +1162,7 @@ class MainWindow(_base.MainWindow):
                 "payload": payload,
                 "range_scan": range_scan,
                 "selected_sequence_indices": indices,
-                "content_fingerprint": fingerprint,
+                "source": source,
             }
 
         prepared: dict[str, dict[str, Any]] = {}
@@ -1256,120 +1248,31 @@ class MainWindow(_base.MainWindow):
             payload["animation_legend_ranges"] = group_animation_ranges
             numeric_snapshot = numeric_config_snapshot(payload)
             numeric_hash = stable_config_hash(numeric_snapshot)
-            fingerprint = prepared[path]["content_fingerprint"]
-            numeric_entry = cache_entry_dir(
-                cache_root,
-                "numeric",
-                fingerprint,
-                numeric_hash,
-            )
-            shared_data_dir = numeric_asset_dir(
-                result_root,
-                path,
-                fingerprint,
-                numeric_hash,
-            )
+            source = prepared[path]["source"]
+            fingerprint = source.fingerprint
             config_path = output_dir / "job_config.json"
-            shared_data_ready = numeric_asset_is_valid(
-                shared_data_dir,
-                content_fingerprint=fingerprint,
-                numeric_config_hash=numeric_hash,
-                abaqus_version=abaqus_version,
-            )
-            if not shared_data_ready:
-                cache_ready = numeric_cache_is_valid(
-                    numeric_entry,
-                    content_fingerprint=fingerprint,
-                    abaqus_version=abaqus_version,
-                    config_hash=numeric_hash,
-                )
-                # An interrupted or legacy extraction can leave files in the
-                # deterministic asset directory.  Rebuild from a clean root
-                # whether the current payload comes from cache or Abaqus.
-                if shared_data_dir.is_symlink() or shared_data_dir.is_file():
-                    shared_data_dir.unlink()
-                elif shared_data_dir.is_dir():
-                    shutil.rmtree(shared_data_dir)
-                if cache_ready:
-                    copy_numeric_payload(numeric_entry, shared_data_dir)
-                    tagged(
-                        path,
-                        "从持久缓存恢复 ODB 公共数据；"
-                        f"配置={numeric_hash[:12]}",
-                    )
-                elif restore_previous_numeric_payload(
-                    shared_data_dir, content_fingerprint=fingerprint,
-                    numeric_config_hash=numeric_hash, abaqus_version=abaqus_version,
-                ):
-                    tagged(path, "从已校验的历史公共数据生成新版汇总工作簿")
-                else:
-                    extract_payload = copy.deepcopy(payload)
-                    extract_payload["output_dir"] = str(shared_data_dir)
-                    extract_payload["comparison_group"] = "ODB公共数据"
-                    extract_payload["legend_ranges"] = {}
-                    extract_payload["animation_legend_ranges"] = {}
-                    extract_payload["render_outputs"] = False
-                    asset_config_path = shared_data_dir / "job_config.json"
-                    save_json(asset_config_path, extract_payload)
-                    tagged(
-                        path,
-                        "提取一次 ODB 公共数值数据；"
-                        f"配置={numeric_hash[:12]}",
-                    )
-                    run_job(
-                        self.defaults["abaqus_command"],
-                        asset_config_path,
-                        lambda line: log(f"[{Path(path).name}] {line}"),
-                        controller,
-                    )
 
-                metadata_path = shared_data_dir / "metadata.json"
-                if metadata_path.is_file():
-                    metadata = json.loads(
-                        metadata_path.read_text(encoding="utf-8")
-                    )
-                    metadata.update(
-                        {
-                            "odb_path": str(Path(path).resolve()),
-                            "numeric_cache_reused": cache_ready,
-                            "content_fingerprint": fingerprint,
-                            "numeric_config_hash": numeric_hash,
-                            "result_layout_version": RESULT_LAYOUT_VERSION,
-                            "numeric_pipeline_version": NUMERIC_PIPELINE_VERSION,
-                            "comparison_group_independent": True,
-                        }
-                    )
-                    save_json(metadata_path, metadata)
+            def extract(config):
+                run_job(self.defaults["abaqus_command"], config, (lambda line: log(f"[{Path(path).name}] {line}")) if log else None, controller)
+
+            def finalize(folder):
                 with self._finalize_lock:
-                    finalize_numeric_output(shared_data_dir)
-                write_numeric_asset_manifest(
-                    shared_data_dir,
-                    odb_path=path,
-                    content_fingerprint=fingerprint,
-                    numeric_config_hash=numeric_hash,
-                    abaqus_version=abaqus_version,
-                )
-                if not cache_ready:
-                    copy_numeric_payload(shared_data_dir, numeric_entry)
-                    write_numeric_cache_metadata(
-                        numeric_entry,
-                        odb_path=Path(path),
-                        content_fingerprint=fingerprint,
-                        abaqus_version=abaqus_version,
-                        config_hash=numeric_hash,
-                        config_snapshot=numeric_snapshot,
-                    )
-                    tagged(path, "已写入持久数值缓存")
-                log(f"INDEX_SHARED_DATA|{shared_data_dir}")
-            else:
-                tagged(
-                    path,
-                    "复用 ODB 公共数据；"
-                    f"配置={numeric_hash[:12]}",
-                )
+                    finalize_numeric_output(folder)
 
+            shared_data_dir = prepare_numeric_asset(
+                source, payload=payload, result_root=result_root, cache_root=cache_root,
+                abaqus_version=abaqus_version, numeric_hash=numeric_hash, numeric_snapshot=numeric_snapshot,
+                extract=extract, finalize=finalize, check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
+            )
+            if log:
+                log(f"INDEX_SHARED_DATA|{shared_data_dir}")
+            check_cancelled()
+            require_odb_identity(Path(path), source)
             payload["source_output_dir"] = str(shared_data_dir)
             payload["render_outputs"] = True
+            payload["render_request_id"] = uuid4().hex
+            pending_marker = output_dir / INCOMPLETE_OUTPUT_MARKER
+            save_json(pending_marker, {"status": "incomplete", "odb_path": path, "batch_id": item["batch_id"]})
             save_json(config_path, payload)
             tagged(
                 path,
@@ -1381,10 +1284,12 @@ class MainWindow(_base.MainWindow):
                 lambda line: log(f"[{Path(path).name}] {line}"),
                 controller,
             )
+            require_odb_identity(Path(path), source)
             with self._finalize_lock:
                 finalize_render_output(
                     output_dir,
                     int(payload["settings"].get("animation_fps", 5)),
+                    render_config=payload,
                     export_white_background_png=bool(
                         payload["settings"].get(
                             "export_white_background_png", True
@@ -1396,6 +1301,8 @@ class MainWindow(_base.MainWindow):
                         )
                     ),
                 )
+            check_cancelled()
+            require_odb_identity(Path(path), source)
             write_group_member_manifest(
                 output_dir,
                 asset_dir=shared_data_dir,
@@ -1404,6 +1311,9 @@ class MainWindow(_base.MainWindow):
                 content_fingerprint=fingerprint,
                 numeric_config_hash=numeric_hash,
             )
+            check_cancelled()
+            require_odb_identity(Path(path), source)
+            pending_marker.unlink()
             log(f"INDEX_INCREMENTAL|{output_dir}")
             tagged(path, f"完成组输出：{output_dir}")
             return str(output_dir)

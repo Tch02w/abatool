@@ -1230,21 +1230,26 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
     public async Task<OdbPostprocessOperationSnapshot> GetOdbPostprocessOperationAsync(
         string operationId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? afterScanSequence = null)
     {
         operationId = ValidateOperationId(operationId);
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _shutdownSource.Token);
         var descriptor = await EnsureReadyAsync(effectiveSource.Token);
+        var cursor = afterScanSequence is > 0
+            ? FormattableString.Invariant($"?afterScanSequence={afterScanSequence.Value}") : "";
         var snapshot = await SendJsonRequestAsync<OdbPostprocessOperationSnapshot>(
             descriptor,
             HttpMethod.Get,
-            $"/api/v1/odb-postprocess-operations/{Uri.EscapeDataString(operationId)}",
+            $"/api/v1/odb-postprocess-operations/{Uri.EscapeDataString(operationId)}{cursor}",
             requestBody: null,
             "ODB 后处理操作快照",
             effectiveSource.Token);
         ValidatePostprocessSnapshot(snapshot, operationId);
+        if (afterScanSequence is > 0 && snapshot.ScanSequence < afterScanSequence)
+            throw new ControlPlaneException("结构读取进度早于已确认的记录，请重新查询原操作。");
         UpdateActivePostprocessTracking(snapshot);
         return snapshot;
     }
@@ -1285,7 +1290,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             await Task.Delay(TimeSpan.FromMilliseconds(450), effectiveSource.Token);
             snapshot = await GetOdbPostprocessOperationAsync(
                 snapshot.OperationId,
-                effectiveSource.Token);
+                effectiveSource.Token,
+                snapshot.Kind == "odb.postprocess.scan" ? snapshot.ScanSequence : null);
             progress?.Report(snapshot);
         }
 
@@ -1447,12 +1453,14 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         ExecutionOptionsValues? executionOptions = null,
         string? calculationRootDir = null,
         string? archiveDir = null,
-        bool? cleanupAfterArchive = null) =>
+        bool? cleanupAfterArchive = null,
+        string? expectedEditRevision = null) =>
         ExecuteJobQueueCommandAsync(
             new JobQueueCommandRequest
             {
                 Action = candidate ? "updateCandidate" : "updateQueueItem",
                 ItemId = itemId.Trim(),
+                ExpectedEditRevision = expectedEditRevision,
                 JobName = jobName.Trim(),
                 Cores = cores,
                 GpuCount = executionOptions is null ? null : JsonSerializer.SerializeToElement(executionOptions.GpuCount),
@@ -1473,22 +1481,26 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         string? calculationRootDir = null,
         string? archiveDir = null,
         bool? cleanupAfterArchive = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? expectedEditRevisions = null) =>
         ExecuteJobQueueCommandAsync(new JobQueueCommandRequest
         {
             Action = "setCandidateDirectories",
             ItemIds = itemIds,
+            ExpectedEditRevisions = expectedEditRevisions,
             CalculationRootDir = calculationRootDir?.Trim(),
             ArchiveDir = archiveDir?.Trim(),
             CleanupAfterArchive = cleanupAfterArchive,
         }, cancellationToken);
 
     public Task<JobQueueCommandResponse> UpdateRestartDependencyAsync(
-        string itemId, string oldjobPath, CancellationToken cancellationToken = default) =>
+        string itemId, string oldjobPath, CancellationToken cancellationToken = default,
+        string? expectedEditRevision = null) =>
         ExecuteJobQueueCommandAsync(new JobQueueCommandRequest
         {
             Action = "updateQueueItem",
             ItemId = itemId.Trim(),
+            ExpectedEditRevision = expectedEditRevision,
             OldjobPath = oldjobPath.Trim(),
         }, cancellationToken);
 
@@ -1629,8 +1641,27 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         }
     }
 
-    public async Task<LocalQueueRuntimeSnapshot> GetLocalQueueRuntimeAsync(
-        CancellationToken cancellationToken = default, bool deferIfBusy = false)
+    public Task<LocalQueueRuntimeSnapshot> GetLocalQueueRuntimeAsync(
+        CancellationToken cancellationToken = default, bool deferIfBusy = false) =>
+        ReadLocalQueueAsync(null, [], [], cancellationToken, deferIfBusy);
+
+    internal async Task<LocalQueueRuntimeSnapshot> GetLocalQueueUpdateAsync(string revision,
+        IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal)
+    {
+        try
+        {
+            return await ReadLocalQueueAsync(revision, candidates, formal, default, true);
+        }
+        catch (ControlPlaneException error) when (error.StatusCode == 404)
+        {
+            // Older control planes only support the original full snapshot.
+            return await GetLocalQueueRuntimeAsync(deferIfBusy: true);
+        }
+    }
+
+    private async Task<LocalQueueRuntimeSnapshot> ReadLocalQueueAsync(string? revision,
+        IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal,
+        CancellationToken cancellationToken, bool deferIfBusy)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -1640,13 +1671,22 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         var response = await SendJsonRequestAsync<LocalQueueRuntimeSnapshot>(
             descriptor,
             HttpMethod.Get,
-            "/api/v1/local-queue-runtime",
+            "/api/v1/local-queue-runtime" + (revision is null ? "" : "?afterRevision=" + Uri.EscapeDataString(revision)),
             requestBody: null,
             "本机队列运行状态",
             effectiveSource.Token,
             preferNoWait: deferIfBusy);
         if (deferIfBusy && response.SchemaVersion == 1 && response.RefreshPending)
             return response;
+        if (revision is not null)
+        {
+            if (!response.TryApplyChanges(revision, candidates, formal))
+            {
+                if (revision == "0") throw new ControlPlaneException("控制面返回了无效的队列基线。");
+                return await ReadLocalQueueAsync("0", [], [], effectiveSource.Token, deferIfBusy);
+            }
+            if (response.Unchanged) return response;
+        }
         ValidateLocalQueueRuntime(response);
         return response;
     }
@@ -2797,6 +2837,9 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             || string.IsNullOrWhiteSpace(snapshot.Request.Root)
             || snapshot.Progress is null
             || snapshot.Progress.Percent is < 0 or > 100
+            || snapshot.ScanSequence < 0 || snapshot.ScanChanges is null
+            || snapshot.ScanChanges.Any(change => change is null || !change.IsValid
+                || change.Sequence > snapshot.ScanSequence)
             || snapshot.Logs is null)
         {
             throw new ControlPlaneException("控制面返回了不符合 v1 协议的 ODB 后处理快照。");

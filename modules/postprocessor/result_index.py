@@ -214,31 +214,61 @@ def _validate_connection(
     return metadata
 
 
+@dataclass(frozen=True)
+class ResultIndexSnapshot:
+    connection: sqlite3.Connection
+    metadata: dict[str, str]
+    count: int
+    generation: tuple | None
+
+
+def _publication_stamp(database: Path) -> tuple | None:
+    try:
+        stat = database.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 @contextmanager
-def read_result_index(time_directory: Path | str) -> Iterator[tuple[dict[str, str], int, sqlite3.Cursor]]:
-    """Read validated metadata, an exact upper bound and rows from one SQLite snapshot."""
+def read_result_snapshot(time_directory: Path | str) -> Iterator[ResultIndexSnapshot]:
+    """Keep validation and every page query in one read-only transaction."""
     directory = Path(time_directory).resolve()
     database = index_path(directory)
     if not database.is_file():
         raise ResultIndexInvalid("索引文件不存在")
+    stamp = _publication_stamp(database)
     try:
         with closing(_connect(database, read_only=True)) as connection:
+            connection.execute("PRAGMA temp_store=MEMORY")
             connection.execute("BEGIN")
             metadata = _validate_connection(connection, directory)
             count = connection.execute("SELECT COUNT(*) FROM records").fetchone()[0]
             metadata.setdefault("record_count", str(count))
-            rows = connection.execute(
-                """
-                SELECT relative_path, name, suffix, use_case, description,
-                       recommended, section, size, mtime_ns, error
-                FROM records
-                ORDER BY recommended DESC, use_case COLLATE NOCASE,
-                         name COLLATE NOCASE, relative_path COLLATE NOCASE
-                """
-            )
-            yield metadata, count, rows
+            # A publication racing the open can leave the path pointing at a
+            # different database. The snapshot is valid but cannot seed a cache.
+            generation = None
+            if stamp is not None and stamp == _publication_stamp(database):
+                generation = (directory, stamp, metadata.get("updated_at"), metadata["identity_hash"], count)
+            yield ResultIndexSnapshot(connection, metadata, count, generation)
     except sqlite3.Error as error:
         raise ResultIndexInvalid(f"无法打开索引：{error}") from error
+
+
+@contextmanager
+def read_result_index(time_directory: Path | str) -> Iterator[tuple[dict[str, str], int, sqlite3.Cursor]]:
+    """Retain the full ordered v1 cursor for the legacy catalog and index tools."""
+    with read_result_snapshot(time_directory) as snapshot:
+        rows = snapshot.connection.execute(
+            """
+            SELECT relative_path, name, suffix, use_case, description,
+                   recommended, section, size, mtime_ns, error
+            FROM records
+            ORDER BY recommended DESC, use_case COLLATE NOCASE,
+                     name COLLATE NOCASE, relative_path COLLATE NOCASE
+            """
+        )
+        yield snapshot.metadata, snapshot.count, rows
 
 
 def load_result_index(time_directory: Path | str) -> LoadedResultIndex:

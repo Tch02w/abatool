@@ -11,13 +11,28 @@ internal static class QueueDirectoryChecks
         var ids = rows.Select(item => item.ItemId).ToArray();
         var root = Path.Combine(directory, "ssd");
         var archive = Path.Combine(directory, "archive");
-        var settings = await host.SetCandidateDirectoriesAsync(ids, root, archive);
+        var revisions = rows.ToDictionary(row => row.ItemId,
+            row => row.EditRevision ?? throw new Exception("Missing edit revision"));
+        var settings = await host.SetCandidateDirectoriesAsync(ids, root, archive, expectedEditRevisions: revisions);
         if (settings.Changed != 2 || settings.Snapshot.Candidates.Any(item =>
             item.CalculationRootDir != root || item.ArchiveDir != archive || !item.ArchiveAfterComplete ||
             item.CleanupAfterArchive || item.ArchiveDestination != "" || item.EffectiveWorkDir != Path.Combine(root, item.JobName)))
             throw new Exception("Batch directory edit lost fields or enabled cleanup");
 
+        try
+        {
+            await host.SetCandidateDirectoriesAsync(ids, archiveDir: "", expectedEditRevisions: revisions);
+            throw new Exception("A stale batch edit should be rejected");
+        }
+        catch (ControlPlaneException error) when (error.Code == "JOB_QUEUE_REVISION_CONFLICT") { }
         await host.SetCandidateDirectoriesAsync([ids[0]], cleanupAfterArchive: true);
+        try
+        {
+            await host.UpdateJobQueueItemAsync(ids[0], true, "stale", 1, "80%", 2, "", "",
+                expectedEditRevision: settings.Snapshot.Candidates[0].EditRevision);
+            throw new Exception("A stale candidate edit should be rejected");
+        }
+        catch (ControlPlaneException error) when (error.Code == "JOB_QUEUE_REVISION_CONFLICT") { }
         var edited = await host.UpdateJobQueueItemAsync(ids[0], true, "A", 1, "80%", 2, "", "");
         if (!edited.Snapshot.Candidates[0].CleanupAfterArchive)
             throw new Exception("Unrelated edit reset explicit cleanup");

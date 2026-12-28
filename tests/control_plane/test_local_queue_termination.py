@@ -1,19 +1,30 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from modules.control_plane import local_queue_termination as termination
 from modules.submitter.constants import (
-    STATUS_CANCELED, STATUS_COMPLETED, STATUS_FAILED, STATUS_PENDING_CONFIRM, STATUS_PENDING_RUN,
-    STATUS_TERMINATING, STATUS_UNKNOWN, STATUS_WAITING_DEPENDENCY,
+    STATUS_CANCELED,
+    STATUS_COMPLETED,
+    STATUS_FAILED,
+    STATUS_PENDING_CONFIRM,
+    STATUS_PENDING_RUN,
+    STATUS_TERMINATING,
+    STATUS_UNKNOWN,
+    STATUS_WAITING_DEPENDENCY,
 )
 from modules.submitter.local_job_execution import LocalJobExecutionResult
 from modules.submitter.queue_store import save_joblist_state
 from modules.submitter.scheduling import JobState
 from tests.control_plane.test_api import json_response, running_control_plane
-from tests.control_plane.test_local_queue_runtime_api import queue_item, runtime_control, runtime_snapshot, wait_until
+from tests.control_plane.test_local_queue_runtime_api import (
+    queue_item,
+    runtime_control,
+    runtime_snapshot,
+    wait_until,
+)
 
 
 def preview(runtime):

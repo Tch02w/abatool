@@ -20,11 +20,13 @@
 
 F028 提交参数由 Qt-free `execution_options.py` 统一校验和生成；WinUI 共用编辑区与契约传递 GPU/计算精度/输出精度，本机与远端使用相同枚举及默认语义。参数进入持久记录、请求幂等身份和内存历史键，原默认键不变。它尚不是 GPU 资源分配器。详见 [提交选项](../03-features/EXECUTION_OPTIONS.md)。
 
-## 后处理数据流
+## 远端作业与连接
 
 远端作业：`RemoteJobOperationManager → RemoteJobJournal / RemoteJobRecovery → RemoteServerService → Windows PowerShell`。启动 intent 本地持久化，服务器独占提交回执约束单次启动；恢复仅观察原身份，凭据不入任务记录。连接锁同时保护身份核对和命令执行。实现、未确认窗口和测试边界见 [远端说明](../03-features/REMOTE_JOBS.md) 与 [ADR 0012](../submitter/adr/0012-durable-remote-tracking.md)。
 
 F008 连接视图由 `RemoteServerService._publish_snapshot_locked` 在命令状态改变时发布完整副本，`snapshot` 仅持有独立快照锁并再次深拷贝。慢 SSH/SFTP/PowerShell 不阻塞连接视图读取；`busy/activity` 区分正在通信和上一份资源采样。网络操作与服务器身份校验继续串行使用原连接锁，不能把快照缓存用于授权命令或判定作业完成。原生资源页忙时只观察快照，避免定时器排入重复远端刷新。
+
+## 后处理数据流
 
 ```text
 OdbPostprocessingPage → ControlPlaneHost → server.py
@@ -44,6 +46,8 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 
 ## 状态与配置的所有权
 
+- F016/F017/F020/F022 共用 `OdbSourceIdentity`。队列保存派发前的源身份，扫描与组执行在发布前重新核对。缓存只服务于可复用计算，不能替代源身份、数值或渲染产物校验。WinUI 与旧版批量工作台都经 `prepare_numeric_asset` 写入同卷暂存区，只有核对完成的版本目录才供分组引用。组恢复依次核对源身份、成员记录、两份清单和逐文件摘要。[发布与恢复说明](../03-features/POSTPROCESSING.md#源文件核对与结果发布)
+- F004/F005 以磁盘队列为准。后台在文件锁内读改写，旧工作台携带加载时的文件版本。WinUI 另传单条作业设置的版本，运行监控和勾选不使无关编辑过期。[队列事务](../03-features/LOCAL_SCHEDULING.md#队列文件的事务与旧格式)
 - 控制面是队列和执行操作的权威；UI 的勾选、搜索、展开及未提交草稿是编辑状态，不应被资源轮询清空。
 - `modules/submitter/app_paths.py` 定义队列配置路径：默认本地应用数据下 `AbaqusSubmitter`，可通过 `ABAQUS_SUBMITTER_DATA_DIR` 为测试隔离。文件包括 `config.json`、`joblist.json`、`scheduler_state.db`。
 - 后处理编辑工作区由 `winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs` 保存；页面使用本地应用数据 `AbaqusTools/postprocess-workspaces`。只持久化编辑配置，不把旧结构有效性视为永远有效。
@@ -68,4 +72,58 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 
 精确功能文件见 [功能索引](../03-features/FUNCTION_INDEX.md)。本页描述架构，不证明迁移已完成。
 
-本机归档在 Qt-free 执行层先复制校验再发布，求解与归档分别报告状态；目录清理只在发布后进行。归档中断恢复尚待完成，设计取舍见 [ADR 0014](../submitter/adr/0014-verified-local-archive-publication.md)。
+本机归档在 Qt-free 执行层先复制校验再发布，求解与归档分别报告状态，目录清理只在发布后进行。已存在独立的归档恢复入口 `LocalArchiveRecoveryMixin._retry_archive` 和 `resume_archive`。适用条件见[归档规则与恢复边界](../03-features/LOCAL_ARCHIVE.md)及 [ADR 0014](../submitter/adr/0014-verified-local-archive-publication.md)。
+
+## 代码审查与开发路线
+
+**以下记录基线 `1f75df9` 及当时工作树中的原问题。P0 四项已修改，当前实现与验证范围见[第一阶段修复记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第一阶段可靠性修复)。** [复现方法、实测数据和验收边界](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#代码审查复现记录)
+
+保留 WinUI 3、无 Qt 的 Python 控制面、Abaqus 自带解释器三层。先保证新任务失败时旧结果仍可用，读到的 ODB 与缓存对应，队列确认的更改可从磁盘重新读到。随后再优化中断续跑、耗时和交互。
+
+### 第一阶段　保护已交付结果和队列
+
+下列四项均在修改前的隔离样例中复现，列为发布前回归项。没有检查或推断实际工程文件是否受影响。
+
+| 优先级与范围 | 触发条件及后果 | 实现方向 | 合入前验证 |
+|---|---|---|---|
+| P0-1　F017/F020/F022 公共数值结果 | 目录键（`modules/postprocessor/result_assets.py`）不含 Abaqus 版本和命令身份，有效性检查（`modules/postprocessor/result_assets.py`）包含它们。重建（`modules/postprocessor/postprocess_execution.py`）先删除原目录。同源同参数更换版本，新提取失败后旧组仍引用已经丢失的工作簿。即便重建成功，原组也可能指向后来生成的数据。 | 把版本、命令身份、数值算法及工作簿版本纳入资产标识。按目标加写锁，写入同卷独立目录，校验后发布不可变版本，再提交组引用。相同版本的修复也先暂存。保留旧清单解析，不自动清理被引用的资产。复用合并发布与回滚（`modules/submitter/odb_merge_execution.py`）的处理经验。 | A 版发布后用 B 版重做，分别注入失败、取消、进程中断及同时写入。A 版引用始终可读且摘要不变，B 版未完成时不可浏览，两个成功版本各自可追溯。 |
+| P0-2　F016/F017/F022 读取期间源文件变化 | 结构读取（`modules/postprocessor/runner.py`）在启动前取指纹，写缓存（`modules/postprocessor/runner.py`）使用旧指纹并新取文件属性。替换后读到的结构可在还原原文件后被误用。预扫描（`modules/postprocessor/postprocess_execution.py`）也有同类窗口。 | 将一次任务的源文件身份贯穿结构、预扫、数值、渲染。记录规范路径、卷及文件标识、长度、修改时间和现有内容指纹，读取前后及提交前核对。参考兼容性检查及 `require_source_identity`。变化时只使受影响项失效，禁止发布及写缓存。快速采样不能提供全文件一致性保证，对交付或身份存疑的输入采用完整校验。 | 用读前、读中、提交前替换及还原的样例核对。旧指纹下没有新结构，已完成的其他 ODB 仍可复用。相同文件名、不同路径的成员状态独立。 |
+| P0-3　F020/F022 产物损坏后仍通过 | 恢复核对（`modules/control_plane/postprocess_group_queue.py`）按数量检查 PNG，GIF 仅检查存在且非空。工作簿检查（`modules/postprocessor/cache.py`）接受非空截断件。模拟恢复时空 PNG 计为成功，64 字节的损坏 XLSX 仍通过数值验证。 | 让发布、缓存命中和恢复共用同一套验证。按请求记录应有的字段、帧、相对路径、长度和摘要。发布时校验图像可解码、GIF 帧序、工作簿结构和必需工作表、关键 CSV 行与分析步及帧的对应关系。恢复时逐项核对清单，区分未请求、缺少和损坏。旧清单缺信息时明确要求复核。 | 零字节、同数量换图、截断、缺帧和重复帧均不得报完整。合法单帧、关闭某类输出、未配筋等合法例外仍通过。数值可信时只补受影响的渲染。 |
+| P0-4　F004/F005 队列持久化 | 读取（`modules/submitter/queue_store.py`）会跳过无法解析的项，反选候选时可将格式异常的正式队列写成空列表。保存（`modules/submitter/queue_store.py`）只看进程内上次写入内容和文件存在性。外部改动后，勾选回执与再次读取可能相反。 | 先校验容器和每项结构，兼容约定的旧字段。异常时保留原件，报字段与行号，阻止覆盖。让所有写入方在同一跨进程锁下完成读、校验、修改和原子替换。外部变化时让缓存失效，过期操作按版本显式冲突。可参考结果图版本检查（`modules/control_plane/odb_result_graphs.py`）。 | 损坏输入触发写操作后原件逐字节不变。两个服务交错写、旧界面写入和原子替换异常后，已确认的勾选与重开状态一致或收到明确冲突。调度、外部纳管、依赖和历史格式回归通过。 |
+
+### 第二阶段　让长任务可见、可恢复
+
+下表保留修复前的观察值。单项缓存、失败停止派发和单次汇总写入随 P0-2 改进。P1 在同一控制面增加按操作与路径合并的最新变化，WinUI 按序号更新已有模型和侧栏节点。跨后台重启只复用重新核对通过的缓存。远端作业以已持久保存的启动意图区分明确失败与身份待核对。分组队列保留子操作进度摘要，实时子日志由独立请求读取，父状态控制命令与退出许可。[接口及兼容性](../api-contract.md#结构读取与分组回执) · [实现与验证范围](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段长任务与恢复)
+
+| 范围 | 现有证据 | 建议与验收条件 |
+|---|---|---|
+| P1-1　F016/F022 结构扫描 | 扫描器（`modules/postprocessor/runner.py`）一次提交全部任务，在池退出之后才处理普通异常。每次完成重写累计报告，初始缓存等扫描函数返回才保存。单线程第 2 项抛错，10 项全部启动，初始缓存为 0。进度转发（`modules/postprocessor/postprocess_execution.py`）只有数字与文件名，页面（`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs`）直到整批成功才应用结构。 | 限制待执行数量，在池内处理失败和取消。每项核对源身份后独立存盘，用操作 ID、路径、递增序号返回状态变化。主表和左侧树使用同一份模型状态，分开显示兼容性和结构读取。硬失败停止投递，可继续的单模型错误单列。重开后只补未完成项。保留已成功项和用户选择，末尾再生成完整报告。 |
+| P1-2　F010 远端回执 | 工作目录回执（`modules/control_plane/remote_jobs.py`）缺字段触发 `KeyError`，完成回调（`modules/control_plane/remote_job_recovery.py`）未处理该异常。后台任务已结束，作业仍显示启动中，阻止安全退出。 | 在边界验证每个命令的必需字段及类型。完成回调兜底记录异常。写入提交意图前明确失败，意图已落盘而结果未知时保留原身份核对，严禁自动重提。模拟缺字段、断连、迟到回执和重复请求，核对启动次数与退出许可。 |
+| P1-3　F022 分组恢复 | 父队列（`modules/control_plane/postprocess_group_queue.py`）已持久化，子操作保存在当前进程（`modules/control_plane/postprocessing.py`）。重建管理器后父队列仍为成功，按旧 ID 查询子操作却返回未找到。页面读取子日志（`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.GroupQueue.cs`）与读取父状态共用异常处理，可能导致停止轮询和禁用操作。后台复现，界面影响为代码推断。 | 父记录保留阶段、结论、摘要及最后日志位置。分开处理子日志不可用和父队列不可用。仍需核对的父状态继续阻止危险操作。测试成功、暂停、中断三态重启，以及旧子任务响应晚到。 |
+
+### 第三阶段　按测量值削减等待
+
+下列三项为审查时基线。[实施与测量记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)和[读取协议](../api-contract.md#队列增量与结果分页)记录当前实现。队列的读取修订只保留一个进程内基线，写入仍按存储版本校验。结果页在同一只读快照执行验证、计数与查询。并行上限属于活跃子操作，由 Qt-free 控制面校验，调度器按名额派发；工作进程和入队参数保持独立。
+
+1. **F004/F005 队列。** 页面（`winui/AbaqusTools.WinUI/Pages/JobQueuePage.xaml.cs`）已有行级更新和过期响应保护，但约每 1.5 秒仍取完整运行快照（`modules/control_plane/local_queue_runtime.py`）。勾选丢失与后台开销应分别验证。先实现按修订号返回未变化，再支持增删和行补丁，序号断开才拉全量。测空闲传输量、单行变化次数、选区和滚动位置。
+2. **F021 结果浏览。** 索引读取（`modules/postprocessor/result_index.py`）先返回全部有序行，分页（`modules/control_plane/results.py`）再逐条投影筛选。先将常用排序、目录范围和分页下推给 SQLite，复用同一索引版本的统计结果。验证中文及大小写检索、同名稳定排序、共享资产合并、总数、首尾页和翻页无漏项。保留索引损坏检查。
+3. **F017/F020/F022 并发。** 先按阶段分别计时，记录等待、实际运行数、读取量、内存峰值、命中率和失败重试。现有分组队列（`modules/control_plane/postprocess_group_queue.py`）逐组执行，组内有独立工作池。若增加运行时调整，降低上限时等待现有进程自然结束，提高时仅对尚未派发的成员生效。界面分别显示上限、运行数和等待原因。用相同输入及冷暖缓存分别对比，数值、图例和帧序必须一致。
+
+### 持续迁移与维护边界
+
+| 现有边界 | 优先拆分点 | 必须保留的行为 |
+|---|---|---|
+| WinUI 页面与 HTTP 客户端 | `OdbPostprocessingPage` 已跨 14 个 C# 文件、4,336 行，`ControlPlaneHost` 跨 7 个文件、3,938 行。先抽取扫描状态合并、子任务观察及日志缓冲，再按作业、远端、ODB、结果拆分客户端。 | 页面负责渲染和输入，后台负责执行事实。复用作业概览的 `RuntimeLogUpdateState`，测试换页、选择文本、滚动、筛选隐藏选择和关闭期间晚到响应。 |
+| Python 路由与业务层 | POST 分派（`modules/control_plane/server.py`）集中在单个约 280 行方法。先按域提取请求处理器，复用同一鉴权、错误响应、退出准入和幂等规则。提交端与后处理端通过 CPU 策略、配置及进程执行相互引用，先抽离无界面依赖的共用能力。 | 路由和字段保持兼容，每次迁移一个端点族。用 C# 客户端和 Python HTTP 测试共同验证。禁止将 Qt 依赖引入控制面。 |
+| Abaqus 脚本与旧工作台 | 20 个 worker 文件中 9 个含 `exec(compile(...))`。部分依赖源码替换，兼容检查还保留仅供匹配的注释（`modules/postprocessor/abaqus_scripts/extract_job_worker_base.py`）。将选帧、视图、截面、渲染分步改为显式函数和版本适配。Qt 与原生的组执行逻辑先共用纯函数。 | 每一步以旧版对照同一合法样例的集合、步帧、坐标、符号、数值和图像。以实际单元族决定算法，缺失输出继续明确失败。真实样例和独立安装验证前保留 PySide6 回退入口。 |
+
+建议在上述可靠性验证后扩展用户功能。优先提供按失败成员或阶段重试、单独重绘、分组统一色标与单模型色标切换及越界提醒。图例变化只使相关渲染失效，影响数值的参数变化必须重新提取。下一步再将重启动曲线拼接和按模型组织的历程工作簿纳入可重复的导出流程，明确时间接续、重叠帧、单位及缺列规则。上述均为产品方向，不涉及实际工程数据操作。
+
+### 如何判断可以发布
+
+建议按改动范围组合下列检查，每次记录同一候选版本、测试输入、回执和未验证项。旧版回执只作对照。
+
+1. **每次合入。** 将 P0/P1 的复现条件变为正式回归，按[工作流](../05-development/WORKFLOW.md)执行控制面、C# 契约、WinUI 构建及文档导航检查。测试临时目录必须解析到项目 G 盘的 `GPTWork`。固定 Ruff 检查配置并逐项处理存量提示。
+2. **涉及界面或任务恢复。** 用隔离配置在原生窗口核对选择、筛选、日志、运行中换页和重开，区分与原后台重连及重启后台。远端提交恢复需在受控 SSH 环境核对同一身份的提交次数。
+3. **涉及算法、缓存或打包 worker。** 用同一批获准只读的基准输入，比较源码、候选包与已确认基准的关键数值、输出完整性和图例。分别记录冷启动、命中缓存及中途取消。缺少真实环境时保留待验标记。
+4. **发布候选。** 复用 [发布构建](../05-development/RELEASE.md)和[安装检查](../05-development/INSTALLATION.md)，核对冻结后台无 Qt、包内 worker 与清单一致，独立无开发环境的 Windows 机器可安装、升级、启动和卸载且保留用户文件。版本与回执一致后再评估关停旧入口。

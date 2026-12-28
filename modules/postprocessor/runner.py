@@ -4,9 +4,10 @@ import hashlib
 import json
 import tempfile
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Mapping, NamedTuple
 
 from modules.common.json_io import json_file_lock
 from modules.submitter.cpu_policy import logical_cpu_count
@@ -22,9 +23,34 @@ from .cache import (
 )
 from .compatibility_results import ordered_compatibility_rows
 from .config import abaqus_script, save_json
-from .process_runner import *
-from .process_runner import ProcessCancelled, ProcessController, run_process
+from .parallel_activity import dispatch
+from .process_runner import (
+    LogCallback,
+    ProcessCancelled,
+    ProcessController,
+    run_process,
+)
+from .process_runner import (
+    is_process_startup_noise as is_process_startup_noise,
+)
+from .process_runner import (
+    render_group_contours as render_group_contours,
+)
+from .process_runner import (
+    run_job as run_job,
+)
+from .process_runner import (
+    scan_field_ranges as scan_field_ranges,
+)
 from .runner_parallel import MultiProcessController
+from .source_identity import (
+    OdbSourceChangedError,
+    OdbSourceIdentity,
+    capture_odb_identity,
+    require_odb_identity,
+)
+
+ScanEvent = Callable[[Path, str, str, dict | None], None]
 
 
 def _load_json_report(path: Path) -> dict:
@@ -78,6 +104,23 @@ class UpgradeBatchController:
             self._stop_requested = True
 
 
+def _scan_source_errors(
+    paths: Iterable[Path],
+    identities: Mapping[Path, OdbSourceIdentity],
+    scan_event: ScanEvent | None,
+) -> list[str]:
+    """Invalidate every changed row, even when a different worker stopped the batch."""
+    errors = []
+    for path in paths:
+        try:
+            require_odb_identity(path, identities[path])
+        except OdbSourceChangedError as error:
+            if scan_event:
+                scan_event(path, "failed", str(error), None)
+            errors.append(str(error))
+    return errors
+
+
 def scan_folder(
     abaqus_command: str,
     odb_folder: Path,
@@ -88,272 +131,268 @@ def scan_folder(
     parallel_workers: int = 1,
     force_rescan: bool = False,
     abaqus_version: str = "",
+    *,
+    source_identities: Mapping[Path, OdbSourceIdentity] | None = None,
+    scan_event: ScanEvent | None = None,
 ) -> dict:
+    """Publish a structure report only after checking every source against its original identity."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    output = cache_dir / "scan_report.json"
+    folder = odb_folder.resolve()
     selected = (
-        None
+        [path.resolve() for path in sorted(folder.iterdir()) if path.suffix.lower() == ".odb" and path.is_file()]
         if selected_paths is None
         else [Path(value).resolve() for value in selected_paths]
     )
-    workers = max(1, min(int(parallel_workers), logical_cpu_count()))
-    if selected is not None:
-        version = str(abaqus_version or abaqus_command)
-        scan_snapshot = {
-            "scanner": "scan_odb",
-            "structure_catalog_version": 1,
-            "schema_version": CACHE_SCHEMA_VERSION,
-        }
-        config_hash = stable_config_hash(scan_snapshot)
-        fingerprints: dict[str, str] = {}
-        results: dict[str, dict] = {}
-        misses: list[Path] = []
-        for path in selected:
-            fingerprint = quick_odb_fingerprint(path)
-            fingerprints[str(path)] = fingerprint
-            cached = None if force_rescan else load_json_cache(
-                cache_dir,
-                "initial",
-                fingerprint,
-                version,
-                config_hash,
-            )
-            if cached is None:
-                misses.append(path)
-                if log:
-                    log(f"CACHE_MISS|initial|{path.name}")
-                continue
-            item = dict(cached)
-            item.update(
-                {
-                    "path": str(path),
-                    "content_fingerprint": fingerprint,
-                    **odb_file_metadata(path),
-                }
-            )
-            results[str(path)] = item
-            if log:
-                log(f"CACHE_HIT|initial|{path.name}|{fingerprint[:12]}")
+    activity = getattr(controller, "activity", None)
+    if activity and selected_paths is not None:
+        activity.begin("结构读取", len(selected))
+        original_event = scan_event
 
-        if log:
-            log(f"SCAN_DISCOVERED|{len(selected)}")
-            for completed, path in enumerate(
-                (path for path in selected if str(path) in results), 1
-            ):
-                log(f"SCAN_DONE|{completed}|{len(selected)}|{path.name}")
+        def record(path, status, message, item):
+            if status != "running":
+                activity.report(path, status)
+            if original_event:
+                original_event(path, status, message, item)
 
-        scanned_payload = {"odbs": [], "cancelled": False}
-        if misses:
-            cached_count = len(results)
-            scanned_payload = _scan_selected_paths_parallel(
-                abaqus_command,
-                odb_folder.resolve(),
-                cache_dir,
-                output,
-                misses,
-                min(workers, len(misses)),
-                log,
-                controller,
-                progress_start=cached_count,
-                progress_total=len(selected),
-                emit_discovered=False,
-            )
-            for item in scanned_payload.get("odbs", []):
-                path = Path(item["path"]).resolve()
-                fingerprint = fingerprints[str(path)]
-                enriched = dict(item)
-                enriched.update(
-                    {
-                        "path": str(path),
-                        "content_fingerprint": fingerprint,
-                        **odb_file_metadata(path),
-                    }
+        scan_event = record
+    identities = {}
+    unavailable = []
+    for path in selected:
+        if scan_event and controller is not None and controller.cancel_requested:
+            raise ProcessCancelled("ODB structure scan cancelled")
+        if source_identities is None:
+            try:
+                identities[path] = capture_odb_identity(path)
+            except (OSError, OdbSourceChangedError) as error:
+                if not scan_event:
+                    raise
+                message = f"无法确认 ODB 来源：{path}，{error}"
+                scan_event(path, "failed", message, None)
+                unavailable.append(message)
+        else:
+            expected = source_identities.get(path)
+            if expected is None or expected.path != path:
+                raise OdbSourceChangedError(f"ODB 路径与预检查时不一致：{path}")
+            identities[path] = expected
+
+    # Even two simultaneous scans of the same paths must have separate worker files.
+    with tempfile.TemporaryDirectory(dir=cache_dir, prefix=".odb-scan-") as directory:
+        scratch = Path(directory).resolve()
+        report = scratch / "scan_report.json"
+        if selected_paths is None:
+            # Keep the legacy whole-folder single-process scan and partial cancellation report.
+            try:
+                run_process(
+                    [abaqus_command, "python", str(abaqus_script("scan_odb.py")),
+                     "--folder", str(folder), "--output", str(report)],
+                    scratch, log, controller,
                 )
-                results[str(path)] = enriched
-                if not enriched.get("error"):
-                    save_json_cache(
-                        cache_dir,
-                        "initial",
-                        path,
-                        fingerprint,
-                        version,
-                        enriched,
-                        config_hash=config_hash,
-                        config_snapshot=scan_snapshot,
-                    )
+            except ProcessCancelled:
+                if not report.is_file():
+                    raise
+                payload = _load_json_report(report)
+                payload["cancelled"] = True
+            else:
+                payload = _load_json_report(report)
+        else:
+            workers = max(1, min(int(parallel_workers), logical_cpu_count()))
+            payload = _scan_selected_paths_parallel(
+                abaqus_command, folder, cache_dir, scratch, list(identities), workers, log, controller,
+                identities=identities, force_rescan=force_rescan, version=str(abaqus_version or abaqus_command),
+                scan_event=scan_event,
+            )
+            if unavailable:
+                unavailable.extend(_scan_source_errors(identities, identities, scan_event))
+                raise OdbSourceChangedError("\n".join(unavailable))
 
-        ordered = [results[str(path)] for path in selected if str(path) in results]
-        payload = {
-            "folder": str(odb_folder.resolve()),
-            "discovered_count": len(selected),
-            "odb_count": len(selected),
-            "completed_count": len(ordered),
-            "cancelled": bool(scanned_payload.get("cancelled", False)),
-            "selected_paths": [str(path) for path in selected],
-            "odbs": ordered,
-            "parallel_workers": min(workers, max(len(misses), 1)),
-            "cache_root": str(cache_dir),
-            "cache_hits": len(selected) - len(misses),
-        }
-        save_json(output, payload)
-        if log:
-            log(f"SCAN_FINISHED|{len(ordered)}|{len(selected)}")
-        return payload
-    arguments = [
-        abaqus_command,
-        "python",
-        str(abaqus_script("scan_odb.py")),
-        "--folder",
-        str(odb_folder),
-        "--output",
-        str(output),
-    ]
-    if selected is not None:
-        selection_path = cache_dir / "scan_selection.json"
-        paths = [str(value) for value in selected]
-        selection_path.write_text(
-            json.dumps({"folder": str(odb_folder.resolve()), "paths": paths}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        arguments.extend(["--selection", str(selection_path)])
-    try:
-        run_process(arguments, cache_dir, log, controller)
-    except ProcessCancelled:
-        if not output.exists():
-            raise
-        with output.open("r", encoding="utf-8") as stream:
-            payload = json.load(stream)
-        payload["cancelled"] = True
-        return payload
-    with output.open("r", encoding="utf-8") as stream:
-        return json.load(stream)
+        rows = payload.get("odbs") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("path"), str) for row in rows
+        ):
+            raise RuntimeError(f"ODB 结构扫描报告格式错误：{folder}")
+        # Explicit rows already use the original absolute path. Re-resolving a
+        # replaced link here would bypass the per-row source checks below.
+        returned = [Path(row["path"]) for row in rows]
+        if selected_paths is None:
+            returned = [path.resolve() for path in returned]
+        if (not set(returned).issubset(selected)
+                or (not payload.get("cancelled") and sorted(returned) != sorted(selected))):
+            raise RuntimeError(f"扫描结果与请求的 ODB 列表不一致：{folder}")
+        if selected_paths is not None:
+            save_json(report, payload)
+        output = cache_dir / "scan_report.json"
+        with json_file_lock(output):
+            errors = _scan_source_errors(returned, identities, scan_event)
+            if errors:
+                raise OdbSourceChangedError("\n".join(errors))
+            if controller is not None and controller.cancel_requested:
+                payload["cancelled"] = True
+            if not payload.get("cancelled"):
+                report.replace(output)
+    if selected_paths is not None and log:
+        log(f"SCAN_FINISHED|{len(rows)}|{len(selected)}")
+    return payload
 
 
 def _scan_selected_paths_parallel(
     abaqus_command: str,
     odb_folder: Path,
     cache_dir: Path,
-    output: Path,
+    scratch: Path,
     selected_paths: list[Path],
     workers: int,
     log: LogCallback | None,
     controller: ProcessController | MultiProcessController | None,
     *,
-    progress_start: int = 0,
-    progress_total: int | None = None,
-    emit_discovered: bool = True,
+    identities: Mapping[Path, OdbSourceIdentity],
+    force_rescan: bool,
+    version: str,
+    scan_event: ScanEvent | None = None,
 ) -> dict:
-    """Scan selected ODBs in independent Abaqus Python processes."""
-
+    """Cache each verified result independently, without exposing a partial batch report."""
     total = len(selected_paths)
-    displayed_total = progress_total if progress_total is not None else total
-    results: dict[str, dict] = {}
-    completed = 0
-    completion_lock = threading.Lock()
+    scan_snapshot = {
+        "scanner": "scan_odb",
+        "structure_catalog_version": 1,
+        "schema_version": CACHE_SCHEMA_VERSION,
+    }
+    config_hash = stable_config_hash(scan_snapshot)
+    results: dict[Path, dict] = {}
+    misses: list[Path] = []
+    failures: list[str] = []
 
-    def report(cancelled: bool = False) -> dict:
-        ordered = [
-            results[str(path)]
-            for path in selected_paths
-            if str(path) in results
-        ]
-        payload = {
-            "folder": str(odb_folder),
-            "discovered_count": total,
-            "odb_count": total,
-            "completed_count": len(ordered),
-            "cancelled": cancelled,
-            "selected_paths": [str(path) for path in selected_paths],
-            "odbs": ordered,
-            "parallel_workers": workers,
-        }
-        save_json(output, payload)
-        return payload
+    def enrich(path: Path, item: dict) -> dict:
+        identity = identities[path]
+        return dict(
+            item, path=str(path), odb_path=str(path), content_fingerprint=identity.fingerprint,
+            file_size=identity.size, mtime_ns=identity.mtime_ns,
+        )
 
-    def scan_one(index: int, path: Path) -> tuple[str, dict]:
+    for path in selected_paths:
+        if controller is not None and controller.cancel_requested:
+            break
+        identity = identities[path]
+        cached = None if force_rescan else load_json_cache(
+            cache_dir, "initial", identity.fingerprint, version, config_hash,
+            source_identity=identity,
+        )
+        if cached is None or cached.get("error"):
+            misses.append(path)
+            if log:
+                log(f"CACHE_MISS|initial|{path.name}")
+            continue
+        try:
+            require_odb_identity(path, identity)
+        except OdbSourceChangedError as error:
+            if scan_event:
+                scan_event(path, "failed", str(error), None)
+            failures.append(str(error))
+            continue
+        results[path] = enrich(path, cached)
+        if scan_event:
+            scan_event(path, "cached", "已复用结构缓存", results[path])
+        if log:
+            log(f"CACHE_HIT|initial|{path.name}|{identity.fingerprint[:12]}")
+
+    cached_count = len(results)
+    if log:
+        log(f"SCAN_DISCOVERED|{total}")
+        for done, path in enumerate((path for path in selected_paths if path in results), 1):
+            log(f"SCAN_DONE|{done}|{total}|{path.name}")
+
+    def scan_one(index: int, path: Path) -> dict:
         if controller is not None and controller.cancel_requested:
             raise ProcessCancelled("Process cancelled by user")
-        digest = hashlib.sha1(str(path).casefold().encode("utf-8")).hexdigest()[:10]
-        job_dir = cache_dir / "initial_scan" / f"{index:04d}_{digest}"
-        job_dir.mkdir(parents=True, exist_ok=True)
+        job_dir = scratch / f"{index:04d}"
+        job_dir.mkdir()
         selection_path = job_dir / "scan_selection.json"
         result_path = job_dir / "scan_report.json"
-        save_json(
-            selection_path,
-            {"folder": str(odb_folder), "paths": [str(path)]},
-        )
-        result_path.unlink(missing_ok=True)
+        save_json(selection_path, {"folder": str(odb_folder), "paths": [str(path)]})
         if log:
-            log(
-                f"SCAN_START|{progress_start + index}|"
-                f"{displayed_total}|{path.name}"
-            )
+            log(f"SCAN_START|{cached_count + index}|{total}|{path.name}")
 
         def child_log(message: str) -> None:
             if log and not message.startswith("SCAN_") and not message.startswith('{"output"'):
                 log(f"[{path.name}] {message}")
 
+        identity = identities[path]
+        require_odb_identity(path, identity)
         run_process(
             [
-                abaqus_command,
-                "python",
-                str(abaqus_script("scan_odb.py")),
-                "--folder",
-                str(odb_folder),
-                "--output",
-                str(result_path),
-                "--selection",
-                str(selection_path),
+                abaqus_command, "python", str(abaqus_script("scan_odb.py")),
+                "--folder", str(odb_folder), "--output", str(result_path),
+                "--selection", str(selection_path),
             ],
-            job_dir,
-            child_log,
-            controller,
+            job_dir, child_log, controller,
         )
-        payload = _load_json_report(result_path)
-        odbs = payload.get("odbs", [])
-        if len(odbs) != 1:
-            raise RuntimeError(f"ODB 扫描未返回唯一结果：{path}")
-        return str(path), odbs[0]
+        require_odb_identity(path, identity)
+        odbs = _load_json_report(result_path).get("odbs", [])
+        if (not isinstance(odbs, list) or len(odbs) != 1 or not isinstance(odbs[0], dict)
+                or not isinstance(odbs[0].get("path"), str) or Path(odbs[0]["path"]).resolve() != path):
+            raise RuntimeError(f"ODB 扫描未返回匹配的唯一结果：{path}")
+        item = enrich(path, odbs[0])
+        if not item.get("error"):
+            save_json_cache(
+                cache_dir, "initial", path, identity.fingerprint, version, item,
+                config_hash=config_hash, config_snapshot=scan_snapshot, source_identity=identity,
+            )
+        return item
 
-    if log and emit_discovered:
-        log(f"SCAN_DISCOVERED|{displayed_total}")
-    try:
-        with ThreadPoolExecutor(
-            max_workers=workers, thread_name_prefix="odb-initial-scan"
-        ) as executor:
-            futures = {
-                executor.submit(scan_one, index, path): path
-                for index, path in enumerate(selected_paths, 1)
-            }
-            for future in as_completed(futures):
-                path = futures[future]
-                try:
-                    result_path, item = future.result()
-                except ProcessCancelled:
-                    continue
-                results[result_path] = item
-                with completion_lock:
-                    completed += 1
-                    done = completed
-                report(False)
-                if log:
-                    log(
-                        f"SCAN_DONE|{progress_start + done}|"
-                        f"{displayed_total}|{path.name}"
-                    )
-    except Exception:
-        if controller is not None:
-            controller.cancel()
-        raise
+    workers = min(workers, max(len(misses), 1))
+    cancelled = False
+    hard_error = None
+    def started(path):
+        if scan_event:
+            scan_event(path, "running", "正在读取 ODB 结构", None)
 
-    cancelled = bool(controller is not None and controller.cancel_requested)
-    payload = report(cancelled)
-    if log and emit_discovered:
-        log(
-            f"SCAN_FINISHED|{progress_start + payload['completed_count']}|"
-            f"{displayed_total}"
-        )
-    return payload
+    def received(path, future):
+        nonlocal cancelled, hard_error
+        try:
+            item = future.result()
+        except ProcessCancelled:
+            cancelled = True
+            return False
+        except OdbSourceChangedError as error:
+            if scan_event:
+                scan_event(path, "failed", str(error), None)
+            failures.append(str(error))
+            return
+        except Exception as error:
+            if scan_event:
+                scan_event(path, "failed", str(error), None)
+            if hard_error is None:
+                hard_error = error
+                if controller is not None:
+                    controller.cancel()
+            return False
+        results[path] = item
+        if scan_event:
+            error_text = item.get("error")
+            scan_event(path, "failed" if error_text else "succeeded", error_text or "已读取结构", item)
+        if log:
+            log(f"SCAN_DONE|{len(results)}|{total}|{path.name}")
+
+    dispatch(misses, workers, controller, "odb-initial-scan", scan_one, received, on_start=started)
+    if failures or hard_error is not None:
+        if scan_event:
+            failures.extend(_scan_source_errors(results, identities, scan_event))
+        if hard_error is not None:
+            raise hard_error
+        raise OdbSourceChangedError("\n".join(failures))
+
+    ordered = [results[path] for path in selected_paths if path in results]
+    return {
+        "folder": str(odb_folder),
+        "discovered_count": total,
+        "odb_count": total,
+        "completed_count": len(ordered),
+        "cancelled": cancelled or bool(controller is not None and controller.cancel_requested),
+        "selected_paths": [str(path) for path in selected_paths],
+        "odbs": ordered,
+        "parallel_workers": workers,
+        "cache_root": str(cache_dir),
+        "cache_hits": cached_count,
+    }
 
 
 def _unique_sibling_path(source_path: Path, suffix: str) -> Path:

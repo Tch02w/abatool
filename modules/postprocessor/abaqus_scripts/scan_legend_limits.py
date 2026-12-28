@@ -124,7 +124,8 @@ def longitudinal_data(config, assembly):
 
 def active_specs(config):
     return tuple(spec for spec in SPECS
-                 if config.get("reinforcement_mode", "required") != "none" or spec[2] != "rebar")
+                 if ("scan_fields" not in config or spec[0] in config["scan_fields"])
+                 and (config.get("reinforcement_mode", "required") != "none" or spec[2] != "rebar"))
 
 
 def unavailable_reason(frame, variable, concrete_region):
@@ -148,7 +149,9 @@ def scan(config):
     _pile_labels, concrete_centroids = element_data(assembly, concrete_region)
     z_values = [point[2] for point in concrete_centroids.values()]; z_min, z_max = min(z_values), max(z_values)
     material = str(config.get("longitudinal_material", "HRB400")).strip()
-    rebar_labels, rebar_centroids = longitudinal_data(config, assembly)
+    rebar_labels, rebar_centroids = {}, {}
+    if "scan_fields" not in config or any(spec[2] == "rebar" for spec in active_specs(config)):
+        rebar_labels, rebar_centroids = longitudinal_data(config, assembly)
 
     names = list(odb.steps.keys()); start = names.index(config["start_step"]); end = names.index(config["end_step"])
     time_offsets, running = {}, 0.0
@@ -224,6 +227,15 @@ def scan(config):
         "first_observed_candidate_sequence_index": first_observed,
         "damage_threshold": damage_threshold, "coverage_threshold": coverage_threshold,
         "first_fracture_sequence_index": first_fracture, "prefracture_sequence_index": before}}
+    if "output_selection" in config:
+        import importlib.util
+        module_spec = importlib.util.spec_from_file_location(
+            "selected_values", os.path.join(os.path.dirname(base_path), "selected_values.py")
+        )
+        reader = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(reader)
+        reader.add_values(odb, config, result)
+        result["longitudinal_labels"] = rebar_labels
     odb.close(); return result
 
 

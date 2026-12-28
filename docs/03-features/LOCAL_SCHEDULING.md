@@ -97,6 +97,35 @@ WinUI 的正式队列由 Qt-free Python 控制面调度。`LocalQueueScheduling`
 
 存储或线程启动失败会暂停新派发并在队列显示原因。启动失败释放未启动分配；运行中进度保存失败继续监控原执行器；最终结果保存失败保留未收尾状态，每 5 秒重试保存，绝不重新运行计算。保存成功后由用户重新开始队列。停止队列只停止派发；终止请求继续沿用自有执行器的合作停止。后台继续和关闭协议见 [退出说明](UI_INTERACTION.md)。
 
+### 队列文件的事务与旧格式
+
+控制面处理作业命令、运行状态写回和外部扫描合并时，先取得服务锁，再取得队列旁的 `joblist.json.lock` 文件锁，在同一事务内读取、校验、变更并原子替换。慢速外部扫描仍在锁外运行。写回前比较文件内容的 SHA-256，检测到不遵守锁协议的外部写入会报冲突。锁能够约束共同遵循该协议的进程，不能阻止任意程序在最后一次核对和替换之间抢写。不要在应用运行期间直接编辑队列文件。锁文件可以保留，文件存在本身不代表正在占用。
+
+旧 PySide6 工作台按加载时的文件版本保存，成功后更新版本。其他窗口已写入时，旧窗口拒绝覆盖并在历史中提示冲突。旧窗口读取失败时不会在关闭时写回空队列。WinUI 的编辑框还会核对打开时的作业设置版本，批量设置先核对全部所选行，再一起保存。冲突时关闭编辑框并刷新，比较最新内容后重新编辑。详见[队列编辑与冲突](../api-contract.md#队列编辑与冲突f004f005f011)。
+
+文件不存在表示尚未建立队列。兼容只含一个队列的旧文件，允许缺失可选字段，保留根对象及现有条目中的未知扩展字段。旧记录缺少 `item_id` 时，同一文件版本内按所在列表及位置生成稳定标识，首次正常修改时写入。已有文件若无法解析、包含重复 JSON 键、队列字段不是数组、条目结构或字段类型错误、出现空白或重复的行标识，读取时报告错误，拒绝部分载入和覆盖。恢复方式为先将异常原件单独备份，修复文件或恢复可信备份，再刷新控制面或重开旧工作台。
+
+实现见 `modules/submitter/queue_store.py` 与 `modules/control_plane/job_queue_commands.py`。回归见 `tests/control_plane/test_queue_integrity.py`、`tests/submitter/test_queue_store.py`、`tests/control_plane/test_queue_write_contention.py` 和 `tests/winui_host/QueueDirectoryChecks.cs`。
+
+## 作业队列的增量刷新（F004/F005）
+
+WinUI 的「作业队列」每约 1.5 秒查询一次。空闲时保留候选勾选、两张表的选中行和滚动位置。某项的状态、资源或备注有变化时，按 `itemId` 更新对应行。增删或调整顺序时保留仍存在的行对象，重新计算序号。手动刷新、执行队列命令或重新进入页面后，首次轮询会重建基线。
+
+| 查询 | 返回及处理方式 |
+|---|---|
+| `GET /api/v1/local-queue-runtime` | 兼容原有调用方，返回完整队列、调度状态和运行操作日志。作业概览继续使用此接口。 |
+| `?afterRevision=0` | 返回页面所需的完整队列和调度信息，附修订号 `revision`。轮询不传 `operations` 日志。 |
+| `?afterRevision=<上次修订号>` | 内容相同只返回 `schemaVersion`、`revision`、`unchanged=true`。变化时返回 `baseRevision`、新修订号、调度状态和队列统计。两个行数组只含新增或内容变化的完整行。 |
+| 读取锁忙且请求带 `Prefer: wait=0` | 返回 `refreshPending=true`。页面等待下轮，保留原游标和列表。 |
+
+顺序或成员变化时才附带 `candidateOrder` 或 `queueOrder`。数组表示该列表更新后的全部行 ID，缺席表示顺序和成员不变，空数组表示清空。只因前面删除了一条而改变序号的行无需重发。轮询修订号由后台实例 ID 和递增序号组成，与编辑冲突检查的 `editRevision`、队列文件版本相互独立。后台只保留最近一次投影，重启或其他客户端已推进版本时直接返回完整基线。客户端先核对基线、连续序号、行身份与数量，再一起应用两个列表。补丁断档或内容不匹配时重读完整基线；连接到不支持增量查询的旧后台时回退到无参查询。迟到的响应沿用命令版本检查，不能覆盖后提交的修改。
+
+后台仍会逐次读取队列文件内容并核对版本，文件大小、修改时间相同也能检测外部改写。空闲且无时效性内存观测时复用已校验的投影。有 `observed` 内存记录时重算其时效，扫描占用和调度信息每次单独核对。损坏文件继续报错，不会用旧投影掩盖错误。
+
+实现入口为 `modules/submitter/queue_store.py` 的 `load_joblist_if_changed`、`JobQueueService.poll_snapshot`、`LocalQueueRuntimeManager.snapshot`、`modules/control_plane/local_queue_changes.py` 的 `LocalQueueChanges.observe`、`ControlPlaneHost.GetLocalQueueUpdateAsync`、`LocalQueueRuntimeSnapshot.TryApplyChanges` 和 `JobQueuePage.RefreshRuntimeAsync`。回归见 `tests/control_plane/test_local_queue_changes.py`、`tests/winui_host/QueueRevisionChecks.cs`。
+
+在隔离的 WinUI 实窗与本机 HTTP 后台中，60 个候选和 60 个正式作业的原始运行快照为 124,159 字节。连续空闲响应各 84 字节，单条备注变化为 1,568 字节，同时新增一项并删除另一项为 3,194 字节。这些是该合成队列的 JSON 正文字节数，不含 HTTP 头。测试跳过一版后收到完整基线，两张表第 35 行的选中状态、候选勾选与滚动位置均保持，未启动求解。
+
 ## 外部作业扫描与并发修改
 
 在正式队列的「工作目录 → 扫描」读取外部作业。扫描期间 API 的 `externalScanActive` 为 true，页面显示「扫描中…」并禁止重复启动；状态读取返回最近已保存的队列，不等待进程枚举、目录检查或日志诊断。同一后台只进行一轮外部扫描，多目录共用一次进程列表。重复手动请求返回 409 `EXTERNAL_SCAN_BUSY`，周期扫描遇忙跳过本轮。

@@ -157,6 +157,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         Root = root.Trim(),
         ParallelWorkers = output.ParallelWorkers,
         ForceRescan = forceRescan,
+        OutputSelection = output.OutputSelection,
         FullTimehistoryFreebody = output.FullTimehistory,
         RebarMethod = output.RebarMethod,
         ExpectedLongitudinalRebarCount = output.ExpectedRebarCount,

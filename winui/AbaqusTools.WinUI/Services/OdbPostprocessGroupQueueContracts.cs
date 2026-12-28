@@ -25,9 +25,28 @@ public sealed class OdbPostprocessGroupQueueItem
     public bool Standalone { get; init; }
     public string Status { get; init; } = "";
     public string? ChildOperationId { get; init; }
+    public OdbPostprocessChildSummary? ChildSummary { get; init; }
     public string Message { get; init; } = "";
     public OdbPostprocessRunCreateRequest? Run { get; init; }
     [JsonRequired] public OdbPostprocessResult Result { get; init; } = new();
+}
+
+// Optional for queues created before the backend persisted child checkpoints.
+public sealed class OdbPostprocessChildSummary
+{
+    public string Phase { get; init; } = "";
+    public int Percent { get; init; }
+    public long LogPosition { get; init; }
+    public DateTimeOffset? LastLogAt { get; init; }
+    public string LogSummary { get; init; } = "";
+
+    public string DisplayText()
+    {
+        var progress = $"{Phase} · {Math.Clamp(Percent, 0, 100)}%";
+        if (LogPosition <= 0) return progress;
+        var time = LastLogAt is { } stamp ? $"[{stamp.ToLocalTime():HH:mm:ss}] " : "";
+        return $"{progress} · 日志第 {LogPosition} 条 · {time}{LogSummary}";
+    }
 }
 
 public sealed class OdbPostprocessGroupQueueSnapshot

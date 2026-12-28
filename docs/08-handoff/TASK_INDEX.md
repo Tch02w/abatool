@@ -1,5 +1,19 @@
 # 任务索引
 
+2026-12-28 TASK-002 [按变量自选输出](ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f029)（F029，联动 F017、F020、F021、F022）已完成本机双模型核心对照，待独立环境验收。[使用手册](../repowiki/postprocessor.md#按变量选择数据静图和动画) · [接口](../api-contract.md#自选输出变量)
+
+2026-12-23 TASK-002 [第三阶段实测](ACTIVE_TASKS/TASK-002-migration.md#第三阶段实测)和[集成回归](ACTIVE_TASKS/TASK-002-migration.md#第三阶段回归与复现)通过。后续[提速与输出类型](../03-features/POSTPROCESSING.md#按变量输出f029)已优先实现变量选择。
+
+2026-12-23 TASK-002 的[第二阶段真实环境验收](ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)已完成约定的本机、隔离 SSH 和实际节点只读检查。[第三阶段性能与并发](ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)已实现 F004/F005、F021、F016/F017/F020/F022 三项变更。另见[计算资源行刷新与表头](ACTIVE_TASKS/TASK-002-migration.md#计算资源表头和刷新f007f008)。
+
+2026-12-22 TASK-002 的[第二阶段长任务与恢复](ACTIVE_TASKS/TASK-002-migration.md#第二阶段长任务与恢复)已完成 F016/F022 结构扫描进度与续读、F010 远端异常回执和 F022 分组日志恢复。已核对当前 1,543 项 pytest 用例的通过记录、原生界面及本机结构扫描。远端故障使用模拟服务器，尚未做 P1 重新打包后的独立环境验证。
+
+2026-12-22 TASK-002 的[第一阶段可靠性修复](ACTIVE_TASKS/TASK-002-migration.md#第一阶段可靠性修复)已完成开发、隔离验证和[本机真实环境验收](ACTIVE_TASKS/TASK-002-migration.md#第一阶段真实环境验收)。四项 P0 的初始证据见[项目代码审查与复现记录](ACTIVE_TASKS/TASK-002-migration.md#代码审查复现记录)和[开发路线](../02-architecture/SYSTEM_ARCHITECTURE.md#代码审查与开发路线)。
+
+F017/F020/F022 的 D1000 原队列已发出取消请求。GJA-13 的 U100D、U40D_V20D 已按原组色标单独交付，分组云图、两份工况表和模型历程已回读。[D1000 工程提取与截面积复核](ACTIVE_TASKS/TASK-001-postprocessing.md#d1000-工程提取与截面积复核)
+
+F022 的模型工具栏、分组右键、时间戳以及八个 GJA 模型的 65 分钟运行记录见[现场预扫描与模型操作](ACTIVE_TASKS/TASK-001-postprocessing.md#现场预扫描与模型操作)。
+
 打开结果提取器的操作见[使用手册](../repowiki/user-guide.md#odb-后处理)。2026 年 12 月 3 日对最新版的检查见[两份工程的发布结果与组色标](ACTIVE_TASKS/TASK-001-postprocessing.md#60b4882-成品的工程提取与组色标)。
 
 F001/F004/F005/F012/F013/F022 的启动、收尾及故障恢复见[后台启动和任务收尾的存盘开销](ACTIVE_TASKS/TASK-002-migration.md#后台启动和任务收尾的存盘开销)。数字框的第 2 款布局和第 3 款浅底按钮见[正式窗口截图](../repowiki/images/queue-parallel-limit.png)。

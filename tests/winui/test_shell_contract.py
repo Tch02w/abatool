@@ -50,11 +50,28 @@ def test_postprocess_group_queue_poll_preserves_controls_and_updates_both_progre
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
     poll = page.split("private async Task ReadGroupQueueAsync(", 1)[1].split("private void ApplyGroupQueue(", 1)[0]
     assert "GetPostprocessGroupQueueIfChangedAsync(known.OperationId, known.Version) ?? known" in poll
-    assert "GetOdbPostprocessOperationAsync(childId)" in poll
+    parent, child = poll.split("private async Task RefreshGroupLogAsync(", 1)
+    assert "GetOdbPostprocessOperationAsync" not in parent
+    assert "_queueUnconfirmed = true;" in parent
+    assert "_queueUnconfirmed && !explicitRead" in parent
+    assert parent.count("epoch != _groupQueueCommandEpoch") == 2
+    assert page.count("_groupQueueCommandEpoch++;") == 2
+    assert "_queueUnconfirmed = true;" not in child and "_groupQueueTimer.Stop()" not in child
+    assert "_ = RefreshGroupLogAsync(queue);" in page
+    assert "GetOdbPostprocessOperationAsync(childId, token)" in child
     assert "PostprocessProgress.Value = percent" in poll
     assert 'PostprocessPercentText.Text = $"{percent}%"' in poll
     assert "QueryGroupQueueButton.IsEnabled = !_groupQueueCommandBusy;" in page
     assert "finally { _groupQueueReadBusy = false; }" in poll
+
+
+def test_terminal_queue_log_is_read_after_startup_checks_for_an_active_scan() -> None:
+    queue = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "AttachGroupQueueAsync(queue, deferLog: queue.IsTerminal)" in queue
+    assert "if (!_postprocessBusy && !deferLog)" in queue
+    idle = page.split("if (!await RecoverActivePostprocessOperationAsync())", 1)[1].split("await RecoverActiveCompatibilityOperationAsync()", 1)[0]
+    assert "IsTerminal: true" in idle and "RefreshGroupLogAsync(restored)" in idle
 
 
 def test_postprocess_group_queue_rejects_pending_mutations_while_suspended() -> None:
@@ -678,6 +695,38 @@ def test_compute_resource_background_refresh_keeps_toolbar_interactive() -> None
     assert "UpdateButtons();" not in background_refresh
 
 
+def test_resource_samples_update_live_rows_and_use_one_header_viewport() -> None:
+    page = WINUI_ROOT / "Pages" / "ComputeResourcesPage.xaml"
+    code = page.with_suffix(".xaml.cs").read_text(encoding="utf-8")
+    assert "ResourceNodeRow : INotifyPropertyChanged" in code
+    assert "ResourceNodes[i] =" not in code
+    assert "current.UpdateFrom(next)" in code
+    assert "ReferenceEquals(ResourceList.SelectedItem, selected)" in code
+    assert "existing.UpdateDetails(" in code
+    for field in ("CpuDisplay", "MemoryDisplay", "QueueDisplay", "StatusDisplay", "ComputeRoot", "Endpoint"):
+        assert f"Changed(nameof({field}))" in code
+
+    name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    viewport = next(el for el in ET.parse(page).iter() if el.get(name) == "ResourceViewport")
+    assert viewport.get("HorizontalScrollBarVisibility") == "Auto"
+    header = next(el for el in viewport.iter() if el.get(name) == "ResourceColumnHeader")
+    rows = next(el for el in viewport.iter() if el.get(name) == "ResourceList")
+    template = next(el for el in rows.iter() if el.tag.endswith("}Grid"))
+
+    def widths(element):
+        return [el.get("Width") for el in element.iter() if el.tag.endswith("}ColumnDefinition")]
+
+    assert widths(header) == widths(template) and len(widths(header)) == 6
+    assert header.get("Padding") == template.get("Padding")
+    assert header.get("ColumnSpacing") == template.get("ColumnSpacing")
+    assert [el.get("Text") for el in header.iter() if el.tag.endswith("}TextBlock")] == [
+        "资源名称 / 地址", "连接状态", "CPU 占用", "内存占用", "运行 / 等待（个）", "计算目录",
+    ]
+    tips = {el.get("Text"): el.get("ToolTipService.ToolTip", "") for el in header.iter()}
+    assert "整机占用率" in tips["CPU 占用"] and "折算" in tips["CPU 占用"]
+    assert "GB" in tips["内存占用"] and "作业数" in tips["运行 / 等待（个）"]
+
+
 def test_cross_page_remote_menu_checks_transfer_discovery_before_dispatch() -> None:
     page = (WINUI_ROOT / "Pages" / "ComputeResourcesPage.xaml.cs").read_text(encoding="utf-8")
     shell = (WINUI_ROOT / "MainWindow.Commands.cs").read_text(encoding="utf-8").split("private async Task RunRemoteMenuAsync", 1)[1]
@@ -770,9 +819,13 @@ def test_workbench_explorer_tree_template_binds_through_tree_node_content() -> N
         WINUI_ROOT / "Controls" / "WorkbenchExplorerHost.xaml"
     ).read_text(encoding="utf-8")
 
+    template = xaml.split("<TreeView.ItemTemplate>", 1)[1].split("</TreeView.ItemTemplate>", 1)[0]
     for field in ("IconGlyph", "Title", "Subtitle", "Badge"):
-        assert f"{{Binding Content.{field}}}" in xaml
-    assert 'Text="{Binding Title}"' not in xaml
+        assert f"{{Binding Content.{field}}}" in template
+    assert 'Text="{Binding Title}"' not in template
+    card = xaml.split('x:Name="ExplorerSelectionCard"', 1)[1].split("</Border>", 1)[0]
+    for field in ("Title", "Subtitle", "Status"):
+        assert f'Text="{{Binding {field}}}"' in card
 
 
 def test_workbench_explorer_collapses_empty_subtitle_for_single_line_groups() -> None:
@@ -838,7 +891,7 @@ def test_adjustable_numeric_fields_use_the_same_permanent_button_control() -> No
         assert "NumberBoxSpinButtonPlacementMode.Compact" not in source
         assert "NumberBoxSpinButtonPlacementMode.Hidden" not in source
     # SSH ports are typed directly; they deliberately have no stepper.
-    assert len(xaml_fields) == 10 and dynamic_count == 5
+    assert len(xaml_fields) == 11 and dynamic_count == 5
     assert all(node.get("SpinButtonPlacementMode") == "Inline" for node in xaml_fields)
 
 

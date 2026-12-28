@@ -9,23 +9,30 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from modules.postprocessor.cache import abaqus_cache_version, quick_odb_fingerprint
+from modules.postprocessor.cache import abaqus_cache_version
+from modules.postprocessor.numeric_integrity import file_digest
 from modules.postprocessor.paths import APP_NAME
-from modules.postprocessor.postprocess_core import count_render_pngs
 from modules.postprocessor.postprocess_execution import safe_folder_name
+from modules.postprocessor.render_integrity import verify_render_manifest
 from modules.postprocessor.result_assets import (
+    ASSET_MANIFEST_NAME,
     GROUP_MEMBER_MANIFEST_NAME,
     INCOMPLETE_OUTPUT_MARKER,
     RESULT_LAYOUT_VERSION,
     numeric_asset_dir,
     numeric_asset_is_valid,
     resolve_group_member_asset,
+)
+from modules.postprocessor.source_identity import (
+    capture_odb_identity,
+    require_odb_identity,
 )
 
 from .contracts import ApiProblem, utc_now_text
@@ -39,6 +46,63 @@ TERMINAL = CHILD_TERMINAL | {"partial"}
 GROUP_STATES = ACTIVE | CHILD_TERMINAL | {"skipped", "interrupted"}
 ACTIONS = {"append", "update-pending", "skip-pending", "cancel-current", "clear-pending", "stop",
            "resume", "acknowledge-interrupted"}
+CHECKPOINT_INTERVAL = 15.0
+
+# Worker output can contain paths, command lines and credentials. Persist only
+# known categories, counts and the server's own time, never free-form log lines.
+_LOG_LABELS = {
+    "SCAN_START": "开始读取结构", "SCAN_DONE": "已读取模型结构", "SCAN_FINISHED": "结构读取结束",
+    "CACHE_HIT": "命中缓存", "CACHE_MISS": "未命中缓存",
+    "INDEX_SHARED_DATA": "已发布公共数值数据", "INDEX_INCREMENTAL": "已发布成员结果",
+}
+_CHILD_STATES = {
+    "queued": "等待执行", "starting": "正在启动", "running": "运行中", "cancelling": "正在取消",
+    "succeeded": "后处理完成", "failed": "后处理失败", "cancelled": "后处理已取消",
+}
+
+
+def _child_summary(child):
+    progress = child["progress"]
+    phase = _CHILD_STATES[child["status"]]
+    if child["status"] == "running":
+        text = progress["phase"]
+        if "预扫描" in text:
+            phase = "预扫描"
+        elif "校验" in text:
+            phase = "校验分析步和提取集合"
+        elif "提取" in text or "渲染" in text:
+            phase = "提取与渲染"
+    lines = child.get("logs") or []
+    timestamps = child.get("logTimestamps") or []
+    position = child.get("logOffset", 0) + len(lines)
+    return {
+        "phase": phase,
+        "percent": progress["percent"],
+        "logPosition": position,
+        "lastLogAt": timestamps[-1] if lines and len(lines) == len(timestamps) else None,
+        "logSummary": _LOG_LABELS.get(lines[-1].partition("|")[0], "工作进程输出") if lines else "",
+    }
+
+
+def _valid_summary(value):
+    # History from older versions has no summary. An unreadable optional
+    # diagnostic is not a reason to lose a valid queue or its shutdown guard.
+    if not isinstance(value, dict) or set(value) != {"phase", "percent", "logPosition", "lastLogAt", "logSummary"}:
+        return False
+    when = value["lastLogAt"]
+    if when is not None:
+        if not isinstance(when, str) or len(when) != 24 or not when.endswith("Z"):
+            return False
+        try:
+            datetime.fromisoformat(when)
+        except ValueError:
+            return False
+    return (
+        type(value["percent"]) is int and 0 <= value["percent"] <= 100
+        and type(value["logPosition"]) is int and 0 <= value["logPosition"] < 2**63
+        and value["phase"] in (*_CHILD_STATES.values(), "预扫描", "校验分析步和提取集合", "提取与渲染")
+        and value["logSummary"] in (*_LOG_LABELS.values(), "", "工作进程输出")
+    )
 
 
 def _conflict(message):
@@ -120,16 +184,24 @@ def _validate_record(record):
         raise ValueError("队列与各组发布回执不一致")
 
 
-def _pin(path):
-    stat = path.stat()
-    return [stat.st_size, stat.st_mtime_ns, quick_odb_fingerprint(path)]
+def _pin(source):
+    return [source.size, source.mtime_ns, source.fingerprint, source.device, source.file_id]
+
+
+def _verified_source(path, saved):
+    source = capture_odb_identity(path)
+    current = _pin(source)
+    # Journals written before this change only persisted length, mtime and content sample.
+    if saved != current and saved != current[:3]:
+        raise ValueError(f"原 ODB 文件、内容或修改时间已变化：{path}")
+    return source
 
 
 def _group_inputs(manager, payload):
     request = manager.parse_run_request(payload)
     plan = request.plan
     try:
-        pins = {str(path): _pin(path) for path in plan.jobs}
+        pins = {str(path): _pin(capture_odb_identity(path)) for path in plan.jobs}
     except (OSError, RuntimeError) as error:
         raise _conflict("无法读取所选 ODB") from error
     jobs = {_key(path): dict(raw, path=str(path)) for path, raw in zip(plan.jobs, payload["jobs"], strict=True)}
@@ -161,35 +233,43 @@ def _member_output(record, group, source):
     if not manifest.is_file():
         return None
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    source_identity = record["sources"][group["groupId"]][str(source)]
-    if _pin(source) != source_identity:
-        raise ValueError("原 ODB 内容或修改时间已变化")
-    fingerprint = source_identity[2]
+    identity = _verified_source(source, record["sources"][group["groupId"]][str(source)])
+    fingerprint = identity.fingerprint
     if (Path(data["odb_path"]) != source or data["kind"] != "comparison_group_member"
             or data["layout_version"] != RESULT_LAYOUT_VERSION or data["comparison_group"] != group["name"]
             or data["content_fingerprint"] != fingerprint):
         raise ValueError("已发布结果与原组或源 ODB 不一致")
     config_hash = data["numeric_config_hash"]
-    expected = numeric_asset_dir(root, source, fingerprint, config_hash)
+    if not isinstance(config_hash, str) or not re.fullmatch("[0-9a-f]{64}", config_hash):
+        raise ValueError("原组数值配置标识无效")
+    expected = numeric_asset_dir(root, source, fingerprint, config_hash, group["abaqusVersion"])
+    legacy = numeric_asset_dir(root, source, fingerprint, config_hash)
     asset = resolve_group_member_asset(output)
-    if (not re.fullmatch("[0-9a-f]{64}", config_hash) or asset != expected or expected.resolve() != expected
-            or not numeric_asset_is_valid(expected, content_fingerprint=fingerprint,
-                                          numeric_config_hash=config_hash, abaqus_version=group["abaqusVersion"])):
+    if (asset is None or asset.parent != expected.parent or asset.resolve() != asset
+            or (asset != legacy and not re.fullmatch(re.escape(expected.name) + r"(-r[0-9a-f]{12})?", asset.name))
+            or not numeric_asset_is_valid(asset, content_fingerprint=fingerprint,
+                                          numeric_config_hash=config_hash, abaqus_version=group["abaqusVersion"],
+                                          source_identity=identity if asset != legacy else None)):
         raise ValueError("原组引用的共享数值结果缺失或无效")
+    if data.get("numeric_manifest_sha256") != file_digest(asset / ASSET_MANIFEST_NAME):
+        raise ValueError("公共数值清单缺少摘要或已变化，请人工复核")
     allowed = {"frames", "frames_transparent", "animations", "contours", "contours_transparent"}
     for name in data["group_dependent_contents"]:
         child = output / name
         if name not in allowed or not child.is_dir() or child.resolve() != child:
             raise ValueError("原组声明的图像或动画目录无效")
-    render = json.loads((output / "render_postprocess_manifest.json").read_text(encoding="utf-8"))
-    for field, folders in (("white_png_count", ("frames", "contours")),
-                           ("transparent_png_count", ("frames_transparent", "contours_transparent"))):
-        if render[field] != count_render_pngs(output, folders):
-            raise ValueError("原组发布的 PNG 文件数量与渲染回执不一致")
-    for field in render["animations"]:
-        gif = output / "animations" / (field + ".gif")
-        if Path(field).name != field or not gif.is_file() or gif.resolve() != gif or not gif.stat().st_size:
-            raise ValueError("原组发布的 GIF 不完整")
+    if not data.get("render_manifest_sha256"):
+        raise ValueError("原组没有渲染清单摘要，请人工复核")
+    selection = record.get("drafts", {}).get(group["groupId"], {}).get("outputSelection")
+    if selection is not None:
+        from modules.postprocessor.output_selection import normalize_selection
+
+        selection = normalize_selection(selection)
+    expected_data = selection["data"] if selection and selection["data"] != ["FULL"] else None
+    if json.loads((asset / "metadata.json").read_bytes()).get("selected_data") != expected_data:
+        raise ValueError("公共数据与原组所选变量不一致")
+    verify_render_manifest(output, expected_digest=data["render_manifest_sha256"], selection=selection)
+    require_odb_identity(source, identity)
     return str(output), str(root)
 
 
@@ -215,6 +295,7 @@ class PostprocessGroupQueueManager:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="postprocess-group-queue")
         self._records = {}
         self._futures = {}
+        self._observations = {}
         self._journal = None
         self._storage_error = ""
         self._closed = False
@@ -223,6 +304,9 @@ class PostprocessGroupQueueManager:
             self._journal = OperationJournal(journal_path, table="postprocess_group_queues", validator=_validate_record)
             for record in self._journal.load():
                 item = record["snapshot"]
+                for group in item["groups"]:
+                    if not group.get("childOperationId") or not _valid_summary(group.get("childSummary")):
+                        group.pop("childSummary", None)
                 self._records[item["operationId"]] = record
                 if item["status"] in ACTIVE:
                     for group in item["groups"]:
@@ -246,6 +330,9 @@ class PostprocessGroupQueueManager:
 
     def _save(self, record):
         item = record["snapshot"]
+        for group in item["groups"]:
+            if summary := self._observations.get(group.get("childOperationId")):
+                group["childSummary"] = summary
         item["version"] += 1
         item["updatedAt"] = utc_now_text()
         item["result"] = _results((p for g in item["groups"] for p in g["result"]["outputs"]),
@@ -256,6 +343,19 @@ class PostprocessGroupQueueManager:
             self._storage_error = str(error)
             self._available()
         self._records[item["operationId"]] = record
+
+    def _checkpoint_child_locked(self, oid, gid, summary):
+        # Only recovery needs these intermediate samples. Keep the visible
+        # revision unchanged until the next command or state transition.
+        saved = copy.deepcopy(self._record(oid))
+        group = next(g for g in saved["snapshot"]["groups"] if g["groupId"] == gid)
+        group["childSummary"] = summary
+        try:
+            self._journal.save(saved)
+        except (OSError, sqlite3.Error):
+            # A temporary writer conflict must not interrupt a child or
+            # advance its status. _save still enforces every transition.
+            pass
 
     def _record(self, oid):
         self._available()
@@ -486,8 +586,8 @@ class PostprocessGroupQueueManager:
 
     @staticmethod
     def _verify_sources(record, group):
-        if any(_pin(Path(p)) != record["sources"][group["groupId"]][p] for p in group["members"]):
-            raise ValueError("原 ODB 内容或修改时间已变化")
+        pins = record["sources"][group["groupId"]]
+        return {Path(p): _verified_source(Path(p), pins[p]) for p in group["members"]}
 
     def _run(self, oid):
         while True:
@@ -504,7 +604,7 @@ class PostprocessGroupQueueManager:
                 gid = group["groupId"]
                 draft, sources = record["drafts"][gid], record["sources"][gid]
             try:
-                self._verify_sources(record, group)
+                identities = self._verify_sources(record, group)
                 parsed = self._children.parse_run_request(draft)
                 problem = ""
             except (ApiProblem, OSError, ValueError, RuntimeError) as error:
@@ -526,7 +626,8 @@ class PostprocessGroupQueueManager:
                              message="已冻结当前参数")
                 self._save(record)
                 try:
-                    request = replace(parsed, plan=replace(parsed.plan, batch_id=group["batchId"]))
+                    request = replace(parsed, plan=replace(parsed.plan, batch_id=group["batchId"],
+                                                           source_identities=identities))
                     child = self._children.create_run(request)
                 except ApiProblem as error:
                     record = copy.deepcopy(record)
@@ -545,12 +646,19 @@ class PostprocessGroupQueueManager:
                     return
                 child_id = child["operationId"]
                 record = copy.deepcopy(record)
-                next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)["childOperationId"] = child_id
+                group = next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)
+                group.update(childOperationId=child_id, childSummary=_child_summary(child))
                 self._save(record)
-            self._wait_for_child(oid, gid, child_id)
+            try:
+                self._wait_for_child(oid, gid, child_id)
+            finally:
+                with self._condition:
+                    self._observations.pop(child_id, None)
 
     def _wait_for_child(self, oid, gid, child_id):
         cancel_sent = False
+        last_saved = None
+        next_save = time.monotonic() + CHECKPOINT_INTERVAL
         while True:
             with self._condition:
                 record = self._record(oid)
@@ -558,24 +666,31 @@ class PostprocessGroupQueueManager:
                 cancel = group["status"] == "cancelling" and not cancel_sent
             try:
                 child = self._children.cancel(child_id) if cancel else self._children.get(child_id)
-            except (ApiProblem, OSError, RuntimeError) as error:
+            except (ApiProblem, OSError, RuntimeError):
                 with self._condition:
                     record = copy.deepcopy(self._record(oid))
                     item = record["snapshot"]
                     group = next(g for g in item["groups"] if g["groupId"] == gid)
                     group.update(interruptedFrom=group["status"], status="interrupted",
-                                 message=f"未能核实原子任务状态：{error}")
+                                 message="未能核实原子任务状态，请核对原进程和结果目录")
                     item.update(status="suspended", phase="等待核实原子任务")
                     self._save(record)
                 return
             cancel_sent |= cancel
+            summary = _child_summary(child)
             if child["status"] not in CHILD_TERMINAL:
+                now = time.monotonic()
                 with self._condition:
+                    self._observations[child_id] = summary
+                    if last_saved != summary and (now >= next_save or (last_saved is None and summary["logPosition"])):
+                        self._checkpoint_child_locked(oid, gid, summary)
+                        last_saved = summary
+                        next_save = now + CHECKPOINT_INTERVAL
                     self._condition.wait(timeout=.2)
                 continue
             result = child.get("result") or {}
             state = child["status"]
-            message = (child.get("error") or {}).get("message") or child["progress"]["phase"]
+            message = summary["phase"]
             published, errors = _outputs_on_disk(record, group)
             if errors:
                 state, message = "failed", "；".join(errors)
@@ -585,6 +700,7 @@ class PostprocessGroupQueueManager:
             with self._condition:
                 record = copy.deepcopy(self._record(oid))
                 group = next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)
+                self._observations[child_id] = summary
                 group.update(status=state, message=message, result=published)
                 record["snapshot"]["currentGroupId"] = ""
                 self._save(record)

@@ -11,7 +11,7 @@ public sealed partial class OdbPostprocessingPage
     private async void OnStructureBrowserClicked(object sender, RoutedEventArgs e)
     {
         if (GroupQueueBlocksOtherOperations) return;
-        var rows = OdbList.SelectedItems.OfType<OdbFileRow>().ToArray();
+        var rows = SelectedOdbRows();
         if (rows.Length != 1 || rows[0].ScanDetails is not { } scan) return;
         var catalog = scan.StructureCatalog;
         if (catalog.SchemaVersion != 1)
@@ -216,7 +216,7 @@ public sealed partial class OdbPostprocessingPage
             ApplyPostprocessSnapshot(final);
             CompletePostprocessOperation(final);
             if (final.Status == "succeeded" && final.Result is { } result)
-                foreach (var path in result.Outputs) AppendPostprocessLog("结果目录：" + path);
+                foreach (var path in result.Outputs) AppendPostprocessLog("结果目录：" + path, final.UpdatedAt);
         }
         catch (Exception exception)
         {

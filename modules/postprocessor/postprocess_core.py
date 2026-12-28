@@ -15,7 +15,15 @@ from typing import BinaryIO
 
 from PIL import GifImagePlugin, Image, ImageChops
 
+from .config import save_json
 from .file_attributes import hide_internal_result_json_files
+from .render_integrity import (
+    MANIFEST,
+    check_gif,
+    frame_digest,
+    render_files,
+    source_pngs,
+)
 
 
 def _file_plot(figsize):
@@ -54,12 +62,12 @@ def normalize_white_backgrounds(output_dir: Path) -> int:
     return len(paths)
 
 
-def build_transparent_backgrounds(output_dir: Path) -> int:
+def build_transparent_backgrounds(output_dir: Path, *, include_frames: bool = True) -> int:
     """Create transparent PNG copies while preserving every Abaqus source PNG."""
     import numpy as np
 
     count = 0
-    for folder_name in ("frames", "contours"):
+    for folder_name in (("frames", "contours") if include_frames else ("contours",)):
         source_root = output_dir / folder_name
         if not source_root.exists():
             continue
@@ -140,9 +148,12 @@ def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> None:
     ))
 
 
-def _write_gif(stream: BinaryIO, paths: list[Path], delays: Iterable[int]) -> None:
+def _write_gif(
+    stream: BinaryIO, paths: list[Path], delays: Iterable[int]
+) -> tuple[list[tuple[int, bytes]], tuple[int, int]]:
     pending = None
     pending_ms = 0
+    runs = []
     try:
         for path, delay in zip(paths, delays, strict=True):
             with Image.open(path) as source, source.convert("P", palette=Image.Palette.ADAPTIVE) as frame:
@@ -153,13 +164,17 @@ def _write_gif(stream: BinaryIO, paths: list[Path], delays: Iterable[int]) -> No
                     if pending_ms + delay <= 655350 and _same_gif_frame(pending, frame):
                         pending_ms += delay
                         continue
+                    runs.append((pending_ms, frame_digest(pending)))
                     _write_gif_run(stream, pending, pending_ms)
                     pending.close()
                 pending = frame.copy()
                 pending_ms = delay
-        if pending is not None:
-            _write_gif_run(stream, pending, pending_ms)
+        if pending is None:
+            raise ValueError("GIF 缺少源帧")
+        runs.append((pending_ms, frame_digest(pending)))
+        _write_gif_run(stream, pending, pending_ms)
         stream.write(b";")
+        return runs, pending.size
     finally:
         if pending is not None:
             pending.close()
@@ -185,6 +200,9 @@ def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None
         count = len(paths)
         if not count:
             continue
+        sequences = [index for kind, index, _ in map(_animation_frame_order, paths) if kind == 0]
+        if len(set(sequences)) != len(sequences):
+            raise ValueError(f"{folder.name} 动画存在重复帧序号")
         try:
             ticks = _gif_total_ticks(count, fps, duration_seconds)
         except ValueError as error:
@@ -199,7 +217,8 @@ def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None
         temporary_path = Path(temporary.name)
         try:
             with temporary as stream:
-                _write_gif(stream, paths, delays)
+                runs, size = _write_gif(stream, paths, delays)
+            check_gif(temporary_path, runs, size)
             temporary_path.replace(animation_dir / f"{folder.name}.gif")
         finally:
             temporary_path.unlink(missing_ok=True)
@@ -901,12 +920,18 @@ def finalize_render_output(
     duration_seconds: float | None = None,
     export_white_background_png: bool = True,
     export_transparent_background_png: bool = True,
+    render_config: dict | None = None,
 ) -> dict:
-    if not export_white_background_png and not export_transparent_background_png:
+    selection = (render_config or {}).get("output_selection")
+    keep_frames = selection is None
+    if selection and not selection["staticFields"]:
+        export_white_background_png = export_transparent_background_png = False
+    elif not export_white_background_png and not export_transparent_background_png:
         raise ValueError("At least one PNG background output must be enabled")
-    white_png_count = count_render_pngs(output_dir, ("frames", "contours"))
+    originals = source_pngs(output_dir, render_config, discard_white=not keep_frames or not export_white_background_png)
+    white_png_count = sum(keep_frames or name.startswith("contours/") for name in originals)
     transparent_png_count = (
-        build_transparent_backgrounds(output_dir)
+        build_transparent_backgrounds(output_dir, include_frames=keep_frames)
         if export_transparent_background_png
         else 0
     )
@@ -915,12 +940,25 @@ def finalize_render_output(
             output_dir, ("frames_transparent", "contours_transparent")
         )
     animations = build_gifs(output_dir, fps, duration_seconds=duration_seconds)
+    if not keep_frames:
+        # build_gifs has decoded and verified the animation. Only discard the
+        # exact worker PNGs validated against this batch's timeline.
+        for name in originals:
+            if name.startswith("frames/"):
+                (output_dir / name).unlink()
+        for key in animations:
+            folder = output_dir / "frames" / key
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        frames = output_dir / "frames"
+        if frames.is_dir() and not any(frames.iterdir()):
+            frames.rmdir()
     timing = {}
     for field, count in animations.items():
         ticks = _gif_total_ticks(count, fps, duration_seconds)
         timing[field] = {"source_frames": count, "seconds": ticks / 100, "average_fps": count * 100 / ticks}
     if not export_white_background_png:
-        remove_render_png_directories(output_dir, ("frames", "contours"))
+        remove_render_png_directories(output_dir, ("frames", "contours") if keep_frames else ("contours",))
     manifest = {"white_png_count": white_png_count if export_white_background_png else 0,
         "transparent_png_count": transparent_png_count,
         "original_pngs_preserved": bool(export_white_background_png),
@@ -930,7 +968,10 @@ def finalize_render_output(
         "animation_timing": {"mode": "fps" if duration_seconds is None else "duration",
                              "target_fps": fps if duration_seconds is None else None,
                              "target_seconds": duration_seconds, "fields": timing}}
-    (output_dir/"render_postprocess_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    if selection:
+        manifest["outputSelection"] = selection
+    manifest["files"] = render_files(output_dir, originals, manifest)
+    save_json(output_dir / MANIFEST, manifest)
     hide_internal_result_json_files(output_dir)
     return manifest
 

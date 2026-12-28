@@ -8,9 +8,12 @@ import time
 from dataclasses import asdict
 from datetime import datetime
 
-from modules.submitter.remote_connection import RemoteConnectionError
+from modules.submitter.remote_connection import (
+    RemoteConnectionError,
+    RemoteTransferCancelled,
+)
 
-from .compatibility import FAILED, RUNNING, TERMINAL_STATUSES
+from .compatibility import CANCELLED, FAILED, RUNNING, TERMINAL_STATUSES
 from .contracts import ApiProblem
 from .remote_job_journal import RemoteJobJournal
 
@@ -114,7 +117,48 @@ class RemoteJobRecovery:
     def _submit_locked(self, op, *, recover=False):
         future = self._executor.submit(self._resume if recover else self._run, op.operation_id)
         self._futures[op.operation_id] = future
-        future.add_done_callback(lambda _future: self._close_journal_if_idle())
+        future.add_done_callback(lambda completed: self._worker_done(op, completed))
+
+    def _worker_done(self, op, future):
+        # A Future becomes done before its callbacks run. Keep it registered until
+        # the journal reflects the outcome so recovery cannot overtake a late reply.
+        with self._lock:
+            if self._futures.get(op.operation_id) is not future:
+                return
+            try:
+                problem = RuntimeError("worker cancelled") if future.cancelled() else future.exception()
+                if problem is None:
+                    return
+                if op.status in TERMINAL_STATUSES:
+                    self._note_callback_failure(op, problem)
+                    return
+                if not isinstance(problem, (RemoteConnectionError, OSError, ValueError, ApiProblem)):
+                    # An unexpected exception may contain credentials or raw server output.
+                    problem = RuntimeError(f"远端作业处理异常（{type(problem).__name__}）")
+                if op.launch_state != "preparing":
+                    self._tracking_lost(op, problem)
+                elif isinstance(problem, RemoteTransferCancelled):
+                    op.status, op.tracking_state = CANCELLED, "finished"
+                    op.phase = "提交前已取消，未启动远端作业"
+                    self._touch_locked(op, "remote.job.cancelled")
+                else:
+                    op.status, op.tracking_state = FAILED, "finished"
+                    op.phase = "提交准备失败，未启动远端作业"
+                    op.error = {"code": "REMOTE_JOB_FAILED", "message": str(problem).strip() or op.phase}
+                    self._append_log_locked(op, op.error["message"])
+                    self._touch_locked(op, "remote.job.failed")
+            except Exception as exc:  # noqa: BLE001 - isolate arbitrary completion callbacks
+                # The completion sink runs after the durable transition. Never
+                # turn a recorded terminal outcome into a second submission.
+                self._note_callback_failure(op, exc)
+            finally:
+                self._futures.pop(op.operation_id, None)
+                self._close_journal_if_idle()
+
+    def _note_callback_failure(self, op, exc):
+        self._append_log_locked(op, f"远端作业回调异常（{type(exc).__name__}），请核对作业记录。")
+        op.version += 1
+        self._persist_locked(op)
 
     def _maintain(self):
         while not self._stop_event.wait(.5):
@@ -123,14 +167,14 @@ class RemoteJobRecovery:
                     self._persist_locked(self._operations[key])
                 candidates = [op for op in self._operations.values() if op.status not in TERMINAL_STATUSES
                               and op.launch_state != "preparing" and
-                              (op.operation_id not in self._futures or self._futures[op.operation_id].done())]
+                              op.operation_id not in self._futures]
             for op in candidates:
                 try:
                     self._service.connected_profile(op.server_identity)
                 except RemoteConnectionError:
                     continue
                 with self._lock:
-                    if not self._closed and (op.operation_id not in self._futures or self._futures[op.operation_id].done()):
+                    if not self._closed and op.status not in TERMINAL_STATUSES and op.operation_id not in self._futures:
                         try:
                             self._submit_locked(op, recover=True)
                         except RuntimeError as exc:
@@ -139,7 +183,7 @@ class RemoteJobRecovery:
 
     def _close_journal_if_idle(self):
         with self._lock:
-            if self._closed and all(future.done() for future in self._futures.values()) and self._journal is not None:
+            if self._closed and not self._futures and self._journal is not None:
                 self._journal.close()
                 self._journal = None
 

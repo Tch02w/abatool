@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 PAGE = Path(__file__).resolve().parents[2] / "winui/AbaqusTools.WinUI/Pages/JobOverviewPage.xaml.cs"
 
 

@@ -90,11 +90,49 @@
                     <Button x:Name="PreserveWorkspaceDraftButton" Content="保留副本并忽略" Click="OnPreserveWorkspaceDraftClicked" />
                 </StackPanel>
             </InfoBar>
+            <Border Padding="12,8" BorderThickness="1" CornerRadius="8"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock FontSize="16" FontWeight="SemiBold" Text="源文件与处理计划" />
+                        <TextBlock x:Name="ResultCountText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="0 个" />
+                        <TextBlock x:Name="SelectionCountText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="已选择 0 / 0" />
+                        <TextBlock x:Name="DiscoveryMetadataText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="尚未扫描" />
+                    </StackPanel>
+                    <Grid x:Name="OdbToolbar" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="4">
+                        <Button x:Name="SelectAllButton" Padding="7,4" Click="OnSelectAllClicked" Content="全选" IsEnabled="False" />
+                        <Button x:Name="SelectNoneButton" Grid.Column="1" Padding="7,4" Click="OnSelectNoneClicked" Content="全不选" IsEnabled="False" />
+                        <Button x:Name="InvertSelectionButton" Grid.Column="2" Padding="7,4" Click="OnInvertSelectionClicked" Content="反选" IsEnabled="False" />
+                        <CheckBox x:Name="ForceRescanCheckBox" Grid.Column="3" MinWidth="0" VerticalAlignment="Center" Content="本次强制重扫" IsEnabled="False" />
+                        <Button x:Name="CompatibilityCheckButton" Grid.Column="4" Padding="7,4" Click="OnCompatibilityCheckClicked" Content="检查兼容性" IsEnabled="False" />
+                        <Button x:Name="AnalyzeButton" Grid.Column="5" Padding="7,4" Click="OnAnalyzeClicked" Content="读取结构与默认参数" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
+                        <Grid Grid.Column="6">
+                            <Button x:Name="UpgradeButton" Padding="7,4" Click="OnUpgradeClicked" Content="升级所选 ODB…" IsEnabled="False" />
+                            <Button x:Name="CancelUpgradeButton" Padding="7,4" Click="OnCancelUpgradeClicked" Content="安全停止升级" IsEnabled="False" Visibility="Collapsed" />
+                        </Grid>
+                        <Button x:Name="RecoverUpgradeButton" Grid.Column="7" Padding="7,4" Content="恢复／查看升级" Click="OnRecoverUpgradeClicked" />
+                        <TextBox x:Name="ModelFilterTextBox" Grid.Column="8" MinWidth="128" Margin="4,0,0,0"
+                                 PlaceholderText="通过关键词筛选" AutomationProperties.Name="通过关键词筛选" TextChanged="OnModelFilterChanged" />
+                    </Grid>
+                    <StackPanel x:Name="CompatibilityProgressPanel" Spacing="3">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="CompatibilityStatusText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="尚未运行兼容性检查" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="CompatibilityProgressText" Grid.Column="1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="0 / 0" />
+                        </Grid>
+                        <ProgressBar x:Name="CompatibilityProgress" Height="4" Maximum="1" Value="0" />
+                    </StackPanel>
+                    <TextBlock x:Name="UpgradeStatusText" Text="旧版 ODB 请先检查兼容性，再确认备份并升级。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <ProgressBar x:Name="UpgradeProgress" Visibility="Collapsed" Height="4" IsIndeterminate="False" />
+                    <Expander x:Name="UpgradeDetailsExpander" Header="升级详情与逐文件结果" Visibility="Collapsed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <TextBox x:Name="UpgradeDetailsTextBox" Height="150" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" />
+                    </Expander>
+                </StackPanel>
+            </Border>
         </StackPanel>
 
         <Grid Grid.Row="2" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2.1*" MinWidth="560" />
+                <ColumnDefinition Width="2.1*" MinWidth="520" />
                 <ColumnDefinition Width="1*" MinWidth="380" MaxWidth="460" />
             </Grid.ColumnDefinitions>
 
@@ -104,72 +142,39 @@
                 BorderThickness="1"
                 CornerRadius="8">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid Padding="16,11" Background="{ThemeResource LayerFillColorDefaultBrush}" ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="源文件与处理计划" />
-                            <TextBlock x:Name="ResultCountText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="0 个" />
-                            <TextBlock x:Name="SelectionCountText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="已选择 0 / 0" />
-                            <TextBlock x:Name="DiscoveryMetadataText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="尚未扫描" />
-                        </StackPanel>
-                        <Button x:Name="SelectAllButton" Grid.Column="1" Click="OnSelectAllClicked" Content="全选" IsEnabled="False" />
-                        <Button x:Name="SelectNoneButton" Grid.Column="2" Click="OnSelectNoneClicked" Content="全不选" IsEnabled="False" />
-                        <Button x:Name="InvertSelectionButton" Grid.Column="3" Click="OnInvertSelectionClicked" Content="反选" IsEnabled="False" />
-                    </Grid>
-
-                    <Grid Grid.Row="1" Padding="16,10" Background="{ThemeResource LayerFillColorAltBrush}" ColumnSpacing="8">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <CheckBox x:Name="ForceRescanCheckBox" VerticalAlignment="Center" Content="本次强制重扫" IsEnabled="False" />
-                        <Button x:Name="CompatibilityCheckButton" Grid.Column="1" Click="OnCompatibilityCheckClicked" Content="检查兼容性" IsEnabled="False" />
-                        <Button x:Name="AnalyzeButton" Grid.Column="2" Click="OnAnalyzeClicked" Content="读取结构与默认参数" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
-                        <StackPanel Grid.Column="3" Spacing="4">
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <TextBlock x:Name="CompatibilityStatusText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="尚未运行兼容性检查" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="CompatibilityProgressText" Grid.Column="1" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="0 / 0" />
-                            </Grid>
-                            <ProgressBar x:Name="CompatibilityProgress" Height="4" Maximum="1" Value="0" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.ColumnSpan="4" Margin="0,8,0,0" Spacing="6">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="UpgradeButton" Click="OnUpgradeClicked" Content="升级所选 ODB…" IsEnabled="False" />
-                                <Button x:Name="RecoverUpgradeButton" Click="OnRecoverUpgradeClicked" Content="恢复／查看升级" />
-                                <Button x:Name="CancelUpgradeButton" Click="OnCancelUpgradeClicked" Content="安全停止升级" IsEnabled="False" Visibility="Collapsed" />
-                            </StackPanel>
-                            <TextBlock x:Name="UpgradeStatusText" Text="旧版 ODB 请先检查兼容性，再确认备份并升级。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <ProgressBar x:Name="UpgradeProgress" Visibility="Collapsed" Height="4" IsIndeterminate="False" />
-                            <Expander x:Name="UpgradeDetailsExpander" Header="升级详情与逐文件结果" Visibility="Collapsed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                <TextBox x:Name="UpgradeDetailsTextBox" Height="150" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" />
-                            </Expander>
-                        </StackPanel>
-                    </Grid>
-
-                    <Grid Grid.Row="2">
                         <ListView
                             x:Name="OdbList"
+                            ContextRequested="OnOdbContextRequested"
                             IsItemClickEnabled="False"
                             IsMultiSelectCheckBoxEnabled="True"
                             SelectionChanged="OnOdbSelectionChanged"
                             SelectionMode="Multiple">
+                            <ListView.Resources>
+                                <ResourceDictionary>
+                                    <ResourceDictionary.ThemeDictionaries>
+                                        <ResourceDictionary x:Key="Light">
+                                            <Color x:Key="OdbSelectedFill">#FFD4EAFF</Color>
+                                            <Color x:Key="OdbSelectedEdge">#FF005B9C</Color>
+                                        </ResourceDictionary>
+                                        <ResourceDictionary x:Key="Default">
+                                            <Color x:Key="OdbSelectedFill">#FF193C58</Color>
+                                            <Color x:Key="OdbSelectedEdge">#FF81C8FF</Color>
+                                        </ResourceDictionary>
+                                        <ResourceDictionary x:Key="HighContrast">
+                                            <StaticResource x:Key="OdbSelectedFill" ResourceKey="SystemColorHighlightColor" />
+                                            <StaticResource x:Key="OdbSelectedEdge" ResourceKey="SystemColorHighlightTextColor" />
+                                        </ResourceDictionary>
+                                    </ResourceDictionary.ThemeDictionaries>
+                                    <LinearGradientBrush x:Key="ListViewItemBackgroundSelected" MappingMode="Absolute" StartPoint="0,0" EndPoint="4,0">
+                                        <GradientStop Offset="0" Color="{ThemeResource OdbSelectedEdge}" />
+                                        <GradientStop Offset="1" Color="{ThemeResource OdbSelectedEdge}" />
+                                        <GradientStop Offset="1" Color="{ThemeResource OdbSelectedFill}" />
+                                    </LinearGradientBrush>
+                                    <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="ListViewItemBackgroundSelected" />
+                                    <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="ListViewItemBackgroundSelected" />
+                                    <StaticResource x:Key="ListViewItemBackgroundSelectedDisabled" ResourceKey="ListViewItemBackgroundSelected" />
+                                </ResourceDictionary>
+                            </ListView.Resources>
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
                             </ListView.ItemContainerStyle>
@@ -201,9 +206,8 @@
                         <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                             <FontIcon HorizontalAlignment="Center" FontSize="32" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE8B7;" />
                             <TextBlock x:Name="EmptyStateTitle" HorizontalAlignment="Center" FontSize="16" FontWeight="SemiBold" Text="尚未发现 ODB" />
-                            <TextBlock HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="选择目录并运行发现。" />
+                            <TextBlock x:Name="EmptyStateDescription" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="选择目录并运行发现。" />
                         </StackPanel>
-                    </Grid>
                 </Grid>
             </Border>
 
@@ -258,6 +262,11 @@
                         Header="输出与计算设置"
                         IsExpanded="True">
                         <StackPanel Padding="{StaticResource WorkbenchCardPadding}" Spacing="10">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Button x:Name="OutputSelectionButton" Click="OnOutputSelectionClicked" Content="选择输出变量…" />
+                                <TextBlock x:Name="OutputSelectionSummary" Grid.Column="1" Text="完整输出" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </Grid>
                             <CheckBox x:Name="FullTimehistoryCheckBox" Content="全部帧执行 FreeBodyCut（耗时较长）" />
                             <Grid x:Name="OutputSettingsGrid" MinWidth="0" ColumnSpacing="10" RowSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -299,10 +308,25 @@
                         <StackPanel Spacing="10">
                             <TextBlock FontSize="16" FontWeight="SemiBold" Text="执行" />
                             <TextBlock x:Name="PostprocessPhaseText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="读取结构并完成配置后即可运行" TextWrapping="Wrap" />
+                            <Button x:Name="RetryStructureButton" Visibility="Collapsed" Click="OnRetryStructureClicked"
+                                    Content="继续读取未完成项" HorizontalAlignment="Stretch"
+                                    ToolTipService.ToolTip="只读取选中模型里上次失败或未完成的项目，保留已完成的结构和编辑参数。" />
                             <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <ProgressBar x:Name="PostprocessProgress" Height="6" Maximum="100" Value="0" />
                                 <TextBlock x:Name="PostprocessPercentText" Grid.Column="1" VerticalAlignment="Center" Text="0%" />
                             </Grid>
+                            <StackPanel x:Name="LiveParallelPanel" Visibility="Collapsed" Spacing="6">
+                                <TextBlock x:Name="LiveParallelUsage" TextWrapping="Wrap" />
+                                <TextBlock x:Name="LiveParallelReason" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <controls:WorkbenchNumberBox x:Name="LiveParallelNumberBox" Minimum="1" Value="1"
+                                        SpinButtonPlacementMode="Inline" HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="当前操作的并行上限" />
+                                    <Button Grid.Column="1" x:Name="ApplyParallelButton" Content="应用上限"
+                                            VerticalAlignment="Center" Click="OnApplyParallelClicked" />
+                                </Grid>
+                                <TextBlock x:Name="LiveParallelScope" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
                             <ComboBox x:Name="RunScopeComboBox" Header="运行范围" HorizontalAlignment="Stretch"
                                       PlaceholderText="请选择运行范围" SelectionChanged="OnRunScopeChanged" />
                             <TextBlock x:Name="RunScopePreviewText" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"

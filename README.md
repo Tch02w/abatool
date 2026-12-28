@@ -4,6 +4,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 ## 第一次启动
 
+想快速查看荷载和位移时，在「ODB 后处理」发现模型并读取结构，进入「输出与计算设置 → 选择输出变量 → 仅 U3 + RF3」。保存后点「运行后处理」。也可以为不同变量分别勾选逐帧极值、末帧静图和 GIF。旧工作区默认沿用完整输出。[输出示例和文件位置](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
+
 已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
 | 你拿到的文件 | Windows x64 上的操作 |
@@ -116,9 +118,14 @@ docs/                      架构、协议、ADR 与 RepoWiki
 
 ```powershell
 $verificationTemp = Join-Path (Get-Location) ('GPTWork/temp-' + [guid]::NewGuid().ToString('N'))
+if ((Get-Location).Drive.Name -ne 'G') { throw '请在 G 盘项目目录验收' }
+New-Item -ItemType Directory -Path .\GPTWork -Force | Out-Null
+if ((Get-Item -LiteralPath .\GPTWork).LinkType) { throw '检查 GPTWork 路径' }
 New-Item -ItemType Directory -Path $verificationTemp | Out-Null
+if ((Resolve-Path $verificationTemp).Path -ne $verificationTemp) { throw '临时目录解析异常' }
 $env:TEMP = $verificationTemp
 $env:TMP = $verificationTemp
+$env:TMPDIR = $verificationTemp
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:ABAQUS_SUBMITTER_DATA_DIR = Join-Path $verificationTemp 'submitter'
 $env:ABAQUS_POSTPROCESSOR_DATA_DIR = Join-Path $verificationTemp 'postprocessor'

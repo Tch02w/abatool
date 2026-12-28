@@ -1,0 +1,231 @@
+"""Exercise actual scan orchestration and HTTP polling with a surrogate ODB process."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from threading import Event
+
+import pytest
+
+from modules.postprocessor import runner
+from tests.control_plane.test_api import (
+    api_request,
+    json_response,
+    running_control_plane,
+)
+from tests.control_plane.test_postprocessing_api import _scan_payload, _settings, _wait
+
+OPERATIONS = "/api/v1/odb-postprocess-operations"
+
+
+def sources(root, count):
+    if root.resolve().drive.upper() == "C:":
+        pytest.skip("需要非 C 盘测试目录")
+    paths = []
+    for n in range(count):
+        path = root / str(n) / "same.odb"
+        path.parent.mkdir()
+        path.write_bytes(f"content-{n}".encode())
+        paths.append(path.resolve())
+    return paths
+
+
+def start(runtime, root, paths, request="scan", workers=1):
+    payload = dict(_scan_payload(root, paths[0], request), paths=list(map(str, paths)), parallelWorkers=workers)
+    response = api_request(runtime, "/api/v1/odb-postprocess-scans", method="POST", payload=payload)
+    assert response[0] == 202
+    return json_response(response)["operationId"]
+
+
+def paths_for(arguments):
+    selection = Path(arguments[arguments.index("--selection") + 1])
+    return Path(json.loads(selection.read_bytes())["paths"][0]), Path(arguments[arguments.index("--output") + 1])
+
+
+def reply(path, report, error=""):
+    runner.save_json(report, {"odbs": [{"path": str(path), "steps": [path.parent.name], "error": error}]})
+
+
+def test_incremental_scan_same_filename_uses_paths_and_verified_cache(tmp_path, monkeypatch):
+    files = sources(tmp_path, 3)
+    started, release = Event(), Event()
+    calls = []
+
+    def worker(args, cwd, log, controller):
+        path, report = paths_for(args)
+        calls.append(path)
+        if path == files[1]:
+            log("SCAN_DONE|9|10|same.odb")
+            started.set()
+            assert release.wait(10)
+        reply(path, report, "missing field" if path == files[1] else "")
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    monkeypatch.setattr("modules.control_plane.postprocessing.MAX_OPERATION_LOG_LINES", 1)
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        oid = start(runtime, tmp_path, files)
+        url = f"{OPERATIONS}/{oid}"
+        try:
+            assert started.wait(10)
+            first = json_response(api_request(runtime, url))
+            a, b = first["scanChanges"]
+            assert a["status"] == "succeeded" and a["path"] == str(files[0])
+            assert a["item"]["suggested"]["startStep"] == "0"
+            assert b["status"] == "running" and b["path"] == str(files[1])
+            assert first["progress"]["phase"] == f"已返回 1/3 项 · 最近返回 {files[0].name}"
+            cursor = first["scanSequence"]
+            assert a["sequence"] < b["sequence"] == cursor
+            active = json_response(api_request(runtime, OPERATIONS + "?activeOnly=true"))["operations"][0]
+            assert active["scanSequence"] == cursor and "scanChanges" not in active
+            assert json_response(api_request(runtime, f"{url}?afterScanSequence={cursor}"))["scanChanges"] == []
+            assert json_response(api_request(runtime, f"{url}?afterScanSequence=0"))["scanChanges"] == [a, b]
+            assert len(first["logs"]) == 1 and first["logOffset"] > 0
+        finally:
+            release.set()
+        final = _wait(runtime, oid)
+        assert final["status"] == "succeeded"
+        assert [item["path"] for item in final["result"]["items"]] == list(map(str, files))
+        delta = json_response(api_request(runtime, f"{url}?afterScanSequence={cursor}"))
+        failed, complete = delta["scanChanges"]
+        assert cursor < failed["sequence"] < complete["sequence"] == delta["scanSequence"]
+        assert failed["status"] == "failed" and failed["item"]["error"] == "missing field"
+        assert complete["item"]["suggested"]["startStep"] == "2"
+        assert [a, failed, complete] == final["scanChanges"]
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        resumed = _wait(runtime, start(runtime, tmp_path, files, "retry"))
+        assert resumed["result"]["cacheHits"] == 2
+        assert [item["status"] for item in resumed["scanChanges"]] == ["cached", "cached", "failed"]
+        assert calls == files + [files[1]]
+
+
+@pytest.mark.parametrize("failure", ["worker", "cancel", "source"])
+def test_failed_or_cancelled_scan_preserves_only_verified_rows(tmp_path, monkeypatch, failure):
+    files = sources(tmp_path, 10)
+    started, release = Event(), Event()
+    calls = []
+    submitted = []
+    original = runner.ThreadPoolExecutor.submit
+
+    def submit(pool, fn, *args, **kwargs):
+        if fn.__name__ == "scan_one":
+            submitted.append(args[-1])
+        return original(pool, fn, *args, **kwargs)
+
+    def worker(args, cwd, log, controller):
+        path, report = paths_for(args)
+        calls.append(path)
+        if path == files[1]:
+            started.set()
+            assert release.wait(10)
+            if failure == "worker":
+                raise RuntimeError("worker stopped")
+            if failure == "cancel":
+                assert controller.cancel_requested
+                raise runner.ProcessCancelled("cancelled")
+            files[0].write_bytes(b"new source")
+        reply(path, report)
+
+    monkeypatch.setattr(runner.ThreadPoolExecutor, "submit", submit)
+    monkeypatch.setattr(runner, "run_process", worker)
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        oid = start(runtime, tmp_path, files)
+        try:
+            assert started.wait(10)
+            if failure == "cancel":
+                api_request(runtime, f"{OPERATIONS}/{oid}/cancel", method="POST")
+        finally:
+            release.set()
+        # The source-change case writes and rechecks all ten files on the project drive.
+        final = _wait(runtime, oid, timeout=30)
+        assert final["status"] == ("cancelled" if failure == "cancel" else "failed")
+        assert not (tmp_path / "cache/scan_report.json").exists()
+        if failure != "source":
+            assert submitted == files[:2] and calls == files[:2]
+        changes = {x["path"]: x for x in final["scanChanges"]}
+        assert len(changes) == len(files)
+        if failure == "source":
+            assert changes[str(files[0])]["status"] == "failed"
+            assert not changes[str(files[0])].get("item")
+            assert changes[str(files[1])]["status"] == "succeeded"
+        else:
+            assert changes[str(files[0])]["item"]["suggested"]["startStep"] == "0"
+            assert changes[str(files[1])]["status"] == ("cancelled" if failure == "cancel" else "failed")
+            assert all(changes[str(p)]["status"] == "cancelled" for p in files[2:])
+        assert json_response(api_request(runtime, f"{OPERATIONS}/{oid}"))["scanChanges"] == final["scanChanges"]
+
+
+def test_scan_cursor_requires_valid_nonnegative_known_version(tmp_path, monkeypatch):
+    files = sources(tmp_path, 1)
+    monkeypatch.setattr(runner, "run_process", lambda args, *_: reply(*paths_for(args)))
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        oid = start(runtime, tmp_path, files)
+        _wait(runtime, oid)
+        for args in ["", "-1", "0&afterScanSequence=1", "888", "0&unrelated=1", "xyz", "9" * 100]:
+            response = api_request(runtime, f"{OPERATIONS}/{oid}?afterScanSequence={args}")
+            assert response[0] == 400
+
+
+def test_parallel_failure_during_completion_stops_refill_and_rechecks_rows(tmp_path, monkeypatch):
+    files = sources(tmp_path, 6)
+    second_started, first_reported, second_failed = Event(), Event(), Event()
+    submitted = []
+    submit = runner.ThreadPoolExecutor.submit
+
+    def observe_submit(pool, fn, *args):
+        future = submit(pool, fn, *args)
+        submitted.append(args[-1])
+        if args[-1] == files[1]:
+            future.add_done_callback(lambda _: second_failed.set())
+        return future
+
+    def worker(args, *_):
+        path, report = paths_for(args)
+        if path == files[0]:
+            assert second_started.wait(10)
+        elif path == files[1]:
+            second_started.set()
+            assert first_reported.wait(10)
+            files[0].write_bytes(b"changed after first verification")
+            raise RuntimeError("worker stopped")
+        reply(path, report)
+
+    changes = {}
+
+    def report(path, status, message, item):
+        changes[path] = (status, item)
+        if path == files[0] and status == "succeeded":
+            first_reported.set()
+            assert second_failed.wait(10)
+
+    monkeypatch.setattr(runner, "logical_cpu_count", lambda: 2)
+    monkeypatch.setattr(runner.ThreadPoolExecutor, "submit", observe_submit)
+    monkeypatch.setattr(runner, "run_process", worker)
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        runner.scan_folder(
+            "unused", tmp_path, tmp_path / "cache", selected_paths=files, parallel_workers=2,
+            scan_event=report, controller=runner.MultiProcessController(),
+        )
+    assert submitted == files[:2]
+    assert changes == {files[0]: ("failed", None), files[1]: ("failed", None)}
+    assert not (tmp_path / "cache/scan_report.json").exists()
+
+
+def test_unreadable_source_does_not_block_other_rows(tmp_path, monkeypatch):
+    files = sources(tmp_path, 3)
+    capture = runner.capture_odb_identity
+
+    def change(path):
+        if path == files[1]:
+            raise PermissionError("no access")
+        return capture(path)
+
+    monkeypatch.setattr(runner, "capture_odb_identity", change)
+    monkeypatch.setattr(runner, "run_process", lambda args, *_: reply(*paths_for(args)))
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        final = _wait(runtime, start(runtime, tmp_path, files))
+        assert final["status"] == "failed"
+        changes = {row["path"]: row for row in final["scanChanges"]}
+        assert "no access" in changes[str(files[1])]["message"]
+        assert [changes[str(path)]["status"] for path in files] == ["succeeded", "failed", "succeeded"]
+        assert not (tmp_path / "cache/scan_report.json").exists()

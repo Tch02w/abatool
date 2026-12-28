@@ -56,6 +56,7 @@ public sealed partial class JobQueuePage
         // Queue polling updates the bound item in place. Compare with the values shown
         // when the dialog opened so untouched directory settings stay untouched.
         var initialRoot = item.CalculationRootDir;
+        var initialRevision = item.EditRevision;
         var initialArchive = item.ArchiveDir;
         var initialCleanup = item.CleanupAfterArchive;
         var root = new TextBox { Text = initialRoot, PlaceholderText = "留空则使用原作业目录" };
@@ -80,7 +81,8 @@ public sealed partial class JobQueuePage
                 oldjob.Text, fortran.Text, executionOptions: execution.ReadValue(),
                 calculationRootDir: ChangedPath(root.Text, initialRoot),
                 archiveDir: ChangedPath(archive.Text, initialArchive),
-                cleanupAfterArchive: cleanup.IsChecked == initialCleanup ? null : cleanup.IsChecked),
+                cleanupAfterArchive: cleanup.IsChecked == initialCleanup ? null : cleanup.IsChecked,
+                expectedEditRevision: initialRevision),
             keepCollapsedViewport: true);
     }
 
@@ -116,8 +118,12 @@ public sealed partial class JobQueuePage
 
     private async void OnCandidateDirectoriesClicked(object sender, RoutedEventArgs e)
     {
-        var ids = _candidates.Where(item => item.Selected).Select(item => item.ItemId).ToArray();
+        var selected = _candidates.Where(item => item.Selected).ToArray();
+        var ids = selected.Select(item => item.ItemId).ToArray();
         if (_busy || ids.Length == 0) return;
+        var revisions = selected.All(item => item.EditRevision is not null)
+            ? selected.ToDictionary(item => item.ItemId, item => item.EditRevision!)
+            : null;
         var panel = new StackPanel { Spacing = 10 };
         var root = AddBatchPath(panel, "计算根目录（可用 SSD）");
         var archive = AddBatchPath(panel, "归档根目录");
@@ -131,7 +137,8 @@ public sealed partial class JobQueuePage
             bool? cleanupValue = cleanup.SelectedIndex switch { 1 => false, 2 => true, _ => null };
             if (workPath is null && archivePath is null && cleanupValue is null)
                 throw new InvalidOperationException("请选择要修改的目录或清理设置。");
-            return App.Current.ControlPlane.SetCandidateDirectoriesAsync(ids, workPath, archivePath, cleanupValue);
+            return App.Current.ControlPlane.SetCandidateDirectoriesAsync(
+                ids, workPath, archivePath, cleanupValue, expectedEditRevisions: revisions);
         });
     }
 

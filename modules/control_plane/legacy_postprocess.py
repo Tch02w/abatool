@@ -17,19 +17,19 @@ from .postprocessing import parse_legend_overrides
 
 def _object(value: Any, name: str) -> dict:
     if not isinstance(value, dict):
-        raise ValueError(f"{name} 应为对象")
+        raise TypeError(f"{name} 应为对象")
     return value
 
 
 def _list(value: Any, name: str) -> list:
     if not isinstance(value, list):
-        raise ValueError(f"{name} 应为列表")
+        raise TypeError(f"{name} 应为列表")
     return value
 
 
 def _flag(value: Any, name: str) -> bool:
     if not isinstance(value, bool):
-        raise ValueError(f"{name} 应为布尔值")
+        raise TypeError(f"{name} 应为布尔值")
     return value
 
 
@@ -167,5 +167,5 @@ def read_legacy_workspace(root: Path, *, allow_literal_names: bool = True) -> tu
             rows.append({"path": str(path), "selected": _flag(config.get("enabled", True), "enabled"),
                          "parameters": _parameters(config)})
         return {"root": str(root), "groups": groups, "rows": rows, "output": _output(state)}, None
-    except (OSError, ValueError, OverflowError, RecursionError, ApiProblem) as error:
+    except (OSError, TypeError, ValueError, OverflowError, RecursionError, ApiProblem) as error:
         return None, f"未能导入旧版 project_state.json：{error}"

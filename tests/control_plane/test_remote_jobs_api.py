@@ -16,7 +16,8 @@ from tests.control_plane.test_remote_transfers_api import _connect
 class ActiveRemoteManager(FakeRemoteManager):
     def execute_powershell(self, script: str, *, timeout: float = 30) -> str:
         if "process_active=$active" in script:
-            return '{"process_active":true,"lock_exists":true,"sta_tail":"","log_tail":"","probe_complete":true,"output_signature":"empty"}'
+            return ('{"process_active":true,"lock_exists":true,"sta_tail":"","log_tail":"",'
+                    '"dat_tail":"","msg_tail":"","probe_complete":true,"output_signature":"empty"}')
         return super().execute_powershell(script, timeout=timeout)
 
 

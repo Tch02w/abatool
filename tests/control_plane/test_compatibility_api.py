@@ -114,7 +114,7 @@ def test_lookup_after_restart_preserves_identity_and_does_not_restart_worker(tmp
 
     request = compatibility_payload(tmp_path, [source], client_request_id="check + 回执")
     query = "/api/v1/operations?" + urlencode({"clientRequestId": request["clientRequestId"]})
-    options = dict(compatibility_runner=empty_runner, compatibility_settings_provider=fake_settings)
+    options = {"compatibility_runner": empty_runner, "compatibility_settings_provider": fake_settings}
     with running_control_plane(tmp_path, **options) as first:
         op = json_response(api_request(first, "/api/v1/odb-compatibility-checks", method="POST", payload=request))
         final = wait_for_operation(first, op["operationId"], {"succeeded"})
@@ -133,7 +133,10 @@ def test_lookup_after_restart_preserves_identity_and_does_not_restart_worker(tmp
 
 
 def test_outstanding_receipt_after_owner_exit_is_unconfirmed_and_never_replayed(tmp_path):
-    from modules.control_plane.compatibility import CompatibilityOperation, validate_compatibility_request
+    from modules.control_plane.compatibility import (
+        CompatibilityOperation,
+        validate_compatibility_request,
+    )
     from modules.control_plane.contracts import OdbCompatibilityCheckRequest
 
     source = tmp_path / "pending.odb"

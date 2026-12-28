@@ -16,6 +16,18 @@ static class OdbPostprocessRecoveryChecks
             Request = new() { ClientRequestId = requestId },
         };
 
+        var eventTime = DateTimeOffset.Parse("2026-12-04T02:10:11.281Z");
+        var logs = new OdbPostprocessOperationSnapshot
+        {
+            Logs = ["[DA1000.odb] 文件被占用", "[10:10:12] 继续", "旧日志"],
+            LogTimestamps = [eventTime, eventTime],
+            LogOffset = 500,
+        };
+        var expected = $"[{eventTime.ToLocalTime():HH:mm:ss}] [DA1000.odb] 文件被占用";
+        Check(logs.DisplayLogLines().SequenceEqual([expected, "[10:10:12] 继续", "旧日志"]),
+            "Replay must use event time and preserve pre-timed and legacy lines");
+        Check(logs.DisplayLogLines(1).SequenceEqual(["[10:10:12] 继续", "旧日志"]),
+            "Appending only new entries must keep their matching times");
         var state = new OdbPostprocessRecoveryState();
         state.Begin("request-a", "odb.postprocess.region");
         Check(state.Active && !state.CanCancel, "Submitting without an operation ID must not send a cancel to another task");

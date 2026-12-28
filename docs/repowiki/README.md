@@ -8,6 +8,9 @@
 
 ## 导航
 
+- 只想看一条荷载曲线或补一段动画时，先看[自选输出实例](postprocessor.md#按变量选择数据静图和动画)。
+- 要改动输出变量，先看[数据依赖与验收](../03-features/POSTPROCESSING.md#按变量输出f029)、[请求示例](../api-contract.md#自选输出变量)和[功能索引](../03-features/FUNCTION_INDEX.md#后处理与结果浏览)。
+
 - [完整使用手册](user-guide.md)涵盖启动、八个页面、参数、失败处理和恢复。
 
 - [整体架构](architecture.md)：进程边界、目录职责和数据流。

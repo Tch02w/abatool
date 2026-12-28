@@ -5,10 +5,16 @@ import time
 import pytest
 
 from modules.postprocessor.process_runner import ProcessCancelled
-from tests.control_plane.test_api import running_control_plane
+from tests.control_plane.test_api import (
+    api_request,
+    json_response,
+    running_control_plane,
+)
 from tests.control_plane.test_postprocess_group_queue import publish, run
 from tests.control_plane.test_postprocessing_api import _settings
-from tests.winui_host.test_shutdown_api import close_client  # noqa: F401
+from tests.winui_host import test_shutdown_api
+
+close_client = test_shutdown_api.close_client
 
 
 def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_client):
@@ -33,6 +39,7 @@ def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_cl
             assert controller.cancel_requested
             raise ProcessCancelled("test cancellation")
         assert name == "B" and plan.options.settings["animation_fps"] == 37
+        log("INDEX_INCREMENTAL|test-member")
         return dict(publish(plan), batchId=plan.batch_id, resultRoots=[str(tmp_path / "AbaqusODBPostProcessor_Results")], groups=[])
 
     with running_control_plane(tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=_settings) as runtime:
@@ -41,3 +48,18 @@ def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_cl
                                  capture_output=True, encoding="utf-8", errors="replace", timeout=50)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert started == ["A", "B", "A"]
+
+    # Reconnect after the real HTTP backend has lost the transient child, but
+    # retained the original queue and its verified B result.
+    with running_control_plane(tmp_path) as restarted:
+        queues = "/api/v1/odb-postprocess-group-queues"
+        rows = json_response(api_request(restarted, queues))["operations"]
+        original = next(row for row in rows if row["clientRequestId"] == "initial")
+        group = original["groups"][1]
+        assert group["childSummary"]["logPosition"] == 1
+        assert group["childSummary"]["logSummary"] == "已发布成员结果"
+        assert api_request(restarted, "/api/v1/odb-postprocess-operations/" + group["childOperationId"])[0] == 404
+        assert json_response(api_request(restarted, queues + "/" + original["operationId"])) == original
+        shutdown = api_request(restarted, "/api/v1/shutdown-requests", method="POST",
+                               payload={"schemaVersion": 1, "clientRequestId": "after-log-404"})
+        assert json_response(shutdown)["safeToStop"]

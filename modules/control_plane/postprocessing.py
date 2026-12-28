@@ -5,15 +5,22 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
 from modules.postprocessor.cache import abaqus_cache_version
 from modules.postprocessor.config import load_defaults
+from modules.postprocessor.output_selection import (
+    check_model_selection,
+    normalize_selection,
+)
+from modules.postprocessor.parallel_activity import ParallelActivity
 from modules.postprocessor.postprocess_execution import (
     PostprocessGroup,
     PostprocessJob,
@@ -23,6 +30,7 @@ from modules.postprocessor.postprocess_execution import (
     execute_postprocess_plan,
 )
 from modules.postprocessor.process_runner import ProcessCancelled
+from modules.postprocessor.runner import ScanEvent
 from modules.postprocessor.runner_parallel import MultiProcessController
 from modules.submitter.cpu_policy import logical_cpu_count
 
@@ -31,6 +39,7 @@ from .contracts import (
     MAX_CLIENT_REQUEST_ID_LENGTH,
     SCHEMA_VERSION,
     ApiProblem,
+    EventDto,
     utc_now_text,
 )
 from .events import EventStore
@@ -340,6 +349,7 @@ class PostprocessRunRequest:
             "parallelWorkers": options.parallel_workers,
             "forceRescan": options.force_rescan,
             "batchId": self.plan.batch_id,
+            **({"outputSelection": options.selection} if options.selection else {}),
         }
 
     @classmethod
@@ -366,11 +376,16 @@ class PostprocessRunRequest:
             "exportTransparentBackgroundPng",
             "animationFps",
             "animationDurationSeconds",
+            "outputSelection",
             "rebarCutToleranceMm",
             "jobs",
             "groups",
         }
-        _validate_fields(payload, allowed, required=allowed - {"animationDurationSeconds"})
+        _validate_fields(payload, allowed, required=allowed - {"animationDurationSeconds", "outputSelection"})
+        try:
+            selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
+        except ValueError as exc:
+            raise ApiProblem(400, "INVALID_OUTPUT_SELECTION", str(exc)) from exc
         root = _resolve_root(_text(payload, "root"))
         settings = dict(defaults)
         image_unit = _text(payload, "imageSizeUnit")
@@ -411,9 +426,8 @@ class PostprocessRunRequest:
             )
         else:
             settings.pop("animation_duration_seconds", None)
-        if not settings["export_white_background_png"] and not settings[
-            "export_transparent_background_png"
-        ]:
+        if ((selection is None or selection["staticFields"])
+                and not settings["export_white_background_png"] and not settings["export_transparent_background_png"]):
             raise ApiProblem(
                 400,
                 "NO_IMAGE_OUTPUT",
@@ -429,6 +443,11 @@ class PostprocessRunRequest:
         jobs: dict[Path, PostprocessJob] = {}
         for index, raw_job in enumerate(raw_jobs):
             job = _parse_job(root, raw_job, index)
+            if selection is not None:
+                try:
+                    check_model_selection(selection, job)
+                except ValueError as exc:
+                    raise ApiProblem(400, "INCOMPATIBLE_OUTPUT_SELECTION", str(exc)) from exc
             key = os.path.normcase(str(job.path))
             if any(os.path.normcase(str(path)) == key for path in jobs):
                 raise ApiProblem(
@@ -469,6 +488,7 @@ class PostprocessRunRequest:
                 maximum=10000,
             ),
             settings=settings,
+            selection=selection,
         )
         return cls(
             client_request_id=_client_request_id(payload),
@@ -622,11 +642,23 @@ class PostprocessOperation:
     version: int = 1
     percent: int = 0
     phase: str = "等待执行"
-    logs: list[str] = field(default_factory=list)
+    logs: deque[tuple[str, str]] = field(default_factory=lambda: deque(maxlen=MAX_OPERATION_LOG_LINES))
+    log_count: int = 0
     result: dict[str, Any] | None = None
     error: dict[str, Any] | None = None
     event_cursor: int = 0
+    scan_sequence: int = 0
+    scan_changes: dict[Path, dict[str, Any]] = field(default_factory=dict)
     controller: MultiProcessController = field(default_factory=MultiProcessController, repr=False)
+
+    def record_scan_change(self, path: Path, status: str, message: str, item: dict | None = None) -> None:
+        """Keep only the last state per absolute path, ordered by its operation-local cursor."""
+        self.scan_sequence += 1
+        change = {"sequence": self.scan_sequence, "path": str(path), "status": status, "message": str(message)[:4000]}
+        if item is not None:
+            change["item"] = item
+        self.scan_changes.pop(path, None)
+        self.scan_changes[path] = change
 
 
 class PostprocessOperationManager(OperationShutdownGuard):
@@ -643,11 +675,12 @@ class PostprocessOperationManager(OperationShutdownGuard):
         settings_provider: Callable[[], tuple[str, str, dict[str, Any]]] | None = None,
     ) -> None:
         self._events = event_store
-        self._scan_runner = scan_runner or self._default_scan_runner
+        self._scan_runner = scan_runner
         self._run_runner = run_runner
         self._settings_provider = settings_provider or load_postprocess_settings
         self._lock = threading.RLock()
         self._operations: dict[str, PostprocessOperation] = {}
+        self._incomplete_scans: set[tuple[Path, Path]] = set()
         self._client_requests: dict[str, str] = {}
         self._futures: dict[str, Future[None]] = {}
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="odb-postprocess")
@@ -697,6 +730,13 @@ class PostprocessOperationManager(OperationShutdownGuard):
                     )
                 return self._snapshot_locked(existing)
             operation = PostprocessOperation(request=request, kind=kind)
+            if kind in (SCAN_KIND, RUN_KIND):
+                if isinstance(request, PostprocessScanRequest):
+                    workers = request.parallel_workers
+                    retried = sum((request.root, path) in self._incomplete_scans for path in request.paths)
+                else:
+                    workers, retried = request.plan.options.parallel_workers, 0
+                operation.controller.activity = ParallelActivity(workers, logical_cpu_count(), retried)
             self._operations[operation.operation_id] = operation
             self._client_requests[request.client_request_id] = operation.operation_id
             self._emit_locked(operation, f"{kind}.queued")
@@ -714,17 +754,37 @@ class PostprocessOperationManager(OperationShutdownGuard):
             self._futures[operation.operation_id] = future
             return self._snapshot_locked(operation)
 
-    def get(self, operation_id: str) -> dict[str, Any]:
+    def get(self, operation_id: str, *, after_scan_sequence: int | None = None) -> dict[str, Any]:
         with self._lock:
-            return self._snapshot_locked(self._require_locked(operation_id))
+            operation = self._require_locked(operation_id)
+            if after_scan_sequence is not None and (
+                operation.kind != SCAN_KIND or not 0 <= after_scan_sequence <= operation.scan_sequence
+            ):
+                raise ApiProblem(400, "INVALID_QUERY", "afterScanSequence 超出本次结构读取的有效范围")
+            return self._snapshot_locked(operation, after_scan_sequence=after_scan_sequence or 0)
 
     def list_snapshots(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         with self._lock:
             return [
-                self._snapshot_locked(operation)
+                self._snapshot_locked(operation, include_scan_changes=False)
                 for operation in reversed(tuple(self._operations.values()))
                 if not active_only or operation.status not in TERMINAL_STATUSES
             ]
+
+    def resize(self, operation_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        _validate_fields(payload, {"schemaVersion", "attemptId", "expectedRevision", "parallelWorkers"})
+        attempt = _text(payload, "attemptId")
+        expected = _integer(payload, "expectedRevision", minimum=1, maximum=2**63 - 1)
+        workers = _integer(payload, "parallelWorkers", minimum=1, maximum=logical_cpu_count())
+        with self._lock:
+            operation = self._require_locked(operation_id)
+            activity = operation.controller.activity
+            if (operation.attempt_id != attempt or operation.status != "running"
+                    or operation.controller.cancel_requested or not activity
+                    or not activity.resize(expected, workers)):
+                raise ApiProblem(409, "PARALLELISM_CONFLICT", "任务或并行上限已变化，请核对当前状态后再调整。")
+            self._on_log(operation_id, f"当前操作并行上限已设为 {workers}，已启动的任务会继续运行。")
+            return self._snapshot_locked(operation)
 
     def cancel(self, operation_id: str) -> dict[str, Any]:
         with self._lock:
@@ -775,7 +835,11 @@ class PostprocessOperationManager(OperationShutdownGuard):
                     operation.controller,
                 )
             elif isinstance(operation.request, PostprocessScanRequest):
-                result = self._scan_runner(
+                scanner = self._scan_runner or partial(
+                    self._default_scan_runner,
+                    scan_event=partial(self._on_scan_change, operation_id),
+                )
+                result = scanner(
                     operation.request,
                     lambda percent, phase: self._on_progress(operation_id, percent, phase),
                     lambda message: self._on_log(operation_id, message),
@@ -834,6 +898,8 @@ class PostprocessOperationManager(OperationShutdownGuard):
         progress: Callable[[int, str], None] | None,
         log: Callable[[str], None] | None,
         controller: MultiProcessController,
+        *,
+        scan_event: ScanEvent,
     ) -> dict[str, Any]:
         command, release, defaults = self._settings_provider()
         effective_defaults = dict(defaults)
@@ -850,7 +916,20 @@ class PostprocessOperationManager(OperationShutdownGuard):
             progress=progress,
             log=log,
             controller=controller,
+            scan_event=scan_event,
         )
+
+    def _on_scan_change(
+        self, operation_id: str, path: Path, status: str, message: str, item: dict | None,
+    ) -> None:
+        with self._lock:
+            operation = self._require_locked(operation_id)
+            if operation.status in TERMINAL_STATUSES:
+                return
+            operation.record_scan_change(path, status, message, item)
+            operation.updated_at = utc_now_text()
+            operation.version += 1
+            self._emit_locked(operation, f"{operation.kind}.row")
 
     def _on_progress(self, operation_id: str, percent: int, phase: str) -> None:
         with self._lock:
@@ -875,11 +954,11 @@ class PostprocessOperationManager(OperationShutdownGuard):
             operation = self._operations.get(operation_id)
             if operation is None or operation.status in TERMINAL_STATUSES:
                 return
-            operation.logs.append(text)
-            del operation.logs[:-MAX_OPERATION_LOG_LINES]
             operation.updated_at = utc_now_text()
             operation.version += 1
-            self._emit_locked(operation, f"{operation.kind}.log")
+            event = self._emit_locked(operation, f"{operation.kind}.log")
+            operation.logs.append((event.occurred_at, text))
+            operation.log_count += 1
 
     def _require_locked(self, operation_id: str) -> PostprocessOperation:
         operation = self._operations.get(str(operation_id))
@@ -900,6 +979,21 @@ class PostprocessOperationManager(OperationShutdownGuard):
     ) -> None:
         if status not in OPERATION_STATUSES:
             raise ValueError(f"Unsupported operation status: {status}")
+        if status in {"failed", "cancelled"} and isinstance(operation.request, PostprocessScanRequest):
+            for path in operation.request.paths:
+                previous = operation.scan_changes.get(path)
+                if previous is None or previous["status"] == "running":
+                    message = "本次未开始读取" if previous is None else "读取已中断"
+                    operation.record_scan_change(path, "cancelled", message)
+        if status in TERMINAL_STATUSES and isinstance(operation.request, PostprocessScanRequest):
+            for path, change in operation.scan_changes.items():
+                key = (operation.request.root, path)
+                if change["status"] in ("failed", "cancelled"):
+                    self._incomplete_scans.add(key)
+                elif change["status"] in ("cached", "succeeded"):
+                    self._incomplete_scans.discard(key)
+        if status in TERMINAL_STATUSES and operation.controller.activity:
+            operation.controller.activity.finish()
         operation.status = status
         operation.updated_at = utc_now_text()
         operation.version += 1
@@ -912,7 +1006,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
         operation.error = None
         self._transition_locked(operation, "cancelled", f"{operation.kind}.cancelled")
 
-    def _emit_locked(self, operation: PostprocessOperation, event_kind: str) -> None:
+    def _emit_locked(self, operation: PostprocessOperation, event_kind: str) -> EventDto:
         event = self._events.append(
             aggregate_type="operation",
             aggregate_id=operation.operation_id,
@@ -929,10 +1023,13 @@ class PostprocessOperationManager(OperationShutdownGuard):
             },
         )
         operation.event_cursor = event.sequence
+        return event
 
     @staticmethod
-    def _snapshot_locked(operation: PostprocessOperation) -> dict[str, Any]:
-        return {
+    def _snapshot_locked(
+        operation: PostprocessOperation, *, after_scan_sequence: int = 0, include_scan_changes: bool = True,
+    ) -> dict[str, Any]:
+        snapshot = {
             "schemaVersion": SCHEMA_VERSION,
             "operationId": operation.operation_id,
             "attemptId": operation.attempt_id,
@@ -943,11 +1040,23 @@ class PostprocessOperationManager(OperationShutdownGuard):
             "version": operation.version,
             "request": operation.request.summary(),
             "progress": {"percent": operation.percent, "phase": operation.phase},
-            "logs": list(operation.logs),
+            "logs": [line for _, line in operation.logs],
+            "logTimestamps": [timestamp for timestamp, _ in operation.logs],
+            "logOffset": operation.log_count - len(operation.logs),
             "result": dict(operation.result) if operation.result is not None else None,
             "error": dict(operation.error) if operation.error is not None else None,
             "eventCursor": operation.event_cursor,
         }
+        if operation.controller.activity:
+            snapshot["parallelism"] = operation.controller.activity.snapshot()
+        if operation.kind == SCAN_KIND:
+            snapshot["scanSequence"] = operation.scan_sequence
+            if include_scan_changes:
+                snapshot["scanChanges"] = [
+                    dict(change) for change in operation.scan_changes.values()
+                    if change["sequence"] > after_scan_sequence
+                ] if after_scan_sequence < operation.scan_sequence else []
+        return snapshot
 
 
 def load_postprocess_settings() -> tuple[str, str, dict[str, Any]]:

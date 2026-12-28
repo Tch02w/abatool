@@ -1,0 +1,227 @@
+import json
+from types import SimpleNamespace as Obj
+
+import pytest
+from openpyxl import load_workbook
+
+from modules.postprocessor.abaqus_scripts.selected_values import add_values, timeline
+from modules.postprocessor.cache import (
+    numeric_config_snapshot,
+    numeric_payload_validation_errors,
+    prescan_config_snapshot,
+)
+from modules.postprocessor.output_selection import (
+    COMPONENTS,
+    HISTORIES,
+    check_selection,
+    configure_scan,
+    finalize_selected,
+    normalize_selection,
+    write_selected,
+)
+from modules.postprocessor.postprocess_core import finalize_render_output
+from modules.postprocessor.render_integrity import MANIFEST, verify_render_manifest
+from modules.postprocessor.result_catalog import classify_result
+from tests.postprocessor.test_render_integrity import render_case
+
+
+def plan(data=(), still=(), gif=()):
+    return dict(data=list(data), staticFields=list(still), animationFields=list(gif))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {},
+        plan(),
+        dict(plan(["RF3"]), extra=[]),
+        plan(["FULL", "U3"]),
+        plan(["U3", "U3"]),
+        plan(["unknown"]),
+        plan(still=["RF3"]),
+        plan(gif=["FULL"]),
+        dict(plan(), data="U3"),
+        plan([{}]),
+    ],
+)
+def test_strict_selection(bad):
+    with pytest.raises(ValueError):
+        normalize_selection(bad)
+
+
+def test_dependency_union_and_cache_identity():
+    def config(data, still=(), gif=(), mode="manual"):
+        payload = dict(
+            odb_path="test",
+            pile_display_set="pile",
+            pile_concrete_set="concrete",
+            frame_mode=mode,
+            prefracture_sequence_index=-1,
+            load_set="n",
+        )
+        configure_scan(payload, normalize_selection(plan(data, still, gif)))
+        return payload
+
+    load = config(["U3", "RF3"])
+    assert load["scan_fields"] == []
+    still = config(["RF3", "U3"], ["PILE_U_MAG"])
+    assert still["scan_fields"] == ["PILE_U_MAG"]
+    assert numeric_config_snapshot(load) == numeric_config_snapshot(still)
+    assert prescan_config_snapshot(load) != prescan_config_snapshot(still)
+    assert numeric_config_snapshot(load) != numeric_config_snapshot(config(["U3"]))
+    mixed = config(["PILE_U_MAG"], ["PILE_U_MAG"], ["PILE_CON_S_MISES"], "auto")
+    assert mixed["scan_fields"] == [
+        "PILE_CON_DAMAGET",
+        "PILE_CON_S_MISES",
+        "PILE_U_MAG",
+    ]
+    with pytest.raises(ValueError, match="集合"):
+        config([], ["PILE_STEEL_S_MISES"])
+    mixed["selected_sequence_indices"] = [0]
+    with pytest.raises(ValueError, match="末帧"):
+        check_selection(mixed, {"frame_catalog": [{"SequenceIndex": 0, "ranges": {}}]})
+
+
+def test_reader_never_invents_missing_values():
+    subset = Obj(
+        values=[
+            Obj(data=(1, 2, 3)),
+            Obj(precision="DOUBLE_PRECISION", dataDouble=(4, 5, 6)),
+        ]
+    )
+    fields = {
+        name: Obj(getSubset=lambda region: subset) for name in ("RF", "U", "UR", "RM")
+    }
+    outputs = {
+        name[2:] + " ASSEMBLY": Obj(data=[(0, -1.5), (0.03, 0)]) for name in HISTORIES
+    }
+    steps = {
+        name: Obj(
+            frames=[
+                Obj(frameValue=t, incrementNumber=i, fieldOutputs=fields)
+                for i, t in enumerate([0, 0.1])
+            ],
+            historyRegions={"contact": Obj(historyOutputs=outputs)},
+        )
+        for name in ("First", "Next")
+    }
+    odb = Obj(steps=steps, rootAssembly=Obj(nodeSets={"N": "n"}))
+    cfg = dict(
+        load_set="N",
+        start_step="First",
+        end_step="Next",
+        output_selection=plan([*COMPONENTS, *HISTORIES]),
+    )
+    scan = {"frame_catalog": timeline(odb, cfg)}
+    add_values(odb, cfg, scan)
+    assert [r["TotalTime"] for r in scan["frame_catalog"]] == [0, 0.1, 0.2]
+    assert scan["frame_catalog"][2]["load"] == {
+        key: [5, 7, 9][int(key[-1]) - 1] for key in COMPONENTS
+    }
+    assert len(scan["history_samples"]["CFN3"]) == 4
+    assert scan["history_samples"]["CFN3"][1] == [
+        "First",
+        "contact",
+        "CFN3 ASSEMBLY",
+        0.03,
+        0,
+    ]
+    outputs.pop("CFN3 ASSEMBLY")
+    with pytest.raises(ValueError, match="CFN3"):
+        add_values(odb, cfg, scan)
+    del fields["UR"]
+    with pytest.raises(ValueError, match="Missing UR"):
+        add_values(odb, cfg, scan)
+
+
+def test_selected_asset_contains_only_requested_values(tmp_path):
+    choice = normalize_selection(plan(["U3", "PILE_U_MAG", "H_CFN3"]))
+    payload = dict(
+        odb_path="demo", output_selection=choice, selected_sequence_indices=[0]
+    )
+    row = dict(
+        SequenceIndex=0,
+        StepIndex=0,
+        StepName="=Load",
+        FrameIndex=0,
+        IncrementNumber=0,
+        StepTime=0,
+        TotalTime=0,
+        load={"U3": 1.25, "RF3": 0},
+        ranges={"PILE_U_MAG": {"min": 1, "max": 3}},
+    )
+    scan = dict(
+        frame_catalog=[row],
+        history_samples={"CFN3": [["=Load", "contact", "CFN3", 0.01, -2]]},
+    )
+    write_selected(tmp_path, payload, scan)
+    finalize_selected(tmp_path)
+    assert numeric_payload_validation_errors(tmp_path) == []
+    book = load_workbook(tmp_path / "summary.xlsx")
+    assert book.sheetnames == [
+        "Summary",
+        "Timeline",
+        "Load_Raw",
+        "H_CFN3",
+        "PILE_U_MAG",
+    ]
+    assert book["Timeline"]["C2"].data_type == "s"
+    assert book["Load_Raw"].max_column == 8
+    assert book["H_CFN3"]["D2"].value == 0.01
+    assert book["PILE_U_MAG"]["I2"].value == 3
+    book.close()
+    assert classify_result(tmp_path / "data/PILE_U_MAG.csv").recommended
+    assert classify_result(tmp_path / "History_Output/H_CFN3.csv").recommended
+    csv = tmp_path / "data/load_point_raw.csv"
+    csv.write_bytes(csv.read_bytes().replace(b"1.25", b"0.75"))
+    assert numeric_payload_validation_errors(tmp_path)
+    row["ranges"].clear()
+    with pytest.raises(ValueError, match="极值"):
+        write_selected(tmp_path, payload, scan)
+
+
+@pytest.mark.parametrize("static,gif", [(True, False), (False, True), (True, True)])
+def test_only_requested_files_survive_encoding(tmp_path, static, gif):
+    config = render_case(tmp_path)
+    field = ["PILE_U_MAG"]
+    choice = plan(still=field if static else [], gif=field if gif else [])
+    config["output_selection"] = choice
+    meta = tmp_path / "metadata.json"
+    state = json.loads(meta.read_bytes())
+    if not static:
+        (tmp_path / "contours/PILE_U_MAG_LAST.png").unlink()
+        state["applied_legend_ranges"]["static"] = {}
+    if not gif:
+        for image in (tmp_path / "frames/PILE_U_MAG").glob("*.png"):
+            image.unlink()
+        state["applied_legend_ranges"]["animation"] = {}
+    meta.write_text(json.dumps(state))
+    receipt = finalize_render_output(
+        tmp_path,
+        render_config=config,
+        export_white_background_png=static,
+        export_transparent_background_png=static,
+    )
+    assert set(receipt["files"]) == (
+        (
+            {"contours/PILE_U_MAG_LAST.png", "contours_transparent/PILE_U_MAG_LAST.png"}
+            if static
+            else set()
+        )
+        | ({"animations/PILE_U_MAG.gif"} if gif else set())
+    )
+    verify_render_manifest(tmp_path, selection=choice)
+    with pytest.raises(ValueError):
+        verify_render_manifest(tmp_path, selection=plan(["U3"]))
+
+
+def test_empty_render_only_accepted_for_matching_data_only_plan(tmp_path):
+    choice = plan(["RF3"])
+    (tmp_path / MANIFEST).write_text(
+        json.dumps(dict(outputSelection=choice, dataOnly=True, files={}))
+    )
+    verify_render_manifest(tmp_path, selection=choice)
+    for wrong in (None, plan(["U3"]), plan(gif=["PILE_U_MAG"])):
+        with pytest.raises(ValueError):
+            verify_render_manifest(tmp_path, selection=wrong)

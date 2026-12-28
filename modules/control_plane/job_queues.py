@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections import Counter
 from dataclasses import asdict
@@ -14,6 +16,19 @@ from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state
 
 from .contracts import SCHEMA_VERSION
+
+_EDIT_FIELDS = (
+    "item_id", "job_id", "inp_path", "source_inp_path", "job_name", "cores", "memory",
+    "priority", "gpu_count", "explicit_precision", "output_precision", "oldjob_path",
+    "oldjob_name", "dependency_job_ids", "fortran_path", "calculation_root_dir", "archive_dir",
+    "archive_after_complete", "cleanup_after_archive",
+)
+
+
+def edit_revision(raw: dict[str, Any]) -> str:
+    """Scope conflicts to the dialog's inputs, excluding selection and telemetry."""
+    data = json.dumps([raw.get(name) for name in _EDIT_FIELDS], ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 def _integer(value: object, default: int = 0) -> int:
@@ -52,6 +67,7 @@ def _project_item(raw: object, index: int) -> dict[str, Any] | None:
     run_mode = _string(raw.get("run_mode")) or "normal"
     return {
         "index": index,
+        "editRevision": edit_revision(raw),
         "itemId": _string(raw.get("item_id")),
         "attemptId": _string(raw.get("attempt_id")),
         "jobId": _string(raw.get("job_id") or raw.get("item_id")),
@@ -147,4 +163,4 @@ def read_job_queues(path: str | Path | None = None) -> dict[str, Any]:
     return project_job_queues(candidates, queue_items)
 
 
-__all__ = ["project_job_queues", "read_job_queues"]
+__all__ = ["edit_revision", "project_job_queues", "read_job_queues"]

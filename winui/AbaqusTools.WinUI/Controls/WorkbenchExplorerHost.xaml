@@ -172,14 +172,19 @@
                 CornerRadius="8"
                 Visibility="Collapsed">
                 <StackPanel Spacing="3">
-                    <TextBlock x:Name="ExplorerSelectionTitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ExplorerSelectionTitleText" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock
                         x:Name="ExplorerSelectionSubtitleText"
+                        Text="{Binding Subtitle}"
                         FontSize="11"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         TextTrimming="CharacterEllipsis" />
                     <TextBlock
                         x:Name="ExplorerSelectionStatusText"
+                        Text="{Binding Status}"
+                        MaxLines="3"
+                        TextTrimming="CharacterEllipsis"
+                        ToolTipService.ToolTip="{Binding Status}"
                         FontSize="11"
                         TextWrapping="Wrap" />
                 </StackPanel>

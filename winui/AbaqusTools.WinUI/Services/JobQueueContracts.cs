@@ -20,10 +20,10 @@ public sealed class JobQueueSnapshot
     public DateTimeOffset CapturedAt { get; init; }
 
     [JsonPropertyName("candidates")]
-    public IReadOnlyList<JobQueueItem> Candidates { get; init; } = [];
+    public IReadOnlyList<JobQueueItem> Candidates { get; set; } = [];
 
     [JsonPropertyName("queueItems")]
-    public IReadOnlyList<JobQueueItem> QueueItems { get; init; } = [];
+    public IReadOnlyList<JobQueueItem> QueueItems { get; set; } = [];
 
     [JsonPropertyName("candidateCount")]
     public int CandidateCount { get; init; }
@@ -55,6 +55,15 @@ public sealed class JobQueueItem : INotifyPropertyChanged
         .Where(property => property.GetCustomAttribute<JsonPropertyNameAttribute>() is not null).ToArray();
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    internal JobQueueItem WithIndex(int index)
+    {
+        if (Index == index) return this;
+        var row = (JobQueueItem)MemberwiseClone();
+        row.PropertyChanged = null;
+        row.Index = index;
+        return row;
+    }
+
     public void UpdateFrom(JobQueueItem snapshot)
     {
         if (ItemId != snapshot.ItemId) throw new ArgumentException("Queue row identity must not change.");
@@ -85,6 +94,9 @@ public sealed class JobQueueItem : INotifyPropertyChanged
         Derived(nameof(MemoryDetailsDisplay), nameof(RuntimeMemoryDisplay), nameof(MemoryPeakBytes), nameof(MemoryEstimatedBytes), nameof(MemoryEstimateSource));
         foreach (var property in changed) PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
     }
+
+    [JsonPropertyName("editRevision")]
+    public string? EditRevision { get; set; }
 
     [JsonPropertyName("attemptId")]
     public string AttemptId { get; set; } = string.Empty;
@@ -270,6 +282,14 @@ public sealed class JobQueueItem : INotifyPropertyChanged
 
 internal sealed class JobQueueCommandRequest
 {
+    [JsonPropertyName("expectedEditRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedEditRevision { get; init; }
+
+    [JsonPropertyName("expectedEditRevisions")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? ExpectedEditRevisions { get; init; }
+
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; } = 1;
 

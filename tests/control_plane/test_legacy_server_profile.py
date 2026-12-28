@@ -8,7 +8,11 @@ from modules.control_plane.contracts import ApiProblem
 from modules.control_plane.events import EventStore
 from modules.control_plane.remote_servers import RemoteServerService
 from modules.submitter.app_settings import load_app_settings, save_settings_section
-from tests.control_plane.test_remote_servers_api import FakeRemoteManager, command, profile_payload
+from tests.control_plane.test_remote_servers_api import (
+    FakeRemoteManager,
+    command,
+    profile_payload,
+)
 
 
 def open_service(root):

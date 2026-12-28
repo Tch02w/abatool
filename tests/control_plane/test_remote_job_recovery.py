@@ -45,7 +45,8 @@ class RecoverableRemote(FakeRemoteManager):
                 raise RemoteConnectionError("connection interrupted")
             return json.dumps({"process_active": not self.complete, "lock_exists": not self.complete,
                 "probe_complete": self.probe_complete, "output_signature": "stable", "sta_tail":
-                "THE ANALYSIS HAS COMPLETED SUCCESSFULLY" if self.complete else "increment 1", "log_tail": ""})
+                "THE ANALYSIS HAS COMPLETED SUCCESSFULLY" if self.complete else "increment 1",
+                "log_tail": "", "dat_tail": "", "msg_tail": ""})
         if "exit_code=[int]$process.ExitCode" in script:
             self.controls += 1
             self.complete = True

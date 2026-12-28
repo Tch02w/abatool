@@ -436,7 +436,8 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
                 chooseButton.IsEnabled = false;
                 try
                 {
-                    await App.Current.ControlPlane.UpdateRestartDependencyAsync(node.ItemId, requestedPath);
+                    await App.Current.ControlPlane.UpdateRestartDependencyAsync(
+                        node.ItemId, requestedPath, expectedEditRevision: node.EditRevision);
                     args.Cancel = false;
                 }
                 catch (Exception exception)

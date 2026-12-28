@@ -430,6 +430,19 @@ public sealed partial class TestApp : Application
             "Selection can synchronously refresh/reorder the tree without recursively selecting");
         Check(title.Text == "A 1", "Selected detail card reflects the refreshed item");
 
+        var selectedNode = tree.SelectedNode!;
+        var selectedItem = (ExplorerItem)selectedNode.Content;
+        var changes = new List<string?>();
+        selectedItem.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        selectedItem.UpdateDetails("兼容性 未检查", "正在读取结构", "正在分析");
+        selectedItem.UpdateDetails("兼容性 未检查", "正在读取结构", "正在分析");
+        await DispatchAsync();
+        Check(((TextBlock)explorer.FindName("ExplorerSelectionStatusText")).Text == "正在读取结构"
+            && ((TextBlock)explorer.FindName("ExplorerSelectionSubtitleText")).Text == "兼容性 未检查"
+            && changes.SequenceEqual(["Subtitle", "Status", "Badge"])
+            && ReferenceEquals(tree.SelectedNode, selectedNode) && adapter.Selections == 1,
+            "A per-file update refreshes the card without replacing nodes or issuing selection commands");
+
         for (var i = 0; i < 100; i++) adapter.Publish(includeA: true);
         await DispatchAsync();
         Check(adapter.Selections == 1 && SelectedId(tree) == "a" && title.Text == "A 101",

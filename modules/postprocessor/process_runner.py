@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import locale
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -45,17 +47,17 @@ class ProcessCancelled(RuntimeError):
 class ProcessController:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._process: subprocess.Popen[str] | None = None
+        self._process: subprocess.Popen[bytes] | None = None
         self.cancel_requested = False
 
-    def attach(self, process: subprocess.Popen[str]) -> None:
+    def attach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
             self._process = process
             cancel_now = self.cancel_requested
         if cancel_now:
             self._terminate_tree(process)
 
-    def detach(self, process: subprocess.Popen[str]) -> None:
+    def detach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
             if self._process is process:
                 self._process = None
@@ -68,7 +70,7 @@ class ProcessController:
             self._terminate_tree(process)
 
     @staticmethod
-    def _terminate_tree(process: subprocess.Popen[str]) -> None:
+    def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
         if process.poll() is not None:
             return
         subprocess.run(
@@ -83,6 +85,26 @@ def _bat_command(arguments: Iterable[str]) -> str:
     return subprocess.list2cmdline([str(item) for item in arguments])
 
 
+def _native_output_encodings() -> tuple[str, ...]:
+    if os.name != "nt":
+        return (locale.getencoding(),)
+    import ctypes
+
+    console_page = ctypes.windll.kernel32.GetConsoleOutputCP()
+    fallback = ("oem", locale.getencoding())
+    return (f"cp{console_page}", *fallback) if console_page else fallback
+
+
+def _decode_process_line(raw: bytes, native_encodings: tuple[str, ...]) -> str:
+    # Python workers and cmd.exe can write different encodings to the same pipe.
+    for encoding in ("utf-8-sig", *native_encodings):
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", errors="backslashreplace")
+
+
 def run_process(
     arguments: list[str],
     cwd: Path,
@@ -90,25 +112,24 @@ def run_process(
     controller: ProcessController | None = None,
 ) -> None:
     command = _bat_command(arguments)
+    native_encodings = _native_output_encodings()
     process = subprocess.Popen(
         command,
         cwd=str(cwd),
         shell=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        bufsize=1,
     )
     if controller is not None:
         controller.attach(process)
     try:
         assert process.stdout is not None
-        for line in process.stdout:
-            message = line.rstrip()
-            if log and not is_process_startup_noise(message):
-                log(message)
+        with process.stdout:
+            for raw in process.stdout:
+                for line in raw.splitlines():
+                    message = _decode_process_line(line, native_encodings).rstrip()
+                    if log and not is_process_startup_noise(message):
+                        log(message)
         code = process.wait()
     finally:
         if controller is not None:

@@ -1,6 +1,66 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 自选输出变量
+
+后处理运行和分组队列请求可在顶层增加 `outputSelection`，沿用 schemaVersion 1。省略该键即旧版完整输出。以下为局部字段示例。
+
+```json
+{
+  "outputSelection": {
+    "data": ["RF3", "U3", "H_CFN3", "PILE_U_MAG"],
+    "staticFields": ["PILE_U_MAG"],
+    "animationFields": ["PILE_CON_S_MISES"]
+  }
+}
+```
+
+三个数组均须给出。允许任一数组为空，至少选一项。数组内区分大小写且不得重复。图像键来自 `modules/postprocessor/render_integrity.py` 的 `FIELD_SETS`。同一个键在 data 中代表逐帧视口极值。两个图像数组均为空时不启动图像渲染。只有请求静图或缺省输出时才要求至少一种 PNG 背景。
+
+data 还可以使用 U、UR、RF、RM 加方向 1、2、3，或 H_CFN、H_CFS、H_CFT 加方向 1、2、3 或 M。工程量为 `AXIAL`、`MOMENT`、`REBAR`、`LOAD_SHARING`。`["FULL"]` 选择原数值工作簿，与其他数据键互斥。空选择、缺键、未知变量、重复值或显式 null 返回 HTTP 400 `INVALID_OUTPUT_SELECTION`。配置为无纵筋却要求纵筋输出、或缺少钢构件集合却选择钢构件应力，返回 `INCOMPATIBLE_OUTPUT_SELECTION`。
+
+运行快照保留规范化后的选择。纯数据成员的渲染清单必须包含 `dataOnly: true`、匹配的变量选择和空文件映射，成员目录不得存在额外图像。恢复时另核对数值资产与原组数据键。见[输出执行范围](03-features/POSTPROCESSING.md#按变量输出f029)。
+
+## 队列增量与结果分页
+
+`GET /api/v1/local-queue-runtime` 省略查询参数继续返回完整快照。订阅增量时首次带 `afterRevision=0`，以后原样回送最近成功应用的 `revision`。它只标识本后台的读取版本，不可用于写入冲突判断。无变化返回 `unchanged=true` 和该版本。使用 `Prefer: wait=0` 且后台忙碌时，`refreshPending=true` 不推进本地版本。重复、格式非法或未知查询参数返回 400。
+
+有 `baseRevision` 的响应是差量，须与本地基线匹配。按 `itemId` 合并 `queue.candidates` 和 `queue.queueItems`，仅在成员或顺序改变时返回完整 `candidateOrder` 或 `queueOrder`，据此移除旧行并重算序号。两张表一起校验完成再提交。版本断开、进程重启或没有旧快照时使用全量，差量无法校验时重新获取全量。候选勾选与当前选中行是不同状态。
+
+F021 沿用 v1 筛选条件、排序、游标、统计和错误语义。查询优化无需重新建库，见[已建索引的筛选和翻页](03-features/POSTPROCESSING.md#已建索引的筛选和翻页f021)。
+
+## 后处理运行中调整并行上限
+
+结构读取或提取操作详情新增 `parallelism`。分组取当前运行子操作的 ID。示例请求如下。
+
+```http
+POST /api/v1/odb-postprocess-operations/{id}/parallelism
+Content-Type: application/json
+
+{"schemaVersion":1,"attemptId":"当前尝试编号","expectedRevision":1,"parallelWorkers":2}
+```
+
+使用原有鉴权。并行数须为 1 至 `maximum` 的整数，越界或类型错误返回 400。操作不存在返回 404，尝试不匹配、修订号过期、已停止或不支持动态调整返回 409。成功返回 200 和最新操作快照。生效值 `limit` 改变时专属 `revision` 才递增。原始 `request`、幂等键、后续组与全局设置均保持不变。超时先重新查询，禁止把调整响应作为读取日志或模型变化的游标确认。
+
+- `active` 为正在处理的成员数，包含核查缓存、启动和整理。 `processes` 是当前已登记的 Abaqus 启动进程数，子进程不重复计数。`waiting`、`waitReason` 显示等待数和原因。采样可在相同操作版本下变化。
+- `stages` 按执行顺序列出各阶段。每阶段有 `total/completed/failed/cancelled`、等待与活动数、`cacheHits`、`elapsedMs`、`peakActive` 和 `peakProcesses`。最后阶段命中仅表示数值复用，仍可能重新渲染。未派发而终止的成员计入取消。`retriedPaths` 是本后台生命周期内对同根目录上次失败或中止路径重新发起结构读取的数量，不代表后台主动重试。
+- `queueWaitMs` 是各成员从阶段开始至取得执行名额的累计等待。`taskMs` 记录数值和渲染的 worker 与整理各自耗时总和，多个成员可重叠。总耗时看 `elapsedMs`。进程树约每秒采样，`readBytes` 为进程累计逻辑读取，包含其他文件，不能当作物理磁盘吞吐量。`peakWorkingSetBytes` 为采样时工作集之和的峰值。未采到返回 null，短进程可能漏采。
+
 本文件记录 WinUI 3 前端与 Python 3.14 控制面的 v1 合同及后续扩展；基础切片和新增业务约定并列保留。准确入口见[功能索引](03-features/FUNCTION_INDEX.md)，功能完成状态与运行证据见[当前状态](08-handoff/CURRENT_STATUS.md)，不以协议存在证明迁移已验收。控制面只监听 IPv4 回环地址，不导入 Qt，也不允许前端直接提交 shell 命令。
+
+## 结构读取与分组回执
+
+F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、并行数和重扫选项。操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
+
+- `scanSequence` 是当前操作的非负游标。每次路径状态变化时增加，独立于操作版本和日志偏移。操作列表只返回游标。恢复轮询时先取详情，不能直接从列表给出的游标向后读。
+- `scanChanges` 按序号升序返回每条发生过变化的完整路径的**最新状态**。省略查询参数或传 `afterScanSequence=0` 取全部，传上次成功应用的游标仅取较新项，无变化返回空数组。中间状态可能合并，序号不要求连续。非法、重复、越界游标或在非扫描操作上使用游标返回 HTTP 400 和 `INVALID_QUERY`。
+- 每条包含 `sequence`、`path`、`status` 及 `message`。状态为 `running`、`cached`、`succeeded`、`failed` 或 `cancelled`。成功和缓存命中含 `item`（与最终结构项相同），单项错误可附带含错误原因的结构项。未收到变化的模型仍在等待。源文件复核失败可以撤销较早的成功。
+- 成功终态仍返回整批 `result.items`，须同时核对单项错误。失败或取消不能当作整批成功。新后台重开后以缓存身份复核为准，旧操作游标不能用于新请求。旧后台没有增量字段时，前台沿用整批终态。
+
+分组队列 `/api/v1/odb-postprocess-group-queues` 的 `groups[].childSummary` 可缺省。内容为阶段 `phase`、百分数 `percent`、累计日志行数 `logPosition`、最后日志时间 `lastLogAt`（可为空）及有限类别的 `logSummary`。运行中按间隔保存，关键状态随父记录保存。仅更新进度不推进命令版本。父回执保留分组结论，子任务详情 404、超时、旧版本迟到或缺少摘要均不能改变父状态与退出许可。
+
+## 远端作业回执异常（F010）
+
+准备阶段无效回执使作业失败。启动意图已保存但身份不完整时保留原操作核对，重复请求不触发第二次启动。暂停或恢复未收到有效退出码时返回 HTTP 502 和 `REMOTE_JOB_CONTROL_UNCONFIRMED`，不推断暂停状态改变。详见[命令与核对字段](03-features/REMOTE_JOBS.md#后台如何核对服务器回执)。
 
 ## 本机作业命令预览（F003）
 
@@ -13,6 +73,14 @@
 本机暂停或恢复命令退出码非零时，返回 409 `LOCAL_CONTROL_FAILED`。当 10 秒内未收到退出状态时，返回 409 `LOCAL_CONTROL_PENDING`，应查询运行快照。原命令还在处理期间重复发送会返回 `LOCAL_CONTROL_BUSY`。回执晚于该执行结束时，以实际终态为准。[作业概览的状态说明](03-features/LOCAL_SCHEDULING.md#暂停和恢复运行中的本机作业)
 
 队列命令发布 `joblist.json` 遇到 Windows 共享占用时会短暂重试。写入持续受阻时返回 503 `JOB_QUEUE_SAVE_FAILED`，消息给出路径和原因。原文件保留，解除占用后可重试。[运行中入队的读写验证](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
+
+### 队列编辑与冲突（F004/F005/F011）
+
+队列快照的候选行、正式行和重启动链节点提供 `editRevision` 字符串。客户端在打开编辑框时记下该值。作业标识、输入路径、可编辑设置或重启动依赖改变会更新版本，勾选、内存采样、状态文本和无关行的修改不影响版本。命令仍单独校验作业当前状态是否可编辑。
+
+向 `POST /api/v1/job-queue-commands` 提交 `updateCandidate` 或 `updateQueueItem` 时可附上 `expectedEditRevision`。批量 `setCandidateDirectories` 可附 `expectedEditRevisions`，对象的键为全部目标 `itemId`，值为各自的版本。批量版本不完整、版本为空或类型错误返回 400 `INVALID_QUEUE_COMMAND_FIELD`。任一目标版本过期或写入前检测到文件被外部替换时，返回 409 `JOB_QUEUE_REVISION_CONFLICT`，整次修改不写入。刷新后重新核对设置再提交。旧客户端可省略版本，后台仍在共享锁内读取最新状态并执行命令，但无法判断历史编辑框打开时的值。
+
+队列文件解析失败、列表或记录结构错误时返回 500 `JOB_QUEUE_STATE_UNREADABLE`，`details.reason` 说明原因，记录位置从 0 开始。先保留原件并修复或从备份恢复，再重新读取。[持久化与恢复条件](03-features/LOCAL_SCHEDULING.md#队列文件的事务与旧格式)
 
 ## 启动与就绪
 

@@ -103,10 +103,14 @@ class FakeRemoteManager:
                     "lock_exists": False,
                     "sta_tail": "THE ANALYSIS HAS COMPLETED SUCCESSFULLY",
                     "log_tail": "",
+                    "dat_tail": "",
+                    "msg_tail": "",
                 }
             )
         if "exit_code=[int]$process.ExitCode" in script:
             return json.dumps({"exit_code": 0})
+        if "$copied=0" in script:
+            return json.dumps({"copied": 1})
         return json.dumps({"copied": True})
 
     def list_directory(self, remote_path: str = "") -> dict[str, Any]:
@@ -142,15 +146,16 @@ class FakeRemoteManager:
         cancel_requested=None,
     ) -> dict[str, Any]:
         del overwrite
+        size = Path(local_path).stat().st_size if Path(local_path).is_file() else 128
         if progress is not None:
-            progress(64, 128)
-            progress(128, 128)
+            progress(size // 2, size)
+            progress(size, size)
         return {
             "profileName": self.connected_name,
             "direction": "upload",
             "source": local_path,
             "destination": remote_path,
-            "sizeBytes": 128,
+            "sizeBytes": size,
         }
 
     def download_file(

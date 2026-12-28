@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from modules.submitter.constants import STATUS_RUNNING, STATUS_UNKNOWN
 from modules.submitter.models import QueueItem
@@ -88,3 +89,33 @@ def test_queue_store_ignores_unknown_fields_for_forward_compatibility(tmp_path: 
     assert error == ""
     assert candidates[0].item_id == "one"
     assert candidates[0].job_name == "case"
+
+
+def test_legacy_window_cannot_overwrite_a_newer_queue_or_a_damaged_file(tmp_path, monkeypatch):
+    from modules.submitter import main, queue_store
+
+    path = tmp_path / "joblist.json"
+    monkeypatch.setattr(main, "load_joblist_snapshot", lambda: queue_store.load_joblist_snapshot(path))
+    monkeypatch.setattr(main, "save_joblist_state",
+                        lambda *a, **kw: queue_store.save_joblist_state(*a, path=path, **kw))
+    log = []
+    editor = SimpleNamespace(
+        restart_dependencies=SimpleNamespace(replace_queue_items=lambda items: None),
+        reconcile_scheduler_state=lambda: None, history=True, append_history=log.append,
+    )
+    main.MainWindow.restore_joblist_state(editor)
+    editor.candidate_queue_items.append(QueueItem(job_name="A"))
+    main.MainWindow.save_joblist_state_now(editor)
+    editor.candidate_queue_items[0].selected = False
+    main.MainWindow.save_joblist_state_now(editor)
+    assert load_joblist_state(path)[0][0].selected is False and not log
+    save_joblist_state([], [QueueItem(job_name="B")], path)
+    before = path.read_bytes()
+    main.MainWindow.save_joblist_state_now(editor)
+    assert "其他窗口" in log[-1]
+    assert path.read_bytes() == before
+    path.write_bytes(b"{incomplete")
+    main.MainWindow.restore_joblist_state(editor)
+    assert editor.joblist_load_error
+    main.MainWindow.save_joblist_state_now(editor)
+    assert path.read_bytes() == b"{incomplete"

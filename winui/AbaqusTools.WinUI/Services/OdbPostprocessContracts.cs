@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -22,6 +23,60 @@ internal sealed class OdbPostprocessScanCreateRequest
 
     [JsonPropertyName("forceRescan")]
     public bool ForceRescan { get; init; }
+}
+
+public sealed class OdbOutputSelection
+{
+    public static readonly (string Field, string Label)[] Fields =
+    [
+        ("PILE_U_MAG", "桩身位移大小"),
+        ("PILE_CON_S_MISES", "桩身混凝土 Mises 应力"),
+        ("PILE_STEEL_S_MISES", "钢管 / 型钢 Mises 应力"),
+        ("PILE_CON_DAMAGET", "桩身混凝土拉伸损伤"),
+        ("PILE_CON_DAMAGEC", "桩身混凝土压缩损伤"),
+        ("SOIL_PEEQ_XZ", "土体等效塑性应变（XZ 切片）"),
+        ("SOIL_PEMAG_XZ", "土体塑性应变大小（XZ 切片）"),
+        ("SOIL_S33_XZ", "土体竖向应力 S33（XZ 切片）"),
+        ("SOIL_S_MISES_XZ", "土体 Mises 应力（XZ 切片）"),
+        ("REBAR_LONG_S_MISES_UNDEFORMED", "纵筋 Mises 应力（未变形）"),
+        ("REBAR_LONG_S11_UNDEFORMED", "纵筋轴向应力 S11（未变形）"),
+    ];
+
+    public static readonly (string Key, string Label)[] Engineering =
+    [
+        ("AXIAL", "桩身轴力"), ("MOMENT", "桩身内力与弯矩"),
+        ("REBAR", "纵筋分层内力"), ("LOAD_SHARING", "荷载分担"),
+    ];
+    public static readonly (string Key, string Label)[] Vectors =
+    [
+        ("U", "位移"), ("UR", "转角"), ("RF", "反力"), ("RM", "反力矩"),
+    ];
+    public static readonly (string Key, string Label)[] Histories =
+    [
+        ("CFN", "法向力"), ("CFS", "切向力"), ("CFT", "合力"),
+    ];
+
+    [JsonPropertyName("data")]
+    public required string[] Data { get; init; }
+    [JsonPropertyName("staticFields")]
+    public required string[] StaticFields { get; init; }
+    [JsonPropertyName("animationFields")]
+    public required string[] AnimationFields { get; init; }
+
+    public void Validate()
+    {
+        var fields = Fields.Select(f => f.Field).ToHashSet();
+        var data = fields.Concat(Engineering.Select(e => e.Key)).Append("FULL")
+            .Concat(Vectors.SelectMany(v => "123".Select(axis => v.Key + axis)))
+            .Concat(Histories.SelectMany(v => "123M".Select(axis => "H_" + v.Key + axis))).ToHashSet();
+        static bool Valid(string[] keys, HashSet<string> allowed) =>
+            keys is not null && keys.All(allowed.Contains) && keys.Distinct().Count() == keys.Length;
+        if (!Valid(Data, data) || !Valid(StaticFields, fields) || !Valid(AnimationFields, fields)
+            || Data.Contains("FULL") && Data.Length > 1)
+            throw new InvalidDataException("输出变量无效、重复或与完整数据冲突。");
+        if (Data.Length + StaticFields.Length + AnimationFields.Length == 0)
+            throw new InvalidDataException("请至少选择一项数据、静图或动画。");
+    }
 }
 
 public sealed record OdbPostprocessRunCreateRequest
@@ -74,6 +129,10 @@ public sealed record OdbPostprocessRunCreateRequest
 
     [JsonPropertyName("rebarCutToleranceMm")]
     public double RebarCutToleranceMm { get; init; } = 0.0001;
+
+    [JsonPropertyName("outputSelection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OdbOutputSelection? OutputSelection { get; init; }
 
     [JsonPropertyName("jobs")]
     public IReadOnlyList<OdbPostprocessJobDraft> Jobs { get; init; } = [];
@@ -169,6 +228,54 @@ public sealed class OdbLegendOverride
     public double Maximum { get; init; }
 }
 
+public sealed class OdbScanChange
+{
+    [JsonPropertyName("sequence")]
+    public long Sequence { get; init; }
+
+    [JsonPropertyName("path")]
+    public string Path { get; init; } = "";
+
+    [JsonPropertyName("status")]
+    public string Status { get; init; } = "";
+
+    [JsonPropertyName("message")]
+    public string Message { get; init; } = "";
+
+    [JsonPropertyName("item")]
+    public OdbPostprocessScanItem? Item { get; init; }
+
+    [JsonIgnore]
+    internal bool IsValid => Sequence > 0 && !string.IsNullOrWhiteSpace(Path)
+        && System.IO.Path.IsPathFullyQualified(Path)
+        && (Item is null || string.Equals(Path, Item.Path, StringComparison.OrdinalIgnoreCase))
+        && Status switch
+        {
+            "running" or "cancelled" => Item is null,
+            "failed" => Item is null || !string.IsNullOrWhiteSpace(Item.Error),
+            "succeeded" or "cached" => Item is { Suggested: not null, Error.Length: 0 },
+            _ => false
+        };
+}
+
+public sealed class OdbParallelismSnapshot
+{
+    [JsonPropertyName("revision")] public long Revision { get; init; }
+    [JsonPropertyName("limit")] public int Limit { get; init; }
+    [JsonPropertyName("maximum")] public int Maximum { get; init; }
+    [JsonPropertyName("phase")] public string Phase { get; init; } = "";
+    [JsonPropertyName("active")] public int Active { get; init; }
+    [JsonPropertyName("waiting")] public int Waiting { get; init; }
+    [JsonPropertyName("processes")] public int Processes { get; init; }
+    [JsonPropertyName("waitReason")] public string WaitReason { get; init; } = "";
+    [JsonPropertyName("peakActive")] public int PeakActive { get; init; }
+    [JsonPropertyName("completed")] public int Completed { get; init; }
+    [JsonPropertyName("failed")] public int Failed { get; init; }
+    [JsonPropertyName("elapsedMs")] public long ElapsedMs { get; init; }
+    [JsonPropertyName("readBytes")] public long? ReadBytes { get; init; }
+    [JsonPropertyName("peakWorkingSetBytes")] public long? PeakWorkingSetBytes { get; init; }
+}
+
 public sealed class OdbPostprocessOperationSnapshot
 {
     private static readonly IReadOnlySet<string> TerminalStatuses =
@@ -209,8 +316,44 @@ public sealed class OdbPostprocessOperationSnapshot
     [JsonPropertyName("progress")]
     public OdbPostprocessProgress Progress { get; init; } = new();
 
+    [JsonPropertyName("parallelism")]
+    public OdbParallelismSnapshot? Parallelism { get; init; }
+
+    [JsonPropertyName("scanSequence")]
+    public long ScanSequence { get; init; }
+
+    [JsonPropertyName("scanChanges")]
+    public IReadOnlyList<OdbScanChange> ScanChanges { get; init; } = [];
+
     [JsonPropertyName("logs")]
     public IReadOnlyList<string> Logs { get; init; } = [];
+
+    [JsonPropertyName("logTimestamps")]
+    public IReadOnlyList<DateTimeOffset> LogTimestamps { get; init; } = [];
+
+    [JsonPropertyName("logOffset")]
+    public int LogOffset { get; init; }
+
+    public IEnumerable<string> DisplayLogLines(int start = 0)
+    {
+        for (var index = start; index < Logs.Count; index++)
+        {
+            var line = Logs[index];
+            // Older backends can return only the raw message. Replaying it must not invent a time.
+            if (index >= LogTimestamps.Count || HasTimePrefix(line))
+                yield return line;
+            else
+                yield return $"[{LogTimestamps[index].ToLocalTime():HH:mm:ss}] {line}";
+        }
+    }
+
+    private static bool HasTimePrefix(string line)
+    {
+        var end = line.IndexOf(']');
+        return line.StartsWith('[') && end > 1 && TimeOnly.TryParseExact(
+            line.AsSpan(1, end - 1), ["HH:mm:ss", "HH:mm:ss.FFF"], CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out _);
+    }
 
     [JsonPropertyName("result")]
     public OdbPostprocessResult? Result { get; init; }

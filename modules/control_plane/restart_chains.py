@@ -127,6 +127,7 @@ def read_restart_chains(joblist_path: str | Path | None = None) -> dict[str, Any
         nodes.append(
             {
                 "itemId": item["itemId"],
+                "editRevision": item["editRevision"],
                 "jobId": job_id,
                 "jobName": item["jobName"],
                 "parentJobId": parent_by_child.get(job_id, ""),
@@ -155,6 +156,7 @@ def read_restart_chains(joblist_path: str | Path | None = None) -> dict[str, Any
         graph_nodes.append(
             {
                 "itemId": item["itemId"],
+                "editRevision": item["editRevision"],
                 "jobId": job_id,
                 "jobName": item["jobName"],
                 "parentJobId": parent_by_child.get(job_id, ""),

@@ -194,6 +194,11 @@ def classify_result(path: Path) -> ResultRecord:
         kind = "透明背景云图" if transparent else "Abaqus 原始云图"
         return ResultRecord(path, "云图", f"{variable_label}；{kind}")
     if suffix == ".csv":
+        key = path.stem.upper()
+        if key in VARIABLE_LABELS:
+            return ResultRecord(path, "逐帧极值", VARIABLE_LABELS[key] + "的原始视口最小值和最大值", True)
+        if key.startswith("H_CF") and "history_output" in parents:
+            return ResultRecord(path, "接触历程", key[2:] + " 各接触区域的原始时间与数值", True)
         if "rebar" in parents:
             return ResultRecord(path, "钢筋结果", "钢筋应力、内力或高度汇总数据")
         if "freebody" in parents:

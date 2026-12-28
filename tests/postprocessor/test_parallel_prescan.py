@@ -11,29 +11,54 @@ from modules.postprocessor.runner_parallel import MultiProcessController
 
 def test_group_results_preserve_requested_order_after_parallel_completion(tmp_path, monkeypatch):
     paths = [tmp_path / name for name in ("z-last-alphabetically.odb", "a-first-alphabetically.odb")]
+    counts = dict(zip(paths, (3, 7), strict=True))
     for path in paths:
         path.write_bytes(path.name.encode())
     group = execution.PostprocessGroup("g", "comparison", tuple(paths))
     plan = execution.PostprocessPlan(
-        jobs={path: execution.PostprocessJob(path=path, start_step="Load", end_step="Load") for path in paths},
+        jobs={path: execution.PostprocessJob(path=path, start_step="Load", end_step="Load",
+                                            pile_display_set="PILE", reinforcement_mode="none") for path in paths},
         groups=(group,), options=execution.PostprocessOptions(
             "abaqus", tmp_path, 2, True, False, "element_cut", 0,
             {"animation_duration_seconds": 4, "export_transparent_background_png": False}), batch_id="ordered",
     )
     monkeypatch.setattr(execution, "batch_temp_dir", lambda batch: tmp_path / "scratch" / batch)
-    monkeypatch.setattr(execution, "scan_field_ranges", lambda *a: {
-        "frame_catalog": [{"SequenceIndex": 0, "ranges": {"PILE_U_MAG": {"min": 0, "max": 1}}}],
-    })
-    monkeypatch.setattr(execution, "numeric_asset_is_valid", lambda *a, **kw: True)
+    def prescan(command, config_path, *args):
+        path = Path(json.loads(config_path.read_text(encoding="utf-8"))["odb_path"])
+        return {"frame_catalog": [
+            {"SequenceIndex": i, "ranges": {"PILE_U_MAG": {"min": 0, "max": 1}}}
+            for i in range(counts[path])
+        ]}
+
+    def prepare(source, **kwargs):
+        asset = tmp_path / source.path.stem
+        (asset / "data").mkdir(parents=True)
+        (asset / "data/timeline_alignment.csv").write_text(
+            "SequenceIndex,StepIndex,StepName,FrameIndex\n"
+            + "".join(f"{i},0,Load,{i}\n" for i in range(counts[source.path])),
+            encoding="utf-8",
+        )
+        return asset
+
+    monkeypatch.setattr(execution, "scan_field_ranges", prescan)
+    monkeypatch.setattr(execution, "prepare_numeric_asset", prepare)
     second_done = threading.Event()
 
     def render(command, config_path, *args):
         payload = json.loads(config_path.read_text(encoding="utf-8"))
-        frames = Path(payload["output_dir"]) / "frames" / "PILE_U_MAG"
+        output = Path(payload["output_dir"])
+        frames = output / "frames" / "PILE_U_MAG"
         frames.mkdir(parents=True)
-        count = 3 if Path(payload["odb_path"]) == paths[0] else 7
+        count = counts[Path(payload["odb_path"])]
         for index in range(count):
-            Image.new("RGB", (8, 8), (index, 0, 0)).save(frames / f"{index}.png")
+            Image.new("RGB", (8, 8), (index, 0, 0)).save(frames / f"{index:04d}_Load_F{index:04d}.png")
+        (output / "contours").mkdir()
+        Image.new("RGB", (8, 8)).save(output / "contours/PILE_U_MAG_LAST.png")
+        (output / "metadata.json").write_text(json.dumps({
+            "group_render_receipt": {"request_id": payload["render_request_id"], "status": "succeeded"},
+            "applied_legend_ranges": {"animation": {"PILE_U_MAG": {}}, "static": {"PILE_U_MAG": {}}},
+            "unavailable_fields": {},
+        }), encoding="utf-8")
         if Path(payload["odb_path"]) == paths[0]:
             assert second_done.wait(5)
         else:

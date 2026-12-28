@@ -19,7 +19,7 @@ public sealed partial class OdbPostprocessingPage
     private async void OnUpgradeClicked(object sender, RoutedEventArgs e)
     {
         if (GroupQueueBlocksOtherOperations || _discoveryBusy || _compatibilityBusy || _postprocessBusy || UpgradeBlocksEditing) return;
-        var rows = OdbList.SelectedItems.OfType<OdbFileRow>().ToArray();
+        var rows = SelectedOdbRows();
         if (rows.Length == 0 || rows.Any(row => row.CompatibilityStatus != "upgrade_required"))
         {
             ShowWarning("请先检查兼容性，并仅选择标记为“需要升级”的 ODB。", "不能开始升级");
@@ -151,13 +151,13 @@ public sealed partial class OdbPostprocessingPage
     {
         RootTextBox.Text = preview.Root;
         _lastDiscoveryRoot = null; // A selected subset must not overwrite the full saved workspace.
-        foreach (var entry in preview.Entries)
+        ReplaceOdbRows(preview.Entries.Select(entry =>
         {
             var row = new OdbFileRow(CreateRecoveryDiscoveryItem(preview.Root, entry.SourcePath));
             row.MarkIncomplete("需重新检查", "已恢复升级记录，请核查回执并重新读取结构。");
-            _odbItems.Add(row);
-            _odbByPath[PathKey(row.Path)] = row;
-        }
+            return row;
+        }));
+        _modelFilter.RememberHidden(_odbItems);
         OdbList.SelectAll();
         EmptyState.Visibility = Visibility.Collapsed;
         ResultCountText.Text = $"{_odbItems.Count} 个";

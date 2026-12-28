@@ -46,6 +46,7 @@ from .contracts import SCHEMA_VERSION, ApiProblem, utc_now_text
 from .events import EventStore
 from .job_queue_commands import JobQueueService
 from .local_archiving import LocalArchiveRecoveryMixin
+from .local_queue_changes import LocalQueueChanges
 from .local_queue_termination import WholeQueueTerminationMixin
 from .local_scheduling import LocalQueueScheduling, read_scheduling_resources
 
@@ -138,6 +139,7 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         self._existing_result_policy = "backup"
         self._started_at = ""
         self._runs: dict[str, _RuntimeRecord] = {}
+        self._poll_changes = LocalQueueChanges()
         self._scheduler_error = ""
         self._scheduling = LocalQueueScheduling(queue_service, resource_provider)
         self._scheduler_closed = False
@@ -153,22 +155,15 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         )
         self._dispatcher.start()
 
-    def snapshot(self, *, wait: bool = True) -> dict[str, Any] | None:
+    def snapshot(self, *, wait: bool = True, after_revision: str | None = None) -> dict[str, Any] | None:
         if not self._lock.acquire(blocking=wait):
             return None
         try:
-            queue = self.queue_service.snapshot(wait=wait)
+            queue = (self.queue_service.snapshot(wait=wait) if after_revision is None
+                     else self.queue_service.poll_snapshot(wait=wait))
             if queue is None:
                 return None
-            operations = [
-                record.as_payload()
-                for record in sorted(
-                    self._runs.values(),
-                    key=lambda entry: entry.started_at,
-                    reverse=True,
-                )[:100]
-            ]
-            return {
+            runtime = {
                 "schemaVersion": SCHEMA_VERSION,
                 "active": self._active,
                 "stopRequested": self._stop_requested,
@@ -180,9 +175,15 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                 "activeItemIds": [
                     record.item_id for record in self._runs.values() if record.active
                 ],
-                "operations": operations,
                 "queue": queue,
             }
+            if after_revision is not None:
+                return self._poll_changes.observe(runtime, after_revision)
+            runtime["operations"] = [
+                record.as_payload()
+                for record in sorted(self._runs.values(), key=lambda entry: entry.started_at, reverse=True)[:100]
+            ]
+            return runtime
         finally:
             self._lock.release()
 

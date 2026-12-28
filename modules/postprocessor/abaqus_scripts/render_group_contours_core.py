@@ -70,10 +70,14 @@ if not selected_timeline:
     raise RuntimeError("Numeric cache has no selected timeline rows: {0}".format(source_output_dir))
 timeline = selected_timeline
 
-rebar_rows = read_rows(
+selection = config.get("output_selection")
+rebar_rows = [] if selection else read_rows(
     os.path.join(source_output_dir, "rebar", "rebar_element_stress_force_timehistory.csv")
 )
 longitudinal = {}
+for instance, labels in config.get("longitudinal_labels", {}).items():
+    for label in labels:
+        longitudinal[(instance, int(label))] = True
 for row in rebar_rows:
     key = (row["InstanceName"], int(row["ElementLabel"]))
     longitudinal[key] = True
@@ -375,12 +379,18 @@ specs = tuple(spec for spec in specs if not (
 
 
 def render(spec):
+    selection = config.get("output_selection")
+    animate = not selection or spec["name"] in selection["animationFields"]
+    still = not selection or spec["name"] in selection["staticFields"]
+    if not animate and not still:
+        return
     if spec.get("longitudinal") and config.get("reinforcement_mode", "required") == "none":
         return
     if not spec.get("longitudinal") and not spec.get("set"):
         return
     folder = os.path.join(frame_root, spec["name"])
-    os.makedirs(folder, exist_ok=True)
+    if animate:
+        os.makedirs(folder, exist_ok=True)
     viewport.odbDisplay.setValues(viewCut=OFF)
     if spec.get("longitudinal"):
         replace_longitudinal_group()
@@ -398,6 +408,9 @@ def render(spec):
         )
     state = (CONTOURS_ON_UNDEF,) if spec.get("undeformed") else (CONTOURS_ON_DEF,)
     written = []
+    # Anchor the camera on the same first available frame for a still-only
+    # request as for a full animation. Do not re-fit on a deformed end frame.
+    fitted = False
     render_timeline = full_timeline
     for animation_index, item in enumerate(render_timeline):
         step_index = int(item["StepIndex"])
@@ -406,10 +419,13 @@ def render(spec):
         if not field_available(spec, item, frame):
             continue
         viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)
-        if not written:
+        if not fitted:
             primary_variable(spec["variable"], spec.get("refinement"))
             viewport.odbDisplay.display.setValues(plotState=state)
             viewport.view.fitView()
+            fitted = True
+        if not animate:
+            break
         check_member_scan(spec, item, animation_legend_ranges, "动画")
         set_animation_limits(spec)
         base = os.path.join(
@@ -428,12 +444,16 @@ def render(spec):
                 spec["name"], animation_index, traceback.format_exc()
             ))
             raise
+    if not still:
+        return
     static_item = selected_timeline[-1]
     step_index = int(static_item["StepIndex"])
     frame_index = int(static_item["FrameIndex"])
     static_frame = list(odb.steps.values())[step_index].frames[frame_index]
     if field_available(spec, static_item, static_frame):
         viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)
+        if not fitted:
+            raise RuntimeError("No available frame to initialize " + spec["name"])
         check_member_scan(spec, static_item, legend_ranges, "静态云图")
         set_static_limits(spec)
         static_base = os.path.join(contour_dir, spec["name"] + "_LAST")

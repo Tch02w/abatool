@@ -7,6 +7,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -48,7 +49,15 @@ from modules.submitter.queue_scheduler import (
     effective_queue_item_work_dir,
     queue_item_conflict_key,
 )
-from modules.submitter.queue_store import load_joblist_state, save_joblist_state
+from modules.submitter.queue_store import (
+    InvalidJoblist,
+    JoblistConflict,
+    JoblistSnapshot,
+    joblist_transaction,
+    load_joblist_if_changed,
+    load_joblist_state,
+    save_joblist_state,
+)
 from modules.submitter.restart_dependency import RestartDependencyLifecycle
 from modules.submitter.restart_topology import (
     RestartTopology,
@@ -57,7 +66,7 @@ from modules.submitter.restart_topology import (
 
 from .contracts import SCHEMA_VERSION, ApiProblem
 from .job_drafts import LocalJobDraftPreviewRequest
-from .job_queues import project_job_queues
+from .job_queues import edit_revision, project_job_queues
 
 LOGGER = logging.getLogger(__name__)
 ExternalJobScanner = Callable[[str, list[dict]], tuple[list[dict], list[int]]]
@@ -185,6 +194,15 @@ def _require_fields(payload: Mapping[str, Any], allowed: set[str]) -> None:
         )
 
 
+def _check_edit_revision(item: QueueItem, expected: object) -> None:
+    if not isinstance(expected, str) or not expected:
+        raise ApiProblem(400, "INVALID_QUEUE_COMMAND_FIELD", "编辑版本必须是非空字符串")
+    if expected != edit_revision(asdict(item)):
+        raise ApiProblem(409, "JOB_QUEUE_REVISION_CONFLICT",
+                         f"作业 {item.job_name} 的设置已变化，请关闭编辑框并刷新后重新编辑。",
+                         details={"itemId": item.item_id})
+
+
 def _directory_edits(payload: Mapping[str, Any]) -> tuple[str | None, str | None, bool | None]:
     def read_folder(key: str, label: str) -> str | None:
         if key not in payload:
@@ -215,6 +233,9 @@ class JobQueueService:
     ) -> None:
         self.path = Path(path) if path is not None else Path(JOBLIST_PATH)
         self._lock = threading.RLock()
+        self._active_write: JoblistSnapshot | None = None
+        self._poll_revision: str | None = None
+        self._poll_projection: dict[str, Any] | None = None
         self._external_scan_lock = threading.Lock()
         self._external_manual_scan_active = False
         self._external_job_scanner = external_job_scanner
@@ -238,6 +259,29 @@ class JobQueueService:
         finally:
             self._lock.release()
 
+    def poll_snapshot(self, *, wait: bool) -> dict[str, Any] | None:
+        """Internal, read-only projection. Recheck disk content even when metadata is unchanged."""
+        if not self._lock.acquire(blocking=wait):
+            return None
+        try:
+            try:
+                current = load_joblist_if_changed(self.path, self._poll_revision)
+            except OSError as exc:
+                raise self._read_error(str(exc)) from exc
+            if current is not None:
+                self._poll_projection = project_job_queues(current.candidates, current.queue_items)
+                # Observed RSS becomes stale even without another queue-file write.
+                volatile = any(
+                    item.memory_observation_status.strip() == "observed"
+                    for rows in (current.candidates, current.queue_items) for item in rows
+                )
+                self._poll_revision = None if volatile else current.revision
+            assert self._poll_projection is not None
+            return dict(self._poll_projection, externalScanActive=self._external_scan_lock.locked(),
+                        externalManualScanActive=self._external_manual_scan_active)
+        finally:
+            self._lock.release()
+
     def _project(self, candidates, items, *, scan_active=None):
         snapshot = project_job_queues(candidates, items)
         snapshot["externalScanActive"] = self._external_scan_lock.locked() if scan_active is None else scan_active
@@ -247,8 +291,7 @@ class JobQueueService:
     def runtime_transaction(self, mutation) -> Any:
         """Run one trusted runtime mutation inside the queue-file transaction."""
 
-        with self._lock:
-            candidates, queue_items = self._load()
+        with self._transaction() as (candidates, queue_items):
             before = ([asdict(item) for item in candidates], [asdict(item) for item in queue_items])
             result = mutation(candidates, queue_items)
             after = ([asdict(item) for item in candidates], [asdict(item) for item in queue_items])
@@ -289,8 +332,7 @@ class JobQueueService:
         if action == "scanExternalJobs":
             return self._scan_external_jobs(payload)
 
-        with self._lock:
-            candidates, queue_items = self._load()
+        with self._transaction() as (candidates, queue_items):
             changed, message, stats = self._dispatch(
                 action,
                 payload,
@@ -309,15 +351,42 @@ class JobQueueService:
                 "snapshot": self._project(candidates, queue_items),
             }
 
+    def _write_error(self, exc: OSError) -> ApiProblem:
+        return ApiProblem(
+            503, "JOB_QUEUE_SAVE_FAILED",
+            f"无法保存作业队列 {self.path.name}。请检查文件占用、目录写入权限和剩余磁盘空间后重试。",
+            retryable=True, details={"path": str(self.path), "reason": str(exc)},
+        )
+
+    @contextmanager
+    def _transaction(self):
+        # Lock order: service state, then the shared queue sidecar. No lock is
+        # taken around the slow, detached part of an external scan.
+        with self._lock, ExitStack() as stack:
+            try:
+                current = stack.enter_context(joblist_transaction(self.path))
+            except InvalidJoblist as exc:
+                raise self._read_error(str(exc)) from exc
+            except OSError as exc:
+                raise self._write_error(exc) from exc
+            self._active_write = current
+            try:
+                yield current.candidates, current.queue_items
+            finally:
+                self._active_write = None
+
     def _save(self, candidates: list[QueueItem], queue_items: list[QueueItem]) -> None:
         try:
-            save_joblist_state(candidates, queue_items, self.path)
+            save_joblist_state(candidates, queue_items, self.path, transaction=self._active_write)
+        except JoblistConflict as exc:
+            raise ApiProblem(409, "JOB_QUEUE_REVISION_CONFLICT", str(exc)) from exc
         except OSError as exc:
-            raise ApiProblem(
-                503, "JOB_QUEUE_SAVE_FAILED",
-                f"无法保存作业队列 {self.path.name}。请检查文件占用、目录写入权限和剩余磁盘空间后重试。",
-                retryable=True, details={"path": str(self.path), "reason": str(exc)},
-            ) from exc
+            raise self._write_error(exc) from exc
+
+    @staticmethod
+    def _read_error(reason: str) -> ApiProblem:
+        return ApiProblem(500, "JOB_QUEUE_STATE_UNREADABLE",
+                          f"无法读取本地作业队列，已保留原文件。{reason}", details={"reason": reason})
 
     def _load(self) -> tuple[list[QueueItem], list[QueueItem]]:
         candidates, queue_items, error = load_joblist_state(
@@ -325,12 +394,7 @@ class JobQueueService:
             restore_active_state=False,
         )
         if error:
-            raise ApiProblem(
-                500,
-                "JOB_QUEUE_STATE_UNREADABLE",
-                "无法读取本地作业队列；为避免覆盖，未执行任何修改",
-                details={"reason": error},
-            )
+            raise self._read_error(error)
         return candidates, queue_items
 
     def _dispatch(
@@ -341,6 +405,12 @@ class JobQueueService:
         queue_items: list[QueueItem],
         *, scheduling=False,
     ) -> tuple[int, str, dict[str, Any]]:
+        if action in {"updateCandidate", "updateQueueItem"} and "expectedEditRevision" in payload:
+            items = candidates if action == "updateCandidate" else queue_items
+            item = self._find_item(items, _text(payload, "itemId"), "作业")
+            _check_edit_revision(item, payload["expectedEditRevision"])
+            # Dependency-only edits must retain their original field set.
+            payload = {k: v for k, v in payload.items() if k != "expectedEditRevision"}
         if action in {"updateQueueItem", "requeueQueueItems", "removeQueueItems", "moveQueueItem", "clearFinished"}:
             requested = {value for value in payload.get("itemIds", []) if isinstance(value, str)} if isinstance(payload.get("itemIds", []), list) else set()
             if isinstance(payload.get("itemId"), str):
@@ -444,12 +514,11 @@ class JobQueueService:
                     raise ApiProblem(400, "INVALID_EXTERNAL_SCAN_ROOT", "扫描目录已不可读，未更新队列")
                 return None
             stats, kinds = self._scan_external_roots(scanned_items, roots)
-            with self._lock:
+            with self._transaction() as (candidates, current):
                 if self._external_monitor_closing.is_set():
                     if manual:
                         raise ApiProblem(503, "CONTROL_PLANE_SHUTTING_DOWN", "后台正在关闭，未合并扫描结果")
                     return None
-                candidates, current = self._load()
                 positions = {item.item_id: index for index, item in enumerate(current)}
                 keys = {queue_item_conflict_key(item) for item in current}
                 applied = {"added": 0, "updated": 0, "statusOnlyUpdates": 0}
@@ -653,7 +722,7 @@ class JobQueueService:
     def _set_candidate_directories(
         self, payload: Mapping[str, Any], candidates: list[QueueItem], queue_items: list[QueueItem],
     ) -> tuple[int, str, dict[str, Any]]:
-        _require_fields(payload, {"itemIds"} | DIRECTORY_FIELDS)
+        _require_fields(payload, {"itemIds", "expectedEditRevisions"} | DIRECTORY_FIELDS)
         item_ids = set(_string_list(payload, "itemIds"))
         if any(not value.strip() for value in payload["itemIds"]):
             raise ApiProblem(400, "INVALID_QUEUE_COMMAND_FIELD", "所选候选作业标识不能为空")
@@ -664,6 +733,12 @@ class JobQueueService:
         if missing:
             raise ApiProblem(404, "QUEUE_ITEM_NOT_FOUND", "部分候选作业已不存在，请刷新后重新选择",
                              details={"itemIds": missing})
+        if "expectedEditRevisions" in payload:
+            expected = payload["expectedEditRevisions"]
+            if not isinstance(expected, dict) or set(expected) != item_ids:
+                raise ApiProblem(400, "INVALID_QUEUE_COMMAND_FIELD", "目录编辑版本必须覆盖所选的每个候选作业")
+            for item in selected:
+                _check_edit_revision(item, expected[item.item_id])
         edits = _directory_edits(payload)
         changed = []
         for item in selected:

@@ -10,10 +10,10 @@ from __future__ import annotations
 import copy
 import json
 import re
-import shutil
+import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,17 +21,13 @@ from typing import Any
 from uuid import uuid4
 
 from .cache import (
-    NUMERIC_PIPELINE_VERSION,
     abaqus_cache_version,
-    cache_entry_dir,
     load_json_cache,
-    numeric_cache_is_valid,
     numeric_config_snapshot,
+    numeric_payload_validation_errors,
     prescan_config_snapshot,
-    quick_odb_fingerprint,
     save_json_cache,
     stable_config_hash,
-    write_numeric_cache_metadata,
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
@@ -43,26 +39,31 @@ from .legends import (
 )
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
+from .numeric_publication import prepare_numeric_asset
+from .output_selection import (
+    ENGINEERING,
+    check_selection,
+    configure_scan,
+    finalize_selected,
+    write_selected,
+)
+from .parallel_activity import dispatch
 from .paths import batch_temp_dir, result_root_for_odb, scan_cache_dir
 from .postprocess import finalize_numeric_output, finalize_render_output
 from .preflight import job_scan_issues
 from .process_runner import ProcessCancelled
-from .result_assets import (
-    INCOMPLETE_OUTPUT_MARKER,
-    RESULT_LAYOUT_VERSION,
-    copy_numeric_payload,
-    numeric_asset_dir,
-    numeric_asset_is_valid,
-    restore_previous_numeric_payload,
-    write_group_member_manifest,
-    write_numeric_asset_manifest,
-)
-from .runner import scan_folder
+from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
+from .runner import ScanEvent, scan_folder
 from .runner_parallel import (
     MultiProcessController,
     render_group_contours,
     run_job,
     scan_field_ranges,
+)
+from .source_identity import (
+    OdbSourceIdentity,
+    capture_odb_identity,
+    require_odb_identity,
 )
 
 LogCallback = Callable[[str], None]
@@ -116,6 +117,7 @@ class PostprocessOptions:
     rebar_method: str
     expected_longitudinal_rebar_count: int
     settings: Mapping[str, Any]
+    selection: dict[str, list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,7 @@ class PostprocessPlan:
     batch_id: str = field(
         default_factory=lambda: datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
     )
+    source_identities: Mapping[Path, OdbSourceIdentity] | None = None
 
 
 def choose_role_set(candidates: list[str], preferred: str, fallback: str = "") -> str:
@@ -232,41 +235,46 @@ def analyze_postprocess_inputs(
     progress: ProgressCallback | None = None,
     log: LogCallback | None = None,
     controller: MultiProcessController | None = None,
+    scan_event: ScanEvent | None = None,
 ) -> dict[str, Any]:
     """Read steps, sets, outputs and filename-derived defaults for selected ODBs."""
 
     selected = tuple(Path(path).resolve() for path in paths)
     total = len(selected)
 
-    def forward(message: str) -> None:
-        if log:
-            log(message)
-        if progress and message.startswith("SCAN_DONE|"):
-            parts = message.split("|", 3)
-            if len(parts) == 4:
-                try:
-                    completed = int(parts[1])
-                except ValueError:
-                    return
-                progress(
-                    round(100 * completed / max(total, 1)),
-                    f"正在读取 ODB 结构 · {parts[3]}",
-                )
+    items = {}
+
+    def report(path: Path, status: str, message: str, raw: dict | None) -> None:
+        if raw is None:
+            items.pop(path, None)
+            item = None
+        else:
+            item = suggested_job_from_scan(raw, defaults)
+            items[path] = item
+        if scan_event:
+            scan_event(path, status, message, item)
+        if progress and item is not None:
+            # Only the final verified batch report can reach 100%.
+            progress(
+                min(99, round(100 * len(items) / max(total, 1))),
+                f"已返回 {len(items)}/{total} 项 · 最近返回 {path.name}",
+            )
 
     payload = scan_folder(
         abaqus_command,
         root,
         scan_cache_dir(root),
-        forward,
+        log,
         controller,
         selected_paths=selected,
         parallel_workers=parallel_workers,
         force_rescan=force_rescan,
         abaqus_version=abaqus_version,
+        scan_event=report,
     )
     if payload.get("cancelled"):
         raise ProcessCancelled("ODB structure scan cancelled")
-    results = [suggested_job_from_scan(item, defaults) for item in payload.get("odbs", [])]
+    results = [items[path] for path in selected]
     if progress:
         progress(100, f"ODB 结构读取完成 · {len(results)} 个")
     return {
@@ -359,12 +367,13 @@ def execute_postprocess_plan(
         raise ProcessCancelled("Process cancelled by user")
     if progress:
         progress(0, "正在校验所有 ODB 的分析步与提取集合")
+    identities = plan.source_identities or {path.resolve(): capture_odb_identity(path) for path in plan.jobs}
     scans = scan_folder(
         plan.options.abaqus_command, plan.options.root, scan_cache_dir(plan.options.root),
-        log, controller, selected_paths=tuple(plan.jobs),
+        log, controller, selected_paths=tuple(plan.jobs), source_identities=identities,
         parallel_workers=plan.options.parallel_workers,
         force_rescan=plan.options.force_rescan,
-        abaqus_version=abaqus_cache_version(dict(plan.options.settings)),
+        abaqus_version=abaqus_cache_version(dict(plan.options.settings, abaqus_command=plan.options.abaqus_command)),
     )
     if scans.get("cancelled") or controller.cancel_requested:
         raise ProcessCancelled("ODB preflight cancelled")
@@ -400,6 +409,7 @@ def execute_postprocess_plan(
             log,
             controller,
             finalizer_lock,
+            identities,
         )
         outputs.extend(group_outputs)
         group_results.append(
@@ -432,16 +442,21 @@ def _execute_group(
     log: LogCallback | None,
     controller: MultiProcessController,
     finalizer_lock: threading.Lock,
+    identities: Mapping[Path, OdbSourceIdentity] | None = None,
 ) -> list[str]:
     members = tuple(Path(path).resolve() for path in group.members)
     # Same-named ODBs in different source directories share this scratch root.
     # A batch-local ordinal isolates both config and report writes per input.
     prescan_names = {path: f"{index:04d}_{safe_folder_name(path.stem)}" for index, path in enumerate(members)}
     workers = min(plan.options.parallel_workers, max(1, len(members)))
+    activity = getattr(controller, "activity", None)
+
+    def timed(name):
+        return activity.timed(name) if activity else nullcontext()
     cache_root = scan_cache_dir(plan.options.root)
     group_batch_id = f"{plan.batch_id}_{group_index + 1:02d}"
     scratch_root = batch_temp_dir(group_batch_id)
-    abaqus_version = abaqus_cache_version(dict(plan.options.settings))
+    abaqus_version = abaqus_cache_version(dict(plan.options.settings, abaqus_command=plan.options.abaqus_command))
 
     def check_cancelled() -> None:
         if controller.cancel_requested:
@@ -455,7 +470,11 @@ def _execute_group(
         check_cancelled()
         job = plan.jobs[path]
         payload = _job_payload(job, Path("."), plan.options, group.name)
-        fingerprint = quick_odb_fingerprint(path)
+        if plan.options.selection is not None:
+            configure_scan(payload, plan.options.selection)
+        source = identities[path] if identities is not None else capture_odb_identity(path)
+        require_odb_identity(path, source)
+        fingerprint = source.fingerprint
         snapshot = prescan_config_snapshot(payload)
         config_hash = stable_config_hash(snapshot)
         range_scan = None
@@ -466,8 +485,11 @@ def _execute_group(
                 fingerprint,
                 abaqus_version,
                 config_hash,
+                source_identity=source,
             )
         if range_scan is not None:
+            if activity:
+                activity.hit(path)
             tagged(path, f"命中预扫描缓存：{fingerprint[:12]}/{config_hash[:12]}")
         else:
             scan_dir = scratch_root / "prescan" / prescan_names[path]
@@ -475,7 +497,7 @@ def _execute_group(
             payload["comparison_group"] = "范围预扫描"
             config_path = scan_dir / "job_config.json"
             save_json(config_path, payload)
-            tagged(path, "重建场值、帧目录与损伤预扫描缓存")
+            tagged(path, "读取所选数据与时间轴" if payload.get("scan_fields") == [] else "重建场值、帧目录与损伤预扫描缓存")
             range_scan = scan_field_ranges(
                 plan.options.abaqus_command,
                 config_path,
@@ -492,7 +514,9 @@ def _execute_group(
                 range_scan,
                 config_hash=config_hash,
                 config_snapshot=snapshot,
+                source_identity=source,
             )
+        require_odb_identity(Path(path), source)
         override = int(payload["prefracture_sequence_index"])
         indices = choose_sequences(
             range_scan,
@@ -508,6 +532,7 @@ def _execute_group(
                 -1 if detected is None else int(detected)
             )
         payload["selected_sequence_indices"] = indices
+        check_selection(payload, range_scan)
         if "unavailable_fields" in range_scan:
             payload["unavailable_fields"] = range_scan["unavailable_fields"]
             for field, reasons in range_scan["unavailable_fields"].items():
@@ -518,24 +543,22 @@ def _execute_group(
             "payload": payload,
             "range_scan": range_scan,
             "selected_sequence_indices": indices,
-            "content_fingerprint": fingerprint,
+            "source": source,
         }
 
     progress(2, f"对比组 {group.name} · 正在准备预扫描")
     prepared: dict[Path, dict[str, Any]] = {}
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="odb-prescan") as pool:
-        futures = {pool.submit(prepare_one, path): path for path in members}
-        for done, future in enumerate(as_completed(futures), 1):
-            try:
-                path, prepared_item = future.result()
-            except Exception:
-                controller.cancel()
-                raise
-            prepared[path] = prepared_item
-            progress(
-                round(45 * done / len(members)),
-                f"对比组 {group.name} · 预扫描 {done}/{len(members)} · {path.name}",
-            )
+    if activity:
+        activity.begin("预扫描", len(members))
+
+    def receive_prescan(path, future):
+        _, prepared[path] = future.result()
+        progress(
+            round(45 * len(prepared) / len(members)),
+            f"对比组 {group.name} · 预扫描 {len(prepared)}/{len(members)} · {path.name}",
+        )
+
+    dispatch(members, workers, controller, "odb-prescan", lambda _, path: prepare_one(path), receive_prescan)
     check_cancelled()
 
     jobs = [
@@ -550,6 +573,10 @@ def _execute_group(
     animation_ranges = aggregate_group_animation_ranges(jobs).get(group.name, {})
     _apply_legend_overrides(group_ranges, group.legend_overrides, group.name)
     _apply_legend_overrides(animation_ranges, group.legend_overrides, group.name)
+    selection = plan.options.selection
+    if selection is not None:
+        group_ranges = {k: v for k, v in group_ranges.items() if k in selection["staticFields"]}
+        animation_ranges = {k: v for k, v in animation_ranges.items() if k in selection["animationFields"]}
     result_roots = {result_root_for_odb(path) for path in members}
     for result_root in result_roots:
         legends_path = (
@@ -589,104 +616,65 @@ def _execute_group(
         payload["animation_legend_ranges"] = animation_ranges
         numeric_snapshot = numeric_config_snapshot(payload)
         numeric_hash = stable_config_hash(numeric_snapshot)
-        fingerprint = prepared[path]["content_fingerprint"]
-        numeric_entry = cache_entry_dir(
-            cache_root,
-            "numeric",
-            fingerprint,
-            numeric_hash,
-        )
-        shared_data_dir = numeric_asset_dir(
-            result_root,
-            path,
-            fingerprint,
-            numeric_hash,
-        )
+        source = prepared[path]["source"]
+        fingerprint = source.fingerprint
         config_path = output_dir / "job_config.json"
-        shared_data_ready = numeric_asset_is_valid(
-            shared_data_dir,
-            content_fingerprint=fingerprint,
-            numeric_config_hash=numeric_hash,
-            abaqus_version=abaqus_version,
+
+        extracted = False
+        selective_data = selection is not None and selection["data"] != ["FULL"]
+
+        def run_numeric(config):
+            with timed("numericWorker"):
+                run_job(plan.options.abaqus_command, config, (lambda line: log(f"[{path.name}] {line}")) if log else None, controller)
+
+        def extract(config):
+            nonlocal extracted
+            extracted = True
+            if not selective_data:
+                run_numeric(config)
+                return
+            scan = prepared[path]["range_scan"]
+            if not (ENGINEERING.keys() & set(selection["data"])):
+                write_selected(config.parent, payload, scan)
+                return
+            # FreeBody, longitudinal steel and section moments share the original
+            # worker. Dependency tables stay temporary and are never published.
+            with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
+                work = Path(raw)
+                job = json.loads(config.read_bytes())
+                job["output_dir"] = str(work)
+                save_json(work / "job_config.json", job)
+                run_numeric(work / "job_config.json")
+                check_cancelled()
+                with finalizer_lock, timed("derive"):
+                    finalize_numeric_output(work)
+                if problems := numeric_payload_validation_errors(work):
+                    raise ValueError("工程数据依赖不完整：" + "；".join(problems))
+                check_cancelled()
+                write_selected(config.parent, payload, scan, work)
+
+        def finalize(folder):
+            with finalizer_lock, timed("numericFinalize"):
+                if selective_data:
+                    finalize_selected(folder)
+                else:
+                    finalize_numeric_output(folder)
+
+        shared_data_dir = prepare_numeric_asset(
+            source, payload=payload, result_root=result_root, cache_root=cache_root,
+            abaqus_version=abaqus_version, numeric_hash=numeric_hash, numeric_snapshot=numeric_snapshot,
+            extract=extract, finalize=finalize, check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
         )
-        if not shared_data_ready:
-            cache_ready = numeric_cache_is_valid(
-                numeric_entry,
-                content_fingerprint=fingerprint,
-                abaqus_version=abaqus_version,
-                config_hash=numeric_hash,
-            )
-            if shared_data_dir.is_symlink() or shared_data_dir.is_file():
-                shared_data_dir.unlink()
-            elif shared_data_dir.is_dir():
-                shutil.rmtree(shared_data_dir)
-            if cache_ready:
-                copy_numeric_payload(numeric_entry, shared_data_dir)
-                tagged(path, f"从持久缓存恢复 ODB 公共数据；配置={numeric_hash[:12]}")
-            elif restore_previous_numeric_payload(
-                shared_data_dir, content_fingerprint=fingerprint,
-                numeric_config_hash=numeric_hash, abaqus_version=abaqus_version,
-            ):
-                tagged(path, "从已校验的历史公共数据生成新版汇总工作簿")
-            else:
-                extract_payload = copy.deepcopy(payload)
-                extract_payload["output_dir"] = str(shared_data_dir)
-                extract_payload["comparison_group"] = "ODB公共数据"
-                extract_payload["legend_ranges"] = {}
-                extract_payload["animation_legend_ranges"] = {}
-                extract_payload["render_outputs"] = False
-                asset_config_path = shared_data_dir / "job_config.json"
-                save_json(asset_config_path, extract_payload)
-                tagged(path, f"提取一次 ODB 公共数值数据；配置={numeric_hash[:12]}")
-                run_job(
-                    plan.options.abaqus_command,
-                    asset_config_path,
-                    (lambda line: log(f"[{path.name}] {line}")) if log else None,
-                    controller,
-                )
-
-            metadata_path = shared_data_dir / "metadata.json"
-            if metadata_path.is_file():
-                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                metadata.update(
-                    {
-                        "odb_path": str(path),
-                        "numeric_cache_reused": cache_ready,
-                        "content_fingerprint": fingerprint,
-                        "numeric_config_hash": numeric_hash,
-                        "result_layout_version": RESULT_LAYOUT_VERSION,
-                        "numeric_pipeline_version": NUMERIC_PIPELINE_VERSION,
-                        "comparison_group_independent": True,
-                    }
-                )
-                save_json(metadata_path, metadata)
-            with finalizer_lock:
-                finalize_numeric_output(shared_data_dir)
-            write_numeric_asset_manifest(
-                shared_data_dir,
-                odb_path=path,
-                content_fingerprint=fingerprint,
-                numeric_config_hash=numeric_hash,
-                abaqus_version=abaqus_version,
-            )
-            if not cache_ready:
-                copy_numeric_payload(shared_data_dir, numeric_entry)
-                write_numeric_cache_metadata(
-                    numeric_entry,
-                    odb_path=path,
-                    content_fingerprint=fingerprint,
-                    abaqus_version=abaqus_version,
-                    config_hash=numeric_hash,
-                    config_snapshot=numeric_snapshot,
-                )
-                tagged(path, "已写入持久数值缓存")
-            if log:
-                log(f"INDEX_SHARED_DATA|{shared_data_dir}")
-        else:
-            tagged(path, f"复用 ODB 公共数据；配置={numeric_hash[:12]}")
-
+        if activity and not extracted:
+            activity.hit(path)
+        if log:
+            log(f"INDEX_SHARED_DATA|{shared_data_dir}")
+        check_cancelled()
+        require_odb_identity(Path(path), source)
         payload["source_output_dir"] = str(shared_data_dir)
-        payload["render_outputs"] = True
+        payload["render_outputs"] = render_requested = bool(
+            selection is None or selection["staticFields"] or selection["animationFields"]
+        )
         payload["require_fixed_legends"] = not group.standalone
         if not group.standalone:
             payload["legend_scan_sequences"] = member_legend_coverage(prepared[path]["range_scan"])
@@ -695,32 +683,34 @@ def _execute_group(
         pending_marker = output_dir / INCOMPLETE_OUTPUT_MARKER
         save_json(pending_marker, {"status": "incomplete", "odb_path": str(path), "batch_id": group_batch_id})
         save_json(config_path, payload)
-        tagged(path, f"按对比组重渲染云图与动画；组={group.name}")
-        render_group_contours(
-            plan.options.abaqus_command,
-            config_path,
-            (lambda line: log(f"[{path.name}] {line}")) if log else None,
-            controller,
-        )
         settings = payload["settings"]
-        check_cancelled()
-        with finalizer_lock:
-            manifest = finalize_render_output(
-                output_dir,
-                int(settings.get("animation_fps", 5)),
-                duration_seconds=settings.get("animation_duration_seconds"),
-                export_white_background_png=bool(
-                    settings.get("export_white_background_png", True)
-                ),
-                export_transparent_background_png=bool(
-                    settings.get("export_transparent_background_png", True)
-                ),
-            )
+        manifest = None
+        if render_requested:
+            tagged(path, f"按对比组渲染所选图像，组={group.name}")
+            with timed("renderWorker"):
+                render_group_contours(
+                    plan.options.abaqus_command, config_path,
+                    (lambda line: log(f"[{path.name}] {line}")) if log else None, controller,
+                )
+            check_cancelled()
+            require_odb_identity(Path(path), source)
+            with finalizer_lock, timed("renderFinalize"):
+                manifest = finalize_render_output(
+                    output_dir, int(settings.get("animation_fps", 5)), render_config=payload,
+                    duration_seconds=settings.get("animation_duration_seconds"),
+                    export_white_background_png=bool(settings.get("export_white_background_png", True)),
+                    export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
+                )
+        else:
+            tagged(path, "只输出数据，跳过图像渲染和 GIF 编码")
+            save_json(output_dir / "render_postprocess_manifest.json",
+                      {"files": {}, "dataOnly": True, "outputSelection": selection})
         if manifest:
             timings = manifest["animation_timing"]["fields"].values()
             for frames, seconds in sorted({(item["source_frames"], item["seconds"]) for item in timings}):
                 tagged(path, f"GIF · {frames} 个源帧 · {seconds:g} 秒/轮 · 平均 {frames / seconds:.2f} 帧/秒")
         check_cancelled()
+        require_odb_identity(path, source)
         write_group_member_manifest(
             output_dir,
             asset_dir=shared_data_dir,
@@ -730,6 +720,7 @@ def _execute_group(
             numeric_config_hash=numeric_hash,
         )
         check_cancelled()
+        require_odb_identity(path, source)
         pending_marker.unlink()
         if log:
             log(f"INDEX_INCREMENTAL|{output_dir}")
@@ -738,19 +729,17 @@ def _execute_group(
 
     outputs_by_path: dict[Path, str] = {}
     progress(48, f"对比组 {group.name} · 开始提取与渲染")
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="odb-extract") as pool:
-        futures = {pool.submit(extract_one, path): path for path in members}
-        for done, future in enumerate(as_completed(futures), 1):
-            try:
-                outputs_by_path[futures[future]] = future.result()
-            except Exception:
-                controller.cancel()
-                raise
-            path = futures[future]
-            progress(
-                48 + round(52 * done / len(members)),
-                f"对比组 {group.name} · 提取 {done}/{len(members)} · {path.name}",
-            )
+    if activity:
+        activity.begin("提取与渲染", len(members))
+
+    def receive_output(path, future):
+        outputs_by_path[path] = future.result()
+        progress(
+            48 + round(52 * len(outputs_by_path) / len(members)),
+            f"对比组 {group.name} · 提取 {len(outputs_by_path)}/{len(members)} · {path.name}",
+        )
+
+    dispatch(members, workers, controller, "odb-extract", lambda _, path: extract_one(path), receive_output)
     check_cancelled()
     # Worker completion order and filename sorting must not replace the user's order.
     return [outputs_by_path[path] for path in members]

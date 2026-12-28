@@ -58,10 +58,10 @@ public sealed partial class OdbPostprocessingPage
                 if (string.Equals(selected, path, StringComparison.OrdinalIgnoreCase)) list.SelectedItem = check;
             }
             panel.Children.Add(list);
-            var sync = new Button { Content = "同步本页的成员、顺序、参数及图例", IsEnabled = sameRoot && !DraftPending };
+            var sync = new Button { Content = "同步本页的成员、顺序、参数、图例及输出", IsEnabled = sameRoot && !DraftPending };
             panel.Children.Add(sync);
             var summary = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = $"{group.LegendOverrides.Count} 项手动图例 · {plan.ImageWidth} × {plan.ImageHeight} {plan.ImageSizeUnit}" };
+                Text = $"{OutputSummary(plan.OutputSelection)} · {group.LegendOverrides.Count} 项手动图例 · {plan.ImageWidth} × {plan.ImageHeight} {plan.ImageSizeUnit}" };
             panel.Children.Add(summary);
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = $"编辑等待组 · {entry.Name}",
                 Content = panel, PrimaryButtonText = "保存到等待组", SecondaryButtonText = "编辑选中成员参数…",

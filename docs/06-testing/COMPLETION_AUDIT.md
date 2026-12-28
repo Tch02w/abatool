@@ -1,5 +1,9 @@
 # 完整迁移交付核对
 
+## 原生主流程和输出选择
+
+2026-12-28 已核对[第二阶段真实环境](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)、[第三阶段并发与性能](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)和[按变量输出](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f029)。使用 GitHub 仓库中的 [Wiki](../repowiki/README.md) 交接开发和操作说明。下方各日期为当时版本范围，最终切换仍按[迁移验收清单](../winui-migration.md#阶段-7整体验收与切换评审p0)执行。开发机测试、回环 SSH 和模拟故障均未代替独立净机、物理断网、真实异常作业和系统关机验收。
+
 ## SSD 输入保护与随包说明
 
 两代原生窗口和冻结后台已验证三种同名冲突、相同内容的复用及在原作业上恢复。Windows 成品 `11f5550` 已独立核对八页导航、浅底减加按钮和直接输入，以及开发机上八项隔离安装、升级、卸载检查，实际安装的 Wiki 含正确的恢复顺序。同时冷启动两个测试窗口时出现过等待后台超时，逐项重试通过。[SSD 与重试](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#ssd-同名输入及前置文件) · [按钮与冷启动](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#队列工具栏的浅底增减按钮) · [安装环境](../05-development/INSTALLATION.md)

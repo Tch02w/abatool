@@ -11,6 +11,7 @@ from tests.control_plane.test_api import (
     api_request,
     json_response,
     running_control_plane,
+    sse_data,
 )
 
 
@@ -105,8 +106,9 @@ def _run_payload(root: Path, odb: Path, request_id: str = "run-1") -> dict:
 
 
 def test_postprocess_scan_is_async_idempotent_and_returns_editable_defaults(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    monkeypatch.setattr("modules.control_plane.postprocessing.MAX_OPERATION_LOG_LINES", 1)
     root = tmp_path / "odbs"
     root.mkdir()
     odb = root / "GJA-18-U2D-V1D-R.odb"
@@ -117,6 +119,7 @@ def test_postprocess_scan_is_async_idempotent_and_returns_editable_defaults(
         calls.append(request)
         assert not controller.cancel_requested
         progress(60, "正在读取 ODB 结构")
+        log("SCAN_START")
         log("SCAN_DONE|1|1|GJA-18-U2D-V1D-R.odb")
         return {
             "root": str(root),
@@ -167,6 +170,10 @@ def test_postprocess_scan_is_async_idempotent_and_returns_editable_defaults(
         assert final["kind"] == "odb.postprocess.scan"
         assert final["result"]["items"][0]["suggested"]["loadDirection"] == "1+3"
         assert final["logs"] == ["SCAN_DONE|1|1|GJA-18-U2D-V1D-R.odb"]
+        events = sse_data(api_request(runtime, "/api/v1/events?after=0")[2])
+        log_events = [e for e in events if e["aggregateId"] == final["operationId"] and e["kind"].endswith(".log")]
+        assert final["logTimestamps"] == [log_events[-1]["occurredAt"]]
+        assert final["logOffset"] == 1
         assert len(calls) == 1
 
 
@@ -224,6 +231,44 @@ def test_postprocess_run_preserves_group_plan_and_reports_outputs(tmp_path: Path
         assert [item["operationId"] for item in history["operations"]] == [
             accepted["operationId"]
         ]
+
+
+def test_optional_variable_selection_validated_before_launch(tmp_path):
+    odb = tmp_path / "input.odb"
+    odb.write_bytes(b"fixture")
+    captured = []
+
+    def runner(plan, *args):
+        captured.append(plan.options.selection)
+        return {"outputCount": 0, "outputs": [], "groups": [], "resultRoots": []}
+
+    url = "/api/v1/odb-postprocess-operations"
+    with running_control_plane(tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=_settings) as runtime:
+        request = _run_payload(tmp_path, odb)
+        request.update(exportWhiteBackgroundPng=False, exportTransparentBackgroundPng=False)
+        plan = {"data": ["U3", "RF3"], "staticFields": [], "animationFields": []}
+        for choice, problem in (
+            (dict(plan, data=[]), "INVALID_OUTPUT_SELECTION"),
+            (dict(plan, staticFields=["U3"]), "INVALID_OUTPUT_SELECTION"),
+            (dict(plan, staticFields=["PILE_U_MAG"]), "NO_IMAGE_OUTPUT"),
+        ):
+            request["outputSelection"] = choice
+            response = api_request(runtime, url, method="POST", payload=request)
+            assert response[0] == 400
+            assert json_response(response)["error"]["code"] == problem
+        request["outputSelection"] = plan
+        response = api_request(runtime, url, method="POST", payload=request)
+        assert response[0] == 202
+        final = _wait(runtime, json_response(response)["operationId"])
+        assert final["status"] == "succeeded"
+        assert captured == [dict(plan, data=["RF3", "U3"])] == [final["request"]["outputSelection"]]
+        request["clientRequestId"] = "incompatible-rebar"
+        request["jobs"][0].update(reinforcementMode="none", rebarSet="", longitudinalMaterial="")
+        request["outputSelection"] = dict(plan, data=["REBAR"])
+        response = api_request(runtime, url, method="POST", payload=request)
+        assert response[0] == 400
+        assert json_response(response)["error"]["code"] == "INCOMPATIBLE_OUTPUT_SELECTION"
+        assert len(captured) == 1
 
 
 def test_explicit_no_rebar_mode_reaches_execution_plan(tmp_path):

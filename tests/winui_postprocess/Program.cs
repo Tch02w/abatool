@@ -3,6 +3,10 @@ using AbaqusTools.WinUI.Services;
 
 PostprocessResultLocationChecks.Run();
 PostprocessEmptyGroupChecks.Run();
+OdbModelFilterChecks.Run();
+await PostprocessGroupLogChecks.RunAsync();
+OdbScanProgressChecks.Run();
+OdbLiveParallelismChecks.Run();
 
 static void Check(bool condition, string message)
 {

@@ -49,6 +49,9 @@ public sealed class RestartChainChecks
 
 public sealed class RestartChainNode
 {
+    [JsonPropertyName("editRevision")]
+    public string? EditRevision { get; init; }
+
     [JsonPropertyName("itemId")]
     public string ItemId { get; init; } = string.Empty;
 

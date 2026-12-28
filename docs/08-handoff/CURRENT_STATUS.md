@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-29 [提交中断后的队列恢复](ACTIVE_TASKS/TASK-002-migration.md#提交中断后的队列恢复)已修复并通过针对性回归，下一步核对新版自包含应用的保留记录和解除流程。
+2026-12-29 [提交中断后的队列恢复](ACTIVE_TASKS/TASK-002-migration.md#提交中断后的队列恢复)在 a365d56 通过五种状态的原生实窗验收。回执丢失时接回原队列，只有确认未受理时允许备份并解除。独立 Windows 环境与其他[发布条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)仍待核对。
 
 2026-12-29 [dc7aec0 开发机候选](ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理候选包)已完成原生八页导航、双变量动画及[安装升级](../05-development/INSTALLATION.md)验收。两份 GIF 各 101 个不同画面，实窗显示整段动画用时和逐项累计用时。独立净机与[正式切换条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)仍待核验。
 

@@ -1,6 +1,12 @@
 # Windows 安装、升级与卸载（F026）
 
-## 开发机候选包 dc7aec0
+## 开发机候选包 a79910d
+
+Windows x64，0.1.0，未签名。候选位于 `GPTWork/installer-win-x64-bc0c88cb93d8/AbaqusTools-0.1.0-win-x64-setup.exe`，127049826 字节，SHA-256 为 `41e6ddb8b82ea7935a1bc85c1d4fd05fa7f6a5d168c2f8968b9d46d0b03d400e`。未上传 GitHub Releases。
+
+开发机上用相同负载和独立测试标识从 dc7aec0 升级，八项安装生命周期和中文向导已验证。含清单共 1,704 份负载，安装后检查 67 份 Markdown 和 1,510 处本地链接。升级前和卸载前分别核对 2 项及 15 项用户数据。正式安装标识、签名信誉和无 SDK 的独立 Windows 仍待验。[原生验证](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#目录包和安装) · [免安装包](RELEASE.md)
+
+## 历史候选包 dc7aec0
 
 Windows x64，0.1.0，未签名。安装文件为 `GPTWork/installer-win-x64-c486e7106438/AbaqusTools-0.1.0-win-x64-setup.exe`，127039804 字节，SHA-256 为 `e187dfa21f8df14728f2b0e6a641ed3f29de070e57d8ad0cfe9785c4431624c5`。未上传 GitHub Releases。
 

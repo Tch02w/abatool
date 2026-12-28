@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-## 开发机候选包 dc7aec0
+## 开发机候选包 a79910d
+
+Windows x64 免安装入口为 `GPTWork/release-win-x64-f207eca1d63c/AbaqusTools/AbaqusTools.WinUI.exe`。源提交 `a79910d9d895fa4ecf9d0b5506393d8cca44ef3b`，清单 SHA-256 为 `ebfcb3f38594509ac248f0bbb112af984c8d6ceb2d3748f2c3556489c0b70829`。已核对 1,703 份文件、1,510 处本地链接、22 份工作脚本及 7 项随包自检。开发机上仅保留系统搜索路径，逐项核对加载的 105 个包内模块。该测试不覆盖独立无 SDK 设备。详见[八页运行和模块来源](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#目录包和安装)、[安装程序](INSTALLATION.md)和[使用手册](../repowiki/user-guide.md)。
+
+## 历史候选包 dc7aec0
 
 Windows x64 免安装入口为 `GPTWork/release-win-x64-d9f8b9622c30/AbaqusTools/AbaqusTools.WinUI.exe`。源提交 `dc7aec0c1f7b12acfa1cc5e1eba5a279b5b6262a`，清单 SHA-256 为 `68a23d2ca61129c8d37de56f32298acfba0cb974d2ee0b52da5d220d2a998436`。本机的 `GPTWork/render-flow-1229/package-verified.json` 与 `probe.log` 核对 1,703 份负载、22 个工作脚本、1,476 个本地链接及 7 项检查。实窗完成八页导航、两份动画同批提取和日志验证。待独立无 SDK 机器验收。[开发机记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理候选包) · [安装程序](INSTALLATION.md) · [使用手册](../repowiki/user-guide.md)
 

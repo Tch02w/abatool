@@ -16,6 +16,13 @@ def test_overview_poll_does_not_rebind_or_edit_an_open_job_selector():
     assert guard < refresh.index("JobSelector.SelectedItem =")
 
 
+def test_long_progress_has_a_single_line_and_full_tooltip():
+    markup = PAGE.with_suffix("").read_text(encoding="utf-8")
+    card = markup.split('x:Name="ProgressSummaryText"', 1)[1].split('/>', 1)[0]
+    assert 'TextTrimming="CharacterEllipsis"' in card
+    assert 'ToolTipService.ToolTip="{Binding Text, ElementName=ProgressSummaryText}"' in card
+
+
 def test_log_and_sta_follow_the_same_reading_policy_and_have_an_explicit_return():
     source = PAGE.read_text(encoding="utf-8")
     markup = PAGE.with_suffix("").read_text(encoding="utf-8")

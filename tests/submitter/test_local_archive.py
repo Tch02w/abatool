@@ -128,18 +128,80 @@ def test_cancel_preserves_source_and_distinguishes_published_archive(tmp_path, w
 def test_cleanup_failure_keeps_complete_archive_and_remaining_source(tmp_path, monkeypatch):
     source, item = archive_fixture(tmp_path, cleanup=True)
     before = source_bytes(source)
-    unlink = Path.unlink
+    unlink = local_archive._remove_verified_file
 
     def blocked(path, *args, **kwargs):
         if path == source / "case.res":
             raise PermissionError("file in use")
         return unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "unlink", blocked)
+    monkeypatch.setattr(local_archive, "_remove_verified_file", blocked)
     destination, status, error = _archive_result(item, source)
     assert status == "已归档，清理未完成" and "file in use" in error
     assert (source / "case.res").is_file()
     assert all((Path(destination) / name).read_bytes() == data for name, data in before.items())
+
+
+@pytest.mark.parametrize("side", ["archived", "source"])
+def test_cleanup_keeps_both_files_stable_until_removal(tmp_path, side):
+    source, item = archive_fixture(tmp_path, cleanup=True)
+    relative = Path("case.odb")
+    original = source / relative
+    for other in ("case.inp", "case.res"):
+        (source / other).unlink()
+    destination = Path(item.archive_dir)
+    destination.mkdir()
+    archived = destination / relative
+    contents = original.read_bytes()
+    archived.write_bytes(contents)
+    files = {relative: local_archive._identity(original)}
+    records = {relative.name: {"sha256": hashlib.sha256(contents).hexdigest()}}
+    attempts = []
+    checks = 0
+
+    def race():
+        nonlocal checks
+        checks += 1
+        # The fourth check is inside the source read, after the archive was hashed.
+        if checks == 4:
+            try:
+                (archived if side == "archived" else original).write_bytes(b"concurrent change")
+            except PermissionError:
+                attempts.append("blocked")
+            else:
+                attempts.append("written")
+
+    if os.name == "nt":
+        local_archive.cleanup_verified(source, destination, files, [], records, race, allow_missing=True)
+        assert attempts == ["blocked"]
+        assert not original.exists() and archived.read_bytes() == contents
+    else:
+        with pytest.raises(RuntimeError):
+            local_archive.cleanup_verified(source, destination, files, [], records, race)
+        assert attempts == ["written"] and original.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+@pytest.mark.parametrize("side", ["archived", "source"])
+def test_active_writer_prevents_cleanup_and_keeps_original(tmp_path, side):
+    source, item = archive_fixture(tmp_path, cleanup=True)
+    writers = []
+
+    def on_cleanup(message, *_):
+        if "清理" in message:
+            folder = source if side == "source" else Path(item.archive_dir) / item.job_name
+            writers.append((folder / "case.odb").open("r+b"))
+
+    try:
+        destination, status, error = _archive_result(item, source, progress=on_cleanup)
+        assert len(writers) == 1
+        assert "占用" in error and "case.odb" in error
+        assert status == ("归档需核对" if side == "archived" else "已归档，清理未完成")
+        assert (source / "case.odb").read_bytes() == b"odb data"
+        assert (Path(destination) / "case.odb").read_bytes() == b"odb data"
+    finally:
+        for writer in writers:
+            writer.close()
 
 
 def test_detected_archive_corruption_is_not_eligible_for_restart(tmp_path):

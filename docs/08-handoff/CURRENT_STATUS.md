@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 [归档恢复与清理保护](ACTIVE_TASKS/TASK-002-migration.md#恢复归档时的文件保护和读取次数)已通过本机源码和正式 C# 客户端的双进程中断检查。正在核对自包含包、大文件取消与恢复。
+
 2026-12-29 [a79910d 成品与持续回放](ACTIVE_TASKS/TASK-004-ui-interaction.md#日志持续回放与成品验收)完成 43,700 条模拟记录、原生窗口、六列资源表、精简路径启动、隔离安装升级与整套回归。1,744 项及 13 个子检查通过，旧版 Windows 启动另验 1 项。见[免安装包](../05-development/RELEASE.md)、[安装包](../05-development/INSTALLATION.md)及[未完成条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。
 
 2026-12-29 [提交中断后的队列恢复](ACTIVE_TASKS/TASK-002-migration.md#提交中断后的队列恢复)在 a365d56 通过五种状态的原生实窗验收。回执丢失时接回原队列，只有确认未受理时允许备份并解除。独立 Windows 环境与其他[发布条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)仍待核对。

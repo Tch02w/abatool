@@ -14,7 +14,7 @@ import psutil
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from verify_archive_recovery import shutdown
+from verify_archive_recovery import fixture_root, shutdown
 from verify_batch_interruption import call, digest, wait_until
 
 from modules.control_plane.job_notifications import JobNotificationManager
@@ -30,8 +30,12 @@ from modules.submitter.queue_store import load_joblist_state, save_joblist_state
 
 
 def producer(work):
+    work = fixture_root(work)
     _, items, _ = load_joblist_state(work / "submitter/joblist.json", restore_active_state=False)
     item = items[0]
+    fixture_root(Path(item.calculation_root_dir) / item.job_name)
+    if Path(item.archive_dir).resolve() != work / "archive":
+        raise ValueError("Unexpected notification fixture path")
     archives = ArchiveStateStore(work / "submitter/archive-state")
     with archives.claim(item):
         notices = ArchiveNoticeStore(archives)
@@ -52,7 +56,7 @@ def producer(work):
 
 
 def verify(bundle, client):
-    work = ROOT / "GPTWork" / ("archive-notice-live-" + uuid4().hex[:12])
+    work = fixture_root(ROOT / "GPTWork") / ("archive-notice-live-" + uuid4().hex[:12])
     work.mkdir()
     print("WORK=" + str(work), flush=True)
     processes, owners = [], []

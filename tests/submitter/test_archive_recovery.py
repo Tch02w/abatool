@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ def run_initial(item, source, store):
 def test_resume_original_attempt_at_each_boundary_without_solver(tmp_path, monkeypatch, phase):
     source, item, store = recovery_fixture(tmp_path)
     before = source_bytes(source)
-    save, unlink, rmdir = store.save, Path.unlink, Path.rmdir
+    save, unlink, rmdir = store.save, local_archive._remove_verified_file, Path.rmdir
 
     def interrupted_save(item, state):
         save(item, state)
@@ -48,7 +49,7 @@ def test_resume_original_attempt_at_each_boundary_without_solver(tmp_path, monke
 
     with monkeypatch.context() as patch:
         patch.setattr(store, "save", interrupted_save)
-        patch.setattr(Path, "unlink", interrupted_unlink)
+        patch.setattr(local_archive, "_remove_verified_file", interrupted_unlink)
         patch.setattr(Path, "rmdir", interrupted_rmdir)
         with pytest.raises(SystemExit):
             run_initial(item, source, store)
@@ -87,6 +88,115 @@ def test_interrupted_copy_reuses_verified_files_and_preserves_incomplete_payload
     assert (Path(result.archive_destination) / "case.inp").stat().st_ino == identity
     evidence = store.read(item)["evidence"]
     assert len(evidence) == 1 and (Path(evidence[0]) / "case.odb").read_bytes() == b"partial"
+
+
+@pytest.mark.parametrize("partial", [None, b"short"])
+def test_missing_or_truncated_copy_skips_redundant_full_reads(tmp_path, monkeypatch, partial):
+    source, item, store = recovery_fixture(tmp_path)
+    item.cleanup_after_archive = False
+    odb = source / "case.odb"
+    state = store.begin(item, source, "fixture", "completed")
+    state.update(phase="prepared", root=item.archive_dir,
+                 stage=str(Path(item.archive_dir) / (".case.archive-" + "a" * 32 + ".partial")),
+                 destination=str(Path(item.archive_dir) / "case"),
+                 files={p.name: list(local_archive._identity(p)) for p in source.iterdir()}, directories=[])
+    stage = Path(state["stage"])
+    stage.mkdir(parents=True)
+    if partial is not None:
+        (stage / odb.name).write_bytes(partial)
+    store.save(item, state)
+    reads = []
+    original_open = Path.open
+
+    def record_open(path, *args, **kwargs):
+        if path.name == odb.name and args[:1] == ("rb",):
+            reads.append(path)
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", record_open)
+        result = run_archive_only(item, LocalJobProcessController(archive_store=store))
+    assert result.archive_status == "已归档", result.archive_error
+    assert (Path(result.archive_destination) / odb.name).read_bytes() == odb.read_bytes()
+    assert reads == [odb, stage / odb.name]
+
+
+def test_same_size_unverified_copy_is_preserved_and_replaced(tmp_path, monkeypatch):
+    source, item, store = recovery_fixture(tmp_path)
+    original = local_archive._copy_verified
+
+    def interrupt(src, target, *args, **kwargs):
+        if src.suffix == ".odb":
+            target.write_bytes(b"bad data")
+            raise SystemExit()
+        return original(src, target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(local_archive, "_copy_verified", interrupt)
+        with pytest.raises(SystemExit):
+            run_initial(item, source, store)
+    result = run_archive_only(item, LocalJobProcessController(archive_store=store))
+    assert result.archive_status == "已归档" and not source.exists()
+    assert (Path(result.archive_destination) / "case.odb").read_bytes() == b"odb data"
+    saved, = store.read(item)["evidence"]
+    assert (Path(saved) / "case.odb").read_bytes() == b"bad data"
+
+
+def test_ready_manifest_still_protects_against_changes_if_stage_manifest_disappears(tmp_path, monkeypatch):
+    source, item, store = recovery_fixture(tmp_path)
+    with monkeypatch.context() as patch:
+        def interrupt(*_):
+            raise SystemExit("lost before publish")
+
+        patch.setattr(local_archive, "_publish", interrupt)
+        with pytest.raises(SystemExit):
+            run_initial(item, source, store)
+    state = store.read(item)
+    (Path(state["stage"]) / local_archive.MANIFEST_NAME).unlink()
+    odb = source / "case.odb"
+    info = odb.stat()
+    odb.write_bytes(b"new data")
+    os.utime(odb, ns=(info.st_atime_ns, info.st_mtime_ns))
+    result = run_archive_only(item, LocalJobProcessController(archive_store=store))
+    assert result.archive_status == "归档失败" and "原发布清单" in result.archive_error
+    assert not Path(state["destination"]).exists()
+    assert odb.read_bytes() == b"new data"
+    assert store.read(item)["manifest"] == state["manifest"]
+
+
+@pytest.mark.parametrize("cancel_at", ["恢复复制", "校验副本", "复核归档", "复核原件"])
+def test_large_file_reports_each_pass_and_cancels_without_losing_source(tmp_path, monkeypatch, cancel_at):
+    source, item, store = recovery_fixture(tmp_path)
+    monkeypatch.setattr(local_archive, "CHUNK_BYTES", 1024)
+    odb = source / "case.odb"
+    contents = bytes(range(256)) * 32
+    odb.write_bytes(contents)
+    save = store.save
+
+    def interrupted_save(item, state):
+        save(item, state)
+        if state["phase"] == "prepared":
+            raise SystemExit()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save", interrupted_save)
+        with pytest.raises(SystemExit):
+            run_initial(item, source, store)
+    controller = LocalJobProcessController(archive_store=store)
+    details = []
+
+    def progress(phase, message, value, detail):
+        details.append(detail)
+        if detail.startswith(cancel_at):
+            controller.cancel()
+
+    result = run_archive_only(item, controller, progress)
+    assert f"{cancel_at} 12% · case.odb" in details
+    assert result.archive_status == ("已归档，清理未完成" if cancel_at.startswith("复核") else "归档已取消")
+    assert result.archive_recovery_available and odb.read_bytes() == contents
+    final = run_archive_only(item, LocalJobProcessController(archive_store=store))
+    assert final.archive_status == "已归档" and not source.exists()
+    assert (Path(final.archive_destination) / "case.odb").read_bytes() == contents
 
 
 def test_failed_root_can_be_repaired_then_archived_without_new_attempt(tmp_path):

@@ -7,6 +7,7 @@ import logging
 import os
 import stat
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,7 +36,10 @@ def _linked(path):
 
 
 def _identity(path):
-    value = path.stat()
+    return _stat_identity(path, path.stat())
+
+
+def _stat_identity(path, value):
     if not stat.S_ISREG(value.st_mode):
         raise ValueError(f"归档对象不是普通文件：{path}")
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns
@@ -76,17 +80,41 @@ def _inventory(source, item, full, *, allow_empty=False):
     return files, directories
 
 
-def _digest(path, check):
+def _phase_tick(progress, label, relative, size, completed, total):
+    """Report a large file's current pass without advancing the job past verified data."""
+    if not progress or size < 4 * CHUNK_BYTES:
+        return None
+    seen = 0
+    last_report = None
+
+    def tick(count):
+        nonlocal seen, last_report
+        seen += count
+        now = time.monotonic()
+        if last_report is None or now - last_report >= 0.25:
+            progress(f"{label} {min(99, 100 * seen // size)}% · {relative}", completed, total)
+            last_report = now
+
+    return tick
+
+
+def _stream_digest(stream, check, tick=None):
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(CHUNK_BYTES):
-            check()
-            digest.update(chunk)
+    while chunk := stream.read(CHUNK_BYTES):
+        check()
+        digest.update(chunk)
+        if tick:
+            tick(len(chunk))
     check()
     return digest.hexdigest()
 
 
-def _copy_verified(source, target, expected, check, tick):
+def _digest(path, check, tick=None):
+    with path.open("rb") as stream:
+        return _stream_digest(stream, check, tick)
+
+
+def _copy_verified(source, target, expected, check, tick, *, verify_tick=None):
     if source.resolve() != source or target.resolve() != target:
         raise ValueError("归档文件路径包含链接")
     if _identity(source) != expected:
@@ -97,10 +125,11 @@ def _copy_verified(source, target, expected, check, tick):
             check()
             writer.write(chunk)
             digest.update(chunk)
-            tick(len(chunk))
+            if tick:
+                tick(len(chunk))
         writer.flush()
         os.fsync(writer.fileno())
-    if _identity(source) != expected or _digest(target, check) != digest.hexdigest():
+    if _identity(source) != expected or _digest(target, check, verify_tick) != digest.hexdigest():
         raise RuntimeError(f"归档校验失败，原文件保留：{source}")
     os.utime(target, ns=(source.stat().st_atime_ns, expected[3]))
     return digest.hexdigest()
@@ -113,7 +142,53 @@ def _publish(stage, destination):
     stage.rename(destination)
 
 
-def cleanup_verified(source, destination, files, directories, records, check, *, allow_missing=False):
+def _open_cleanup_file(path, *, source):
+    if os.name == "nt":
+        from .windows_archive_cleanup import open_for_cleanup
+        return open_for_cleanup(path, source=source)
+    return path.open("rb")
+
+
+def _remove_verified_file(path, archived, identity, digest, check, *, progress=None):
+    # Keep the archive open through the source check AND deletion. A path-only
+    # check lets another writer change the sole surviving copy during a long read.
+    with ExitStack() as pair:
+        try:
+            if archived.resolve() != archived or _linked(archived):
+                raise ArchiveIntegrityError(f"已发布归档路径发生变化，停止清理：{archived}")
+            target = pair.enter_context(_open_cleanup_file(archived, source=False))
+            saved = _stat_identity(archived, os.fstat(target.fileno()))
+            tick = _phase_tick(progress, "复核归档", archived.name, identity[2], 1, 1)
+            if saved[2] != identity[2] or _stream_digest(target, check, tick) != digest:
+                raise ArchiveIntegrityError(f"已发布归档发生变化，停止清理：{archived}")
+        except ArchiveCancelled:
+            raise
+        except (OSError, ValueError) as exc:
+            raise ArchiveIntegrityError(f"已发布归档被占用或不可读，停止清理：{archived}；{exc}") from exc
+        try:
+            original = pair.enter_context(_open_cleanup_file(path, source=True))
+        except OSError as exc:
+            raise RuntimeError(f"计算文件被占用或不可读，保留原文件：{path}；{exc}") from exc
+        tick = _phase_tick(progress, "复核原件", path.name, identity[2], 1, 1)
+        if (_stat_identity(path, os.fstat(original.fileno())) != identity
+                or _stream_digest(original, check, tick) != digest):
+            raise RuntimeError(f"清理校验失败，保留原文件：{path}")
+        check()
+        try:
+            if archived.resolve() != archived or _identity(archived) != saved:
+                raise ArchiveIntegrityError(f"已发布归档发生变化，停止清理：{archived}")
+        except (OSError, ValueError) as exc:
+            raise ArchiveIntegrityError(f"无法再次核对归档，停止清理：{archived}") from exc
+        if path.resolve() != path or _identity(path) != identity:
+            raise RuntimeError(f"清理目标发生变化，保留原文件：{path}")
+        if os.name == "nt":
+            from .windows_archive_cleanup import remove_verified_source
+            remove_verified_source(original)
+        else:
+            path.unlink()
+
+
+def cleanup_verified(source, destination, files, directories, records, check, *, allow_missing=False, progress=None):
     for relative, identity in files.items():
         check()
         path, archived = source / relative, destination / relative
@@ -122,17 +197,7 @@ def cleanup_verified(source, destination, files, directories, records, check, *,
         if allow_missing and not path.exists():
             continue
         digest = records[relative.as_posix()]["sha256"]
-        try:
-            if archived.resolve() != archived or _digest(archived, check) != digest:
-                raise ArchiveIntegrityError(f"已发布归档发生变化，停止清理：{archived}")
-        except OSError as exc:
-            if isinstance(exc, ArchiveCancelled):
-                raise
-            raise ArchiveIntegrityError(f"已发布归档不可读，停止清理：{archived}") from exc
-        if _identity(path) != identity or _digest(path, check) != digest:
-            raise RuntimeError(f"清理校验失败，保留原文件：{path}")
-        check()
-        path.unlink()
+        _remove_verified_file(path, archived, identity, digest, check, progress=progress)
     for relative in sorted(directories, key=lambda p: len(p.parts), reverse=True):
         check()
         directory = source / relative

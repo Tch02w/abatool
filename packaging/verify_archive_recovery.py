@@ -33,11 +33,28 @@ from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state, save_joblist_state
 
 
+def fixture_root(path):
+    """Validate both the requested and resolved location before creating test files."""
+    requested = Path(path).absolute()
+    if requested.drive.casefold() == "c:":
+        raise ValueError("C: is not permitted for archive acceptance")
+    root = requested.resolve(strict=True)
+    if (root.drive.casefold() == "c:" or
+            (os.name == "nt" and root.stat().st_dev == Path("C:/").stat().st_dev)):
+        raise ValueError("C: is not permitted for archive acceptance")
+    if not root.is_dir() or "gptwork" not in {part.casefold() for part in root.parts}:
+        raise ValueError("Archive fixtures must stay in an existing GPTWork directory")
+    return root
+
+
 def producer(work, index):
+    work = fixture_root(work)
     _, items, error = load_joblist_state(work / "submitter/joblist.json", restore_active_state=False)
     assert not error
     item = items[index]
     source = Path(item.calculation_root_dir) / item.job_name
+    fixture_root(source)
+    fixture_root(item.archive_dir)
     store = ArchiveStateStore(work / "submitter/archive-state")
 
     def barrier(path, **details):
@@ -73,14 +90,14 @@ def producer(work, index):
             return result
         local_archive._copy_verified = copy
     else:
-        original = Path.unlink
+        original = local_archive._remove_verified_file
 
         def unlink(path, *args, **kwargs):
             result = original(path, *args, **kwargs)
             if path.parent == source:
                 barrier(path)
             return result
-        Path.unlink = unlink
+        local_archive._remove_verified_file = unlink
     _completed_result(item, source, "synthetic completed solve", "Fixture completed", LocalJobProcessController(archive_store=store), None)
 
 
@@ -95,13 +112,14 @@ def shutdown(descriptor, child):
 
 
 def verify(bundle, client, *, destination_root=None, payload_mib=0, parallel_recovery=False):
+    workspace = fixture_root(ROOT / "GPTWork")
     if payload_mib != 0 and not 16 <= payload_mib <= 512:
         raise ValueError("Use 16–512 MiB per synthetic ODB, or zero for the original small fixture")
     if destination_root is not None:
-        destination_root = Path(destination_root).resolve(strict=True)
-        if not destination_root.is_dir() or destination_root.stat().st_dev == (ROOT / "GPTWork").stat().st_dev:
+        destination_root = fixture_root(destination_root)
+        if destination_root.stat().st_dev == workspace.stat().st_dev:
             raise ValueError("Destination root must be an existing directory on a different volume")
-    work = ROOT / "GPTWork" / ("archive-recovery-live-" + uuid4().hex[:12])
+    work = workspace / ("archive-recovery-live-" + uuid4().hex[:12])
     work.mkdir()
     archive_root = destination_root / work.name if destination_root is not None else work / "archive"
     archive_root.mkdir()

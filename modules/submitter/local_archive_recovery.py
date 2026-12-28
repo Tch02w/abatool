@@ -17,6 +17,7 @@ from .local_archive import (
     _identity,
     _inventory,
     _linked,
+    _phase_tick,
     _publish,
     archive_job_files,
     cleanup_verified,
@@ -72,7 +73,7 @@ def _manifest(item, source, records):
             "attemptId": item.attempt_id, "sourceDirectory": str(source), "files": records}
 
 
-def _check_manifest(item, source, final, state, files, check):
+def _check_manifest(item, source, final, state, files, check, progress):
     manifest = state.get("manifest")
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
         raise ArchiveIntegrityError("归档记录缺少发布清单")
@@ -82,13 +83,15 @@ def _check_manifest(item, source, final, state, files, check):
     path = final / MANIFEST_NAME
     if path.resolve() != path or json.loads(path.read_text(encoding="utf-8")) != manifest:
         raise ArchiveIntegrityError("最终归档清单与持久记录不符")
-    for relative, identity in files.items():
+    for index, (relative, identity) in enumerate(files.items()):
         check()
         record, target = records[relative.as_posix()], final / relative
         if (not isinstance(record, dict) or record.get("bytes") != identity[2]
                 or not isinstance(record.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])):
             raise ArchiveIntegrityError("归档摘要记录无效")
-        if target.resolve() != target or target.stat().st_size != identity[2] or _digest(target, check) != record["sha256"]:
+        tick = _phase_tick(progress, "核对归档", relative, identity[2], index, len(files))
+        if (target.resolve() != target or target.stat().st_size != identity[2]
+                or _digest(target, check, tick) != record["sha256"]):
             raise ArchiveIntegrityError(f"归档文件完整性校验失败：{target}")
     return records
 
@@ -128,7 +131,7 @@ def resume_archive(item, state, *, cancelled=lambda: False, progress=None, check
         if published:
             if progress:
                 progress("正在核对已发布归档", 0, 1)
-            records = _check_manifest(item, source, final, state, files, check)
+            records = _check_manifest(item, source, final, state, files, check, progress)
             verified = True
         else:
             if _inventory(source, item, bool(state["cleanup"])) != (files, directories):
@@ -150,9 +153,17 @@ def resume_archive(item, state, *, cancelled=lambda: False, progress=None, check
                 if _identity(src) != identity or target.resolve() != target:
                     raise ArchiveStateError("归档源或目标发生变化")
                 if progress:
-                    progress(f"正在核对并恢复归档：{relative}", index, len(files))
-                digest = _digest(src, check)
-                if not target.is_file() or _digest(target, check) != digest:
+                    progress(f"恢复归档 {index + 1}/{len(files)} · {relative}", index, len(files))
+                # Missing and truncated copies cannot match. _copy_verified hashes
+                # the source as it copies and reads the new target back in full.
+                digest = None
+                if target.is_file() and target.stat().st_size == identity[2]:
+                    source_tick = _phase_tick(progress, "核对原件", relative, identity[2], index, len(files))
+                    target_tick = _phase_tick(progress, "核对副本", relative, identity[2], index, len(files))
+                    digest = _digest(src, check, source_tick)
+                    if _digest(target, check, target_tick) != digest:
+                        digest = None
+                if digest is None:
                     if target.exists():
                         # Preserve interrupted payloads outside the published directory.
                         evidence = root / ("." + item.job_name + ".recovery-" + uuid4().hex)
@@ -164,7 +175,9 @@ def resume_archive(item, state, *, cancelled=lambda: False, progress=None, check
                         if checkpoint:
                             checkpoint(state["phase"], {"evidence": [*state.get("evidence", []), str(evidence)]})
                         target.rename(saved)
-                    digest = _copy_verified(src, target, identity, check, lambda _: None)
+                    copy_tick = _phase_tick(progress, "恢复复制", relative, identity[2], index, len(files))
+                    verify_tick = _phase_tick(progress, "校验副本", relative, identity[2], index, len(files))
+                    digest = _copy_verified(src, target, identity, check, copy_tick, verify_tick=verify_tick)
                 if _identity(src) != identity:
                     raise ArchiveStateError("源文件在恢复过程中变化")
                 records[relative.as_posix()] = {"bytes": identity[2], "sha256": digest}
@@ -172,6 +185,8 @@ def resume_archive(item, state, *, cancelled=lambda: False, progress=None, check
             if _inventory(source, item, bool(state["cleanup"])) != (files, directories):
                 raise ArchiveStateError("恢复期间源目录内容变化，未发布或清理")
             manifest = _manifest(item, source, records)
+            if state["phase"] == "ready" and state.get("manifest") != manifest:
+                raise ArchiveIntegrityError("恢复的文件与原发布清单不符，未发布或清理")
             path = stage / MANIFEST_NAME
             if path.exists():
                 if json.loads(path.read_text(encoding="utf-8")) != manifest:
@@ -195,7 +210,7 @@ def resume_archive(item, state, *, cancelled=lambda: False, progress=None, check
             current_files, current_dirs = _inventory(source, item, True, allow_empty=True)
             if any(files.get(p) != value for p, value in current_files.items()) or not set(current_dirs) <= set(directories):
                 raise ArchiveStateError("计算目录出现新文件或变化，未继续清理")
-            cleanup_verified(source, final, files, directories, records, check, allow_missing=True)
+            cleanup_verified(source, final, files, directories, records, check, allow_missing=True, progress=progress)
         if checkpoint:
             checkpoint("done", {})
         return str(final), "已归档", ""

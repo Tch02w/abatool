@@ -7,7 +7,9 @@ import csv
 import os
 import posixpath
 import zipfile
+from collections import deque
 from collections.abc import Iterable, Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from io import TextIOWrapper
 from itertools import islice
@@ -365,20 +367,25 @@ def _bom_encoding(prefix: bytes) -> str | None:
     return None
 
 
-def _csv_rows(lines: Iterable[str], max_rows: int, offset: int | None) -> tuple[list[str], list[list[str]], int]:
+def _csv_rows(
+    lines: Iterable[str], max_rows: int, offset: int | None,
+    preceding: deque[tuple[int, list[list[str]]]] | None = None,
+) -> tuple[list[str], list[list[str]], int]:
     reader = csv.reader(lines)
     headers = next(reader, [])
     if offset is not None:
         return headers, list(islice(reader, offset, offset + max_rows)), offset
-    # CSV records can contain line breaks. Keep only the current page, without
-    # guessing record boundaries from byte positions or counting lines first.
-    rows: list[list[str]] = []
+    # Advance in logical records, including quoted line breaks.
+    rows = list(islice(reader, max_rows))
     start = 0
-    for record in reader:
-        if len(rows) == max_rows:
-            start += max_rows
-            rows.clear()
-        rows.append(record)
+    while rows and len(rows) == max_rows:
+        following = list(islice(reader, max_rows))
+        if not following:
+            break
+        if preceding is not None and start:
+            preceding.append((start, rows))
+        rows = following
+        start += max_rows
     return headers, rows, start
 
 
@@ -387,13 +394,16 @@ def read_csv_preview(path: Path, max_rows: int = 50) -> tuple[list[str], list[li
     return headers, rows
 
 
-def read_csv_page(path: Path, max_rows: int, offset: int | None) -> tuple[list[str], list[list[str]], int]:
+def read_csv_page(
+    path: Path, max_rows: int, offset: int | None,
+    preceding: deque[tuple[int, list[list[str]]]] | None = None,
+) -> tuple[list[str], list[list[str]], int]:
     """Offset counts data records, excluding the header. None seeks the last page."""
     with path.open("rb") as raw:
         encoding = _bom_encoding(raw.peek(4)[:4])
         if encoding:
             with TextIOWrapper(raw, encoding=encoding, newline="") as stream:
-                return _csv_rows(stream, max_rows, offset)
+                return _csv_rows(stream, max_rows, offset, preceding)
 
         # Latin-1 maps bytes one-to-one. Split only at CR/LF and decode the
         # physical lines that csv.reader actually requests, including quoted
@@ -403,8 +413,12 @@ def read_csv_page(path: Path, max_rows: int, offset: int | None) -> tuple[list[s
                 return (line.encode("latin-1").decode(codec) for line in lines)
 
             try:
-                return _csv_rows(decoded("utf-8"), max_rows, offset)
+                return _csv_rows(decoded("utf-8"), max_rows, offset, preceding)
             except UnicodeDecodeError:
+                # An earlier page without a BOM can be valid UTF-8 even if a
+                # later record forces GB18030. Never reuse a speculative decode.
+                if preceding is not None:
+                    preceding.clear()
                 lines.seek(0)
                 return _csv_rows(decoded("gb18030"), max_rows, offset)
 
@@ -457,8 +471,7 @@ def _read_preview_shared_strings(
     if not required:
         return {}
     found: dict[int, str] = {}
-    with archive.open("xl/sharedStrings.xml") as stream:
-        events = ElementTree.iterparse(stream, events=("start", "end"))
+    with archive.open("xl/sharedStrings.xml") as stream, closing(_xml_events(stream)) as events:
         first = next(events, None)
         if first is None:
             raise ValueError("工作簿共享文本表为空。")
@@ -532,11 +545,17 @@ def _visible_worksheets(archive: zipfile.ZipFile, main_ns: str) -> dict[str, str
     return visible
 
 
+def _xml_events(stream):
+    # Close early previews explicitly. Otherwise iterparse's iterator class can
+    # hold the suspended generator and its buffered XML until a later GC cycle.
+    return ElementTree.iterparse(stream, events=("start", "end"))
+
+
 def _worksheet_window(
-    stream, main_ns: str, max_rows: int, offset: int | None,
+    events, main_ns: str, max_rows: int, offset: int | None,
+    preceding: deque[tuple[int, int, list[ElementTree.Element | None]]] | None = None,
 ) -> tuple[list[ElementTree.Element | None], int, int]:
-    """Keep at most one page of XML rows, including gaps in sheetData."""
-    events = ElementTree.iterparse(stream, events=("start", "end"))
+    """Keep the requested window and optionally a bounded tail for back navigation."""
     if next(events)[1].tag != f"{{{main_ns}}}worksheet":
         raise ValueError("所选工作表的内容不是数据工作表。")
     start = offset or 0
@@ -544,16 +563,19 @@ def _worksheet_window(
     rows: list[ElementTree.Element | None] = []
     sheet_data = None
     cell_tag = f"{{{main_ns}}}c"
+    data_tag = f"{{{main_ns}}}sheetData"
+    dimension_tag = f"{{{main_ns}}}dimension"
+    row_tag = f"{{{main_ns}}}row"
     for event, node in events:
-        if node.tag == f"{{{main_ns}}}sheetData":
+        if node.tag == data_tag:
             if event == "end":
                 break
             sheet_data = node
         if event != "end":
             continue
-        if node.tag == f"{{{main_ns}}}dimension":
+        if node.tag == dimension_tag:
             maximum_column = _excel_column_index(node.get("ref", "A1").split(":")[-1])
-        if node.tag != f"{{{main_ns}}}row" or sheet_data is None:
+        if node.tag != row_tag or sheet_data is None:
             continue
         # Remove completed nodes from their parent. Clearing their text alone
         # leaves a reference per skipped row for a long sheet.
@@ -575,6 +597,11 @@ def _worksheet_window(
         if number <= start:
             continue
         if offset is None and number > start + max_rows:
+            # Match the normal offset reader's one-row lookahead, including
+            # columns first encountered at the start of the next page.
+            if preceding is not None and start and number == start + max_rows + 1 and len(rows) == max_rows:
+                if (maximum_column + 1) * max_rows <= 16_384:
+                    preceding.append((start, maximum_column, rows + [node]))
             start = ((number - 1) // max_rows) * max_rows
             rows.clear()
         # Jump gaps arithmetically, even if the last cell is on row 1048576.
@@ -586,8 +613,50 @@ def _worksheet_window(
     return rows, maximum_column, start
 
 
+def _worksheet_values(
+    nodes: list[ElementTree.Element | None], maximum_column: int, main_ns: str,
+    archive: zipfile.ZipFile | None, shared_strings: dict[int, str],
+) -> tuple[list[str], list[list[str]]]:
+    preview_cells: list[dict[int, str | int]] = []
+    required_strings: set[int] = set()
+    for node in nodes:
+        values: dict[int, str | int] = {}
+        if node is not None:
+            column = -1
+            for cell in node.findall(f"{{{main_ns}}}c"):
+                reference = cell.get("r")
+                column = _excel_column_index(reference) if reference else column + 1
+                maximum_column = max(maximum_column, column)
+                value: str | int = cell.findtext(f"{{{main_ns}}}v") or ""
+                if cell.get("t") == "inlineStr":
+                    value = "".join(t.text or "" for t in cell.iter(f"{{{main_ns}}}t"))
+                elif cell.get("t") == "s" and value:
+                    value = int(value)
+                    if value < 0:
+                        raise ValueError("预览单元格的共享文本编号不能为负数。")
+                    required_strings.add(value)
+                values[column] = value
+        preview_cells.append(values)
+    if archive is not None:
+        shared_strings.update(_read_preview_shared_strings(archive, required_strings, main_ns))
+    for values in preview_cells:
+        for column, value in values.items():
+            if isinstance(value, int):
+                values[column] = shared_strings[value]
+    if maximum_column >= 16_384:
+        raise ValueError("工作表列号超出 XLSX 范围。")
+    column_count = maximum_column + 1 if preview_cells else 0
+    headers = [_excel_column_name(index) for index in range(column_count)]
+    preview_rows = [
+        [values.get(index, "") for index in range(column_count)]
+        for values in preview_cells
+    ]
+    return headers, preview_rows
+
+
 def read_workbook_preview(
-    path: Path, max_rows: int = 50, worksheet: str | None = None, *, row_offset: int | None = 0
+    path: Path, max_rows: int = 50, worksheet: str | None = None, *, row_offset: int | None = 0,
+    preceding: list[WorkbookPreview] | None = None,
 ) -> WorkbookPreview:
     """Read one visible worksheet and only the shared strings used by its preview."""
     main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -597,42 +666,21 @@ def read_workbook_preview(
             raise WorksheetUnavailable("所选工作表不存在或已隐藏，请重新选择此文件以刷新工作表列表。")
         selected = worksheet if worksheet is not None else next(iter(visible), None)
         sheet_path = visible[selected] if selected is not None else "xl/worksheets/sheet1.xml"
-        preview_cells: list[dict[int, str | int]] = []
-        required_strings: set[int] = set()
-        with archive.open(sheet_path) as stream:
-            nodes, maximum_column, start = _worksheet_window(stream, main_ns, max_rows, row_offset)
-        for node in nodes:
-            values: dict[int, str | int] = {}
-            if node is not None:
-                column = -1
-                for cell in node.findall(f"{{{main_ns}}}c"):
-                    reference = cell.get("r")
-                    column = _excel_column_index(reference) if reference else column + 1
-                    maximum_column = max(maximum_column, column)
-                    value: str | int = cell.findtext(f"{{{main_ns}}}v") or ""
-                    if cell.get("t") == "inlineStr":
-                        value = "".join(t.text or "" for t in cell.iter(f"{{{main_ns}}}t"))
-                    elif cell.get("t") == "s" and value:
-                        value = int(value)
-                        if value < 0:
-                            raise ValueError("预览单元格的共享文本编号不能为负数。")
-                        required_strings.add(value)
-                    values[column] = value
-            preview_cells.append(values)
-        shared_strings = _read_preview_shared_strings(archive, required_strings, main_ns)
-        for values in preview_cells:
-            for column, value in values.items():
-                if isinstance(value, int):
-                    values[column] = shared_strings[value]
-    if maximum_column >= 16_384:
-        raise ValueError("工作表列号超出 XLSX 范围。")
-    column_count = maximum_column + 1 if preview_cells else 0
-    headers = [_excel_column_name(index) for index in range(column_count)]
-    preview_rows = [
-        [values.get(index, "") for index in range(column_count)]
-        for values in preview_cells
-    ]
-    return WorkbookPreview(list(visible), selected, headers, preview_rows, start)
+        recent = deque(maxlen=3) if preceding is not None and row_offset is None else None
+        with archive.open(sheet_path) as stream, closing(_xml_events(stream)) as events:
+            nodes, maximum_column, start = _worksheet_window(events, main_ns, max_rows, row_offset, recent)
+        shared: dict[int, str] = {}
+        headers, rows = _worksheet_values(nodes, maximum_column, main_ns, archive, shared)
+        if recent and preceding is not None:
+            for prior_start, width, prior_nodes in recent:
+                try:
+                    # Never read extra shared strings or reject a good last page
+                    # because a skipped cell is invalid. Re-read on demand instead.
+                    names, data = _worksheet_values(prior_nodes, width, main_ns, None, shared)
+                except (ValueError, KeyError):
+                    continue
+                preceding.append(WorkbookPreview(list(visible), selected, names, data[:-1], prior_start))
+    return WorkbookPreview(list(visible), selected, headers, rows, start)
 
 
 def read_xlsx_preview(path: Path, max_rows: int = 50) -> tuple[list[str], list[list[str]]]:

@@ -1157,6 +1157,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         FirstRows.IsEnabled = PreviousRows.IsEnabled = table is { RowOffset: > 0 };
         NextRows.IsEnabled = LastRows.IsEnabled = table is { Truncated: true };
         WorksheetPicker.MaxWidth = paged ? 164 : 220;
+        if (table is not null && WorksheetPicker.ItemsSource is IReadOnlyList<string> names
+            && names.SequenceEqual(table.Worksheets) && Equals(WorksheetPicker.SelectedItem, table.SelectedWorksheet))
+            return;
         _updatingWorksheets = true;
         try
         {
@@ -1173,6 +1176,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private void RestoreDisplayedTable()
     {
         SetTableNavigation(_displayedTable);
+        if (_displayedTable is { } current) PreviewTitleText.Text = $"预览 · {current.Name}";
         PreviewTable.Visibility = Visibility.Visible;
         PreviewTextBox.Visibility = Visibility.Collapsed;
     }
@@ -1209,13 +1213,22 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         var request = ++_previewRequest;
         _tablePending = true;
         FirstRows.IsEnabled = PreviousRows.IsEnabled = NextRows.IsEnabled = LastRows.IsEnabled = false;
-        PreviewTable.Visibility = Visibility.Collapsed;
-        PreviewTextBox.Visibility = Visibility.Visible;
-        PreviewTextBox.Text = lastPage ? "正在读取表格末页…" : paging ? $"正在读取第 {rowOffset + 1} 行起的数据…"
-            : $"正在读取工作表“{worksheet}”…";
+        if (!paging)
+        {
+            // The picker already shows the new sheet. Do not display the old sheet under its name.
+            PreviewTitleText.Text = $"预览 · {record.Name}";
+            PreviewTable.Visibility = Visibility.Collapsed;
+            PreviewTextBox.Visibility = Visibility.Visible;
+            PreviewTextBox.Text = $"正在读取工作表“{worksheet}”…";
+        }
         try
         {
-            var preview = await ReadFilePreviewAsync(record, worksheet, displayed, rowOffset, lastPage);
+            var pending = ReadFilePreviewAsync(record, worksheet, displayed, rowOffset, lastPage);
+            if (paging && await Task.WhenAny(pending, Task.Delay(200)) != pending && request == _previewRequest)
+            {
+                PreviewTitleText.Text = lastPage ? "正在读取末页…" : $"正在读取第 {rowOffset + 1} 行起的数据…";
+            }
+            var preview = await pending;
             if (request != _previewRequest) return;
             PreviewTable.Show(preview, keepColumns: paging);
             _displayedTable = preview;

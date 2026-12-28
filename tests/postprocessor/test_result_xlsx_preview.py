@@ -147,3 +147,34 @@ def test_unavailable_or_invalid_worksheet_relationship(tmp_path, state, target, 
                          f'<Relationship Id="r1" Type="{rel}/worksheet" Target="{target}" TargetMode="{mode}"/></Relationships>')
     with pytest.raises(ValueError, match=message):
         read_workbook_preview(path)
+
+
+def test_early_preview_closes_sheet_and_shared_string_parsers(tmp_path, monkeypatch):
+    from modules.postprocessor import result_catalog
+
+    path = workbook(tmp_path / "early.xlsx", '<row><c t="s"><v>0</v></c></row>' * 500, string_count=500)
+    parsers = []
+    original = result_catalog._xml_events
+
+    def observe(stream):
+        events = original(stream)
+        parsers.append(events)
+        return events
+
+    monkeypatch.setattr(result_catalog, "_xml_events", observe)
+    assert read_workbook_preview(path, 1).rows == [["载荷 N"]]
+    assert len(parsers) == 2
+    for events in parsers:
+        assert next(events, None) is None
+
+
+def test_tail_skips_unused_shared_references_in_previous_page(tmp_path, monkeypatch):
+    rows = ('<row r="1"><c><v>1</v></c></row>'
+            '<row r="2"><c t="s"><v>19999</v></c></row>'
+            '<row r="3"><c><v>3</v></c></row>')
+    path = workbook(tmp_path / "tail.xlsx", rows)
+    reads = track_shared_reads(monkeypatch)
+    previous = []
+    assert read_workbook_preview(path, 1, row_offset=None, preceding=previous).rows == [["3"]]
+    assert not reads and not previous
+    assert read_workbook_preview(path, 1, row_offset=1).rows[0][0].startswith("value-19999-")

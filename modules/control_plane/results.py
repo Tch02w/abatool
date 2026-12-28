@@ -11,7 +11,7 @@ import sqlite3
 import stat
 import sys
 import zlib
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -52,6 +52,7 @@ from modules.postprocessor.result_index import (
 
 from .contracts import SCHEMA_VERSION, ApiProblem
 from .result_pages import select_index_page
+from .result_preview_cache import TablePreviewCache
 
 MAX_RESULT_PAGE_SIZE = 500
 MAX_TEXT_PREVIEW_BYTES = 256 * 1024
@@ -711,7 +712,9 @@ def _preview_offset(payload: Mapping[str, Any], size: int, revision: str) -> int
     return None if tail else start
 
 
-def preview_result(payload: Mapping[str, Any]) -> dict[str, Any]:
+def preview_result(
+    payload: Mapping[str, Any], *, cache: TablePreviewCache | None = None,
+) -> dict[str, Any]:
     """Return a bounded preview descriptor without loading Qt or executing files."""
 
     navigation = {"rowOffset", "lastPage", "fileRevision"}
@@ -756,22 +759,47 @@ def preview_result(payload: Mapping[str, Any]) -> dict[str, Any]:
         if suffix in {".csv", ".xlsx"}:
             revision = _preview_revision(path, info)
             offset = _preview_offset(payload, max_rows, revision)
+            if cache is not None and "fileRevision" not in payload:
+                cache.forget(revision)
+            if cache is not None and offset != 0:
+                cached = cache.get(revision, worksheet, max_rows, offset)
+                if cached is not None:
+                    # Recheck access as well as identity. A cached page is not
+                    # permission to display a deleted, replaced or locked file.
+                    with path.open("rb"):
+                        if _preview_revision(path, path.stat()) != revision:
+                            raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
+                    return base | cached
             limit = max_rows if offset is None else max_rows + 1
+            previous = []
+            collect = cache is not None and offset is None
             if suffix == ".xlsx":
-                book = read_workbook_preview(path, limit, worksheet, row_offset=offset)
+                books = [] if collect else None
+                book = read_workbook_preview(path, limit, worksheet, row_offset=offset, preceding=books)
                 headers, rows, start = book.headers, book.rows, book.row_offset
-                base.update(worksheets=book.worksheets, selectedWorksheet=book.selected)
+                if books:
+                    previous = [(item.row_offset, item.headers, item.rows) for item in books]
             else:
-                headers, rows, start = read_csv_page(path, limit, offset)
+                records = deque(maxlen=3) if collect else None
+                headers, rows, start = read_csv_page(path, limit, offset, records)
+                if records:
+                    previous = [(number, headers, page) for number, page in records]
             if _preview_revision(path, path.stat()) != revision:
                 raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
             if start and not rows:
                 raise ApiProblem(422, "RESULT_PAGE_UNAVAILABLE", "该页超出表格范围，请重新选择文件。")
-            return base | {
+            table = {
                 "kind": "table", "headers": headers, "rows": rows[:max_rows],
                 "rowOffset": start, "pageSize": max_rows, "fileRevision": revision,
                 "truncated": len(rows) > max_rows,
             }
+            if suffix == ".xlsx":
+                table.update(worksheets=book.worksheets, selectedWorksheet=book.selected)
+            if cache is not None:
+                for number, names, data in previous:
+                    cache.put(worksheet, table | {"headers": names, "rows": data, "rowOffset": number, "truncated": True})
+                cache.put(worksheet, table)
+            return base | table
         if suffix in TEXT_SUFFIXES:
             text, truncated = read_text_preview(path, MAX_TEXT_PREVIEW_BYTES)
             return base | {"kind": "text", "text": text, "truncated": truncated}

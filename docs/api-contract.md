@@ -128,6 +128,8 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 
 错误包括 400 `INVALID_PREVIEW_PAGE`（类型、偏移、版本参数或文件类型无效）、409 `RESULT_PREVIEW_CHANGED`（预览前后或两次请求间文件身份、大小或时间戳改变）、422 `RESULT_PAGE_UNAVAILABLE`（页首超出末行）。文件版本只用于判断预览是否连续。每次仍校验根目录及所选路径。
 
+单个后台可以复用同一版本、工作表和页大小的非首页记录。命中后仍按本次请求重新打开文件、核对访问权限和版本。未带 `fileRevision` 的新选择会丢弃该版本的旧页并重新读取首页。首屏和翻页的请求及回执字段保持兼容，客户端无需管理缓存。[复用边界](03-features/POSTPROCESSING.md#预览长表的首末页f021)
+
 ### 结果记录排序（F021）
 
 当 `scope` 等于已验证的 `timeDirectory` 且 `includeInternal=true` 时，结果中增加一条可按普通规则筛选、排序、分页的索引诊断记录（`internal=true`、`section=info`、`recommended=false`）。其只读展示使用同一响应中的 `indexMetadata`。`totalCount` 和 `sectionCounts` 包含符合显示规则的诊断项，元数据的 `record_count` 是库内普通记录数。直接浏览和模型子目录均不生成该项。

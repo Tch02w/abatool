@@ -82,6 +82,7 @@ from .result_indexing import (
     ResultIndexBuildRequest,
     ResultIndexOperationManager,
 )
+from .result_preview_cache import TablePreviewCache
 from .results import discover_result_scopes, list_result_records, preview_result
 from .shutdown_protocol import ShutdownProtocol
 
@@ -112,6 +113,7 @@ class ControlPlaneContext:
     odb_result_graph_service: OdbResultGraphService
     odb_result_batch_manager: OdbResultBatchManager
     shutdown_protocol: ShutdownProtocol = field(default_factory=ShutdownProtocol)
+    preview_cache: TablePreviewCache = field(default_factory=TablePreviewCache)
 
     def prepare_odb_shutdown(self, *, reserve: bool = True) -> dict[str, Any]:
         # Retain the v1 route for older clients, but fence every managed worker.
@@ -790,7 +792,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, payload, trace_id)
 
     def _handle_result_preview(self, trace_id: str) -> None:
-        payload = preview_result(self._read_json_object())
+        payload = preview_result(self._read_json_object(), cache=self.context.preview_cache)
         self._send_json(HTTPStatus.OK, payload, trace_id)
 
     def _handle_local_job_draft_preview(self, trace_id: str) -> None:

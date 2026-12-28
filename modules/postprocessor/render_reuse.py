@@ -15,6 +15,7 @@ from .config import abaqus_script, save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import file_digest
+from .output_selection import normalize_selection
 from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
 from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER
 
@@ -30,8 +31,12 @@ _INVALID = (
 _BATCH = re.compile(r"[a-zA-Z0-9_-]+")
 
 
-def render_snapshot(config):
-    """The hash binds all visual inputs, including the actual worker code and ordered time rows."""
+def _visual_selection(selection):
+    normalized = normalize_selection(selection)
+    return {name: normalized[name] for name in ("staticFields", "animationFields")}
+
+
+def _input_hash(config, *, visual_only):
     inputs = {
         key: value
         for key, value in config.items()
@@ -44,6 +49,24 @@ def render_snapshot(config):
         if key
         not in {"animation_duration_seconds", "animation_fps", "parallel_odb_workers"}
     }
+    if visual_only:
+        # Numeric tables have their own identity. Only project prescan records
+        # for fields the worker actually draws. Keep absent keys distinct from
+        # empty records (legacy requests do their own damage checks).
+        selection = _visual_selection(config["output_selection"])
+        inputs["output_selection"] = selection
+        fields = set(selection["staticFields"]) | set(selection["animationFields"])
+        if "scan_fields" in inputs:
+            inputs["scan_fields"] = [name for name in inputs["scan_fields"] if name in fields]
+        for key in ("unavailable_fields", "legend_scan_sequences"):
+            if key in inputs:
+                inputs[key] = {name: rows for name, rows in inputs[key].items() if name in fields}
+    return stable_config_hash(inputs)
+
+
+def render_snapshot(config):
+    """Bind all visual inputs, including the worker code and ordered time rows."""
+    selective = bool(config.get("output_selection"))
     data = Path(config["source_output_dir"])
     deps = ["data/timeline_alignment.csv"]
     if (data / "data/selected_timeline_alignment.csv").is_file():
@@ -51,8 +74,8 @@ def render_snapshot(config):
     if not config.get("output_selection"):
         deps.append("rebar/rebar_element_stress_force_timehistory.csv")
     return {
-        "render_pipeline_version": 1,
-        "inputs": stable_config_hash(inputs),
+        "render_pipeline_version": 2 if selective else 1,
+        "inputs": _input_hash(config, visual_only=selective),
         "files": {rel: file_digest(data / rel) for rel in deps},
         "worker": {
             name: file_digest(abaqus_script(name))
@@ -91,11 +114,16 @@ def _original(out, ref):
     return src, manifest, meta
 
 
-def _prepare(stage, out, config, ref, check_cancelled):
+def _prepare(stage, out, config, ref, check_cancelled, *, legacy):
     start = perf_counter()
     src, manifest, meta = _original(out, ref)
-    if manifest.get("outputSelection") != config.get("output_selection"):
-        raise ValueError("图像选择已变化")
+    original = manifest.get("outputSelection")
+    current = config.get("output_selection")
+    if original != current:
+        if (legacy or not original or not current
+                or _visual_selection(original) != _visual_selection(current)):
+            raise ValueError("图像选择已变化")
+        manifest["outputSelection"] = current
     paths = render_image_paths(src, check_cancelled=check_cancelled)
     if not paths or paths.keys() != manifest["files"].keys():
         raise ValueError("原批次图像清单不一致")
@@ -106,7 +134,7 @@ def _prepare(stage, out, config, ref, check_cancelled):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
     save_json(stage / MANIFEST, manifest)
-    verify_render_manifest(stage, selection=config.get("output_selection"), check_cancelled=check_cancelled)
+    verify_render_manifest(stage, selection=current, check_cancelled=check_cancelled)
     copied = round(1000 * (perf_counter() - start))
     settings = config["settings"]
     fps = int(settings.get("animation_fps", 5))
@@ -138,6 +166,8 @@ def _prepare(stage, out, config, ref, check_cancelled):
     manifest.update(processing_ms=costs, animation_timing=new)
     meta.pop("cae_render_ms", None)
     meta["numeric_cache_source"] = config["source_output_dir"]
+    if "unavailable_fields" in config:
+        meta["unavailable_fields"] = config["unavailable_fields"]
     meta["group_render_receipt"] = {
         "request_id": config["render_request_id"],
         "status": "succeeded",
@@ -145,9 +175,11 @@ def _prepare(stage, out, config, ref, check_cancelled):
         "source_request_id": ref["request"],
         "source_batch": ref["batch"],
     }
+    if original != current:
+        meta["group_render_receipt"]["source_data"] = original["data"]
     save_json(stage / "metadata.json", meta)
     save_json(stage / MANIFEST, manifest)
-    return manifest, changed
+    return manifest, changed, original != current
 
 
 class RenderCache:
@@ -158,26 +190,38 @@ class RenderCache:
         self.config = config
         self.log = log
         self.out = Path(config["output_dir"])
+        self.legacy_key = None
         try:
             self.snapshot = render_snapshot(config)
             self.key = stable_config_hash(self.snapshot)
+            if self.snapshot["render_pipeline_version"] == 2:
+                self.legacy_key = stable_config_hash({
+                    **self.snapshot, "render_pipeline_version": 1,
+                    "inputs": _input_hash(config, visual_only=False),
+                })
         except _INVALID:
             self.key = None
+
+    def _lookup(self, key):
+        return load_json_cache(
+            self.root,
+            "render",
+            self.source.fingerprint,
+            self.version,
+            key,
+            source_identity=self.source,
+            verify_snapshot=True,
+        )
 
     def restore(self, check_cancelled):
         if self.key is None:
             return None
         check_cancelled()
         try:
-            ref = load_json_cache(
-                self.root,
-                "render",
-                self.source.fingerprint,
-                self.version,
-                self.key,
-                source_identity=self.source,
-                verify_snapshot=True,
-            )
+            ref = self._lookup(self.key)
+            legacy = ref is None and self.legacy_key is not None
+            if legacy:
+                ref = self._lookup(self.legacy_key)
         except _INVALID:
             return None
         if ref is None:
@@ -185,8 +229,8 @@ class RenderCache:
         with TemporaryDirectory(dir=self.out, prefix=".render-") as temp:
             stage = Path(temp)
             try:
-                manifest, changed = _prepare(
-                    stage, self.out, self.config, ref, check_cancelled
+                manifest, changed, different_data = _prepare(
+                    stage, self.out, self.config, ref, check_cancelled, legacy=legacy
                 )
             except _INVALID as error:
                 self.log(f"无法复用原图，重新渲染：{error}")
@@ -197,7 +241,13 @@ class RenderCache:
                 if part.is_dir() or part.name in ("metadata.json", MANIFEST):
                     part.rename(self.out / part.name)
             hide_internal_result_json_files(self.out)
+        if legacy:
+            # An exact, fully validated v1 hit can seed the visual index.
+            # It must point to the original batch, never to this new copy.
+            self._store(ref)
         note = "仅调整 GIF 播放时间并逐帧校验" if changed else "图像逐文件校验通过"
+        if different_data:
+            note += "，数据按本次选择输出"
         self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")
         return manifest
 
@@ -212,6 +262,12 @@ class RenderCache:
                 "member": file_digest(out / GROUP_MEMBER_MANIFEST_NAME),
                 "metadata": file_digest(out / "metadata.json"),
             }
+            self._store(ref)
+        except _INVALID as error:
+            self.log(f"图像复用索引无法更新：{error}")
+
+    def _store(self, ref):
+        try:
             save_json_cache(
                 self.root,
                 "render",

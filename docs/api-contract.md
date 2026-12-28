@@ -51,7 +51,7 @@ Content-Type: application/json
 
 沿用已有的分组请求和动画参数。运行后处理时，`forceRescan=true` 同时跳过图像复用，公共数值资产仍按自身规则核查。提取阶段的 `taskMs.renderLookup` 包含索引核对、图像复制、改速与复核。新绘图才会有 `renderWorker` 和 `renderFinalize`。这些分项按成员累加，不能相加作为墙钟时间。最后阶段的 `cacheHits` 仅统计公共数值资产。
 
-成员目录中 `metadata.json` 的 `group_render_receipt` 保留本次请求编号和状态。命中原图时额外记录 `method`（`reused` 或 `retimed`）、`source_batch` 与 `source_request_id`。
+成员目录中 `metadata.json` 的 `group_render_receipt` 保留本次请求编号和状态。命中原图时额外记录 `method`（`reused` 或 `retimed`）、`source_batch` 与 `source_request_id`。原绘图批次的数据选择不同还会记录原来的 `source_data` 数组。当前批次以 `render_postprocess_manifest.json` 的 `outputSelection` 及本次组成员清单指向的数据资产为准。图像复用不代表数值也命中缓存。
 
 新绘制的 `cae_render_ms.fields` 是当前模型 CAE 渲染循环总毫秒数，不含 CAE 启动、打开 ODB 和 GIF 整理。`fieldLookup`、`frameSwitch`、`limits` 分别表示定位和检查场、切换视口帧、检查预扫覆盖及设置色标。`frames`、`still` 表示动画和静图调用 PNG 输出接口的耗时。五项均属于总数，未覆盖取景等全部操作。旧版回执可以缺少新增的前三项。[操作说明](repowiki/postprocessor.md#怎样看首次绘图的耗时)
 

@@ -5,7 +5,11 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from modules.postprocessor.cache import invalidate_content_fingerprint
+from modules.postprocessor.cache import (
+    invalidate_content_fingerprint,
+    save_json_cache,
+    stable_config_hash,
+)
 from modules.postprocessor.gif_playback import Playback, retime_copy, validate_duration
 from modules.postprocessor.postprocess_core import build_gifs, finalize_render_output
 from modules.postprocessor.process_runner import ProcessCancelled
@@ -56,7 +60,7 @@ def noop():
     pass
 
 
-def setup(tmp_path, full=False, still=True, animation=True):
+def setup(tmp_path, full=False, still=True, animation=True, *, scan=False):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     source = capture_odb_identity(odb)
@@ -89,6 +93,9 @@ def setup(tmp_path, full=False, still=True, animation=True):
             (out / "metadata.json").write_text(json.dumps(metadata))
             shutil.rmtree(out / ("frames" if not animation else "contours"))
     cache = tmp_path / "cache"
+    if scan:
+        config["scan_fields"] = [FIELD]
+        config["legend_scan_sequences"] = {FIELD: [0, 2]}
     log = []
     producer = RenderCache(cache, source, "2025", config, log.append)
     receipt = finalize_render_output(out, 25, render_config=config)
@@ -111,6 +118,103 @@ def setup(tmp_path, full=False, still=True, animation=True):
         ).restore(check)
 
     return consume, out, target, config, receipt, log
+
+
+@pytest.mark.parametrize("data", [["RF3", "U3"], ["AXIAL", "MOMENT"], ["FULL"], ["H_CFN3"]])
+def test_change_data_only_preserves_visual_inputs_and_uses_current_asset(tmp_path, data):
+    consume, out, target, config, receipt, log = setup(tmp_path)
+    original = (out / MANIFEST).read_bytes()
+    asset = tmp_path / "new_data"
+    shutil.copytree(out / "asset", asset)
+    config["source_output_dir"] = str(asset)
+    config["output_selection"]["data"] = data
+    result = consume()
+    assert result["outputSelection"] == config["output_selection"]
+    assert result["files"] == receipt["files"]
+    verify_render_manifest(target, selection=config["output_selection"])
+    assert (out / MANIFEST).read_bytes() == original
+    assert "数据按本次选择输出" in log[-1]
+    meta = json.loads((target / "metadata.json").read_bytes())
+    assert meta["numeric_cache_source"] == str(asset)
+    assert meta["group_render_receipt"]["source_data"] == []
+    assert meta["group_render_receipt"]["source_batch"] == "batch_001"
+
+
+def test_data_only_scan_fields_do_not_change_images_or_stale_metadata(tmp_path):
+    consume, out, target, config, _, _ = setup(tmp_path, scan=True)
+    other = "PILE_CON_S_MISES"
+    config["output_selection"]["data"] = [other]
+    config["scan_fields"].insert(0, other)
+    config["legend_scan_sequences"][other] = [0, 1, 2]
+    config["unavailable_fields"]["SOIL_PEEQ_XZ"] = {"field_absent": [2]}
+    config["settings"]["animation_fps"] = 50
+    result = consume()
+    assert result["animation_timing"]["fields"][FIELD]["seconds"] == 0.04
+    verify_render_manifest(target, selection=config["output_selection"])
+    meta = json.loads((target / "metadata.json").read_bytes())
+    assert meta["unavailable_fields"] == config["unavailable_fields"]
+    assert meta["group_render_receipt"]["method"] == "retimed"
+    assert (target / GIF).read_bytes() != (out / GIF).read_bytes()
+
+
+@pytest.mark.parametrize("change", [
+    "unavailable_fields", "legend_scan_sequences", "scan_fields", "selection", "timeline",
+    "animation_range", "bad_data", "missing_coverage", "unavailable_key", "corrupt_file",
+])
+def test_changed_data_cannot_bypass_visual_checks(tmp_path, change):
+    consume, out, target, config, _, _ = setup(tmp_path, scan=True)
+    config["output_selection"]["data"] = ["RF3"]
+    if change == "unavailable_fields":
+        config["unavailable_fields"][FIELD]["field_absent"] = [0]
+    elif change == "legend_scan_sequences":
+        config["legend_scan_sequences"][FIELD] = [2]
+    elif change == "scan_fields":
+        config["scan_fields"] = []
+    elif change == "selection":
+        config["output_selection"]["staticFields"] = []
+    elif change == "timeline":
+        (out / "asset/data/selected_timeline_alignment.csv").write_bytes(b"new timeline")
+    elif change == "animation_range":
+        config["animation_legend_ranges"] = {FIELD: {"min": 0, "max": 1}}
+    elif change == "bad_data":
+        config["output_selection"]["data"] = ["unknown"]
+    elif change == "missing_coverage":
+        del config["legend_scan_sequences"]
+    elif change == "unavailable_key":
+        del config["unavailable_fields"]
+    elif change == "corrupt_file":
+        (out / GIF).write_bytes(b"corrupt")
+    assert consume() is None
+    assert not list(target.iterdir())
+
+
+def test_v1_exact_validation_seeds_visual_cache_without_chaining_copies(tmp_path):
+    consume, out, target, config, _, _ = setup(tmp_path)
+    cache = tmp_path / "cache"
+    source = capture_odb_identity(Path(config["odb_path"]))
+    previous = next(cache.rglob("payload.json"))
+    ref = json.loads(previous.read_bytes())
+    snapshot = json.loads((previous.parent / "cache_metadata.json").read_bytes())["config_snapshot"]
+    invalidate_content_fingerprint(cache, source.fingerprint)
+    v1 = {k: v for k, v in config.items()
+          if k not in ("output_dir", "source_output_dir", "render_request_id", "settings")}
+    v1["settings"] = {"image_width": 900}
+    snapshot.update(render_pipeline_version=1, inputs=stable_config_hash(v1))
+    save_json_cache(cache, "render", source.path, source.fingerprint, "2025", ref,
+                    config_hash=stable_config_hash(snapshot), config_snapshot=snapshot, source_identity=source)
+    config["output_selection"]["data"] = ["RF3"]
+    assert consume() is None
+    config["output_selection"]["data"] = []
+    assert consume()
+    assert len(list(cache.rglob("payload.json"))) == 2
+    config.update(output_dir=str(tmp_path / "group/batch_003/model"), render_request_id="third")
+    third = Path(config["output_dir"])
+    third.mkdir(parents=True)
+    config["output_selection"]["data"] = ["RF3"]
+    assert consume()
+    meta = json.loads((third / "metadata.json").read_bytes())
+    assert meta["group_render_receipt"]["source_batch"] == out.parent.name
+    assert (target / GIF).read_bytes() == (third / GIF).read_bytes()
 
 
 @pytest.mark.parametrize(

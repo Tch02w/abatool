@@ -98,7 +98,7 @@ public sealed partial class OdbPostprocessingPage
         }
 
         content.Children.Add(full);
-        Hint("取消完整数据后，可单选下方数据。静图和 GIF 可独立勾选，点击列标题可全选或清空。");
+        Hint("取消「完整数据」后可单选数据。点「静图」或「GIF」可整列切换。只改数据时，绘图条件相同且原图校验通过即可复用。");
         Row("场变量", Label("逐帧极值"), ToggleAll("静图", still), ToggleAll("GIF", gifs));
         foreach (var (key, name) in LegendFields)
         {
@@ -141,6 +141,14 @@ public sealed partial class OdbPostprocessingPage
             { Data = keys, StaticFields = [], AnimationFields = [] });
         controls.Children.Add(ActionButton("恢复完整输出", () => SetChecks(null)));
         controls.Children.Add(ActionButton("仅 U3 + RF3", () => OnlyData("U3", "RF3")));
+        var clearData = ActionButton("清空数据勾选", () =>
+        {
+            full.IsChecked = false;
+            foreach (var box in data.Values) box.IsChecked = false;
+            error.Visibility = Visibility.Collapsed;
+        });
+        ToolTipService.SetToolTip(clearData, "取消所有数据项，保留静图和 GIF 的勾选。已有结果文件不受影响。");
+        controls.Children.Add(clearData);
         controls.Children.Add(ActionButton("清空", () => OnlyData()));
         SetChecks(_outputSelection);
 

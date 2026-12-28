@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-29 TASK-002 [多变量预扫描与失败重试](ACTIVE_TASKS/TASK-002-migration.md#多变量预扫描与失败重试)完成双模型、两条读取路径、故意失败及 711 项回归。待核对候选包实窗。
+2026-12-29 TASK-002 [预扫描候选包与整体验收](ACTIVE_TASKS/TASK-002-migration.md#预扫描候选包与整体验收)记录 52ce77a 原生窗口、双模型强制重扫和复用、三种分组色标、中文安装向导及升级卸载。 [全套回归](ACTIVE_TASKS/TASK-002-migration.md#回归与准确续接点)及 Qt 回滚启动通过。
+
+2026-12-29 TASK-002 [多变量预扫描与失败重试](ACTIVE_TASKS/TASK-002-migration.md#多变量预扫描与失败重试)完成双模型、两条读取路径、故意失败及 711 项回归。
 
 2026-12-29 TASK-002 [截面报告成品核验](ACTIVE_TASKS/TASK-002-migration.md#截面报告候选包与原生窗口)和[同批自选三类输出](ACTIVE_TASKS/TASK-002-migration.md#自选数据静图与动画同批输出)完成开发机测试，覆盖两份真实 ODB 副本、两次隔离窗口和四种双模型请求。
 

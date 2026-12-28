@@ -283,6 +283,8 @@ def write_selected(
             details["derived_from_full"] = manifest["asset_id"]
         elif "numeric_worker_ms" in receipt:
             details["numeric_worker_ms"] = receipt["numeric_worker_ms"]
+            if receipt.get("freebody_report_stats"):
+                details["freebody_report_stats"] = receipt["freebody_report_stats"]
     save_json(
         root / "metadata.json",
         dict(

@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F020、F022、F030 的[桩身截面报告](POSTPROCESSING.md#桩身截面报告)从 `modules/postprocessor/abaqus_scripts/extract_job.py` 调用同目录 `freebody_reports.py` 的 `write_section_report`。计算范围和核对逻辑见 `_plan`、`_assemble`。进度见 `modules/postprocessor/runner_parallel.py` 的 `_numeric_progress`，自选数据计时见 `modules/postprocessor/output_selection.py` 的 `write_selected`。随包检查见 `packaging/build_release.py`。测试见 `tests/postprocessor/test_freebody_reports.py`、`tests/postprocessor/test_layout.py`。单独选定实体集合的 F019 沿用原有路径。
+
 F020、F022、F030 的[工程表计算和复用](POSTPROCESSING.md#工程表的计算与复用)由 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 分派。完整数据匹配见 `modules/postprocessor/numeric_publication.py` 的 `full_numeric_source`。临时任务见 `modules/postprocessor/abaqus_scripts/extract_job.py` 的 `requested_tables` 和同目录 `extract_job_compatibility.py`。日志见 `modules/postprocessor/runner_parallel.py` 的 `_numeric_progress`。校验见 `modules/postprocessor/output_selection.py` 的 `finalize_engineering_tables`、`_engineering_rows`。测试见 `tests/postprocessor/test_engineering_selection.py`、`tests/postprocessor/test_layout.py`、`tests/postprocessor/test_rebar_worker.py`。
 
 F020、F022、F030 的[首次绘图](POSTPROCESSING.md#首次绘图的帧查找)从 `modules/postprocessor/abaqus_scripts/render_group_contours.py` 进入同目录 `render_group_contours_core.py`。按步取帧和缺场判断见 `field_available`，视口、色标和写图计时见 `display_frame`、`render`、`print_png`。日志见 `modules/postprocessor/runner_parallel.py` 的 `render_group_contours`。测试见 `tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_group_render_limits.py`、`tests/postprocessor/test_layout.py`。

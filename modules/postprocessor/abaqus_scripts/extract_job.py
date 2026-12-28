@@ -5,6 +5,7 @@ from abaqusConstants import *
 import bisect
 import builtins
 import csv
+from functools import partial
 import json
 import math
 import os
@@ -1050,6 +1051,11 @@ else:
 if not need_sections:
     targets = []
 else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+    try:
+        from freebody_reports import write_section_report
+    finally:
+        sys.path.pop(0)
     viewport.odbDisplay.setFrame(step=timeline[0]["StepIndex"], frame=timeline[0]["FrameIndex"])
     viewport.odbDisplay.display.setValues(plotState=(UNDEFORMED,))
     freebody_set_names = (concrete_set_name,)
@@ -1070,13 +1076,14 @@ else:
     cut.setValues(showModelAboveCut=OFF, showModelBelowCut=ON, showModelOnCut=ON, showFreeBodyCut=ON)
     viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(cut_name,))
     epsilon = max(1.0, (pile_z_max - pile_z_min) / 1600.0)
+    cut_bounds = (cut.cutRange[0] + epsilon, cut.cutRange[1] - epsilon)
     viewport.odbDisplay.viewCutOptions.setValues(
         displaySlicing=ON,
         freeBodyCutThru=CURRENT_DISPLAY_GROUP,
         freeBodyStepThru=ACTIVE_CUT_RANGE,
         numCutFreeBody=cut_count,
-        cutFreeBodyMin=cut.cutRange[0] + epsilon,
-        cutFreeBodyMax=cut.cutRange[1] - epsilon,
+        cutFreeBodyMin=cut_bounds[0],
+        cutFreeBodyMax=cut_bounds[1],
         componentResolution=CSYS,
         csysName=GLOBAL,
     )
@@ -1111,6 +1118,24 @@ def interpolate_rebar(sequence, elevation):
     return value0 + ratio * (value1 - value0), "linear_between_element_centroids"
 
 
+def set_report_count(count):
+    viewport.odbDisplay.viewCutOptions.setValues(
+        numCutFreeBody=count, displaySlicing=OFF if count == 1 else ON,
+    )
+
+
+def write_native_report(target, path):
+    session.writeFreeBodyReport(
+        fileName=path,
+        append=OFF,
+        step=target["StepIndex"],
+        frame=target["FrameIndex"],
+        stepFrame=SPECIFY,
+        odb=odb,
+    )
+
+
+report_stats = []
 concrete_rows = []
 combined_rows = []
 section_diagnostic_rows = []
@@ -1121,14 +1146,12 @@ for target_index, (label, item) in enumerate(targets, 1):
         target_index, len(targets), item["SequenceIndex"], cut_count))
     viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
     raw_path = os.path.join(freebody_dir, "freebody_{0}_raw.csv".format(label))
-    session.writeFreeBodyReport(
-        fileName=raw_path,
-        append=OFF,
-        step=item["StepIndex"],
-        frame=item["FrameIndex"],
-        stepFrame=SPECIFY,
-        odb=odb,
+    report_start = time.perf_counter()
+    report_method, anchors = write_section_report(
+        raw_path, item, settings.get("local_abaqus_release"), cut_count,
+        cut_bounds, cut, set_report_count, partial(write_native_report, item),
     )
+    report_elapsed = time.perf_counter() - report_start
     frame_count = 0
     with open(raw_path, "r", encoding="utf-8-sig") as stream:
         for cut_index, raw in enumerate(csv.DictReader(stream), 1):
@@ -1304,6 +1327,13 @@ for target_index, (label, item) in enumerate(targets, 1):
             frame_count += 1
     if frame_count != cut_count:
         raise RuntimeError("{0} returned {1} cuts, expected {2}".format(label, frame_count, cut_count))
+    report_stats.append({
+        "sequence": item["SequenceIndex"], "method": report_method, "matched_positions": anchors,
+        "report_ms": round(1000 * report_elapsed),
+        "processing_ms": round(1000 * (time.perf_counter() - report_start - report_elapsed)),
+    })
+    log("FREEBODY_REPORT|%d|%s|%d|%.3f" % (
+        item["SequenceIndex"], report_method, anchors, report_elapsed))
     log("FREEBODY_DONE|%d|%d|%d|%d|%.2f" % (
         target_index, len(targets), item["SequenceIndex"], frame_count, time.perf_counter() - cut_start))
 
@@ -1514,6 +1544,7 @@ for spec in specs if render_outputs else []:
 metadata = {
     "odb_path": odb_path,
     "numeric_worker_ms": numeric_worker_ms,
+    "freebody_report_stats": report_stats,
     "engineering_tables_only": sorted(table_request),
     "start_step": start_step_name,
     "end_step": end_step_name,

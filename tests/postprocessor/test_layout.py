@@ -26,6 +26,7 @@ def test_runtime_scripts_are_single_current_entries() -> None:
         "odb_compatibility.py",
         "scan_legend_worker.py",
         "extract_job_worker.py",
+        "freebody_reports.py",
         "render_group_contours.py",
     ):
         assert abaqus_script(name).is_file()

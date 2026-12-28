@@ -6,8 +6,8 @@ import json
 import re
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from .config import abaqus_script
 from .parallel_activity import ParallelActivity
@@ -100,6 +100,15 @@ def scan_field_ranges(
 
 
 def _numeric_progress(line: str) -> str:
+    report = re.fullmatch(r"FREEBODY_REPORT\|(\d+)\|(verified|native|fallback)\|(\d+)\|(\d+\.\d+)", line)
+    if report:
+        sequence, method, matches, seconds = report.groups()
+        detail = {
+            "verified": f"逐截面计算，已核对 {matches} 个位置",
+            "native": "整帧计算",
+            "fallback": "逐截面校验不符，已改用整帧计算",
+        }[method]
+        return f"帧序号 {sequence} · {detail} · 截面报告用时 {seconds} 秒"
     event = re.fullmatch(
         r"FREEBODY_(START|DONE)\|(\d+)\|(\d+)\|(\d+)\|(\d+)(?:\|(\d+\.\d+))?", line
     )

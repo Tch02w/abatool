@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+N08 已在 bdbed97 免安装版核对[首次读取速度、百万行表及重复页](VALIDATION.md#excel-分块读取实测)。在原生窗口中核对了工程工作表、列组、损坏数据提示和重新选取后的结果。八个页面通过随包导航自检。仍需独立机器和长期运行验证。见[本轮范围](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#分块读取成品验收)。
+
 N08 [长表翻页计时](VALIDATION.md#长表翻页计时)与[成品验收](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#长表优化成品实测)已核对 50 万条 CSV、10 万行 Excel 的两版完整回执，以及开发机 35 万行工作表的列组和等待显示。首次跳至末页仍须读到表尾。独立目标机及长期现场操作仍待验。
 
 [F026 随包自检](../05-development/RELEASE.md#随包自检)现可用系统 Windows PowerShell 在独立配置中复查文件、依赖、八页导航和关闭。开发机限制 PATH 的检查仅证明随包程序能够独立启动。实际净机仍需另记操作系统、开发工具安装情况、签名与安装生命周期。[任务记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#windows-随包自检与安装后复核)

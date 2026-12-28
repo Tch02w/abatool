@@ -141,6 +141,8 @@ class LocalArchiveRecoveryMixin:
                     try:
                         def progress(phase, message, value, detail):
                             with self._lock:
+                                if record.phase == "archive_cancelling":
+                                    return
                                 record.phase, record.message, record.progress, record.detail = phase, message, value, detail
                         result = run_archive_only(selected, controller, progress)
                     except Exception as exc:

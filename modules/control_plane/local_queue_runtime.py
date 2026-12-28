@@ -657,6 +657,8 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             with self._lock:
                 if self._runs.get(item.item_id) is not record or not record.active:
                     return
+                if record.phase == "archive_cancelling":
+                    return
                 if record.paused:
                     if record.controller.cancel_requested or phase in {"archiving", "archive_cancelling"}:
                         record.paused = False
@@ -726,6 +728,8 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             with self._lock:
                 record.phase = "persistence_failed"
                 record.message = f"执行已返回，但状态保存失败：{exc}"
+                if record.archive_only or result.archive_status:
+                    record.detail = "归档状态保存失败"
                 self._scheduler_error = record.message
                 self._active = False
                 self._pending_results[item.item_id] = (item, record, result)
@@ -742,6 +746,10 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                 record.phase = "unknown"
                 self.queue_service.observe_recovered_directories([result.work_dir])
             record.message = result.message
+            if record.archive_only or result.archive_status:
+                # Do not keep showing an in-flight file percentage after a
+                # terminal archive result. Empty detail uses the overall 100%.
+                record.detail = "" if result.archive_status == "已归档" else result.archive_status
             record.progress = 100
             record.finished_at = utc_now_text()
             if not record.archive_only:

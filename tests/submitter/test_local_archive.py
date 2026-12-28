@@ -31,6 +31,50 @@ def archive_fixture(tmp_path, *, cleanup=False):
     return source, item
 
 
+@pytest.mark.parametrize("blocks", [0, 1, 32, 33, 64, 65])
+def test_copy_syncs_bounded_batches_and_partial_tail(tmp_path, monkeypatch, blocks):
+    monkeypatch.setattr(local_archive, "CHUNK_BYTES", 1024)
+    monkeypatch.setattr(local_archive, "SYNC_BYTES", 32 * 1024)
+    source = tmp_path / "input.dat"
+    copied = tmp_path / "output.dat"
+    source.write_bytes(b"a" * (blocks * 1024))
+    synced = []
+    sync = os.fsync
+
+    def observe(fd):
+        sync(fd)
+        synced.append(os.fstat(fd).st_size)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    result = local_archive._copy_verified(source, copied, local_archive._identity(source), lambda: None, None)
+    assert synced == [n * 1024 for n in range(32, blocks, 32)] + [blocks * 1024]
+    assert result == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert copied.read_bytes() == source.read_bytes()
+
+
+def test_cancel_during_disk_sync_stops_before_copying_the_next_block(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_archive, "CHUNK_BYTES", 1024)
+    monkeypatch.setattr(local_archive, "SYNC_BYTES", 32 * 1024)
+    source, item = archive_fixture(tmp_path, cleanup=False)
+    odb = source / "case.odb"
+    odb.write_bytes(b"a" * (100 * 1024))
+    sync = os.fsync
+    cancelled = False
+
+    def cancel_sync(fd):
+        nonlocal cancelled
+        sync(fd)
+        if os.fstat(fd).st_size >= 32 * 1024:
+            cancelled = True
+
+    monkeypatch.setattr(os, "fsync", cancel_sync)
+    final, status, _ = _archive_result(item, source, cancelled=lambda: cancelled)
+    assert not final and status == "归档已取消"
+    interrupted, = Path(item.archive_dir).glob("*.partial/case.odb")
+    assert interrupted.stat().st_size == 32 * 1024
+    assert odb.read_bytes() == b"a" * (100 * 1024)
+
+
 def test_archive_without_cleanup_preserves_source_and_publishes_all_files(tmp_path):
     source, item = archive_fixture(tmp_path)
     before = {p.name: p.read_bytes() for p in source.iterdir()}

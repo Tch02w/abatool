@@ -16,6 +16,7 @@ ARCHIVE_EXTENSIONS = (".inp", ".odb", ".sta", ".msg", ".dat", ".log", ".com", ".
 PUBLISHED_STATUSES = frozenset({"已归档", "已归档，清理未完成"})
 MANIFEST_NAME = ".abaqustools-archive.json"
 CHUNK_BYTES = 4 * 1024 * 1024
+SYNC_BYTES = 128 * 1024 * 1024
 LOGGER = logging.getLogger(__name__)
 
 
@@ -121,14 +122,27 @@ def _copy_verified(source, target, expected, check, tick, *, verify_tick=None):
         raise RuntimeError(f"归档期间源文件发生变化：{source}")
     digest = hashlib.sha256()
     with source.open("rb") as reader, target.open("xb") as writer:
+        def sync_batch():
+            # A single final FlushFileBuffers on a multi-GiB copy can block
+            # cancellation for a minute. Limit outstanding data, not verification.
+            check()
+            writer.flush()
+            os.fsync(writer.fileno())
+            check()
+
+        pending = 0
         while chunk := reader.read(CHUNK_BYTES):
             check()
             writer.write(chunk)
             digest.update(chunk)
             if tick:
                 tick(len(chunk))
-        writer.flush()
-        os.fsync(writer.fileno())
+            pending += len(chunk)
+            if pending >= SYNC_BYTES:
+                sync_batch()
+                pending = 0
+        if pending or not expected[2]:
+            sync_batch()
     if _identity(source) != expected or _digest(target, check, verify_tick) != digest.hexdigest():
         raise RuntimeError(f"归档校验失败，原文件保留：{source}")
     os.utime(target, ns=(source.stat().st_atime_ns, expected[3]))

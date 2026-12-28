@@ -21,6 +21,7 @@ def test_long_progress_has_a_single_line_and_full_tooltip():
     card = markup.split('x:Name="ProgressSummaryText"', 1)[1].split('/>', 1)[0]
     assert 'TextTrimming="CharacterEllipsis"' in card
     assert 'ToolTipService.ToolTip="{Binding Text, ElementName=ProgressSummaryText}"' in card
+    assert 'TerminateButton.IsEnabled = operation is { Active: true, Phase: not "archive_cancelling" }' in PAGE.read_text(encoding="utf-8")
 
 
 def test_log_and_sta_follow_the_same_reading_policy_and_have_an_explicit_return():

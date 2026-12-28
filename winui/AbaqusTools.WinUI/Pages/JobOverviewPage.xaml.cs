@@ -335,7 +335,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         PauseResumeButton.Content = operation?.Paused is true ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation?.Active is true && !operation.IsArchiving;
         TerminateButton.Content = operation?.IsArchiving is true ? "取消归档" : "终止";
-        TerminateButton.IsEnabled = operation?.Active is true;
+        TerminateButton.IsEnabled = operation is { Active: true, Phase: not "archive_cancelling" };
         RetryArchiveButton.Visibility = item.ArchiveRecoveryAvailable ? Visibility.Visible : Visibility.Collapsed;
         RetryArchiveButton.IsEnabled = item.ArchiveRecoveryAvailable && operation?.Active is not true && !_retryingArchive;
         SetOutputButtons(item);

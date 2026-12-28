@@ -115,7 +115,7 @@ class WholeQueueTerminationMixin:
 
     def _mark_running_termination(self, item, record):
         if record.archive_only:
-            item.archive_error = "正在取消归档，等待当前文件检查结束"
+            item.archive_error = "正在取消归档，等待当前文件读写或校验结束"
         else:
             item.status = STATUS_TERMINATING
             item.message = "已提交终止请求，等待执行器核对"
@@ -126,8 +126,13 @@ class WholeQueueTerminationMixin:
         for record in records:
             record.controller.cancel()
             record.status = STATUS_TERMINATING
-            record.phase = "archive_cancelling" if record.archive_only or record.phase == "archiving" else "terminating"
-            record.message = "已提交终止请求，等待执行器核对"
+            if record.archive_only or record.phase in {"archiving", "archive_cancelling"}:
+                record.phase = "archive_cancelling"
+                record.detail = "正在取消归档"
+                record.message = "等待当前文件读写或校验结束"
+            else:
+                record.phase = "terminating"
+                record.message = "已提交终止请求，等待执行器核对"
 
     def _confirm_termination(self, payload):
         if set(payload) - {"action", "schemaVersion", "confirmationId"}:

@@ -95,16 +95,21 @@ def test_http_archive_recovery_cancel_close_and_edit_guards_without_resolving(tm
                 assert runtime_snapshot(runtime)["queue"]["queueItems"][0]["status"] == STATUS_COMPLETED
             else:
                 assert runtime_control(runtime, "terminate", itemIds=[item.item_id])[0] == 202
+            cancelling, = runtime_snapshot(runtime)["operations"]
+            assert cancelling["phase"] == "archive_cancelling" and cancelling["detail"] == "正在取消归档"
         finally:
             release.set()
         wait_until(lambda: not any(o["active"] for o in runtime_snapshot(runtime)["operations"]), timeout=10)
         row = runtime_snapshot(runtime)["queue"]["queueItems"][0]
         assert row["status"] == STATUS_COMPLETED and row["archiveStatus"] == "归档已取消"
+        assert runtime_snapshot(runtime)["operations"][0]["detail"] == "归档已取消"
         assert row["archiveRecoveryAvailable"] and source_bytes(source) == before
         assert runtime_control(runtime, "retryArchive", itemIds=[item.item_id])[0] == 202
         wait_until(lambda: runtime_snapshot(runtime)["queue"]["queueItems"][0]["archiveStatus"] == "已归档", timeout=10)
         wait_until(lambda: not any(o["active"] for o in runtime_snapshot(runtime)["operations"]))
         final = runtime_snapshot(runtime)["queue"]["queueItems"][0]
+        completed, = runtime_snapshot(runtime)["operations"]
+        assert completed["progress"] == 100 and completed["detail"] == ""
         assert not final["archiveRecoveryAvailable"] and final["attemptId"] == item.attempt_id
     from modules.control_plane.local_archiving import LocalArchiveRecoveryMixin
     updates = []

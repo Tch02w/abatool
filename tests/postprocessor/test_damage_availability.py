@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from modules.postprocessor.abaqus_scripts import selected_values
 from modules.postprocessor.cache import (
     numeric_config_snapshot,
     prescan_config_snapshot,
@@ -136,9 +137,12 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
             ("PILE_CON_S_MISES", "S"),
         )
     ]
+    messages = []
     scope = functions(
         "scan_legend_limits.py",
-        {"scan", "unavailable_reason"},
+        {"scan", "scan_open_odb", "unavailable_reason"},
+        report=messages.append,
+        time=SimpleNamespace(perf_counter=count(1, 1.5).__next__),
         os=os,
         INTEGRATION_POINT="IP",
         CONTOURS_ON_DEF="contours",
@@ -160,8 +164,11 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
             "start_step": "step",
             "end_step": "step",
             "settings": {"damage_threshold": 0.8},
-        }
+        },
+        selected_values,
     )
+    assert any("变量 2/3 · PILE_CON_DAMAGEC · 已检查 4/4 帧 · 缺场 4 帧" in line for line in messages)
+    assert any("损伤环向覆盖率 · 核对 1 帧" in line for line in messages)
     missing = scan["unavailable_fields"]
     assert missing["PILE_CON_DAMAGEC"] == {"field_absent": [0, 1, 2, 3]}
     catalog = scan["frame_catalog"]

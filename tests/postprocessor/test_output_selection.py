@@ -4,7 +4,7 @@ from types import SimpleNamespace as Obj
 import pytest
 from openpyxl import load_workbook
 
-from modules.postprocessor.abaqus_scripts.selected_values import add_values, timeline
+from modules.postprocessor.abaqus_scripts.selected_values import add_history, timeline
 from modules.postprocessor.cache import (
     numeric_config_snapshot,
     numeric_payload_validation_errors,
@@ -114,7 +114,7 @@ def test_reader_never_invents_missing_values():
         output_selection=plan([*COMPONENTS, *HISTORIES]),
     )
     scan = {"frame_catalog": timeline(odb, cfg)}
-    add_values(odb, cfg, scan)
+    add_history(odb, cfg, scan)
     assert [r["TotalTime"] for r in scan["frame_catalog"]] == [0, 0.1, 0.2]
     assert scan["frame_catalog"][2]["load"] == {
         key: [5, 7, 9][int(key[-1]) - 1] for key in COMPONENTS
@@ -129,16 +129,19 @@ def test_reader_never_invents_missing_values():
     ]
     outputs.pop("CFN3 ASSEMBLY")
     with pytest.raises(ValueError, match="CFN3"):
-        add_values(odb, cfg, scan)
+        add_history(odb, cfg, scan)
     del fields["UR"]
     with pytest.raises(ValueError, match="Missing UR"):
-        add_values(odb, cfg, scan)
+        timeline(odb, cfg)
 
 
 def test_read_all_load_components_with_one_frame_repository_access():
     reads = []
 
     class Frame:
+        incrementNumber = 0
+        frameValue = 0.0
+
         @property
         def fieldOutputs(self):
             reads.append(1)
@@ -148,9 +151,10 @@ def test_read_all_load_components_with_one_frame_repository_access():
     odb = Obj(
         steps={"Step": Obj(frames=[Frame()])}, rootAssembly=Obj(nodeSets={"N": "n"})
     )
-    row = {"StepName": "Step", "FrameIndex": 0}
-    config = {"load_set": "N", "output_selection": plan(COMPONENTS)}
-    add_values(odb, config, {"frame_catalog": [row]})
+    config = dict(load_set="N", output_selection=plan(COMPONENTS), start_step="Step", end_step="Step")
+    observed = []
+    row, = timeline(odb, config, lambda row, outputs: observed.append(set(outputs)))
+    assert observed == [{"U", "UR", "RF", "RM"}]
     assert reads == [1] and set(row["load"]) == set(COMPONENTS)
 
 

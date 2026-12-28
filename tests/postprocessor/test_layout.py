@@ -25,6 +25,8 @@ def test_runtime_scripts_are_single_current_entries() -> None:
         "scan_odb.py",
         "odb_compatibility.py",
         "scan_legend_worker.py",
+        "scan_legend_limits.py",
+        "selected_values.py",
         "extract_job_worker.py",
         "freebody_reports.py",
         "render_group_contours.py",

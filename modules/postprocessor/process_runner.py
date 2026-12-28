@@ -5,8 +5,10 @@ import locale
 import os
 import subprocess
 import threading
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Callable, Iterable
+from tempfile import TemporaryDirectory
+from typing import Protocol
 
 from .config import abaqus_script
 
@@ -42,6 +44,16 @@ def is_process_startup_noise(line: str) -> bool:
 
 class ProcessCancelled(RuntimeError):
     pass
+
+
+class ProcessTracker(Protocol):
+    """Shared cancellation interface for the single and parallel runners."""
+
+    cancel_requested: bool
+
+    def attach(self, process: subprocess.Popen[bytes]) -> None: ...
+
+    def detach(self, process: subprocess.Popen[bytes]) -> None: ...
 
 
 class ProcessController:
@@ -109,7 +121,7 @@ def run_process(
     arguments: list[str],
     cwd: Path,
     log: LogCallback | None = None,
-    controller: ProcessController | None = None,
+    controller: ProcessTracker | None = None,
 ) -> None:
     command = _bat_command(arguments)
     native_encodings = _native_output_encodings()
@@ -180,24 +192,65 @@ def scan_field_ranges(
     job_config_path: Path,
     output_path: Path,
     log: LogCallback | None = None,
+    controller: ProcessTracker | None = None,
 ) -> dict:
+    """Publish only a new, complete response from this invocation of CAE or Python."""
+    job = job_config_path.resolve(strict=True)
+    config = json.loads(job.read_bytes())
+    source = Path(config["odb_path"])
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    run_process(
-        [
-            abaqus_command,
-            "cae",
-            f"noGUI={abaqus_script('scan_legend_worker.py')}",
-            "--",
-            "--config",
-            str(job_config_path),
-            "--output",
-            str(output_path),
-        ],
-        job_config_path.parent,
-        log,
-    )
-    with output_path.open("r", encoding="utf-8") as stream:
-        return json.load(stream)
+    # CAE can return exit code zero on a script error. Never read a previous
+    # run's file, including when retrying in an existing group scratch folder.
+    with TemporaryDirectory(dir=output_path.parent.resolve(), prefix=".scan-") as work:
+        reply = Path(work) / "result.json"
+        if config.get("scan_fields") == []:
+            args = [abaqus_command, "python", str(abaqus_script("selected_values.py")), str(job), str(reply)]
+        else:
+            args = [abaqus_command, "cae", f"noGUI={abaqus_script('scan_legend_worker.py')}",
+                    "--", "--config", str(job), "--output", str(reply)]
+        diagnostic = ""
+
+        def on_log(line):
+            nonlocal diagnostic
+            if line.startswith("预扫描失败 · "):
+                diagnostic = line
+            if log:
+                if line.startswith("预扫描 · 变量 "):
+                    from .result_catalog import VARIABLE_LABELS
+
+                    parts = line.split(" · ", 3)
+                    if len(parts) == 4 and parts[2] in VARIABLE_LABELS:
+                        parts[2] = f"{VARIABLE_LABELS[parts[2]]}（{parts[2]}）"
+                        line = " · ".join(parts)
+                log(line)
+
+        try:
+            run_process(args, job.parent, on_log, controller)
+        except ProcessCancelled:
+            raise
+        except RuntimeError as exc:
+            if diagnostic:
+                raise RuntimeError(f"{source.name} · {diagnostic}") from exc
+            raise
+        if diagnostic:
+            raise RuntimeError(f"{source.name} · {diagnostic}")
+        if controller and controller.cancel_requested:
+            raise ProcessCancelled("Process cancelled by user")
+        try:
+            result = json.loads(reply.read_bytes())
+            if not isinstance(result, dict) or Path(result["odb_path"]).resolve() != source.resolve():
+                raise ValueError("预扫描源文件不匹配")
+            rows = result["frame_catalog"]
+            if not isinstance(rows, list) or not rows or any(
+                not isinstance(row, dict) or row.get("SequenceIndex") != index
+                or not isinstance(row.get("ranges"), dict)
+                for index, row in enumerate(rows)
+            ):
+                raise ValueError("预扫描帧目录为空或顺序错误")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise RuntimeError(f"{source.name} 未返回本次有效的预扫描结果，详情见运行日志。{exc}") from exc
+        reply.replace(output_path)
+        return result
 
 
 def run_job(abaqus_command: str, job_config_path: Path, log: LogCallback | None = None) -> None:

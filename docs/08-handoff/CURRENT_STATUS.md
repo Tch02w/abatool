@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 [多变量预扫描](ACTIVE_TASKS/TASK-002-migration.md#多变量预扫描与失败重试)通过 Abaqus 2025 双模型源码验收。两模型所有场的 1,480 个范围及损伤判定与原流程一致。新增进度日志、分析步错误提示和覆盖旧结果前的检查。[预扫描操作说明](../repowiki/postprocessor.md#预扫描进行到哪里了)。待核对候选包与原生窗口。
+
 2026-12-29 [截面报告候选包](ACTIVE_TASKS/TASK-002-migration.md#截面报告候选包与原生窗口)完成开发机核验。两份模型各选前三帧，命中结构缓存后完整数值子任务 41.786 秒。WinUI [同批选择数据、静图和动画](ACTIVE_TASKS/TASK-002-migration.md#自选数据静图与动画同批输出)实测 24.427 秒，沿用已校验的数值，输出两张位移 PNG 和 101 帧混凝土应力 GIF。见[使用手册](../repowiki/postprocessor.md#按变量选择数据静图和动画)和[切换条件](../06-testing/COMPLETION_AUDIT.md#原生主流程和输出选择)。
 
 2026-12-29 [首次截面计算](ACTIVE_TASKS/TASK-002-migration.md#首次截面计算与原生报告对照)已用 Abaqus 2025 真实副本取得 10 帧共 62 份 CSV 的逐字节对照结果。额外验证了抽查失败时整帧重算。697 项相关回归通过。下一步验收包内后台和 WinUI，保留[未验条件](../06-testing/COMPLETION_AUDIT.md#原生主流程和输出选择)。

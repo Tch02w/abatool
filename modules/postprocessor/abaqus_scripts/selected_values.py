@@ -9,78 +9,91 @@ import os
 import sys
 
 
-def timeline(odb, config):
-    names = list(odb.steps.keys())
+def _load_components(row, outputs, vectors, region, load_set):
+    components = {}
+    for field, names in vectors.items():
+        if field not in outputs:
+            raise ValueError(
+                "Missing {} at sequence {}".format(field, row["SequenceIndex"])
+            )
+        values = outputs[field].getSubset(region=region).values
+        if not len(values):
+            raise ValueError(
+                "No {} for {} at sequence {}".format(
+                    field, load_set, row["SequenceIndex"]
+                )
+            )
+        sums = dict.fromkeys(names, 0.0)
+        for value in values:
+            data = (
+                value.dataDouble
+                if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION"
+                else value.data
+            )
+            for name in names:
+                index = int(name[-1]) - 1
+                if index >= len(data) or not math.isfinite(float(data[index])):
+                    raise ValueError(
+                        "Invalid {} at sequence {}".format(
+                            name, row["SequenceIndex"]
+                        )
+                    )
+                sums[name] += float(data[index])
+        components.update(sums)
+    row["load"] = components
+
+
+def timeline(odb, config, observe=None):
+    """Visit each retained frame once. Only scalar observations leave the loop."""
+    steps = odb.steps
+    names = list(steps.keys())
+    for key in ("start_step", "end_step"):
+        if config[key] not in names:
+            raise ValueError(f"找不到分析步“{config[key]}”，请重新读取结构并检查分析步范围。")
     start, end = names.index(config["start_step"]), names.index(config["end_step"])
+    if end < start:
+        raise ValueError("结束分析步早于起始分析步，请检查分析步范围。")
+    vectors = {}
+    for key in config.get("output_selection", {}).get("data", ()):
+        if key[:-1] in ("U", "UR", "RF", "RM") and key[-1:] in ("1", "2", "3"):
+            vectors.setdefault(key[:-1], []).append(key)
+    if vectors:
+        region = odb.rootAssembly.nodeSets[config["load_set"]]
     catalog = []
     offset = 0.0
     for step_index, name in enumerate(names[: end + 1]):
-        frames = odb.steps[name].frames
+        frames = steps[name].frames
         if step_index >= start:
             for index, frame in enumerate(frames):
                 if step_index > start and index == 0:
                     continue
-                catalog.append(
-                    {
-                        "SequenceIndex": len(catalog),
-                        "StepIndex": step_index,
-                        "StepName": name,
-                        "FrameIndex": index,
-                        "IncrementNumber": int(frame.incrementNumber),
-                        "StepTime": float(frame.frameValue),
-                        "TotalTime": offset + float(frame.frameValue),
-                        "ranges": {},
-                    }
-                )
-        if frames:
+                time = float(frame.frameValue)
+                row = {
+                    "SequenceIndex": len(catalog),
+                    "StepIndex": step_index,
+                    "StepName": name,
+                    "FrameIndex": index,
+                    "IncrementNumber": int(frame.incrementNumber),
+                    "StepTime": time,
+                    "TotalTime": offset + time,
+                    "ranges": {},
+                }
+                if observe is not None or vectors:
+                    outputs = frame.fieldOutputs
+                    if observe is not None:
+                        observe(row, outputs)
+                    if vectors:
+                        _load_components(row, outputs, vectors, region, config["load_set"])
+                catalog.append(row)
+        if step_index < end and frames:
             offset += float(frames[-1].frameValue)
     if not catalog:
         raise ValueError("No frames in requested steps")
     return catalog
 
 
-def add_values(odb, config, result):
+def add_history(odb, config, result):
     selection = config["output_selection"]["data"]
-    vectors = {}
-    for name in selection:
-        if name[:-1] in ("U", "UR", "RF", "RM") and name[-1:] in ("1", "2", "3"):
-            vectors.setdefault(name[:-1], []).append(name)
-    if vectors:
-        region = odb.rootAssembly.nodeSets[config["load_set"]]
-        for row in result["frame_catalog"]:
-            frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
-            outputs = frame.fieldOutputs
-            components = {}
-            for field, names in vectors.items():
-                if field not in outputs:
-                    raise ValueError(
-                        "Missing {} at sequence {}".format(field, row["SequenceIndex"])
-                    )
-                values = outputs[field].getSubset(region=region).values
-                if not len(values):
-                    raise ValueError(
-                        "No {} for {} at sequence {}".format(
-                            field, config["load_set"], row["SequenceIndex"]
-                        )
-                    )
-                sums = dict.fromkeys(names, 0.0)
-                for value in values:
-                    data = (
-                        value.dataDouble
-                        if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION"
-                        else value.data
-                    )
-                    for name in names:
-                        index = int(name[-1]) - 1
-                        if index >= len(data) or not math.isfinite(float(data[index])):
-                            raise ValueError(
-                                "Invalid {} at sequence {}".format(
-                                    name, row["SequenceIndex"]
-                                )
-                            )
-                        sums[name] += float(data[index])
-                components.update(sums)
-            row["load"] = components
     history = {key[2:]: [] for key in selection if key.startswith("H_")}
     if history:
         steps = list(odb.steps.keys())
@@ -119,12 +132,24 @@ def main():
             "unavailable_fields": {},
             "auto_detection": {},
         }
-        add_values(odb, config, result)
+        add_history(odb, config, result)
         with open(sys.argv[2], "w", encoding="utf-8") as stream:
             json.dump(result, stream, allow_nan=False)
     finally:
         odb.close()
 
 
+def report_error(error):
+    try:
+        text = "预扫描失败 · " + " ".join(str(error).splitlines()) + "\n"
+        os.write(1, text.encode("utf-8", errors="replace"))
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        report_error(error)
+        raise

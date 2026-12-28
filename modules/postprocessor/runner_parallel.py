@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .config import abaqus_script
 from .parallel_activity import ParallelActivity
-from .process_runner import ProcessCancelled, run_process
+from .process_runner import ProcessCancelled, run_process, scan_field_ranges
 
 LogCallback = Callable[[str], None]
 
@@ -62,41 +62,6 @@ class MultiProcessController:
             stderr=subprocess.DEVNULL,
             check=False,
         )
-
-
-def scan_field_ranges(
-    abaqus_command: str,
-    job_config_path: Path,
-    output_path: Path,
-    log: LogCallback | None = None,
-    controller: MultiProcessController | None = None,
-) -> dict:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    config = json.loads(job_config_path.read_bytes())
-    if config.get("scan_fields") == []:
-        run_process(
-            [abaqus_command, "python", str(abaqus_script("selected_values.py")),
-             str(job_config_path), str(output_path)],
-            job_config_path.parent, log, controller,
-        )
-        return json.loads(output_path.read_bytes())
-    run_process(
-        [
-            abaqus_command,
-            "cae",
-            f"noGUI={abaqus_script('scan_legend_worker.py')}",
-            "--",
-            "--config",
-            str(job_config_path),
-            "--output",
-            str(output_path),
-        ],
-        job_config_path.parent,
-        log,
-        controller,
-    )
-    with output_path.open("r", encoding="utf-8") as stream:
-        return json.load(stream)
 
 
 def _numeric_progress(line: str) -> str:

@@ -41,20 +41,81 @@ def test_invalid_mode_does_not_silently_drop_bars(policy):
         policy["longitudinal_data"]({"reinforcement_mode": "absent?"}, object())
 
 
-def test_worker_loader_still_applies_component_and_empty_set_patches(monkeypatch):
+def test_worker_loads_scanner_and_reader_from_its_own_directory(monkeypatch, tmp_path):
+    import json
+    import runpy
     import sys
+    from types import ModuleType
+
     path = Path(__file__).resolve().parents[2] / "modules/postprocessor/abaqus_scripts/scan_legend_worker.py"
-    monkeypatch.setattr(sys, "argv", [str(path)])
-    captured = []
-    # Execute the actual loader, intercepting only its final Abaqus execution.
-    namespace = {"exec": lambda code, *args: captured.append(code)}
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
-    assert len(captured) == 1
-    assert 'in active_specs(config):' in namespace['source']
-    assert 'if not region_name:' in namespace['source']
+    constants = ModuleType("abaqusConstants")
+    for name in ("INVARIANT", "COMPONENT", "NODAL", "INTEGRATION_POINT", "ON", "OFF", "CONTOURS_ON_DEF", "PLANE"):
+        setattr(constants, name, name)
+    monkeypatch.setitem(sys.modules, "abaqusConstants", constants)
+    monkeypatch.setitem(sys.modules, "visualization", ModuleType("visualization"))
+    monkeypatch.setitem(sys.modules, "displayGroupOdbToolset", SimpleNamespace(
+        LeafFromElementSets=lambda elementSets: elementSets[0],
+    ))
+    reads, closed, selected = [], [], []
+
+    class Frame:
+        incrementNumber = frameValue = 0
+
+        @property
+        def fieldOutputs(self):
+            reads.append(1)
+            return {"S": object()}
+
+    def open_odb(name, readOnly):
+        assert readOnly is True
+        # No mesh coordinates required for stress, no access to an empty steel set.
+        return SimpleNamespace(
+            rootAssembly=SimpleNamespace(elementSets={"C": object()}),
+            steps={"Load": SimpleNamespace(frames=[Frame()])},
+            close=lambda: closed.append(1),
+        )
+
+    def ignore(**kw):
+        pass
+
+    display = SimpleNamespace(
+        displayGroup=SimpleNamespace(replace=lambda leaf: selected.append(leaf)),
+        setPrimaryVariable=ignore, setValues=ignore, setFrame=ignore,
+        display=SimpleNamespace(setValues=ignore),
+        contourOptions=SimpleNamespace(setValues=ignore, autoMinValue=0, autoMaxValue=14),
+    )
+    view = SimpleNamespace(odbDisplay=display, forceRefresh=ignore, setValues=ignore)
+    session = SimpleNamespace(openOdb=open_odb, Viewport=lambda **kw: view)
+    monkeypatch.setitem(sys.modules, "abaqus", SimpleNamespace(session=session))
+    config, output = tmp_path / "config.json", tmp_path / "output.json"
+    cfg = dict(
+        start_step="Load", end_step="Load", pile_display_set="P", pile_concrete_set="C",
+        soil_set="", pile_steel_set="Steel", odb_path="unused", reinforcement_mode="none",
+        scan_fields=["PILE_CON_S_MISES", "PILE_STEEL_S_MISES"],
+        output_selection={"data": []}, settings={"damage_threshold": 0.8},
+    )
+    monkeypatch.setattr(sys, "argv", [str(path), "--", "--config", str(config), "--output", str(output)])
+    for steel in ("Steel", ""):
+        cfg["pile_steel_set"] = steel
+        config.write_text(json.dumps(cfg), encoding="utf-8")
+        runpy.run_path(str(path))
+        result = json.loads(output.read_bytes())
+        expected = cfg["scan_fields"] if steel else cfg["scan_fields"][:1]
+        assert list(result["frame_catalog"][0]["ranges"]) == expected
+        assert result["longitudinal_labels"] == {}
+    assert selected == ["C", "Steel", "C"]
+    assert reads == [1, 1] and closed == [1, 1]
+    cfg["start_step"] = "missing"
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing"):
+        runpy.run_path(str(path))
+    assert closed == [1, 1, 1]
 
 
 def test_reinforcement_mode_changes_both_cache_identities():
-    from modules.postprocessor.cache import numeric_config_snapshot, prescan_config_snapshot
+    from modules.postprocessor.cache import (
+        numeric_config_snapshot,
+        prescan_config_snapshot,
+    )
     for snapshot in (numeric_config_snapshot, prescan_config_snapshot):
         assert snapshot({"reinforcement_mode": "none"}) != snapshot({"reinforcement_mode": "required"})

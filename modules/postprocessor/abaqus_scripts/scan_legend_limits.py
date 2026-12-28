@@ -3,15 +3,24 @@
 from __future__ import print_function
 
 from abaqus import session
-from abaqusConstants import *
-import argparse, json, math, os, sys
-import visualization
+from abaqusConstants import (
+    COMPONENT, CONTOURS_ON_DEF, INTEGRATION_POINT, INVARIANT, NODAL, OFF, ON, PLANE,
+)
+import argparse
+import builtins
+import json
+import math
+import os
+import sys
+import time
+import visualization  # noqa: F401 - registers CAE viewport and ODB display services
 import displayGroupOdbToolset as dgo
 
 
 SPECS = (
     ("PILE_U_MAG", "U", "pile", (INVARIANT, "Magnitude"), NODAL, False),
-    ("PILE_S_MISES", "S", "pile", (INVARIANT, "Mises"), INTEGRATION_POINT, False),
+    ("PILE_CON_S_MISES", "S", "concrete", (INVARIANT, "Mises"), INTEGRATION_POINT, False),
+    ("PILE_STEEL_S_MISES", "S", "steel", (INVARIANT, "Mises"), INTEGRATION_POINT, False),
     ("PILE_CON_DAMAGET", "DAMAGET", "concrete", None, INTEGRATION_POINT, False),
     ("PILE_CON_DAMAGEC", "DAMAGEC", "concrete", None, INTEGRATION_POINT, False),
     ("SOIL_PEEQ_XZ", "PEEQ", "soil", None, INTEGRATION_POINT, True),
@@ -63,7 +72,7 @@ def element_data(assembly, region, material=None, direction_limit=None):
             if not length or abs(dz)/length < direction_limit: continue
         key = (instance_name, int(element.label))
         labels.setdefault(instance_name, []).append(int(element.label))
-        centroids[key] = tuple(sum(point[axis] for point in points)/len(points) for axis in range(3))
+        centroids[key] = tuple(builtins.sum(point[axis] for point in points)/len(points) for axis in range(3))
     return labels, centroids
 
 
@@ -128,11 +137,11 @@ def active_specs(config):
                  and (config.get("reinforcement_mode", "required") != "none" or spec[2] != "rebar"))
 
 
-def unavailable_reason(frame, variable, concrete_region):
-    if variable not in frame.fieldOutputs:
+def unavailable_reason(outputs, field_names, variable, concrete_region):
+    if variable not in field_names:
         return "field_absent"
     if variable in ("DAMAGET", "DAMAGEC"):
-        values = frame.fieldOutputs[variable].getSubset(
+        values = outputs[variable].getSubset(
             region=concrete_region, position=INTEGRATION_POINT, readOnly=True
         ).values
         if not len(values):
@@ -140,37 +149,72 @@ def unavailable_reason(frame, variable, concrete_region):
     return None
 
 
-def scan(config):
+def report(message):
+    # CAE redirects Python stdout. The control plane decodes UTF-8 from fd 1.
+    try:
+        os.write(1, ("预扫描 · " + message + "\n").encode("utf-8"))
+    except OSError:
+        pass
+
+
+def scan(config, reader, log=report):
     odb = session.openOdb(name=os.path.abspath(config["odb_path"]), readOnly=True)
+    try:
+        return scan_open_odb(odb, config, reader, log)
+    finally:
+        odb.close()
+
+
+def scan_open_odb(odb, config, reader, log):
+    start = time.perf_counter()
+    log("正在读取帧目录和场输出")
     viewport = session.Viewport(name="Legend Limit Scanner", origin=(0, 0), width=160, height=110)
-    viewport.setValues(displayedObject=odb); assembly = odb.rootAssembly
-    concrete_name, soil_name = config["pile_concrete_set"], config["soil_set"]
+    viewport.setValues(displayedObject=odb)
+    assembly = odb.rootAssembly
+    concrete_name = config["pile_concrete_set"]
     concrete_region = assembly.elementSets[concrete_name]
-    _pile_labels, concrete_centroids = element_data(assembly, concrete_region)
-    z_values = [point[2] for point in concrete_centroids.values()]; z_min, z_max = min(z_values), max(z_values)
+    region_names = {
+        "pile": config["pile_display_set"], "concrete": concrete_name,
+        "steel": config.get("pile_steel_set", ""), "soil": config["soil_set"], "rebar": "rebar",
+    }
+    specs = [spec for spec in active_specs(config) if region_names[spec[2]]]
+    variables = tuple(dict.fromkeys(spec[1] for spec in specs))
+    concrete_centroids = None
+    if any(spec[5] for spec in specs) or "DAMAGET" in variables:
+        _, concrete_centroids = element_data(assembly, concrete_region)
+        z_values = [point[2] for point in concrete_centroids.values()]
+        z_min, z_max = min(z_values), max(z_values)
     material = str(config.get("longitudinal_material", "HRB400")).strip()
     rebar_labels, rebar_centroids = {}, {}
-    if "scan_fields" not in config or any(spec[2] == "rebar" for spec in active_specs(config)):
+    if "scan_fields" not in config or any(spec[2] == "rebar" for spec in specs):
         rebar_labels, rebar_centroids = longitudinal_data(config, assembly)
 
-    names = list(odb.steps.keys()); start = names.index(config["start_step"]); end = names.index(config["end_step"])
-    time_offsets, running = {}, 0.0
-    for name in names:
-        time_offsets[name] = running
-        if odb.steps[name].frames: running += float(odb.steps[name].frames[-1].frameValue)
-    catalog, sequence = [], 0
-    for step_index in range(start, end+1):
-        for frame_index, frame in enumerate(odb.steps[names[step_index]].frames):
-            if step_index > start and frame_index == 0: continue
-            catalog.append({"SequenceIndex": sequence, "StepIndex": step_index, "StepName": names[step_index],
-                "FrameIndex": frame_index, "IncrementNumber": int(frame.incrementNumber),
-                "StepTime": float(frame.frameValue), "TotalTime": time_offsets[names[step_index]]+float(frame.frameValue),
-                "ranges": {}}); sequence += 1
+    # Each ODB frame/repository lookup is expensive. Inspect all target variables
+    # while reading the timeline. Keep only missing entries, never ODB objects.
+    missing = {}
+    last_update = time.perf_counter()
 
-    region_names = {"pile": config["pile_display_set"], "concrete": concrete_name,
-                    "soil": soil_name, "rebar": "rebar"}
+    def observe(row, outputs):
+        nonlocal last_update
+        fields = frozenset(outputs.keys())
+        index = row["SequenceIndex"]
+        for variable in variables:
+            reason = unavailable_reason(outputs, fields, variable, concrete_region)
+            if reason:
+                missing.setdefault(index, {})[variable] = reason
+        now = time.perf_counter()
+        if now - last_update >= 5:
+            log("帧目录已检查 {} 帧".format(index + 1))
+            last_update = now
+
+    catalog = reader.timeline(odb, config, observe)
+    total = len(catalog)
+    log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒".format(total, len(specs), time.perf_counter() - start))
     unavailable = {}
-    for spec, variable, region_key, refinement, position, soil_section in active_specs(config):
+    for ordinal, (spec, variable, region_key, refinement, position, soil_section) in enumerate(specs, 1):
+        field_start = last_update = time.perf_counter()
+        label = "变量 {}/{} · {}".format(ordinal, len(specs), spec)
+        skipped = 0
         set_group(viewport, region_names[region_key], rebar_labels)
         if soil_section:
             cut_name = "FAST_XZ_" + spec
@@ -181,9 +225,13 @@ def scan(config):
             viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(cut_name,))
         active_step = None
         for item in catalog:
-            frame = odb.steps[item["StepName"]].frames[item["FrameIndex"]]
-            reason = unavailable_reason(frame, variable, concrete_region)
+            index = item["SequenceIndex"]
+            if time.perf_counter() - last_update >= 5:
+                log("{} · 已检查 {}/{} 帧 · 缺场 {} 帧".format(label, index, total, skipped))
+                last_update = time.perf_counter()
+            reason = missing.get(index, {}).get(variable)
             if reason:
+                skipped += 1
                 unavailable.setdefault(spec, {}).setdefault(reason, []).append(item["SequenceIndex"])
                 continue
             viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
@@ -196,10 +244,16 @@ def scan(config):
             item["ranges"][spec] = {"min": float(viewport.odbDisplay.contourOptions.autoMinValue),
                                      "max": float(viewport.odbDisplay.contourOptions.autoMaxValue)}
 
+        log("{} · 已检查 {}/{} 帧 · 缺场 {} 帧 · 用时 {:.2f} 秒".format(
+            label, total, total, skipped, time.perf_counter() - field_start))
+
     damage_threshold = float(config["settings"]["damage_threshold"])
     coverage_threshold = float(config["settings"].get("damage_angular_coverage", 0.9))
     first_observed = None
     missing_damage = []
+    damage_start = last_update = time.perf_counter()
+    damage_frames = 0
+    frames_by_step = {}
     for item in catalog:
         maximum = item["ranges"].get("PILE_CON_DAMAGET", {}).get("max")
         if maximum is None:
@@ -208,11 +262,22 @@ def scan(config):
             continue
         coverage = 0.0
         if maximum >= damage_threshold:
-            frame = odb.steps[item["StepName"]].frames[item["FrameIndex"]]
+            if not damage_frames:
+                log("正在核对损伤环向覆盖率")
+            step = item["StepName"]
+            if step not in frames_by_step:
+                frames_by_step[step] = odb.steps[step].frames
+            frame = frames_by_step[step][item["FrameIndex"]]
+            damage_frames += 1
             coverage = ring_coverage(frame, concrete_region, concrete_centroids, z_min, z_max, damage_threshold)
+            if time.perf_counter() - last_update >= 5:
+                log("损伤检查 · 已检查 {}/{} 帧".format(item["SequenceIndex"] + 1, total))
+                last_update = time.perf_counter()
         item["MaxDAMAGET"] = maximum; item["DamageAngularCoverage"] = coverage
         item["FractureCandidate"] = maximum >= damage_threshold and coverage >= coverage_threshold
         if item["FractureCandidate"] and first_observed is None: first_observed = item["SequenceIndex"]
+    if damage_frames:
+        log("损伤环向覆盖率 · 核对 {} 帧 · 用时 {:.2f} 秒".format(damage_frames, time.perf_counter() - damage_start))
     first_fracture = first_observed
     if missing_damage and first_observed is not None and missing_damage[0] < first_observed:
         first_fracture = None
@@ -228,27 +293,31 @@ def scan(config):
         "damage_threshold": damage_threshold, "coverage_threshold": coverage_threshold,
         "first_fracture_sequence_index": first_fracture, "prefracture_sequence_index": before}}
     if "output_selection" in config:
-        import importlib.util
-        module_spec = importlib.util.spec_from_file_location(
-            "selected_values", os.path.join(os.path.dirname(base_path), "selected_values.py")
-        )
-        reader = importlib.util.module_from_spec(module_spec)
-        module_spec.loader.exec_module(reader)
-        reader.add_values(odb, config, result)
+        reader.add_history(odb, config, result)
         result["longitudinal_labels"] = rebar_labels
-    odb.close(); return result
+    return result
 
 
-def main():
+def main(reader):
     arguments = sys.argv[1:]
-    if "--" in arguments: arguments = arguments[arguments.index("--")+1:]
-    parser = argparse.ArgumentParser(); parser.add_argument("--config", required=True); parser.add_argument("--output", required=True)
-    args = parser.parse_args(arguments)
-    with open(os.path.abspath(args.config), "r", encoding="utf-8") as stream: config = json.load(stream)
-    result = scan(config); output = os.path.abspath(args.output); directory = os.path.dirname(output)
-    if directory and not os.path.isdir(directory): os.makedirs(directory)
-    with open(output, "w", encoding="utf-8") as stream: json.dump(result, stream, ensure_ascii=False, indent=2)
+    if "--" in arguments:
+        arguments = arguments[arguments.index("--") + 1:]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_known_args(arguments)[0]
+    with open(os.path.abspath(args.config), "r", encoding="utf-8") as stream:
+        config = json.load(stream)
+    started = time.perf_counter()
+    result = scan(config, reader)
+    output = os.path.abspath(args.output)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    with open(output, "w", encoding="utf-8") as stream:
+        json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
+    report("已写出 {} 帧 · 扫描用时 {:.2f} 秒".format(len(result["frame_catalog"]), time.perf_counter() - started))
     print(json.dumps({"output": output, "frames": len(result["frame_catalog"]), "method": result["range_method"]}))
 
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    import selected_values
+    main(selected_values)

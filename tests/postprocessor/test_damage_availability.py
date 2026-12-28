@@ -461,3 +461,96 @@ def test_old_damage_request_still_queries_each_concrete_region_in_same_frame():
     assert not scope["field_available"]({"name": "second", "variable": "DAMAGET", "set": "b"}, item)
     assert regions == ["solid", "empty"]
     assert scope["unavailable_fields"] == {"second": {"no_concrete_integration_points": [0]}}
+
+
+@pytest.fixture
+def view_scan():
+    raw_reads, switches = [], []
+
+    class Frames:
+        def __len__(self):
+            return 2
+
+        def __getitem__(self, i):
+            raw_reads.append(i)
+            return frame(i, {"U": Field(0)})
+
+    def switch(*, step, frame):
+        switches.append((step, frame))
+        display.fieldFrame = (step, frame)
+        display.fieldVariables = SimpleNamespace(variableList=[("S", "Stress"), ("U",)])
+
+    display = SimpleNamespace(setFrame=switch)
+    scope = functions(
+        "render_group_contours_core.py",
+        {"current_frame_has_variable", "field_available", "display_frame"},
+        steps={key: SimpleNamespace(frames=Frames()) for key in ("a", "b")},
+        step_names=("a", "b"),
+        frames_by_step={},
+        field_names_by_frame={},
+        unavailable_sequences={"concrete": {0}},
+        config={"unavailable_fields": {}, "render_request_id": "group"},
+        time=SimpleNamespace(perf_counter=lambda: 0.0),
+        render_seconds={"fieldLookup": 0.0, "frameSwitch": 0.0},
+        viewport=SimpleNamespace(odbDisplay=display),
+    )
+    row = {"StepName": "a", "StepIndex": "0", "FrameIndex": "1", "SequenceIndex": "1"}
+    return scope["display_frame"], display, row, switches, raw_reads
+
+
+def test_group_checks_current_view_after_switch_and_skips_known_gaps(view_scan):
+    show, _, row, switches, reads = view_scan
+    spec = {"name": "concrete", "variable": "S"}
+    assert not show(spec, dict(row, SequenceIndex=0, FrameIndex=0))
+    assert show(spec, row)
+    assert show({"name": "pile", "variable": "U"}, row)
+    assert show(spec, dict(row, StepIndex=1, StepName="b", SequenceIndex=2))
+    assert switches == [(0, 1), (0, 1), (1, 1)]
+    assert reads == []
+
+
+@pytest.mark.parametrize("state", ["missing", "unsupported", "user_step", "malformed", "partial"])
+def test_group_rechecks_inconclusive_view_and_fails_on_true_field_loss(view_scan, state):
+    show, display, row, switches, reads = view_scan
+    switch = display.setFrame
+
+    def changed_view(**kwargs):
+        switch(**kwargs)
+        if state == "unsupported":
+            del display.fieldVariables
+        elif state == "user_step":
+            display.fieldFrame = ("a", "frame 1")
+        elif state == "malformed":
+            display.fieldVariables.variableList = [()]
+        elif state == "partial":
+            display.fieldVariables.variableList = [("S33",), ("UR",)]
+        else:
+            display.fieldVariables.variableList = []
+
+    display.setFrame = changed_view
+    assert show({"name": "pile", "variable": "U"}, row)
+    with pytest.raises(RuntimeError, match="availability changed"):
+        show({"name": "concrete", "variable": "S"}, row)
+    assert reads == [1]
+    assert switches == [(0, 1), (0, 1)]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"StepName": "b"}, {"StepIndex": -1}, {"StepIndex": 2}, {"FrameIndex": 2}, {"FrameIndex": -1}],
+)
+def test_group_rejects_invalid_frame_before_cae_can_clamp(view_scan, bad):
+    show, _, row, switches, reads = view_scan
+    with pytest.raises(ValueError, match="index at sequence 1"):
+        show({"name": "pile", "variable": "U"}, dict(row, **bad))
+    assert not reads and not switches
+
+
+def test_group_rejects_wrong_display_frame_even_when_variable_matches(view_scan):
+    show, display, row, _, reads = view_scan
+    display.setFrame = lambda **kw: None
+    display.fieldFrame = (0, 0)
+    display.fieldVariables = SimpleNamespace(variableList=[("U",)])
+    with pytest.raises(RuntimeError, match="Unexpected display frame"):
+        show({"name": "pile", "variable": "U"}, row)
+    assert not reads

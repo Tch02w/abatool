@@ -392,14 +392,56 @@ specs = tuple(spec for spec in specs if not (
 render_seconds = {"fieldLookup": 0.0, "frameSwitch": 0.0, "limits": 0.0, "frames": 0.0, "still": 0.0}
 
 
+def current_frame_has_variable(display, step, frame, variable):
+    """Accept only an exact match in the view about to be printed."""
+    try:
+        current = tuple(display.fieldFrame)
+    except (AttributeError, RuntimeError, TypeError):
+        return False
+    if len(current) != 2 or not all(isinstance(i, int) for i in current):
+        return False
+    if current != (step, frame):
+        raise RuntimeError(f"Unexpected display frame {current}, requested {(step, frame)}")
+    try:
+        return any(row[0] == variable for row in display.fieldVariables.variableList)
+    except (AttributeError, IndexError, KeyError, RuntimeError, TypeError):
+        # Some CAE versions do not expose a usable list. Check the raw ODB.
+        return False
+
+
 def display_frame(spec, item):
     start = time.perf_counter()
-    available = field_available(spec, item)
+    step, frame = int(item["StepIndex"]), int(item["FrameIndex"])
+    # Only a pre-scanned group knows which frames to skip before setFrame.
+    # Legacy damage requests still need the concrete integration points.
+    use_view = (config.get("render_request_id") and "unavailable_fields" in config
+                and "StepName" in item)
+    if use_view:
+        index = int(item["SequenceIndex"])
+        if index in unavailable_sequences.get(spec["name"], ()):
+            return False
+        if not 0 <= step < len(step_names) or step_names[step] != item["StepName"] or frame < 0:
+            raise ValueError("Invalid step/frame index at sequence " + str(index))
+        if step not in frames_by_step:
+            frames_by_step[step] = steps[step_names[step]].frames
+        # CAE can clamp an out-of-range frame to the last frame.
+        if frame >= len(frames_by_step[step]):
+            raise ValueError("Invalid frame index at sequence " + str(index))
+    elif not field_available(spec, item):
+        render_seconds["fieldLookup"] += time.perf_counter() - start
+        return False
     render_seconds["fieldLookup"] += time.perf_counter() - start
-    if available:
-        start = time.perf_counter()
-        viewport.odbDisplay.setFrame(step=int(item["StepIndex"]), frame=int(item["FrameIndex"]))
-        render_seconds["frameSwitch"] += time.perf_counter() - start
+
+    start = time.perf_counter()
+    display = viewport.odbDisplay
+    display.setFrame(step=step, frame=frame)
+    render_seconds["frameSwitch"] += time.perf_counter() - start
+    if not use_view:
+        return True
+
+    start = time.perf_counter()
+    available = current_frame_has_variable(display, step, frame, spec["variable"]) or field_available(spec, item)
+    render_seconds["fieldLookup"] += time.perf_counter() - start
     return available
 
 

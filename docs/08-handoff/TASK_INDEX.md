@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 TASK-002 [首次绘图的当前帧检查](ACTIVE_TASKS/TASK-002-migration.md#在当前视口校验绘图变量)已完成专项回归，待验成品性能与输出。
+
 2026-12-29 TASK-002 [减少出图变量时复用原批次](ACTIVE_TASKS/TASK-002-migration.md#减少出图变量时复用原批次)通过开发机双模型核对和原生操作。两份人工 ODB 已通过[断裂前帧和组色标检查](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)。TASK-004 [资源列表滚到最右后的刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#资源列表滚到最右后的刷新)通过窄窗口三处滚动位置与宽窗口实测。
 
 2026-12-29 TASK-002 [静图变量的选帧预扫描](ACTIVE_TASKS/TASK-002-migration.md#静图变量的选帧预扫描)通过[手动选帧、自动判定、完整动画及逐项补读](../06-testing/VALIDATION.md#静图选帧及完整动画的双模型对照)和原生混合输出验收。

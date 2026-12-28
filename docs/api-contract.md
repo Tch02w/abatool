@@ -18,7 +18,7 @@
 
 data 还可以使用 U、UR、RF、RM 加方向 1、2、3，或 H_CFN、H_CFS、H_CFT 加方向 1、2、3 或 M。工程量为 `AXIAL`、`MOMENT`、`REBAR`、`LOAD_SHARING`。`["FULL"]` 选择原数值工作簿，与其他数据键互斥。空选择、缺键、未知变量、重复值或显式 null 返回 HTTP 400 `INVALID_OUTPUT_SELECTION`。配置为无纵筋却要求纵筋输出、或缺少钢构件集合却选择钢构件应力，返回 `INCOMPATIBLE_OUTPUT_SELECTION`。
 
-运行快照保留规范化后的选择。纯数据成员的渲染清单必须包含 `dataOnly: true`、匹配的变量选择和空文件映射，成员目录不得存在额外图像。恢复时另核对数值资产与原组数据键。见[输出执行范围](03-features/POSTPROCESSING.md#按变量输出f029)。
+运行快照保留规范化后的选择。纯数据成员的渲染清单必须包含 `dataOnly: true`、匹配的变量选择和空文件映射，成员目录不得存在额外图像。恢复时另核对数值资产与原组数据键。见[输出执行范围](03-features/POSTPROCESSING.md#按变量输出f030)。
 
 ## 队列增量与结果分页
 

@@ -1,8 +1,8 @@
 # TASK-002：后续迁移、完善与整理
 
-## 按变量自选输出（F029）
+## 按变量自选输出（F030）
 
-2026-12-28。优先交付[按变量选择](../../03-features/POSTPROCESSING.md#按变量输出f029)。WinUI 单个弹窗保存根目录偏好并随分组请求发送。旧工作区省略该字段，沿用完整输出。入口见[使用手册](../../repowiki/postprocessor.md#按变量选择数据静图和动画)。未改动 GJA 工程原件、求解任务、集成仓库或暂存盘策略。
+2026-12-28。优先交付[按变量选择](../../03-features/POSTPROCESSING.md#按变量输出f030)。WinUI 单个弹窗保存根目录偏好并随分组请求发送。旧工作区省略该字段，沿用完整输出。入口见[使用手册](../../repowiki/postprocessor.md#按变量选择数据静图和动画)。未改动 GJA 工程原件、求解任务、集成仓库或暂存盘策略。
 
 ### 自选输出的本机证据
 
@@ -29,7 +29,25 @@
 
 在 `GPTWork/select-1228` 中，项目 .venv 执行 pytest 时将 TEMP、TMP、TMPDIR 和 --basetemp 指向 G 盘隔离目录。reg1 覆盖提交、后处理、公共、控制面和前端静态检查，1,568 通过，3 失败。缺场测试单独载入 render 时缺少全局 selection，改为直接读 config。随包文档测试的 Git 子进程遇到 missing config value GIT_CONFIG_VALUE_0。reg2 单独复测缺场、API、自选输出、WinUI 宿主、结果及原生 Qt 启停，70 通过。reg3 在独立进程重新运行 common、postprocessor 和后处理 API，535 通过。doc1 的随包文档、导航和界面检查 112 通过。按 JUnit 用例名取最新结果，与 `collection.log` 的 1,605 项全部匹配，见 `verified-tests.json`。构建和 C# 检查见 `build-final.log`、`cstest.log` 和 `cstest-run.log`，产品 x64 Debug 和后处理检查 Release 均零警告零错误。
 
-上述验收进程已退出。现有测试目录含不可覆盖的回执。复测时使用新目录并核实测试副本散列。下一步核对自包含候选包能否独立启动自选读取脚本，以及净机、物理断网和系统关机的[整体验收](../../winui-migration.md#阶段-7整体验收与切换评审p0)。本次测试没有更换默认入口或删除历史数据。
+清理静态检查问题后，`reg4.xml` 中的 692 项复测通过。与之前的用例有重叠，总数仍为 1,605。项目虚拟环境执行 `ruff check --no-cache modules/control_plane tests/control_plane tests/winui` 通过。
+
+### 自选输出候选包验收
+
+2026-12-28。GitHub `main` 已核对到[源码提交 9e132f9](https://github.com/Tch02w/abatool/commit/9e132f9894e256c8c4d2a68a73627f25a8d4516b)。从干净工作树在项目根目录运行 `.venv\Scripts\python.exe -B -X utf8 packaging/build_release.py --no-restore`。验收包位于 `GPTWork/release-win-x64-09f2061e6a45/AbaqusTools`，启动程序为 `AbaqusTools.WinUI.exe`。下文的回执相对于 `GPTWork/select-1228`。
+
+- `package-verified.json` 核对清单中 1,702 个文件的大小和 SHA-256，以及 1,335 个本地文档链接的目标路径。`control-plane\AbaqusTools.ControlPlane.exe --check-bundle` 识别 21 个 worker 脚本，默认值、脚本资源、GIF、绘图、Excel、SSH 加密依赖和无 Qt 依赖共七项检查通过，见 `probe-pack1.log`。
+- 第一次自动化定位误选同进程的辅助窗口，按窗口类和标题重新定位后确认退出。正式复测见 `package-4916870e/verified.json`。两个隔离桌面分别启动和重开程序，各访问八个页面，首轮 10 项、重开 7 项检查通过。重开后保留队列勾选、模型选择和「仅 U3 + RF3」，筛选后核对可见数与勾选数。两个前台均返回 0，后台进程退出，连接描述文件移除。这一步用隔离占位文件测试选择，不读取其结构。
+- 另用包内后台调用 Abaqus 2025，重复上述两份真实副本的加载点、历程和混合输出。每次强制重读结构与预扫描，两份已校验的数值资产均可复用。下表按后台记录的毫秒值取两位小数，不含启动、提交与轮询等待。见 `frozen/pack1` 中的 `*-child.json`、`verified.json` 和 `comparison.json`。
+
+| 选择 | 结构读取（秒） | 预扫描（秒） | 提取与渲染（秒） | 合计（秒） |
+|---|---:|---:|---:|---:|
+| U3、RF3 | 85.24 | 18.22 | 0.58 | 104.04 |
+| CFN3 | 89.21 | 12.49 | 0.37 | 102.06 |
+| U3、位移极值与静图、混凝土应力 GIF | 85.69 | 31.58 | 37.71 | 154.99 |
+
+三次运行逐模型核对数值资产路径和内容完整性，均与源码版相符。前两次未生成图像。混合输出每个模型仅有 `contours/PILE_U_MAG_LAST.png` 和 `animations/PILE_CON_S_MISES.gif`，渲染清单、文件摘要、实际色标与源码版一致。优先优化方向是减少未变化模型重复读取结构的成本，保留源变更校验和手动强制重扫。
+
+本轮验收进程已结束。十个一次性脚本及辅助文件核对散列后归档到 `GPTWork/Temp/select-1228`，见 `process-tools.json`。复测时使用新目录并重新核实副本散列，避免覆盖回执。尚需在无 Python 和 .NET SDK 的独立 Windows 环境验证，并按[整体验收](../../winui-migration.md#阶段-7整体验收与切换评审p0)补物理多屏、断网和系统关机等场景。保留原回滚入口。
 
 ## 第三阶段性能与并发
 
@@ -43,7 +61,7 @@
 
 - 队列第二次原生复验见 `p2-queue-1223/desktop-9b30d8c4`，24 项通过。C# 57 项、专项 35 项，恢复旧版无修订号的调用方式后，客户端兼容 9 项通过。F021 的 `p2-results-1223/final04.xml` 共 136 项，包括共享文件 Unicode 同值稳定排序和各排序正逆翻页。
 - 右侧「执行」使用独立的运行中输入，调整请求只针对正在显示的操作和尝试。1242×657 DIP 原生窗口首次检查发现日志展开会挤掉中间列表。页面可用高度小于 680 DIP 时初次收起日志，保留手动展开，限制日志高度，并将左列最小宽度从 560 调到 520 DIP。最小尺寸复验 10 项见 `p3-parallel-ui-1223/desktop-8fc8a345/verified.json`。原生按钮经 HTTP 调到 3 再调回 1，五次派发时并发为 1、2、3、1、1。另见 `desktop-bcefad0c/verified.json`，恢复双组后仅改第一组 2→3，第二组维持 2。只发一次调整。该交互验证使用受控工作进程。验收脚本摘要在 `p3-parallel-ui-1223/script-hashes.json`。
-- 复现范围与输出建议见[提取提速和输出选择方案](../../03-features/POSTPROCESSING.md#按变量输出f029)。尚未改变默认输出、分组色标或暂存盘策略。
+- 复现范围与输出建议见[提取提速和输出选择方案](../../03-features/POSTPROCESSING.md#按变量输出f030)。尚未改变默认输出、分组色标或暂存盘策略。
 - 最终内部测试包 `release-win-x64-17bcf93916fe/AbaqusTools`，清单 SHA-256 为 `2a7b62c0850155e49dc90f04220bdb699ebd9b5d94be9043f62099cc801df0fb`。构建工作树带有未提交改动，未发布。核对 333 份构建来源、1,701 个清单项、115 个冻结模块、20 个 worker 和前端符号。包内七项及宿主启停、资源、队列 API 通过，见 `p2-package-1223/verified.json`。另在封装后台用正式 HTTP 对照合成索引 6 组查询，返回与源码逐字段一致，见 `p2-package-1223/frozen-results/verified.json`。包内文档为构建时版本，后续验收证据以仓库为准。
 
 ### 第三阶段实测
@@ -68,7 +86,7 @@
 
 ### 第三阶段准确续接点
 
-源码与候选包的验收进程已正常结束，未留待恢复的求解。专用脚本 `real.py`、`p2run.py`、`bundle_check.py` 已核对散列后移入 `GPTWork/Temp/p23-1223`，为重现测试保留。避免在已有目录重跑。测试中的 `p23-1223/src/probe2` 和 `p23-1223/p2bundle` 分别保留源码双轮与包内双轮记录。独立净机安装尚未验证。后续按[输出变量](../../03-features/POSTPROCESSING.md#按变量输出f029)，在相同输入、相同并发和相同磁盘负载下交替比较仅数值、数据加关键帧及完整输出，检查所有选中项与跨组色标。
+源码与候选包的验收进程已正常结束，未留待恢复的求解。专用脚本 `real.py`、`p2run.py`、`bundle_check.py` 已核对散列后移入 `GPTWork/Temp/p23-1223`，为重现测试保留。避免在已有目录重跑。测试中的 `p23-1223/src/probe2` 和 `p23-1223/p2bundle` 分别保留源码双轮与包内双轮记录。独立净机安装尚未验证。后续按[输出变量](../../03-features/POSTPROCESSING.md#按变量输出f030)，在相同输入、相同并发和相同磁盘负载下交替比较仅数值、数据加关键帧及完整输出，检查所有选中项与跨组色标。
 
 ## 第二阶段真实环境验收
 

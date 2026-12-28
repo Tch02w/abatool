@@ -1,8 +1,10 @@
 # 任务索引
 
-2026-12-28 TASK-002 [按变量自选输出](ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f029)（F029，联动 F017、F020、F021、F022）已完成本机双模型核心对照，待独立环境验收。[使用手册](../repowiki/postprocessor.md#按变量选择数据静图和动画) · [接口](../api-contract.md#自选输出变量)
+2026-12-28 TASK-002 [自选输出候选包验收](ACTIVE_TASKS/TASK-002-migration.md#自选输出候选包验收)记录源码版本、包内回执、耗时和独立环境待验项。
 
-2026-12-23 TASK-002 [第三阶段实测](ACTIVE_TASKS/TASK-002-migration.md#第三阶段实测)和[集成回归](ACTIVE_TASKS/TASK-002-migration.md#第三阶段回归与复现)通过。后续[提速与输出类型](../03-features/POSTPROCESSING.md#按变量输出f029)已优先实现变量选择。
+2026-12-28 TASK-002 [按变量自选输出](ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f030)（F030，联动 F017、F020、F021、F022）已完成本机双模型核心对照，待独立环境验收。[使用手册](../repowiki/postprocessor.md#按变量选择数据静图和动画) · [接口](../api-contract.md#自选输出变量)
+
+2026-12-23 TASK-002 [第三阶段实测](ACTIVE_TASKS/TASK-002-migration.md#第三阶段实测)和[集成回归](ACTIVE_TASKS/TASK-002-migration.md#第三阶段回归与复现)通过。后续[提速与输出类型](../03-features/POSTPROCESSING.md#按变量输出f030)已优先实现变量选择。
 
 2026-12-23 TASK-002 的[第二阶段真实环境验收](ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)已完成约定的本机、隔离 SSH 和实际节点只读检查。[第三阶段性能与并发](ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)已实现 F004/F005、F021、F016/F017/F020/F022 三项变更。另见[计算资源行刷新与表头](ACTIVE_TASKS/TASK-002-migration.md#计算资源表头和刷新f007f008)。
 
@@ -163,7 +165,7 @@ F022 分组运行、待办编辑、取消后续行、后台接回及 GJB 工程�
 | ID | 任务 | 状态 | 关联功能 | 说明 |
 |---|---|---|---|---|
 | TASK-001 | 优先恢复结果提取与结果查看 | F020 同组色标、双模型 GIF 两种模式已复核（11 月 18 日），F021分页和宽表已验证；结果选择崩溃已修复，单CSV预览/导出/退出已确认，其他业务交互待验 | F014–F022 | [准确记录](ACTIVE_TASKS/TASK-001-postprocessing.md) |
-| TASK-002 | 完整迁移、性能、界面与文档发布 | 开发与验收继续进行。八个页面、安装、独立目标机及远端特殊工况分别登记 | F001–F029 | [范围与顺序](ACTIVE_TASKS/TASK-002-migration.md) · [交付核对](../06-testing/COMPLETION_AUDIT.md) |
+| TASK-002 | 完整迁移、性能、界面与文档发布 | 开发与验收继续进行。八个页面、安装、独立目标机及远端特殊工况分别登记 | F001–F030 | [范围与顺序](ACTIVE_TASKS/TASK-002-migration.md) · [交付核对](../06-testing/COMPLETION_AUDIT.md) |
 | TASK-003 | 建立功能定位和持续维护交接体系 | 本次建档完成；后续维护持续执行 | F001–F024 | [文档记录](COMPLETED_TASKS/TASK-003-documentation.md) |
 | TASK-004 | 日志选区、数字输入、参数说明与窗口布局 | 队列表格列线/对齐、日志拖选跨刷新和服务器表单已获得实际窗口证据；跨屏与工程负载继续验证 | F001/F002/F003/F004/F005/F007/F008/F022/F025 | [准确记录](ACTIVE_TASKS/TASK-004-ui-interaction.md) |
 

@@ -299,7 +299,7 @@ def _scan_selected_paths_parallel(
         if log:
             prefix = "本次强制重扫" if force_rescan else "优先使用已有结构，缺少缓存时快速读取"
             detail = "分析步、帧数和集合，提取时读取实际时间" if counts_only else "分析步、帧时间和集合"
-            log(f"{prefix} · {detail}。加载点和历程变量在提取时核对。")
+            log(f"{prefix} · {detail}。运行时核对所选变量，浏览时补全场输出目录。")
     config_hash, requested_scope = scopes[-1]
     results: dict[Path, dict] = {}
     misses: list[Path] = []

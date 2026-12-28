@@ -145,6 +145,7 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
     """Use real preflight, caches, publication, GIF encoding and queue checks, with no CAE process."""
     def scan(*args, **kwargs):
         assert kwargs["source_identities"][source] == capture_odb_identity(source)
+        assert kwargs["parameters_only"] and kwargs["counts_only"]
         return {"odbs": [{
             "path": str(source), "steps": ["Load-1", "Load-2"], "assembly_node_sets": ["SET-LOAD"],
             "assembly_element_sets": ["SET-PILE", "SET-PILE_CON", "SET-SOIL_CUT", "SET-REBAR"],

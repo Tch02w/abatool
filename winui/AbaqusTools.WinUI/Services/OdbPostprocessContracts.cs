@@ -28,9 +28,13 @@ internal sealed class OdbPostprocessScanCreateRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OdbOutputSelection? OutputSelection { get; init; }
 
+    [JsonPropertyName("parametersOnly")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ParametersOnly { get; init; }
+
     [JsonPropertyName("acceptFrameCounts")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool AcceptFrameCounts => OutputSelection is not null;
+    public bool AcceptFrameCounts => ParametersOnly || OutputSelection is not null;
 }
 
 public sealed class OdbOutputSelection

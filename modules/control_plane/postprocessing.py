@@ -274,6 +274,7 @@ class PostprocessScanRequest:
     force_rescan: bool
     selection: dict[str, list[str]] | None = None
     accept_frame_counts: bool = False
+    parameters_only: bool = False
 
     @property
     def signature(self) -> tuple[Any, ...]:
@@ -285,6 +286,7 @@ class PostprocessScanRequest:
             self.force_rescan,
             repr(self.selection),
             self.accept_frame_counts,
+            self.parameters_only,
         )
 
     def summary(self) -> dict[str, Any]:
@@ -296,6 +298,7 @@ class PostprocessScanRequest:
             "forceRescan": self.force_rescan,
             **({"outputSelection": self.selection} if self.selection else {}),
             **({"acceptFrameCounts": True} if self.accept_frame_counts else {}),
+            **({"parametersOnly": True} if self.parameters_only else {}),
         }
 
     @classmethod
@@ -308,7 +311,9 @@ class PostprocessScanRequest:
             "parallelWorkers",
             "forceRescan",
         }
-        _validate_fields(payload, allowed | {"outputSelection", "acceptFrameCounts"}, required=allowed)
+        _validate_fields(
+            payload, allowed | {"outputSelection", "acceptFrameCounts", "parametersOnly"}, required=allowed
+        )
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
         except ValueError as exc:
@@ -324,6 +329,7 @@ class PostprocessScanRequest:
             force_rescan=_flag(payload, "forceRescan"),
             selection=selection,
             accept_frame_counts=_flag(payload, "acceptFrameCounts") if "acceptFrameCounts" in payload else False,
+            parameters_only=_flag(payload, "parametersOnly") if "parametersOnly" in payload else False,
         )
 
 
@@ -927,6 +933,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
             force_rescan=request.force_rescan,
             selection=request.selection,
             accept_frame_counts=request.accept_frame_counts,
+            parameters_only=request.parameters_only,
             progress=progress,
             log=log,
             controller=controller,

@@ -87,7 +87,7 @@ def test_structure_scope_depends_on_all_output_columns(tmp_path, monkeypatch, da
         assert modes == [quick]
 
 
-def test_count_response_requires_explicit_support_and_channel_selection(tmp_path, monkeypatch):
+def test_parameter_scan_is_opt_in_for_plots_and_full_output(tmp_path, monkeypatch):
     path, = sources(tmp_path, 1)
     modes = []
 
@@ -113,22 +113,36 @@ def test_count_response_requires_explicit_support_and_channel_selection(tmp_path
             return api_request(runtime, "/api/v1/odb-postprocess-scans", method="POST", payload=payload)
 
         channels = {"data": ["U3"], "staticFields": [], "animationFields": []}
-        for key, options in [
-            ("counts", {"outputSelection": channels, "acceptFrameCounts": True}),
-            ("legacy", {"outputSelection": channels}),
-            ("explicit", {"outputSelection": channels, "acceptFrameCounts": False}),
-            ("all", {"acceptFrameCounts": True}),
-            ("plot", {"acceptFrameCounts": True, "outputSelection": dict(channels, staticFields=["PILE_U_MAG"])}),
+        plot = dict(channels, staticFields=["PILE_U_MAG"], animationFields=["PILE_CON_S_MISES"])
+        editor = {"parametersOnly": True, "acceptFrameCounts": True}
+        for key, options, mode in [
+            ("counts", {"outputSelection": channels, "acceptFrameCounts": True}, (True, True)),
+            ("legacy", {"outputSelection": channels}, (True, False)),
+            ("explicit", {"outputSelection": channels, "acceptFrameCounts": False}, (True, False)),
+            ("all", {"acceptFrameCounts": True}, (False, False)),
+            ("plot", {"acceptFrameCounts": True, "outputSelection": plot}, (False, False)),
+            ("default", editor, (True, True)),
+            ("images", dict(editor, outputSelection=plot), (True, True)),
+            ("timed", {"parametersOnly": True, "outputSelection": plot}, (True, False)),
+            ("full", dict(editor, outputSelection=dict(channels, data=["FULL"])), (True, True)),
+            ("engineering", dict(editor, outputSelection=dict(channels, data=["AXIAL"])), (True, True)),
+            ("browse", {}, (False, False)),
         ]:
             response = create(key, **options)
             assert response[0] == 202
             final = _wait(runtime, json_response(response)["operationId"])
             assert final["status"] == "succeeded"
             catalog = final["result"]["items"][0]["structureCatalog"]
-            assert ("frameAvailability" in catalog) == (key == "counts")
+            assert final["request"].get("parametersOnly", False) == options.get("parametersOnly", False)
+            assert modes[-1] == mode
+            assert (catalog.get("scope") == "parameters", "frameAvailability" in catalog) == mode
+            assert final["result"]["items"][0]["suggested"]["startStep"] == "A"
+        assert create("images", outputSelection=plot, acceptFrameCounts=True)[0] == 409
         assert create("counts", outputSelection=channels)[0] == 409
         assert create("bad", outputSelection=channels, acceptFrameCounts=1)[0] == 400
-        assert modes == [(True, True), (True, False), (True, False), (False, False), (False, False)]
+        assert create("bad-parameters", parametersOnly="true")[0] == 400
+        assert create("bad-selection", **editor, outputSelection=dict(plot, data=["unknown"]))[0] == 400
+        assert len(modes) == 11
 
 
 def test_incremental_scan_same_filename_uses_paths_and_verified_cache(tmp_path, monkeypatch):

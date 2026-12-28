@@ -67,7 +67,14 @@ Content-Type: application/json
 
 ## 结构读取与分组回执
 
-F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数和重扫选项。可选的 `outputSelection` 沿用运行请求的三列校验，排序后参与重复请求判定。省略时保留完整扫描。仅加载点和接触历程可返回快速结构，也可直接返回缓存的完整结构。单项结果以 `structureCatalog.scope=parameters` 和 `fieldAvailability=not_scanned` 标明快速读取。此时帧只含 index 与 value，顶层空的场名和历程预览列表、空包围盒均表示未读取。需要完整数据时省略 `outputSelection` 重新提交新请求。完整目录沿用原格式，无 scope。
+F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数和重扫选项。可选的 `outputSelection` 沿用运行请求的三列校验，排序后参与重复请求判定。可选布尔值 `parametersOnly` 和 `acceptFrameCounts` 默认均为 false，分别参与重复请求判定。前者允许对任意输出方案只读参数，后者仅表示可以接受帧数。
+
+| 请求条件 | 没有可复用缓存时的结果 |
+|---|---|
+| `parametersOnly=true`，或只选择加载点和接触历程 | 快速结构。默认每帧含 index 与 value，`acceptFrameCounts=true` 时按步返回帧数 |
+| 未声明 `parametersOnly` 或为 false，且没有选择或选择了任意图片、极值、工程表或完整数据 | 完整目录，沿用原格式，无 scope |
+
+单项结果以 `structureCatalog.scope=parameters` 和 `fieldAvailability=not_scanned` 标明快速读取。顶层空的场名、历程预览列表及空包围盒均表示未读取。允许复用信息更完整的缓存。浏览时省略上述两个布尔值和 `outputSelection`，使用新的请求标识提交完整读取。
 
 操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
 

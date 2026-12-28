@@ -1016,7 +1016,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 ParallelWorkerCount(),
                 ForceRescanCheckBox.IsChecked is true,
                 requestId,
-                outputSelection: fullCatalog ? null : _outputSelection);
+                outputSelection: fullCatalog ? null : _outputSelection,
+                parametersOnly: !fullCatalog);
             _activePostprocessOperationId = initial.OperationId;
             ApplyPostprocessSnapshot(initial);
             var progress = new PostprocessProgressSink(ApplyPostprocessProgressSnapshot);

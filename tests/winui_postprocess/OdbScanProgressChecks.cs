@@ -56,7 +56,23 @@ internal static class OdbScanProgressChecks
         Check(c.HasPostprocessConfiguration && b.NeedsStructureRetry && !c.NeedsStructureRetry,
             "An incomplete success receipt must mark missing rows");
         var request = new OdbPostprocessScanCreateRequest { ClientRequestId = "one", Paths = [a.Path], Root = @"G:\fixture" };
-        Check(!JsonSerializer.Serialize(request).Contains("outputSelection"), "Default scan must retain the old payload");
+        var full = JsonSerializer.SerializeToElement(request);
+        Check(!full.TryGetProperty("outputSelection", out _) && !full.TryGetProperty("parametersOnly", out _)
+            && !full.TryGetProperty("acceptFrameCounts", out _), "Browser must request a complete catalog");
+        var editor = JsonSerializer.SerializeToElement(new OdbPostprocessScanCreateRequest
+        {
+            ClientRequestId = "editor", Root = request.Root, Paths = request.Paths, ParametersOnly = true,
+        });
+        Check(editor.GetProperty("parametersOnly").GetBoolean() && editor.GetProperty("acceptFrameCounts").GetBoolean()
+            && !editor.TryGetProperty("outputSelection", out _), "Default output can use parameter counts");
+        var plots = JsonSerializer.SerializeToElement(new OdbPostprocessScanCreateRequest
+        {
+            ClientRequestId = "plots", Root = request.Root, Paths = request.Paths, ParametersOnly = true,
+            OutputSelection = new() { Data = [], StaticFields = ["PILE_U_MAG"], AnimationFields = ["PILE_CON_S_MISES"] },
+        });
+        Check(plots.GetProperty("parametersOnly").GetBoolean() && plots.GetProperty("acceptFrameCounts").GetBoolean()
+            && plots.GetProperty("outputSelection").GetProperty("animationFields")[0].GetString() == "PILE_CON_S_MISES",
+            "Quick editing must retain requested image variables");
         var quick = JsonSerializer.Deserialize<OdbPostprocessScanItem>(
             """{"structureCatalog":{"scope":"parameters","schemaVersion":1,"steps":[{"name":"Load","frames":[{"index":0,"value":0}]}]}}""")!;
         Check(quick.StructureCatalog.ParametersOnly && quick.StructureCatalog.Steps.Single().Frames.Count == 1,
@@ -74,6 +90,6 @@ internal static class OdbScanProgressChecks
         var counted = JsonSerializer.Deserialize<OdbStepDescriptor>("""{"name":"Load","frameCount":75000}""")!;
         Check(counted.FrameCount == 75000 && counted.Frames.Count == 0 &&
             quick.StructureCatalog.Steps.Single().FrameCount == 1, "Accept counts without synthesizing timestamps");
-        Console.WriteLine("16 incremental ODB structure checks passed");
+        Console.WriteLine("18 incremental ODB structure checks passed");
     }
 }

@@ -1979,7 +1979,10 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         string path,
         int? maxRows = null,
         CancellationToken cancellationToken = default,
-        string? worksheet = null)
+        string? worksheet = null,
+        long? rowOffset = null,
+        bool lastPage = false,
+        string? fileRevision = null)
     {
         if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(path))
         {
@@ -1989,7 +1992,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             _shutdownSource.Token);
-        effectiveSource.CancelAfter(TimeSpan.FromSeconds(30));
+        effectiveSource.CancelAfter(TimeSpan.FromSeconds(lastPage || rowOffset > 0 ? 120 : 30));
         var descriptor = await EnsureReadyAsync(effectiveSource.Token);
         var response = await SendJsonRequestAsync<ResultPreviewResponse>(
             descriptor,
@@ -2001,10 +2004,13 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                 Path = path.Trim(),
                 MaxRows = maxRows is int count ? Math.Clamp(count, 1, 100) : null,
                 Worksheet = worksheet,
+                RowOffset = rowOffset,
+                LastPage = lastPage,
+                FileRevision = fileRevision,
             },
             "结果预览",
             effectiveSource.Token);
-        ValidateResultPreviewResponse(response, path, worksheet);
+        ValidateResultPreviewResponse(response, path, worksheet, rowOffset, lastPage, fileRevision, maxRows);
         return response;
     }
 
@@ -2745,7 +2751,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     private static void ValidateResultPreviewResponse(
         ResultPreviewResponse response,
         string expectedPath,
-        string? requestedWorksheet)
+        string? requestedWorksheet,
+        long? rowOffset, bool lastPage, string? fileRevision, int? maxRows)
     {
         if (response.SchemaVersion != 1
             || string.IsNullOrWhiteSpace(response.Path)
@@ -2754,6 +2761,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             || response.Kind is not ("table" or "text" or "image" or "unsupported")
             || response.Headers is null
             || response.Rows is null
+            || response.Rows.Any(row => row is null)
             || response.Worksheets is null
             || response.Worksheets.Any(string.IsNullOrEmpty)
             || response.Worksheets.Distinct(StringComparer.Ordinal).Count() != response.Worksheets.Count
@@ -2763,6 +2771,20 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         {
             throw new ControlPlaneException("控制面返回了不符合 v1 协议的结果预览。");
         }
+        // Older v1 hosts return only a first page. Never treat it as a continuation.
+        if (response.FileRevision is null && fileRevision is null && !lastPage && rowOffset is null
+            && response.RowOffset == 0 && response.PageSize == 0) return;
+        if (response.Kind != "table" || string.IsNullOrWhiteSpace(response.FileRevision)
+            || (fileRevision is not null && response.FileRevision != fileRevision)
+            || response.PageSize is < 1 or > 100
+            || (maxRows is int count && response.PageSize != Math.Clamp(count, 1, 100))
+            || response.RowOffset < 0 || response.RowOffset > long.MaxValue - 100
+            || response.RowOffset % response.PageSize != 0
+            || (lastPage ? response.Truncated : response.RowOffset != (rowOffset ?? 0))
+            || (response.RowOffset != 0 && response.Rows.Count == 0)
+            || response.Rows.Count > response.PageSize
+            || (response.Truncated && response.Rows.Count != response.PageSize))
+            throw new ControlPlaneException("预览文件或页码发生变化，请重新选择文件。");
     }
 
     private static void ValidateResultIndexSnapshot(

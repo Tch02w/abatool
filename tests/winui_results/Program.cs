@@ -137,6 +137,10 @@ static void CheckTablePreview()
     table.Next();
     table.Next();
     Check(table.FirstColumn == 16 && table.EndColumn == 17 && !table.HasNext && table.Cell(1, 16) == "", "Last ragged column");
+    var nextPage = new ResultTablePreview([], [wideRow], table.FirstColumn);
+    Check(nextPage.FirstColumn == 16 && nextPage.Cell(0, 16) == wideRow[16], "Keep column group when paging rows");
+    var shorter = new ResultTablePreview([], [wideRow.Take(10).ToArray()], nextPage.FirstColumn);
+    Check(shorter.FirstColumn == 8 && shorter.EndColumn == 10, "Clamp to final visible group of narrower pages");
     var expected = "编号" + new string('\t', 16) + Environment.NewLine + string.Join("\t", wideRow)
         + Environment.NewLine + "001\t\"A\tB\"\t\"含\"\"引号\"\t\"两\n行\"" + new string('\t', 13);
     Check(table.ToClipboardText() == expected, "Copy includes all original columns and escapes tabs, quotes and newlines");

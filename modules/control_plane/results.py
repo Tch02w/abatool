@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import heapq
 import json
 import os
 import sqlite3
 import stat
+import sys
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -36,7 +38,7 @@ from modules.postprocessor.result_catalog import (
     collect_shared_asset_records,
     index_diagnostic_record,
     preview_row_limit,
-    read_csv_preview,
+    read_csv_page,
     read_text_preview,
     read_workbook_preview,
     result_section,
@@ -687,10 +689,33 @@ def list_result_records(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _preview_revision(path: Path, info: os.stat_result) -> str:
+    # Changes to ordinary result files must not silently mix two versions.
+    # Reading the contents to compute a digest would defeat bounded first pages.
+    identity = (os.path.normcase(str(path)), info.st_dev, info.st_ino, info.st_size,
+                info.st_mtime_ns, info.st_ctime_ns)
+    return hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
+
+
+def _preview_offset(payload: Mapping[str, Any], size: int, revision: str) -> int | None:
+    start = payload.get("rowOffset", 0)
+    tail = payload.get("lastPage", False)
+    expected = payload.get("fileRevision")
+    if (type(start) is not int or not 0 <= start <= sys.maxsize - size - 1 or start % size
+            or type(tail) is not bool or (tail and "rowOffset" in payload)
+            or (any(k in payload for k in ("rowOffset", "lastPage", "fileRevision"))
+                and (not isinstance(expected, str) or not expected))):
+        raise ApiProblem(400, "INVALID_PREVIEW_PAGE", "翻页需提供文件版本及有效起始行或末页选项。")
+    if expected is not None and expected != revision:
+        raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "预览文件已变化，请重新选择文件。")
+    return None if tail else start
+
+
 def preview_result(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Return a bounded preview descriptor without loading Qt or executing files."""
 
-    _reject_unknown_fields(payload, {"schemaVersion", "root", "path", "maxRows", "worksheet"})
+    navigation = {"rowOffset", "lastPage", "fileRevision"}
+    _reject_unknown_fields(payload, {"schemaVersion", "root", "path", "maxRows", "worksheet"} | navigation)
     root = _resolve_directory(_required_path(payload, "root"), code_prefix="RESULT_ROOT")
     raw_path = _required_path(payload, "path")
     try:
@@ -716,24 +741,35 @@ def preview_result(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     suffix = path.suffix.casefold()
     worksheet = payload.get("worksheet")
+    if suffix not in {".xlsx", ".csv"} and navigation.intersection(payload):
+        raise ApiProblem(400, "INVALID_PREVIEW_PAGE", "只有 CSV 和 XLSX 表格支持按行翻页。")
     if "worksheet" in payload and (suffix != ".xlsx" or not isinstance(worksheet, str) or not worksheet):
         raise ApiProblem(400, "INVALID_RESULT_WORKSHEET", "worksheet 必须是 XLSX 工作簿内的非空工作表名称")
+    info = path.stat()
     base = {
         "schemaVersion": SCHEMA_VERSION,
         "path": str(path),
         "name": path.name,
-        "sizeBytes": path.stat().st_size,
+        "sizeBytes": info.st_size,
     }
     try:
         if suffix in {".csv", ".xlsx"}:
+            revision = _preview_revision(path, info)
+            offset = _preview_offset(payload, max_rows, revision)
+            limit = max_rows if offset is None else max_rows + 1
             if suffix == ".xlsx":
-                book = read_workbook_preview(path, max_rows + 1, worksheet)
-                headers, rows = book.headers, book.rows
+                book = read_workbook_preview(path, limit, worksheet, row_offset=offset)
+                headers, rows, start = book.headers, book.rows, book.row_offset
                 base.update(worksheets=book.worksheets, selectedWorksheet=book.selected)
             else:
-                headers, rows = read_csv_preview(path, max_rows + 1)
+                headers, rows, start = read_csv_page(path, limit, offset)
+            if _preview_revision(path, path.stat()) != revision:
+                raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
+            if start and not rows:
+                raise ApiProblem(422, "RESULT_PAGE_UNAVAILABLE", "该页超出表格范围，请重新选择文件。")
             return base | {
                 "kind": "table", "headers": headers, "rows": rows[:max_rows],
+                "rowOffset": start, "pageSize": max_rows, "fileRevision": revision,
                 "truncated": len(rows) > max_rows,
             }
         if suffix in TEXT_SUFFIXES:

@@ -660,14 +660,18 @@ static async Task CheckResultsApi(string descriptorPath, string root, string bat
         throw new Exception("Global size order or cursor round trip differs across result sources");
     var csv = await host.GetResultPreviewAsync(root, csvPath);
     var limited = await host.GetResultPreviewAsync(root, csvPath, 2);
+    var csvNext = await host.GetResultPreviewAsync(root, csvPath, 2, rowOffset: 2, fileRevision: limited.FileRevision);
+    var csvLast = await host.GetResultPreviewAsync(root, csvPath, csv.PageSize, lastPage: true, fileRevision: csv.FileRevision);
     var xlsx = await host.GetResultPreviewAsync(root, xlsxPath);
+    var xlsxLast = await host.GetResultPreviewAsync(root, xlsxPath, 2, worksheet: xlsx.SelectedWorksheet,
+        lastPage: true, fileRevision: xlsx.FileRevision);
     var worksheet = xlsx.Worksheets.Skip(1).FirstOrDefault() is { } secondSheet
         ? await host.GetResultPreviewAsync(root, xlsxPath, worksheet: secondSheet) : null;
     if (new[] { csv, limited, xlsx }.Any(p => p.Kind != "table")) throw new Exception("Table preview missing");
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         firstPage = first.Records.Count, secondPage = second.Records.Count, total = first.FilteredCount,
-        filtered = filtered.FilteredCount, csv, limited, xlsx, worksheet,
+        filtered = filtered.FilteredCount, csv, limited, xlsx, worksheet, csvNext, csvLast, xlsxLast,
     }));
 }
 

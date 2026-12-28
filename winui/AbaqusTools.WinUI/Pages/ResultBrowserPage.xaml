@@ -5,6 +5,15 @@
     xmlns:controls="using:AbaqusTools.WinUI.Controls">
 
     <Page.Resources>
+        <Style x:Key="PreviewPageButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
         <Style x:Key="ResultSortHeaderStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="28" />
@@ -299,9 +308,10 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid ColumnSpacing="8">
+                        <Grid ColumnSpacing="8" MinHeight="28">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PreviewTitleText" FontSize="16" FontWeight="SemiBold" Text="预览"
@@ -312,8 +322,27 @@
                                 <ComboBox x:Name="WorksheetPicker" MaxWidth="220" AutomationProperties.Name="工作表"
                                           SelectionChanged="OnWorksheetChanged" />
                             </StackPanel>
+                            <StackPanel x:Name="PreviewRowPager" Grid.Column="2" Orientation="Horizontal"
+                                        VerticalAlignment="Center" Spacing="2" Visibility="Collapsed">
+                                <Button x:Name="FirstRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                        AutomationProperties.Name="预览首页" ToolTipService.ToolTip="预览首页" Click="OnPreviewPageClicked">
+                                    <PathIcon Width="12" Height="12" Data="M 1,0 L 2.5,0 2.5,12 1,12 Z M 11,0 L 12,1 7,6 12,11 11,12 5,6 Z" />
+                                </Button>
+                                <Button x:Name="PreviousRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                        AutomationProperties.Name="预览上一页" ToolTipService.ToolTip="预览上一页" Click="OnPreviewPageClicked">
+                                    <PathIcon Width="12" Height="12" Data="M 6,0 L 7,1 2,6 7,11 6,12 0,6 Z" />
+                                </Button>
+                                <Button x:Name="NextRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                        AutomationProperties.Name="预览下一页" ToolTipService.ToolTip="预览下一页" Click="OnPreviewPageClicked">
+                                    <PathIcon Width="12" Height="12" Data="M 1,0 L 0,1 5,6 0,11 1,12 7,6 Z" />
+                                </Button>
+                                <Button x:Name="LastRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                        AutomationProperties.Name="预览末页" ToolTipService.ToolTip="预览末页（需要读到表尾）" Click="OnPreviewPageClicked">
+                                    <PathIcon Width="12" Height="12" Data="M 10.5,0 L 12,0 12,12 10.5,12 Z M 2,0 L 1,1 6,6 1,11 2,12 8,6 Z" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
-                        <Grid Grid.Row="1" Margin="0,10,0,0">
+                        <Grid Grid.Row="1" Margin="0,6,0,0">
                             <TextBox
                                 x:Name="PreviewTextBox"
                                 AcceptsReturn="True"

@@ -83,6 +83,20 @@ def test_first_sheet_relationship_sparse_rows_and_cached_formula(tmp_path):
     assert read_xlsx_preview(path, 2) == (["A", "B", "C", "D"], [["", "", "", ""], ["", "", "3", "首表"]])
 
 
+def test_tail_retains_columns_and_reads_only_strings_used_by_last_page(tmp_path, monkeypatch):
+    path = workbook(tmp_path / "sparse.xlsx",
+        '<row r="1"><c r="J1" t="s"><v>19999</v></c></row>'
+        '<row r="1048576"><c r="B1048576" t="s"><v>2</v></c></row>')
+    reads = track_shared_reads(monkeypatch)
+    with zipfile.ZipFile(path) as archive:
+        size = archive.getinfo("xl/sharedStrings.xml").file_size
+    end = read_workbook_preview(path, 50, row_offset=None)
+    assert end.row_offset == 1048550 and len(end.rows) == 26
+    assert end.headers == list("ABCDEFGHIJ") and end.rows[:-1] == [[""] * 10] * 25
+    assert end.rows[-1][1].startswith("value-2-") and 0 < sum(reads) < size // 10
+    assert end == read_workbook_preview(path, 50, row_offset=1048550)
+
+
 def test_workbook_picker_reads_only_the_selected_visible_data_sheet(tmp_path, monkeypatch):
     path = workbook(tmp_path / "sheets.xlsx", '<row r="1"><c t="s"><v>5</v></c></row>')
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"

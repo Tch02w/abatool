@@ -120,6 +120,14 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、�
 
 CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-32。无标记时优先 UTF-8，失败后尝试 GB18030。文件中无法解码的字节返回 422 `RESULT_PREVIEW_FAILED`。文本保留原换行，最多展示 256 KiB 范围内的完整字符，超限时 `truncated=true`。CSV 保留原单元格字符串，按逻辑记录限制行数。
 
+### 表格预览翻页（F021）
+
+仍使用 `POST /api/v1/result-previews`。首次请求不传分页字段。仅表格响应增加 `fileRevision`、`pageSize` 和从 0 开始的 `rowOffset`。`truncated` 表示存在下一页。旧后台不提供这些字段时，WinUI 保留原首屏预览，不显示翻页控件。
+
+翻页沿用原文件、工作表、`fileRevision`，将返回的 `pageSize` 作为 `maxRows`（1–100）。传 `rowOffset` 指定页首，必须是非负整数且为页大小的整数倍。传 `lastPage: true` 时省略 `rowOffset`。切换工作表只需保留文件版本并传新表名。CSV 的偏移不包括表头。XLSX 以行号计数且保留内部空行。仅查看所选行，不预先计算总页数。
+
+错误包括 400 `INVALID_PREVIEW_PAGE`（类型、偏移、版本参数或文件类型无效）、409 `RESULT_PREVIEW_CHANGED`（预览前后或两次请求间文件身份、大小或时间戳改变）、422 `RESULT_PAGE_UNAVAILABLE`（页首超出末行）。文件版本只用于判断预览是否连续。每次仍校验根目录及所选路径。
+
 ### 结果记录排序（F021）
 
 当 `scope` 等于已验证的 `timeDirectory` 且 `includeInternal=true` 时，结果中增加一条可按普通规则筛选、排序、分页的索引诊断记录（`internal=true`、`section=info`、`recommended=false`）。其只读展示使用同一响应中的 `indexMetadata`。`totalCount` 和 `sectionCounts` 包含符合显示规则的诊断项，元数据的 `record_count` 是库内普通记录数。直接浏览和模型子目录均不生成该项。

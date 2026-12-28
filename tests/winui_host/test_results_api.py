@@ -52,6 +52,10 @@ def test_native_result_pages_and_table_previews(tmp_path: Path) -> None:
     assert len(result["csv"]["rows"]) == 25 and result["csv"]["truncated"]
     assert result["csv"]["rows"][0] == ["001", "", "x" * 4096]
     assert result["limited"]["rows"] == result["csv"]["rows"][:2] and result["limited"]["truncated"]
+    assert result["csvNext"]["rowOffset"] == 2 and result["csvNext"]["truncated"]
+    assert result["csvLast"]["rowOffset"] == 250 and not result["csvLast"]["truncated"]
+    assert len(result["csvLast"]["rows"]) == 10 and result["csvLast"]["fileRevision"] == result["csv"]["fileRevision"]
+    assert result["xlsxLast"]["rowOffset"] == 2 and result["xlsxLast"]["rows"] == [result["xlsx"]["rows"][2]]
     assert result["xlsx"]["headers"] == list("ABCDEFGHI")
     assert result["xlsx"]["rows"] == [
         ["零点"] + [""] * 7 + ["-0.75"], [""] * 9, ["", "3"] + [""] * 7,

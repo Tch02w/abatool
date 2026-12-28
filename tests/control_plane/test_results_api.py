@@ -182,6 +182,91 @@ def test_xlsx_preview_selects_a_visible_worksheet_and_keeps_other_formats_compat
         assert status == 422 and "没有可预览的可见数据工作表" in error["error"]["message"]
 
 
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32", "gb18030"])
+def test_preview_last_page_contains_full_final_block_for_even_record_counts(tmp_path, encoding):
+    from modules.control_plane.results import preview_result
+
+    path = tmp_path / "load.csv"
+    path.write_bytes('时间,荷载\r\n1,0\r\n2,-1\r\n3,"第3行\n接续"\r\n4,-1.250E+03'.encode(encoding))
+    payload = {"schemaVersion": 1, "root": str(tmp_path), "path": str(path), "maxRows": 2}
+    first = preview_result(payload)
+    last = preview_result(payload | {"lastPage": True, "fileRevision": first["fileRevision"]})
+    assert last["rowOffset"] == 2 and not last["truncated"]
+    assert last["rows"] == [["3", "第3行\n接续"], ["4", "-1.250E+03"]]
+
+
+def test_preview_rejects_replacement_during_read(tmp_path, monkeypatch):
+    from modules.control_plane import results
+
+    path = tmp_path / "values.csv"
+    path.write_text("x\n1\n2\n", encoding="utf-8")
+    payload = {"schemaVersion": 1, "root": str(tmp_path), "path": str(path), "maxRows": 1}
+    first = results.preview_result(payload)
+    original = results.read_csv_page
+
+    def replace_during_read(file, *args):
+        page = original(file, *args)
+        replacement = tmp_path / "fresh.csv"
+        replacement.write_text("x\n3\n4\n", encoding="utf-8")
+        os.replace(replacement, file)
+        return page
+
+    monkeypatch.setattr(results, "read_csv_page", replace_during_read)
+    with pytest.raises(results.ApiProblem) as error:
+        results.preview_result(payload | {"rowOffset": 1, "fileRevision": first["fileRevision"]})
+    assert error.value.code == "RESULT_PREVIEW_CHANGED"
+
+
+def test_result_preview_row_navigation_and_file_identity(tmp_path):
+    root = tmp_path / "结果"
+    root.mkdir()
+    path = root / "力.csv"
+    path.write_bytes('工况,说明\r\n001,"起点\r\n第二行"\r\n002,中间\r\n003,终点\r\n'.encode("gb18030"))
+    book = Workbook()
+    book.active.title = "摘要"
+    sheet = book.create_sheet("原始数据")
+    sheet["B2"] = "二"
+    sheet["C5"] = "五"
+    xlsx = root / "工况.xlsx"
+    book.save(xlsx)
+    book.close()
+    with running_control_plane(tmp_path / "profile") as runtime:
+        def page(target, status=200, **options):
+            response = _post(runtime, "/api/v1/result-previews", {
+                "root": str(root), "path": str(target), "maxRows": 2, **options,
+            })
+            data = json_response(response)
+            assert response[0] == status, data
+            return data
+
+        head = page(path)
+        assert head["rowOffset"] == 0 and head["pageSize"] == 2 and head["truncated"]
+        assert head["rows"] == [["001", "起点\r\n第二行"], ["002", "中间"]]
+        rev = head["fileRevision"]
+        last = page(path, fileRevision=rev, lastPage=True)
+        assert last == page(path, fileRevision=rev, rowOffset=2)
+        assert last["rowOffset"] == 2 and not last["truncated"]
+        assert last["rows"] == [["003", "终点"]] and last["headers"] == head["headers"]
+        assert page(path, fileRevision=rev, rowOffset=0) == head
+        assert page(path, 400, rowOffset=2)["error"]["code"] == "INVALID_PREVIEW_PAGE"
+        for options in (dict(rowOffset=-2), dict(rowOffset=True), dict(rowOffset=1), dict(rowOffset=4.5),
+                        dict(rowOffset=0, lastPage=True), dict(lastPage=1), dict(fileRevision=None)):
+            page(path, 400, **({"fileRevision": rev} | options))
+        assert page(path, 422, fileRevision=rev, rowOffset=4)["error"]["code"] == "RESULT_PAGE_UNAVAILABLE"
+        path.write_text("修改后\n4\n", encoding="utf-8")
+        assert page(path, 409, fileRevision=rev, lastPage=True)["error"]["code"] == "RESULT_PREVIEW_CHANGED"
+        assert page(path)["rows"] == [["4"]]
+        first = page(xlsx, worksheet="原始数据")
+        opt = dict(fileRevision=first["fileRevision"], worksheet="原始数据")
+        assert first["rows"] == [[""] * 3, ["", "二", ""]]
+        middle = page(xlsx, rowOffset=2, **opt)
+        assert middle["rows"] == [[""] * 3] * 2 and middle["truncated"]
+        tail = page(xlsx, lastPage=True, **opt)
+        assert tail == page(xlsx, rowOffset=4, **opt)
+        assert tail["rows"] == [["", "", "五"]] and tail["selectedWorksheet"] == "原始数据"
+        assert not tail["truncated"] and tail["rowOffset"] == 4
+
+
 def test_result_scopes_records_filters_and_previews_are_qt_free(tmp_path: Path) -> None:
     root = tmp_path / "AbaqusODBPostProcessor_Results"
     batch, odb, _data = _make_result_tree(root)

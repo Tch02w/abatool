@@ -49,9 +49,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private bool _updatingFilters;
     private bool _recoveryAttempted;
     private long _previewRequest;
-    private ResultPreviewResponse? _displayedWorkbook;
+    private ResultPreviewResponse? _displayedTable;
     private bool _updatingWorksheets;
-    private bool _worksheetPending;
+    private bool _tablePending;
     private IReadOnlyList<ResultScopeNode> _scopeNodes = [];
     private readonly ResultExplorerAdapter _explorerAdapter;
 
@@ -96,7 +96,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _loads.LeavePage();
-        if (_worksheetPending) InvalidatePreview();
+        if (_tablePending) InvalidatePreview();
         if (_recordsBusy && _displayedPage is { } page)
         {
             _loads.InvalidateRecords();
@@ -1104,7 +1104,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             {
                 case "table":
                     PreviewTable.Show(preview);
-                    SetWorksheetPicker(preview);
+                    SetTableNavigation(preview);
                     PreviewTextBox.Visibility = Visibility.Collapsed;
                     PreviewTable.Visibility = Visibility.Visible;
                     break;
@@ -1137,33 +1137,42 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         }
     }
 
-    private Task<ResultPreviewResponse> ReadFilePreviewAsync(ResultRecordItem record, string? worksheet = null)
+    private Task<ResultPreviewResponse> ReadFilePreviewAsync(
+        ResultRecordItem record, string? worksheet = null, ResultPreviewResponse? current = null,
+        long? rowOffset = null, bool lastPage = false)
     {
         _direct?.ValidateFile(record.Path);
         return App.Current.ControlPlane.GetResultPreviewAsync(
-            _appliedQuery?.Root ?? _location.RequireLoadedRoot(), record.Path, worksheet: worksheet);
+            _appliedQuery?.Root ?? _location.RequireLoadedRoot(), record.Path,
+            maxRows: current is { PageSize: > 0 } ? current.PageSize : null,
+            worksheet: worksheet, rowOffset: rowOffset, lastPage: lastPage, fileRevision: current?.FileRevision);
     }
 
-    private void SetWorksheetPicker(ResultPreviewResponse? preview)
+    private void SetTableNavigation(ResultPreviewResponse? table)
     {
-        _worksheetPending = false;
-        _displayedWorkbook = preview?.SelectedWorksheet is null ? null : preview;
+        _tablePending = false;
+        _displayedTable = table;
+        var paged = table is { FileRevision: not null, PageSize: > 0 } && (table.RowOffset > 0 || table.Truncated);
+        PreviewRowPager.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
+        FirstRows.IsEnabled = PreviousRows.IsEnabled = table is { RowOffset: > 0 };
+        NextRows.IsEnabled = LastRows.IsEnabled = table is { Truncated: true };
+        WorksheetPicker.MaxWidth = paged ? 164 : 220;
         _updatingWorksheets = true;
         try
         {
-            WorksheetPanel.Visibility = _displayedWorkbook is null ? Visibility.Collapsed : Visibility.Visible;
-            bool multiple = _displayedWorkbook?.Worksheets.Count > 1;
-            WorksheetLabel.Text = multiple ? "工作表" : _displayedWorkbook?.SelectedWorksheet;
+            WorksheetPanel.Visibility = table?.SelectedWorksheet is null ? Visibility.Collapsed : Visibility.Visible;
+            bool multiple = table?.Worksheets.Count > 1;
+            WorksheetLabel.Text = multiple ? "工作表" : table?.SelectedWorksheet;
             WorksheetPicker.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
-            WorksheetPicker.ItemsSource = multiple ? _displayedWorkbook!.Worksheets : null;
-            WorksheetPicker.SelectedItem = multiple ? _displayedWorkbook!.SelectedWorksheet : null;
+            WorksheetPicker.ItemsSource = multiple ? table!.Worksheets : null;
+            WorksheetPicker.SelectedItem = multiple ? table!.SelectedWorksheet : null;
         }
         finally { _updatingWorksheets = false; }
     }
 
-    private void RestoreDisplayedWorksheet()
+    private void RestoreDisplayedTable()
     {
-        SetWorksheetPicker(_displayedWorkbook);
+        SetTableNavigation(_displayedTable);
         PreviewTable.Visibility = Visibility.Visible;
         PreviewTextBox.Visibility = Visibility.Collapsed;
     }
@@ -1171,34 +1180,53 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private void InvalidatePreview()
     {
         ++_previewRequest;
-        if (_worksheetPending) RestoreDisplayedWorksheet();
+        if (_tablePending) RestoreDisplayedTable();
     }
 
     private async void OnWorksheetChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingWorksheets || WorksheetPicker.SelectedItem is not string worksheet
-            || _displayedWorkbook is not { } displayed || SelectedRecords().FirstOrDefault() is not { } record
+            || _displayedTable is not { } displayed) return;
+        if (worksheet == displayed.SelectedWorksheet) { InvalidatePreview(); return; }
+        await ChangeTableAsync(displayed, worksheet);
+    }
+
+    private async void OnPreviewPageClicked(object sender, RoutedEventArgs e)
+    {
+        if (_tablePending || _displayedTable is not { PageSize: > 0, FileRevision: not null } displayed) return;
+        long? offset = ReferenceEquals(sender, FirstRows) ? 0
+            : ReferenceEquals(sender, PreviousRows) ? displayed.RowOffset - displayed.PageSize
+            : ReferenceEquals(sender, NextRows) ? displayed.RowOffset + displayed.PageSize : null;
+        await ChangeTableAsync(displayed, displayed.SelectedWorksheet, offset, ReferenceEquals(sender, LastRows));
+    }
+
+    private async Task ChangeTableAsync(ResultPreviewResponse displayed, string? worksheet,
+        long? rowOffset = null, bool lastPage = false)
+    {
+        if (SelectedRecords().FirstOrDefault() is not { } record
             || !string.Equals(displayed.Path, record.Path, StringComparison.OrdinalIgnoreCase)) return;
-        if (!_worksheetPending && worksheet == displayed.SelectedWorksheet) return;
+        bool paging = rowOffset.HasValue || lastPage;
         var request = ++_previewRequest;
-        if (worksheet == displayed.SelectedWorksheet) { RestoreDisplayedWorksheet(); return; }
-        _worksheetPending = true;
+        _tablePending = true;
+        FirstRows.IsEnabled = PreviousRows.IsEnabled = NextRows.IsEnabled = LastRows.IsEnabled = false;
         PreviewTable.Visibility = Visibility.Collapsed;
         PreviewTextBox.Visibility = Visibility.Visible;
-        PreviewTextBox.Text = $"正在读取工作表“{worksheet}”…";
+        PreviewTextBox.Text = lastPage ? "正在读取表格末页…" : paging ? $"正在读取第 {rowOffset + 1} 行起的数据…"
+            : $"正在读取工作表“{worksheet}”…";
         try
         {
-            var preview = await ReadFilePreviewAsync(record, worksheet);
+            var preview = await ReadFilePreviewAsync(record, worksheet, displayed, rowOffset, lastPage);
             if (request != _previewRequest) return;
-            PreviewTable.Show(preview);
-            _displayedWorkbook = preview;
-            RestoreDisplayedWorksheet();
+            PreviewTable.Show(preview, keepColumns: paging);
+            _displayedTable = preview;
+            RestoreDisplayedTable();
         }
         catch (Exception error)
         {
             if (request != _previewRequest) return;
-            RestoreDisplayedWorksheet();
-            ShowWarning(error is ControlPlaneException problem ? problem.ToDisplayMessage() : error.Message, "无法切换工作表");
+            RestoreDisplayedTable();
+            ShowWarning(error is ControlPlaneException problem ? problem.ToDisplayMessage() : error.Message,
+                paging ? "无法读取预览页" : "无法切换工作表");
         }
     }
 
@@ -1220,7 +1248,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
 
     private void HideTablePreview()
     {
-        SetWorksheetPicker(null);
+        SetTableNavigation(null);
         PreviewTable.Visibility = Visibility.Collapsed;
         PreviewTable.Clear();
     }

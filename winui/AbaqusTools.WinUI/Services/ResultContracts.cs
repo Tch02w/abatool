@@ -290,6 +290,18 @@ internal sealed class ResultPreviewRequest
     [JsonPropertyName("worksheet")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Worksheet { get; init; }
+
+    [JsonPropertyName("rowOffset")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RowOffset { get; init; }
+
+    [JsonPropertyName("lastPage")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LastPage { get; init; }
+
+    [JsonPropertyName("fileRevision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileRevision { get; init; }
 }
 
 public sealed class ResultPreviewResponse
@@ -320,6 +332,15 @@ public sealed class ResultPreviewResponse
 
     [JsonPropertyName("selectedWorksheet")]
     public string? SelectedWorksheet { get; init; }
+
+    [JsonPropertyName("rowOffset")]
+    public long RowOffset { get; init; }
+
+    [JsonPropertyName("pageSize")]
+    public int PageSize { get; init; }
+
+    [JsonPropertyName("fileRevision")]
+    public string? FileRevision { get; init; }
 
     [JsonPropertyName("text")]
     public string Text { get; init; } = string.Empty;

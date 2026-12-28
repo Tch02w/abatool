@@ -1,5 +1,7 @@
 # 功能定位索引
 
+N04、F005 [资源表头与行位置](UI_INTERACTION.md#资源列表横向滚动)见 `winui/AbaqusTools.WinUI/Pages/ComputeResourcesPage.xaml` 的 `ResourceCellPadding`、`ResourceColumnHeader` 和 `ResourceList`，更新见同名 `.xaml.cs` 中的 `RebuildRows`。回归在 `tests/winui/test_shell_contract.py` 的 `test_resource_samples_update_live_rows_and_use_one_header_viewport`。
+
 F020、F022、F030 [减少出图变量](../repowiki/postprocessor.md#减少出图变量)沿用自选输出入口。[匹配规则](POSTPROCESSING.md#图像复用与-gif-改速)在 `modules/postprocessor/render_reuse.py` 的 `RenderCache._larger_original`、`restore` 和 `_prepare`，筛选配置和清单见 `modules/postprocessor/render_subset.py` 的 `projected_config`、`narrow_output`。回归在 `tests/postprocessor/test_render_reuse.py`，覆盖两类图独立缩减、改速、失配及取消。
 
 F017、F020 [断裂前帧和静图色标实测](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)使用 `tests/abaqus/create_damage_fixture.py` 和 `tests/abaqus/verify_damage_fixture.py`。生产逻辑见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `ring_coverage`、`scan_open_odb` 及下项选帧说明。

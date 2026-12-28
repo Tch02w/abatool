@@ -733,7 +733,13 @@ def test_resource_samples_update_live_rows_and_use_one_header_viewport() -> None
         return [el.get("Width") for el in element.iter() if el.tag.endswith("}ColumnDefinition")]
 
     assert widths(header) == widths(template) and len(widths(header)) == 6
-    assert header.get("Padding") == template.get("Padding")
+    # A gutter outside the selected item makes WinUI scroll back by 16 DIP
+    # when refresh moves focus. Keep both bounds at the table's right edge.
+    assert rows.get("Padding") == "0" and header.get("Margin", "0") == "0"
+    assert header.get("Padding") == template.get("Padding") == "{StaticResource ResourceCellPadding}"
+    key = "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
+    padding = next(el for el in ET.parse(page).iter() if el.get(key) == "ResourceCellPadding")
+    assert padding.text == "10,8,26,8"
     assert header.get("ColumnSpacing") == template.get("ColumnSpacing")
     assert [el.get("Text") for el in header.iter() if el.tag.endswith("}TextBlock")] == [
         "资源名称 / 地址", "连接状态", "CPU 占用", "内存占用", "运行 / 等待（个）", "计算目录",

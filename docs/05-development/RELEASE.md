@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 79381bc
+
+2026-12-29。Windows x64 免安装版位于 `GPTWork/release-win-x64-e15b89a1f6b0/AbaqusTools`，入口为 `AbaqusTools.WinUI.exe`。由干净的源提交 `79381bc92f98642cef0c5a7b9f26a291ef66cc1c` 构建。清单 SHA-256 为 `552cc69feb556b9df9a4f9dccfddae0f9c1d5c62ec210b21936f2c7047090516`。Windows PowerShell 5.1 随包自检已核对 1,704 份文件、7 项依赖、八个原生页面及前后台退出。独立净机状态为 `not-assessed`，本次未重建安装版或签名。[双模型出图与回执核对](../06-testing/VALIDATION.md#缩减静图和动画的双模型对照)
+
 ## 开发机候选包 0be8722
 
 2026-12-29。Windows x64 免安装版放在 `GPTWork/release-win-x64-011e42eb9137/AbaqusTools`，入口为 `AbaqusTools.WinUI.exe`。源提交 `0be87223504b1ae019081a7b47a34c9765086758`，构建时工作区干净。清单 SHA-256 为 `0716426bfbc9e233338a27a013d8a818ff016969e172e3f35b1516607721bd91`。开发机 Windows PowerShell 5.1 自检通过 1,704 份文件、7 项依赖、8 页导航和前后台正常退出。独立净机状态为 `not-assessed`。本次未重建安装器或签名。另见[静图预扫描和完整动画验收](../06-testing/VALIDATION.md#静图选帧及完整动画的双模型对照)。

@@ -9,6 +9,9 @@
         <GridLength x:Key="ResourceCpuWidth">170</GridLength>
         <GridLength x:Key="ResourceMemoryWidth">208</GridLength>
         <GridLength x:Key="ResourceJobsWidth">116</GridLength>
+        <!-- Keep the scrollbar gutter inside the row so a selected item spans
+             the full horizontal scroll extent, including at the right edge. -->
+        <Thickness x:Key="ResourceCellPadding">10,8,26,8</Thickness>
         <Style x:Key="ResourceItemStyle" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
@@ -104,7 +107,7 @@
                                   VerticalScrollBarVisibility="Disabled" SizeChanged="OnResourceViewportSizeChanged">
                         <Grid x:Name="ResourceTable" MinWidth="940">
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <Grid x:Name="ResourceColumnHeader" Padding="10,8" ColumnSpacing="12" Margin="0,0,16,0"
+                            <Grid x:Name="ResourceColumnHeader" Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="12"
                                   Background="{ThemeResource LayerFillColorAltBrush}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="{StaticResource ResourceNameWidth}" />
@@ -124,13 +127,13 @@
                                            ToolTipService.ToolTip="运行中的作业数 / 等待中的作业数" />
                                 <TextBlock Grid.Column="5" Style="{StaticResource ResourceHeadingStyle}" Text="计算目录" />
                             </Grid>
-                            <ListView x:Name="ResourceList" Grid.Row="1" Padding="0,0,16,0" BorderThickness="0"
+                            <ListView x:Name="ResourceList" Grid.Row="1" Padding="0" BorderThickness="0"
                                       ItemContainerStyle="{StaticResource ResourceItemStyle}"
                                       ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                       ItemsSource="{x:Bind ResourceNodes}" SelectionChanged="OnResourceSelectionChanged" SelectionMode="Single">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Padding="10,8" ColumnSpacing="12">
+                                        <Grid Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="12">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="{StaticResource ResourceNameWidth}" />
                                                 <ColumnDefinition Width="{StaticResource ResourceStatusWidth}" />

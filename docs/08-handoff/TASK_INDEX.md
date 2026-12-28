@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-28 TASK-002 [结构提速候选包](ACTIVE_TASKS/TASK-002-migration.md#结构提速候选包)记录代码提交、随包清单及双模型实测。
+
 2026-12-28 TASK-002 [结构读取提速与单次重扫](ACTIVE_TASKS/TASK-002-migration.md#结构读取提速与单次重扫)（F016、F017、F022）已完成真实双模型及 WinUI 重连验证。[回归和续接](ACTIVE_TASKS/TASK-002-migration.md#扫描回归和续接点)
 
 2026-12-28 TASK-002 [自选输出候选包验收](ACTIVE_TASKS/TASK-002-migration.md#自选输出候选包验收)记录源码版本、包内回执、耗时和独立环境待验项。

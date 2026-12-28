@@ -34,7 +34,17 @@
 
 项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_compatibility_api.py tests/control_plane/test_live_parallelism.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_postprocess_group_queue_http.py tests/winui -q`，568 项通过。运行时 TEMP、TMP、TMPDIR 和 pytest 临时目录均指向 `GPTWork/scan-1228` 内部，详见 `reg.xml`。变更 Python 文件通过 Ruff，WinUI x64 Debug 与后处理 C# Release 均零警告零错误，后处理 C# 运行检查通过。见 `build.log`、`cs.log`、`cs-run.log`。等待组的同步选项路径有代码检查，尚未独立手动验收。
 
-上述进程已结束，十个过程脚本和扫描脚本快照已核对散列并归档至 `GPTWork/Temp/scan-1228`，对应 `process-tools.json`。复现时先使用新的隔离目录，不覆盖既有输入和报告。下一步核对随包扫描程序，后续独立环境及系统级检查仍见[迁移清单](../../winui-migration.md#阶段-7整体验收与切换评审p0)。
+上述进程已结束，十个过程脚本和扫描脚本快照已核对散列并归档至 `GPTWork/Temp/scan-1228`，对应 `process-tools.json`。复现时先使用新的隔离目录，不覆盖既有输入和报告。
+
+### 结构提速候选包
+
+GitHub `main` 已核对到[代码提交 f4d2ebf](https://github.com/Tch02w/abatool/commit/f4d2ebf188d988f9ca15a6216b480b2103cbfb41)。干净工作树运行 `.venv\Scripts\python.exe -B -X utf8 packaging/build_release.py --no-restore`。本轮自包含候选包为 `GPTWork/release-win-x64-9ddbf46372a2/AbaqusTools`。验收记录在 `GPTWork/scan-1228`。清单 1,702 项的字节数和 SHA-256、1,348 个本地文档链接目标、扫描入口与实现脚本和自选数值脚本均复核通过。包内后台 `--check-bundle` 通过七项检查，见 `package-verified.json`、`probe.log`。
+
+包内后台使用上述两个隔离原生测试目录中的实际副本，调用 Abaqus 2025 运行双进程混合输出。强制重扫，三个阶段缓存命中均为 0。后台总计 94.026 秒，结构读取 28.607 秒、预扫描 31.694 秒、提取与渲染 33.722 秒。输出为 U3、桩身位移大小逐帧极值和静图、桩身混凝土 Mises 应力动画。相对上轮 `select-1228/frozen/pack1` 的同一选项，8 个 CSV 逐字节相同，2 张 PNG 和 2 个 GIF 的文件摘要一致，实际组色标一致。两份工作簿的六张数据表全部单元格相同，两张 Summary 各有一个指向本轮副本的路径不同。报告见 `frozen/end1/final-output.json`、`verified.json`。上轮命中过数值缓存，避免把不同缓存条件的总用时直接换算为提速比例。
+
+正式候选包在两个隔离桌面先后启动，均访问八个页面，首轮 10 项、重开 7 项检查通过。第二次核实队列勾选、模型选择及输出设置仍在。使用 G 盘占位文件验证发现和筛选，真实 ODB 的核对另见上一段。两次均确认窗口返回 0，后台进程及连接描述文件已退出和移除，见 `package-84fde7b2/verified.json`。三个专用脚本归档至 `GPTWork/Temp/scan-1228-ui`，见 `package-tools.json`。
+
+本轮包内任务均已退出，无需等待或重新提交。独立未安装开发环境的 Windows、物理多屏和断网、系统关机、真实 GPU/MPI 及发布切换评审仍按[迁移清单](../../winui-migration.md#阶段-7整体验收与切换评审p0)推进。另需在同一负载条件下复核首次窗口启动耗时，避免把一次测试等待视作稳定性能。
 
 ## 按变量自选输出（F030）
 

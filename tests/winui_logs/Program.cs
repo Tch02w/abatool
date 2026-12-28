@@ -16,7 +16,10 @@ try
     IdenticalTextForAnotherJobResetsSelection();
     RevertedSnapshotClearsPendingUpdate();
     ScrollPolicyPreservesReadingPosition();
-    Console.WriteLine("9 runtime-log interaction behavior checks passed");
+    ReadingHistorySurvivesRepeatedRollovers();
+    SelectionAndScrollAreIndependent();
+    NewAttemptDiscardsPendingHistory();
+    Console.WriteLine("12 runtime-log interaction behavior checks passed");
     StaIncrementChecks.Run();
 }
 catch (Exception exception)
@@ -153,6 +156,51 @@ static void ScrollPolicyPreservesReadingPosition()
         "A log that initially fits in the viewport should follow appended output");
 }
 
+static void ReadingHistorySurvivesRepeatedRollovers()
+{
+    var view = new LogView();
+    view.Snapshot("local:A", "保留当前正在阅读的行");
+    view.DistanceFromBottom = 400;
+    for (int n = 1; n <= 10_000; n++) view.Snapshot("local:A", $"新窗口 {n}");
+    Check(view.Writes == 1 && view.Text == "保留当前正在阅读的行" && view.State.HasPendingText,
+        "Discarded log lines must remain readable without selecting text.");
+    view.DistanceFromBottom = 0.5;
+    view.Flush();
+    view.Flush();
+    Check(view.Writes == 2 && view.Text == "新窗口 10000" && !view.State.HasPendingText,
+        "Returning to the tail should flush only the newest snapshot, once.");
+}
+
+static void SelectionAndScrollAreIndependent()
+{
+    var view = new LogView();
+    view.Snapshot("remote:B", "older");
+    view.Select(0, 5);
+    view.DistanceFromBottom = 120;
+    view.Snapshot("remote:B", "newer");
+    view.Select(0, 0);
+    view.Flush();
+    Check(view.Text == "older", "Clearing selection above the tail must not scroll away.");
+    view.Select(0, 5);
+    view.DistanceFromBottom = 0;
+    view.Flush();
+    Check(view.Copy() == "older", "Scrolling to the bottom alone must not clear a selection.");
+    view.Select(0, 0);
+    view.Flush();
+    Check(view.Text == "newer", "Clearing selection at the tail resumes live follow.");
+}
+
+static void NewAttemptDiscardsPendingHistory()
+{
+    var view = new LogView();
+    view.Snapshot("local:A\nattempt1", "first");
+    view.DistanceFromBottom = 50;
+    view.Snapshot("local:A\nattempt1", "old result");
+    view.Snapshot("local:A\nattempt2", "new attempt");
+    Check(view.LastResetView && view.Text == "new attempt" && !view.State.HasPendingText,
+        "A requeued job must never inherit the previous attempt's deferred logs.");
+}
+
 // Model the destructive Text assignment that caused the bug: an assignment clears
 // native text selection. The production state must avoid issuing it while copying.
 sealed class LogView
@@ -162,6 +210,8 @@ sealed class LogView
     public int SelectionStart { get; private set; }
     public int SelectionLength { get; private set; }
     public bool PointerDown { get; set; }
+    public double DistanceFromBottom { get; set; }
+    private bool Defer => RuntimeLogUpdateState.ShouldDefer(PointerDown, SelectionLength, 0, DistanceFromBottom);
     public int Writes { get; private set; }
     public bool LastResetView { get; private set; }
 
@@ -174,9 +224,9 @@ sealed class LogView
     public string Copy() => Text.Substring(SelectionStart, SelectionLength);
 
     public void Snapshot(string? key, string text) =>
-        Apply(State.SetSnapshot(key, text, PointerDown || SelectionLength > 0));
+        Apply(State.SetSnapshot(key, text, Defer));
 
-    public void Flush() => Apply(State.Flush(PointerDown || SelectionLength > 0));
+    public void Flush() => Apply(State.Flush(Defer));
 
     private void Apply(RuntimeLogTextUpdate? update)
     {

@@ -14,3 +14,15 @@ def test_overview_poll_does_not_rebind_or_edit_an_open_job_selector():
     assert guard < refresh.index("_jobChoices.RemoveAt(")
     assert guard < refresh.index("_jobChoices.Add(")
     assert guard < refresh.index("JobSelector.SelectedItem =")
+
+
+def test_log_and_sta_follow_the_same_reading_policy_and_have_an_explicit_return():
+    source = PAGE.read_text(encoding="utf-8")
+    markup = PAGE.with_suffix("").read_text(encoding="utf-8")
+    for name in ("RuntimeLogTextBox", "StaRowsTextBox"):
+        assert f"AttachLogScroll({name}," in source
+        assert f"ReadingLog({name}," in source
+    assert 'UpdateRuntimeLog($"{entry.Key}\\n{item.AttemptId}"' in source
+    assert 'x:Name="JumpToLatestButton"' in markup and 'Click="OnJumpToLatestClicked"' in markup
+    assert "ApplyStaPreview(jumpToLatest: true)" in source
+    assert "_runtimeLog.Flush(interacting: false)" in source

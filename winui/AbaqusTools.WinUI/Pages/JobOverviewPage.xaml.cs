@@ -25,6 +25,8 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
     private bool _updatingJobSelector;
     private bool _applyingLogText;
     private bool _logPointerDown;
+    private ScrollViewer? _logScroll;
+    private ScrollViewer? _staScroll;
     private bool _retryingArchive;
     private long _snapshotRequest;
     private long _jobViewRevision;
@@ -46,6 +48,8 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             if (IsLoaded && !JobSelector.IsDropDownOpen) ApplyJob(RefreshJobChoices());
         });
         _runtimeLog = new RuntimeLogUpdateState(RuntimeLogTextBox.Text);
+        RuntimeLogTextBox.Loaded += (_, _) => AttachLogScroll(RuntimeLogTextBox, ref _logScroll);
+        StaRowsTextBox.Loaded += (_, _) => AttachLogScroll(StaRowsTextBox, ref _staScroll);
         RuntimeLogTextBox.SelectionChanged += OnRuntimeLogSelectionChanged;
         RuntimeLogTextBox.AddHandler(PointerPressedEvent,
             new PointerEventHandler(OnRuntimeLogPointerPressed), handledEventsToo: true);
@@ -327,7 +331,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         RestartDependencyText.Text = string.IsNullOrWhiteSpace(item.OldjobName)
             ? "无"
             : item.OldjobName;
-        UpdateRuntimeLog(entry.Key, BuildRuntimeLog(item, operation));
+        UpdateRuntimeLog($"{entry.Key}\n{item.AttemptId}", BuildRuntimeLog(item, operation));
         PauseResumeButton.Content = operation?.Paused is true ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation?.Active is true && !operation.IsArchiving;
         TerminateButton.Content = operation?.IsArchiving is true ? "取消归档" : "终止";
@@ -382,8 +386,30 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             $"远端作业 · {operation.Request.JobName} · {operation.StatusDisplay}");
     }
 
-    private bool IsInteractingWithRuntimeLog =>
-        _logPointerDown || RuntimeLogTextBox.SelectionLength > 0;
+    private void AttachLogScroll(TextBox box, ref ScrollViewer? current)
+    {
+        var viewer = FindLogScrollViewer(box);
+        if (ReferenceEquals(viewer, current)) return;
+        if (current is not null) current.ViewChanged -= OnLogViewChanged;
+        current = viewer;
+        if (current is not null) current.ViewChanged += OnLogViewChanged;
+    }
+
+    private void OnLogViewChanged(object? sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (!IsLoaded || args.IsIntermediate || _applyingLogText) return;
+        if (ReferenceEquals(sender, _staScroll) && _pendingSta is not null)
+            DispatcherQueue.TryEnqueue(FlushStaPreview);
+        else if (ReferenceEquals(sender, _logScroll) && _runtimeLog.HasPendingText)
+            FlushRuntimeLogAfterInput();
+    }
+
+    private static bool ReadingLog(TextBox box, ScrollViewer? scroll, bool pointerDown) =>
+        RuntimeLogUpdateState.ShouldDefer(pointerDown, box.SelectionLength,
+            scroll?.VerticalOffset ?? 0, scroll?.ScrollableHeight ?? 0);
+
+    private bool IsInteractingWithRuntimeLog => StaIncrementsButton.IsChecked == true
+        || ReadingLog(RuntimeLogTextBox, _logScroll, _logPointerDown);
 
     private void UpdateRuntimeLog(string? jobKey, string text) =>
         ApplyRuntimeLogUpdate(_runtimeLog.SetSnapshot(jobKey, text, IsInteractingWithRuntimeLog));
@@ -419,8 +445,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
 
     private void ApplyRuntimeLogUpdate(RuntimeLogTextUpdate? update)
     {
-        RuntimeLogUpdateText.Visibility = _runtimeLog.HasPendingText && StaIncrementsButton.IsChecked != true
-            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLogNotice();
         if (update is null)
         {
             return;
@@ -437,6 +462,27 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         }
     }
 
+    private void UpdateLogNotice()
+    {
+        var sta = StaIncrementsButton.IsChecked == true;
+        var pending = sta ? _pendingSta is not null : _runtimeLog.HasPendingText;
+        var visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        RuntimeLogUpdateText.Visibility = visibility;
+        JumpToLatestButton.Visibility = visibility;
+        if (!pending) return;
+        var selected = (sta ? StaRowsTextBox : RuntimeLogTextBox).SelectionLength > 0;
+        var message = sta ? "STA 已更新" : "有新日志";
+        RuntimeLogUpdateText.Text = selected ? $"{message}，已保留选区" : $"{message}，滚到底部继续跟随";
+    }
+
+    private void OnJumpToLatestClicked(object sender, RoutedEventArgs args)
+    {
+        if (StaIncrementsButton.IsChecked == true)
+            ApplyStaPreview(jumpToLatest: true);
+        else if (_runtimeLog.Flush(interacting: false) is { } latest)
+            ApplyRuntimeLogUpdate(latest with { ResetView = true });
+    }
+
     private static void ApplyLogText(TextBox box, RuntimeLogTextUpdate update)
     {
         var scroll = FindLogScrollViewer(box);
@@ -444,7 +490,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         var vertical = scroll?.VerticalOffset ?? 0;
         var followTail = update.ResetView || (scroll is not null
             && RuntimeLogUpdateState.ShouldFollowTail(vertical, scroll.ScrollableHeight));
-        var caret = update.ResetView ? update.Text.Length : box.SelectionStart;
+        var caret = followTail ? update.Text.Length : box.SelectionStart;
         box.Text = update.Text;
         box.Select(Math.Min(caret, update.Text.Length), 0);
         box.UpdateLayout();
@@ -461,10 +507,14 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         StaIncrementsButton.Content = show ? "返回运行日志" : "STA 增量";
         StaPreviewPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         RuntimeLogTextBox.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        RuntimeLogUpdateText.Visibility = !show && _runtimeLog.HasPendingText ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLogNotice();
         if (!show)
         {
-            if (_staContext is not null) ResetStaPreview();
+            if (_staContext is not null)
+            {
+                ResetStaPreview();
+                FlushRuntimeLogAfterInput();
+            }
             return;
         }
 
@@ -491,7 +541,8 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             var preview = await Task.Run(() => reader.Read(path));
             if (IsLoaded && _staReader == reader)
             {
-                _pendingSta = preview;
+                if (preview == _displayedSta && _pendingSta is null) return;
+                _pendingSta = preview == _displayedSta ? null : preview;
                 FlushStaPreview();
             }
         }
@@ -512,20 +563,32 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         StaRowsTextBox.Text = "";
         StaHeaderText.Text = "";
         StaHorizontalScroll.ChangeView(0, null, null, true);
+        UpdateLogNotice();
     }
 
-    private void FlushStaPreview()
+    private void FlushStaPreview() => ApplyStaPreview(jumpToLatest: false);
+
+    private void ApplyStaPreview(bool jumpToLatest)
     {
-        if (_pendingSta is not { } preview || _staPointerDown || StaRowsTextBox.SelectionLength > 0) return;
-        _pendingSta = null;
         var previous = _displayedSta;
-        if (preview == previous) return;
+        if (_pendingSta is not { } preview || (!jumpToLatest && !string.IsNullOrEmpty(previous?.Rows)
+            && ReadingLog(StaRowsTextBox, _staScroll, _staPointerDown)))
+        {
+            UpdateLogNotice();
+            if (_pendingSta is { Rows.Length: 0 } unavailable)
+                StaPreviewStatus.Text = $"保留上次增量 · {unavailable.Status}";
+            else if (previous is not null)
+                StaPreviewStatus.Text = $"{Path.GetFileName(_staPath)} · {previous.Status}";
+            return;
+        }
+        _pendingSta = null;
+        UpdateLogNotice();
         _displayedSta = preview;
         StaPreviewStatus.Text = $"{Path.GetFileName(_staPath)} · {preview.Status}";
         StaHorizontalScroll.Visibility = preview.Rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (previous?.Header != preview.Header) StaHeaderText.Text = preview.Header;
-        if (previous?.Rows != preview.Rows)
-            ApplyLogText(StaRowsTextBox, new(preview.Rows, ResetView: string.IsNullOrEmpty(previous?.Rows)));
+        if (jumpToLatest || previous?.Rows != preview.Rows)
+            ApplyLogText(StaRowsTextBox, new(preview.Rows, ResetView: jumpToLatest || string.IsNullOrEmpty(previous?.Rows)));
     }
 
     private static ScrollViewer? FindLogScrollViewer(DependencyObject parent)

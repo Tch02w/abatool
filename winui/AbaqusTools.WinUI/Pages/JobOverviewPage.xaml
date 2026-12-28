@@ -41,12 +41,21 @@
                 </Grid>
                 <Grid Grid.Row="4" Margin="0,4,0,0">
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="16">
-                        <TextBlock Style="{StaticResource WorkbenchSectionTitleStyle}" Text="STA / MSG / DAT 运行日志" />
-                        <ToggleButton x:Name="StaIncrementsButton" Content="STA 增量" Visibility="Collapsed"
+                    <Grid ColumnSpacing="12" MinHeight="32">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource WorkbenchSectionTitleStyle}" VerticalAlignment="Center" Text="STA / MSG / DAT 运行日志" />
+                        <ToggleButton x:Name="StaIncrementsButton" Grid.Column="1" Content="STA 增量" Visibility="Collapsed"
                                       Checked="OnStaIncrementsChanged" Unchecked="OnStaIncrementsChanged" />
-                        <TextBlock x:Name="RuntimeLogUpdateText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="有新日志，取消文字选择后显示" Visibility="Collapsed" />
-                    </StackPanel>
+                        <TextBlock x:Name="RuntimeLogUpdateText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+                        <Button x:Name="JumpToLatestButton" Grid.Column="3" Content="查看最新" Visibility="Collapsed" Click="OnJumpToLatestClicked"
+                                ToolTipService.ToolTip="取消文字选择并跟随最新记录" />
+                    </Grid>
                     <TextBox x:Name="RuntimeLogTextBox" Grid.Row="1" Margin="0,8,0,0" AcceptsReturn="True" FontFamily="Consolas" IsReadOnly="True" Text="选择作业后显示实时运行日志。" TextWrapping="NoWrap" />
                     <Grid x:Name="StaPreviewPanel" Grid.Row="1" Margin="0,8,0,0" RowSpacing="4" Visibility="Collapsed">
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>

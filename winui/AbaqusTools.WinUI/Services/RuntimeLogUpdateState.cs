@@ -1,6 +1,6 @@
 namespace AbaqusTools.WinUI.Services;
 
-/// <summary>Coalesces log snapshots while a reader selects or copies text.</summary>
+/// <summary>Coalesces log snapshots while a reader selects text or reads older lines.</summary>
 internal sealed class RuntimeLogUpdateState(string initialText)
 {
     private string? _jobKey;
@@ -41,6 +41,10 @@ internal sealed class RuntimeLogUpdateState(string initialText)
         _pendingText = null;
         return new RuntimeLogTextUpdate(_displayedText, ResetView: false);
     }
+
+    // Once a bounded log rolls over, restoring the pixel offset alone shows unrelated lines.
+    public static bool ShouldDefer(bool pointerDown, int selectionLength, double verticalOffset, double scrollableHeight) =>
+        pointerDown || selectionLength > 0 || !ShouldFollowTail(verticalOffset, scrollableHeight);
 
     public static bool ShouldFollowTail(double verticalOffset, double scrollableHeight) =>
         scrollableHeight - verticalOffset <= 1.0;

@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 TASK-002 [静图变量的选帧预扫描](ACTIVE_TASKS/TASK-002-migration.md#静图变量的选帧预扫描)已实现。159 项专项测试与 WinUI 后处理契约通过。正在复核真实模型和候选包。
+2026-12-29 TASK-002 [静图变量的选帧预扫描](ACTIVE_TASKS/TASK-002-migration.md#静图变量的选帧预扫描)通过[手动选帧、自动判定、完整动画及逐项补读](../06-testing/VALIDATION.md#静图选帧及完整动画的双模型对照)和原生混合输出验收。
 
 2026-12-29 TASK-002 [绘图参数与运行前校验](ACTIVE_TASKS/TASK-002-migration.md#绘图参数与运行前校验)扩展快速读取到完整输出、工程表和自选图片。已完成[双模型四轮绘图、取消和错误检查](../06-testing/VALIDATION.md#绘图参数与强制重绘的四轮对照)以及[安装升级](../05-development/INSTALLATION.md#开发机候选包-ba7b467)。
 

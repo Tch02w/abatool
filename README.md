@@ -1,32 +1,8 @@
 # Abaqus Tools
 
-Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台。当前原生前端使用 C#、.NET 10 和 WinUI 3；Python 3.14 控制面复用经过验证的提交、调度、SSH、ODB 与结果处理核心。PySide6 实现暂时保留为兼容与回滚入口，不参与原生页面渲染。
+Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台。当前原生前端使用 C#、.NET 10 和 WinUI 3。Python 3.14 控制面复用经过验证的提交、调度、SSH、ODB 与结果处理核心。PySide6 实现暂时保留为兼容与回滚入口，不参与原生页面渲染。
 
 ## 第一次启动
-
-想看加载结束时的位移和反力，在「结果浏览」选中 `load_point_raw.csv`，或切到 Excel 工作簿的 `Load_Raw` 表，点预览标题最右侧的「预览末页」。工作台分块读取 Excel，等待期间保留原表。行号更新后即可复制，往返比较最后几页时会复用已读数据。[预览长表与复制数据](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)
-
-在「ODB 后处理」发现并勾选模型，点「读取结构与默认参数」。所有输出方案都能先读参数，浏览单个模型的可用场时再补全目录。进入「输出与计算设置 → 选择输出变量」可分别勾选数据、静图和 GIF。只取沿 3 方向的荷载与位移时点「仅 U3 + RF3」，保存后确认「数据 2 · 静图 0 · GIF 0」。核对分析步、加载节点集和方向后运行后处理。旧工作区默认沿用完整输出。[快速读取与完整目录](docs/repowiki/postprocessor.md#读取绘图参数和浏览完整目录) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
-
-纯加载点和接触历程的快速读取会先取各步帧数，支持手动帧范围检查。运行时才逐帧读取真实时刻。只想查一帧有哪些变量时，单选模型并点「补全结构并浏览可用输出…」。
-
-想在求解期间查找警告，在「作业概览」中向上翻阅日志，或切换到「STA 增量」。翻阅或选中文字时，新记录不会冲走正在读的内容。点「查看最新」可回到末尾。[作业概览和日志](docs/repowiki/user-guide.md#作业概览和日志)
-
-同一模型想加选变量时，保留需要的输出并再次运行。后台会检查已有的预扫描记录，复用通过校验的变量。[如何从日志判断本次读了什么](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)
-
-想换一批数据并保留图片，在「选择输出变量」点「清空数据勾选」，再勾选新的数据。静图和 GIF 的勾选会保留。绘图条件相同且原图通过校验时，新批次可以跳过重绘。[只换数据，保留静图和动画](docs/repowiki/postprocessor.md#只换数据保留静图和动画)
-
-首次计算云图范围时，运行日志会显示当前变量、已检查帧数、缺场帧数和耗时。若提示找不到分析步，请重新读取结构并检查起止分析步。[预扫描进度和失败重试](docs/repowiki/postprocessor.md#预扫描进行到哪里了)
-
-只想调整动画速度时，修改「GIF 播放方式」下的帧率或时长，再点「运行后处理」。已有画面通过校验后可直接生成新批次，保留原动画。[播放速度与重绘条件](docs/repowiki/postprocessor.md#只改-gif-播放速度)
-
-多变量绘图后，程序会按图幅和可用内存自动安排透明 PNG 和 GIF 的处理。日志显示每个变量通过校验的帧数。要看多份动画一起处理用了多久，查看「GIF 实际用时」。[如何读绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)
-
-只查纵筋分层内力或荷载分担时，清空输出选择，再勾选需要的工程表。程序会跳过截面力计算。需要轴力或弯矩时，若同一模型已有匹配的完整结果，可直接生成所选表。[工程表选取和日志](docs/repowiki/postprocessor.md#怎样减少工程表的等待时间)
-
-在 Abaqus 2025 的默认 100 截面配置下，首次提取轴力与弯矩时可自动逐截面计算。每帧用原生报告核对重合位置，检查不符时恢复整帧计算。[如何看截面计算日志](docs/repowiki/postprocessor.md#首次计算轴力和弯矩时怎么看日志)
-
-已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
 | 你拿到的文件 | Windows x64 上的操作 |
 |---|---|
@@ -36,7 +12,9 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 换电脑后想确认程序能否启动，可在完整程序目录使用随包的 `Check-Workbench.ps1`。[只查文件或试开八个页面](docs/repowiki/user-guide.md#在新电脑上检查工作台)均可用系统自带的 Windows PowerShell 完成，无需安装开发工具。
 
-**从源码启动。** 在 Windows x64 上准备 Git、uv 和 .NET 10 SDK。第一次获取代码时，在准备存放项目的目录打开 PowerShell。已经解压源码 ZIP 的用户可直接在包含 `pyproject.toml` 的目录执行第二组命令。
+### 从源码启动
+
+在 Windows x64 上准备 Git、uv 和 .NET 10 SDK。第一次获取代码时，在准备存放项目的目录打开 PowerShell。已经解压源码 ZIP 的用户可直接在包含 `pyproject.toml` 的目录执行第二组命令。
 
 ```powershell
 git clone https://github.com/Tch02w/abatool.git
@@ -54,6 +32,20 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 按页面找操作请看[八页使用手册](docs/repowiki/user-guide.md)，开发和交接请看[RepoWiki](docs/repowiki/README.md)与[当前状态](docs/08-handoff/CURRENT_STATUS.md)。
 
 核对重启动提取结果时，可在「ODB 合并」勾选「历史输出」，合并后查看目标旁的 `*.merge-validation.json`。在「结果浏览」选中 CSV 或日志可直接查看中文内容，包括 Windows 工具保存的 GBK 及带编码标记的 UTF-16 文件。[历史采样的核对方式](docs/03-features/ODB_MERGE.md#分析步与数据规则) · [结果预览](docs/repowiki/user-guide.md#结果浏览)
+
+## 按需提取与查看结果
+
+在「ODB 后处理」发现并勾选模型，点「读取结构与默认参数」。进入「输出与计算设置 → 选择输出变量」，分别勾选数据、静图和 GIF。保存后核对分析步、集合、加载方向和分组，再点「运行后处理」。旧工作区默认保留完整输出。[快速读取与完整目录](docs/repowiki/postprocessor.md#读取绘图参数和浏览完整目录) · [从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
+
+| 想做什么 | 操作 |
+|---|---|
+| 取第 3 方向的荷载和位移 | 点「仅 U3 + RF3」，保存后确认「数据 2 · 静图 0 · GIF 0」。在「结果浏览」选 `load_point_raw.csv` 或 Excel 的 `Load_Raw` 表，点[预览末页](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)查看加载终点。 |
+| 只比较几帧的应力 | 给目标变量只勾「静图」。手动选 `0,1,2`，组色标使用这三帧，图片显示第 2 号帧。[静图选帧和色标](docs/repowiki/postprocessor.md#减少只画静图时的等待) |
+| 换一批数据并保留图 | 点「清空数据勾选」，再勾选新的数据。程序会[核对原图](docs/repowiki/postprocessor.md#只换数据保留静图和动画)并[补读新增变量](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)。 |
+| 改变 GIF 速度 | 在「GIF 播放方式」选择帧率或时长后重新运行。[播放速度与重绘条件](docs/repowiki/postprocessor.md#只改-gif-播放速度) |
+| 只查纵筋内力或荷载分担 | 清空输出选择，再勾选需要的[工程表](docs/repowiki/postprocessor.md#怎样减少工程表的等待时间)。轴力和弯矩另见[截面计算日志](docs/repowiki/postprocessor.md#首次计算轴力和弯矩时怎么看日志)。 |
+| 查看处理进度 | 运行日志会显示[预扫描进度、缺场和重试](docs/repowiki/postprocessor.md#预扫描进行到哪里了)及[每项绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)。单选模型可点「补全结构并浏览可用输出…」查看实际场目录。 |
+| 在求解日志中查警告 | 「作业概览」可翻阅运行日志和「STA 增量」，保留文本选区。点「查看最新」可回到末尾。[作业概览和日志](docs/repowiki/user-guide.md#作业概览和日志) |
 
 ## 工作台概览
 

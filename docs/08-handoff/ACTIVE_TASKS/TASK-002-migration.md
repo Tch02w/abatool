@@ -4,7 +4,16 @@
 
 2026-12-29。F016、F017、F022。G 盘 `GPTWork/single-read-1229/raw` 的两份测试副本探针记录中，打开 ODB 约需 0.022 和 0.102 秒，读取帧数约需 0.009 和 0.030 秒，仅访问 3 和 6 个分析步的末帧已需 0.85 和 5.11 秒。WinUI 纯分量请求新增 [acceptFrameCounts](../../api-contract.md#结构读取与分组回执)，减少读取结构时的逐帧访问。实际提取按[时间轴约定](../../03-features/POSTPROCESSING.md#结构读取与单次重扫)读取原始时刻。保留参数确认、运行前源文件检查与完整目录补读。
 
-同目录 `reg/result.xml` 记录 361 项专项回归通过，`contracts-build.log` 和 `contracts.log` 记录零警告零错误及 C# 检查，含 16 项结构、40 项参数对照。Ruff 与修改前对比无新增提示，已有 30 项，见 `lint.log`。下一步在 G 盘同一对测试副本上交替验证两个免安装版本，并强制重绘核对时间轴。
+同目录 `reg/result.xml` 记录 361 项专项回归通过，`broad/result.xml` 为后处理及其控制面扩展检查 677 项通过。按测试类和用例名去重共 683 项。另有 76 项文档、安装清单及 README 检查。`contracts-build.log` 和 `contracts.log` 记录零警告零错误及 C# 检查，含 16 项结构、40 项参数对照。Ruff 与修改前对比无新增提示，已有 30 项，见 `lint.log`。本轮没有重跑全仓库测试。
+
+[59fbd47 免安装包](../../05-development/RELEASE.md#开发机候选包-59fbd47)使用原有 `GPTWork/scan-1228` 两份只读副本。下列路径相对 `GPTWork/single-read-1229`。解释和实测数值见[双模型对照](../../06-testing/VALIDATION.md#按步读取帧数的双模型对照)。
+
+- `Frame1229a-prior`、`Frame1229a-current`、`Frame1229a-again`、`Frame1229a-render` 分别是旧版、新版、新版、旧版。此处 render 是第二次旧版纯数值对照。见 `comparison.json` 和 `audit.json`。独立原值在上轮 `GPTWork/struct-1229/raw`，已核实两份测试源摘要不变。
+- `Fresh1229c-prior` 与 `Fresh1229d-prior` 均用新版，分别复用 RF3 与 CFN3、首次生成 U3 与 CFN3。见 `fresh-results.json`、`freshu-results.json`。首次生成的三阶段缓存命中均为零。重现首次生成前应先核对数值资产，勿清理已有成果。
+- `Retry1229a-current` 记录取消、重试及正常退出。`R1229b-render` 和 `images.json` 记录强制重绘的两个独立请求、工作簿、图像摘要和 GIF 帧时长，基准是 `GPTWork/visual-keys-1229/review-8.json` 的 render/force。
+- `native-c3cf282c` 下 `resource-rows.json` 为本机行四次采样，`fast.json`、`only-child.json`、`full.json` 和 `verified.json` 为原生操作。随包自检见 `selfcheck/run-9b1e73c/workbench-check-aa60fe893ebb4dd1b787f3d89ead8a86/report.json`。
+
+准确续接点。八次独立后台、原生窗口及随包自检已退出，描述文件已撤销。临时脚本按摘要归档至 `GPTWork/Temp/single-read-1229-tools`，清单见 `test-tools.json`。未启动求解或搬移 ODB。本次没有重建安装器。后续优化应单独测量完整结构和第一次绘图。保留参数确认与执行前源文件核对，当前两个请求仍分别打开 ODB。发布前继续按[迁移核对](../../06-testing/COMPLETION_AUDIT.md)补齐外部环境。
 
 ## 加载点与接触历程快速读取
 

@@ -30,6 +30,16 @@
 
 首次专项的三处损坏测试尝试用创建方式覆盖 Windows 隐藏回执，遇到 PermissionError，改为打开已有测试文件写入损坏内容后 104 项通过。首次综合回归有两项隔离模拟没有载入新增的 `print_png` 函数，另一项静态检查仍定位旧写法。补齐模拟和计时断言并核对静图及动画的着色、写入先后顺序。定向复测 59 项通过，综合复跑 645 项全部通过。详见 `runit1.log`、`runit2.xml`、`reg1.log`、`harness.xml`、`reg2.xml`。上述进程已结束。下一步用自包含包确认 WinUI 调速后的输出和后台进程数。
 
+### 图像复用候选包与 WinUI 调速
+
+2026-12-28。已推送[代码 af6911f](https://github.com/Tch02w/abatool/commit/af6911f60013997bb265d50cf3994f26ed3ac8ee)。干净工作树通过项目虚拟环境运行 `packaging/build_release.py --no-restore`，本机自包含候选包在 `GPTWork/release-win-x64-767dd9ac2bd0/AbaqusTools`。以下记录均相对 `GPTWork/render-1228`。核对 1,702 个清单文件的长度和 SHA-256、1,383 处文档链接及五份关键 worker 脚本。包内后台七项自检通过，见 `bundle.log`、`package-verified.json` 和 `probe.log`。
+
+冻结后台从上轮源码强制重绘的 2.37 秒批次复用原图，双模型调至 37 帧/秒用 1.225 秒，保持 2.37 秒用 0.654 秒。程序未启动 Abaqus，两组图像文件与对应强制重绘结果逐字节一致，实际色标相同。设为 0.50 秒时，0.555 秒后在预扫描阶段按预期失败。报错列出 GJA-1-R_U100D、PILE_CON_S_MISES、101 帧和最短时长 1.01 秒。未发布任何结果目录。见 `frozen/pack1/comparison.json`、`verified.json` 和 `short-child.json`。
+
+在独立桌面直接操作候选包成品窗口，选择 GJA-1-R_U100D 测试副本、U3、RF3 和桩身位移大小 GIF，设置 480 × 360 像素。首次 25 帧/秒的子任务耗时 35.442 秒，进程峰值 1。通过同一窗口的数字框调到 37 帧/秒，再次提交耗时 0.573 秒，未启动 Abaqus。首次 CAE 渲染循环 19.590 秒，GIF 编码 0.245 秒。改速日志显示复制与校验 14 毫秒，调整与解码校验 288 毫秒。对照两份文件，101 帧的像素和顺序完全相同，原文件仍为 4.04 秒，新文件为 2.73 秒。数据表各 101 行，图像和数值清单通过。见 `native-dfaaff3d/comparison.json`、`verified.json`、`base-ui-log.txt` 与 `retime-ui-log.txt`。
+
+窗口和后台均已退出，控制面连接描述文件已移除，测试副本完整 SHA-256 未改变。测试脚本核对摘要后存放在 `GPTWork/Temp/render-1228-native`，清单见 `native-tools.json`。本轮未在其他计算机上复跑。新包未发布为正式安装程序。下阶段优先细分首次渲染时的场检查、切帧和视口操作耗时，同时继续核对[阶段 7 条件](../../winui-migration.md#阶段-7整体验收与切换评审p0)。不得把相同设置复用时的耗时当成首次绘制成绩。
+
 ## 自选变量预扫描复用
 
 2026-12-28。F017、F020、F022、F030。自选输出调整前，预扫描按整份选择匹配，新增一个加载点分量也会重读所有场。现在先查相同配置，再从同一源文件的已验证预扫描中提取可用变量，按需补读。详见[复用条件](../../03-features/POSTPROCESSING.md#自选变量的预扫描复用)和[日志示例](../../repowiki/postprocessor.md#加选一个变量要重读整个模型吗)。原完整输出和 PySide 回滚路径保留。

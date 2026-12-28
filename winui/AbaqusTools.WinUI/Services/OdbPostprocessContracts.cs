@@ -23,6 +23,10 @@ internal sealed class OdbPostprocessScanCreateRequest
 
     [JsonPropertyName("forceRescan")]
     public bool ForceRescan { get; init; }
+
+    [JsonPropertyName("outputSelection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OdbOutputSelection? OutputSelection { get; init; }
 }
 
 public sealed class OdbOutputSelection

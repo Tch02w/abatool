@@ -40,6 +40,7 @@ from .naming import natural_sort_key, parse_odb_name
 from .numeric_publication import full_numeric_source, prepare_numeric_asset
 from .output_selection import (
     ENGINEERING,
+    channels_only,
     check_selection,
     configure_scan,
     finalize_engineering_tables,
@@ -237,6 +238,7 @@ def analyze_postprocess_inputs(
     log: LogCallback | None = None,
     controller: MultiProcessController | None = None,
     scan_event: ScanEvent | None = None,
+    selection: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Read steps, sets, outputs and filename-derived defaults for selected ODBs."""
 
@@ -272,6 +274,7 @@ def analyze_postprocess_inputs(
         force_rescan=force_rescan,
         abaqus_version=abaqus_version,
         scan_event=report,
+        parameters_only=channels_only(selection),
     )
     if payload.get("cancelled"):
         raise ProcessCancelled("ODB structure scan cancelled")
@@ -374,6 +377,7 @@ def execute_postprocess_plan(
         log, controller, selected_paths=tuple(plan.jobs), source_identities=identities,
         parallel_workers=plan.options.parallel_workers,
         force_rescan=plan.options.force_rescan,
+        parameters_only=channels_only(plan.options.selection),
         abaqus_version=abaqus_cache_version(dict(plan.options.settings, abaqus_command=plan.options.abaqus_command)),
     )
     if scans.get("cancelled") or controller.cancel_requested:

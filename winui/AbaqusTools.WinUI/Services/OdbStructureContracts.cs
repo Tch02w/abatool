@@ -5,6 +5,12 @@ namespace AbaqusTools.WinUI.Services;
 
 public sealed class OdbStructureCatalog
 {
+    [JsonPropertyName("scope")]
+    public string Scope { get; init; } = "full";
+
+    [JsonIgnore]
+    public bool ParametersOnly => Scope == "parameters";
+
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; }
     [JsonPropertyName("regions")]

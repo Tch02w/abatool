@@ -134,8 +134,11 @@ def scan_folder(
     *,
     source_identities: Mapping[Path, OdbSourceIdentity] | None = None,
     scan_event: ScanEvent | None = None,
+    parameters_only: bool = False,
 ) -> dict:
     """Publish a structure report only after checking every source against its original identity."""
+    if parameters_only and selected_paths is None:
+        raise ValueError("快速读取需要明确指定 ODB")
     cache_dir.mkdir(parents=True, exist_ok=True)
     folder = odb_folder.resolve()
     selected = (
@@ -199,7 +202,7 @@ def scan_folder(
             payload = _scan_selected_paths_parallel(
                 abaqus_command, folder, cache_dir, scratch, list(identities), workers, log, controller,
                 identities=identities, force_rescan=force_rescan, version=str(abaqus_version or abaqus_command),
-                scan_event=scan_event,
+                scan_event=scan_event, parameters_only=parameters_only,
             )
             if unavailable:
                 unavailable.extend(_scan_source_errors(identities, identities, scan_event))
@@ -220,7 +223,7 @@ def scan_folder(
             raise RuntimeError(f"扫描结果与请求的 ODB 列表不一致：{folder}")
         if selected_paths is not None:
             save_json(report, payload)
-        output = cache_dir / "scan_report.json"
+        output = cache_dir / ("parameters_report.json" if parameters_only else "scan_report.json")
         with json_file_lock(output):
             errors = _scan_source_errors(returned, identities, scan_event)
             if errors:
@@ -248,6 +251,7 @@ def _scan_selected_paths_parallel(
     force_rescan: bool,
     version: str,
     scan_event: ScanEvent | None = None,
+    parameters_only: bool = False,
 ) -> dict:
     """Cache each verified result independently, without exposing a partial batch report."""
     total = len(selected_paths)
@@ -256,7 +260,16 @@ def _scan_selected_paths_parallel(
         "structure_catalog_version": 1,
         "schema_version": CACHE_SCHEMA_VERSION,
     }
+    full_hash = stable_config_hash(scan_snapshot)
+    if parameters_only:
+        scan_snapshot["scope"] = "parameters"
+        if log:
+            log("优先使用完整目录，缺少缓存时快速读取分析步、帧和集合。加载点和历程变量在提取时核对。"
+                if not force_rescan else "强制快速读取分析步、帧和集合。加载点和历程变量在提取时核对。")
     config_hash = stable_config_hash(scan_snapshot)
+    scopes = [(full_hash, "full")]
+    if parameters_only:
+        scopes.append((config_hash, "parameters"))
     results: dict[Path, dict] = {}
     misses: list[Path] = []
     failures: list[str] = []
@@ -272,11 +285,22 @@ def _scan_selected_paths_parallel(
         if controller is not None and controller.cancel_requested:
             break
         identity = identities[path]
-        cached = None if force_rescan else load_json_cache(
-            cache_dir, "initial", identity.fingerprint, version, config_hash,
-            source_identity=identity,
-        )
-        if cached is None or cached.get("error"):
+        cached = None
+        if not force_rescan:
+            # A full catalog also satisfies a parameter request, never the reverse.
+            for key, scope in scopes:
+                candidate = load_json_cache(
+                    cache_dir, "initial", identity.fingerprint, version, key,
+                    source_identity=identity, verify_snapshot=scope == "parameters",
+                )
+                if not candidate or candidate.get("error"):
+                    continue
+                catalog = candidate.get("structure_catalog", {})
+                if not isinstance(catalog, dict) or catalog.get("scope", "full") != scope:
+                    continue
+                cached = candidate
+                break
+        if cached is None:
             misses.append(path)
             if log:
                 log(f"CACHE_MISS|initial|{path.name}")
@@ -322,6 +346,7 @@ def _scan_selected_paths_parallel(
                 abaqus_command, "python", str(abaqus_script("scan_odb.py")),
                 "--folder", str(odb_folder), "--output", str(result_path),
                 "--selection", str(selection_path),
+                *(["--parameters-only"] if parameters_only else []),
             ],
             job_dir, child_log, controller,
         )
@@ -332,6 +357,9 @@ def _scan_selected_paths_parallel(
             raise RuntimeError(f"ODB 扫描未返回匹配的唯一结果：{path}")
         item = enrich(path, odbs[0])
         if not item.get("error"):
+            catalog = item.get("structure_catalog", {})
+            if not isinstance(catalog, dict) or catalog.get("scope", "full") != scan_snapshot.get("scope", "full"):
+                raise RuntimeError(f"ODB 结构报告的读取范围与请求不一致：{path}")
             save_json_cache(
                 cache_dir, "initial", path, identity.fingerprint, version, item,
                 config_hash=config_hash, config_snapshot=scan_snapshot, source_identity=identity,

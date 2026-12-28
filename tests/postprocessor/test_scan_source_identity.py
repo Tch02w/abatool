@@ -31,6 +31,50 @@ def _reply(arguments, *_):
     runner.save_json(report, {"odbs": [{"path": str(source), "marker": source.read_text()}]})
 
 
+def test_parameter_scan_isolated_with_full_fallback_and_source_recheck(tmp_path, monkeypatch):
+    source = tmp_path / "one.odb"
+    source.write_bytes(b"original")
+    modes = []
+
+    def worker(args, *_):
+        path, out = _worker_paths(args)
+        quick = "--parameters-only" in args
+        modes.append(quick)
+        catalog = {"scope": "parameters"} if quick else {"sections": []}
+        runner.save_json(out, {"odbs": [{"path": str(path), "structure_catalog": catalog}]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    report = tmp_path / "cache/scan_report.json"
+    assert _scan(source, parameters_only=True)["cache_hits"] == 0
+    assert not report.exists()
+    assert _scan(source, parameters_only=True)["cache_hits"] == 1
+    assert _scan(source)["cache_hits"] == 0
+    full = report.read_bytes()
+    assert _scan(source, parameters_only=True)["odbs"][0]["structure_catalog"] == {"sections": []}
+    assert _scan(source, parameters_only=True, force_rescan=True)["cache_hits"] == 0
+    assert report.read_bytes() == full
+    assert _scan(source)["cache_hits"] == 1
+    source.write_bytes(b"changed")
+    assert _scan(source, parameters_only=True)["cache_hits"] == 0
+    assert modes == [True, False, True, True]
+
+
+@pytest.mark.parametrize("quick", [True, False])
+def test_reject_mismatched_scan_scope(tmp_path, monkeypatch, quick):
+    path = tmp_path / "bad.odb"
+    path.write_bytes(b"bad")
+
+    def worker(args, *_):
+        _, out = _worker_paths(args)
+        catalog = {} if quick else {"scope": "parameters"}
+        runner.save_json(out, {"odbs": [{"path": str(path), "structure_catalog": catalog}]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    with pytest.raises(RuntimeError, match="读取范围"):
+        _scan(path, parameters_only=quick)
+    assert not list((tmp_path / "cache").rglob("payload.json"))
+
+
 @pytest.mark.parametrize("change", ["rewrite", "replace_same_stat", "delete", "other_path"])
 def test_changed_source_cannot_poison_initial_cache(tmp_path, monkeypatch, change):
     source = tmp_path / "case.odb"

@@ -67,7 +67,9 @@ Content-Type: application/json
 
 ## 结构读取与分组回执
 
-F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、并行数和重扫选项。操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
+F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数和重扫选项。可选的 `outputSelection` 沿用运行请求的三列校验，排序后参与重复请求判定。省略时保留完整扫描。仅加载点和接触历程可返回快速结构，也可直接返回缓存的完整结构。单项结果以 `structureCatalog.scope=parameters` 和 `fieldAvailability=not_scanned` 标明快速读取。此时帧只含 index 与 value，顶层空的场名和历程预览列表、空包围盒均表示未读取。需要完整数据时省略 `outputSelection` 重新提交新请求。完整目录沿用原格式，无 scope。
+
+操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
 
 - `scanSequence` 是当前操作的非负游标。每次路径状态变化时增加，独立于操作版本和日志偏移。操作列表只返回游标。恢复轮询时先取详情，不能直接从列表给出的游标向后读。
 - `scanChanges` 按序号升序返回每条发生过变化的完整路径的**最新状态**。省略查询参数或传 `afterScanSequence=0` 取全部，传上次成功应用的游标仅取较新项，无变化返回空数组。中间状态可能合并，序号不要求连续。非法、重复、越界游标或在非扫描操作上使用游标返回 HTTP 400 和 `INVALID_QUERY`。

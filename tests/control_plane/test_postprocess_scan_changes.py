@@ -47,6 +47,46 @@ def reply(path, report, error=""):
     runner.save_json(report, {"odbs": [{"path": str(path), "steps": [path.parent.name], "error": error}]})
 
 
+@pytest.mark.parametrize(("data", "still", "gif", "quick"), [
+    (["RF3", "U3"], [], [], True),
+    (["H_CFN3"], [], [], True),
+    (["UR2", "H_CFSM", "RM1"], [], [], True),
+    (["U3"], ["PILE_U_MAG"], [], False),
+    (["RF3"], [], ["PILE_CON_S_MISES"], False),
+    (["U3", "AXIAL"], [], [], False),
+    (["PILE_U_MAG"], [], [], False),
+    (["FULL"], [], [], False),
+])
+def test_structure_scope_depends_on_all_output_columns(tmp_path, monkeypatch, data, still, gif, quick):
+    path, = sources(tmp_path, 1)
+    modes = []
+
+    def worker(args, *_):
+        _, out = paths_for(args)
+        modes.append("--parameters-only" in args)
+        catalog = {"scope": "parameters"} if modes[-1] else {"schemaVersion": 1}
+        runner.save_json(out, {"odbs": [{"path": str(path), "steps": ["Load"], "structure_catalog": catalog}]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        def create(**options):
+            payload = dict(_scan_payload(tmp_path, path), **options)
+            return api_request(runtime, "/api/v1/odb-postprocess-scans", method="POST", payload=payload)
+
+        selection = {"data": data, "staticFields": still, "animationFields": gif}
+        response = create(outputSelection=selection)
+        assert response[0] == 202
+        final = _wait(runtime, json_response(response)["operationId"])
+        assert final["status"] == "succeeded"
+        assert final["request"]["outputSelection"]["data"] == sorted(data)
+        item, = final["result"]["items"]
+        assert (item["structureCatalog"].get("scope") == "parameters") == quick
+        assert item["suggested"]["startStep"] == "Load"
+        assert create()[0] == 409
+        assert create(outputSelection=dict(selection, data=["invalid"]))[0] == 400
+        assert modes == [quick]
+
+
 def test_incremental_scan_same_filename_uses_paths_and_verified_cache(tmp_path, monkeypatch):
     files = sources(tmp_path, 3)
     started, release = Event(), Event()

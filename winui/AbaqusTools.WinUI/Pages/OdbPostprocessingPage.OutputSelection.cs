@@ -107,6 +107,7 @@ public sealed partial class OdbPostprocessingPage
         }
         Hint("极值取自每帧视口的原始范围，未套用分组色标。完整数据沿用原工作簿，不含自选极值表。自选 GIF 只保留动画。");
         Section("加载点数据");
+        Hint("只选加载点或接触历程时，先保存再读取结构，可快速获取参数。浏览可用输出时再补全目录。");
         foreach (var (key, name) in OdbOutputSelection.Vectors)
             Row(name, "123".Select(axis => Option(data, key + axis, name + key + axis, key + axis)).ToArray());
         Section("接触历程");

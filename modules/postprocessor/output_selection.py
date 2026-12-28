@@ -55,6 +55,17 @@ def normalize_selection(value):
     return result
 
 
+def channels_only(selection):
+    """The loading-point and history readers check the requested channels themselves."""
+    return bool(
+        selection
+        and selection["data"]
+        and not selection["staticFields"]
+        and not selection["animationFields"]
+        and all(key in COMPONENTS or key in HISTORIES for key in selection["data"])
+    )
+
+
 def check_model_selection(selection, job):
     requested = set().union(*selection.values())
     if job.reinforcement_mode == "none" and any(

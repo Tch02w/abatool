@@ -1120,7 +1120,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         int parallelWorkers,
         bool forceRescan,
         Guid clientRequestId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        OdbOutputSelection? outputSelection = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -1150,6 +1151,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                     Paths = paths,
                     ParallelWorkers = parallelWorkers,
                     ForceRescan = forceRescan,
+                    OutputSelection = outputSelection,
                 },
                 "ODB 结构读取创建响应",
                 effectiveToken);

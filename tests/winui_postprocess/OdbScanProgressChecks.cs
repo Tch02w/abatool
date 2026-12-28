@@ -1,5 +1,6 @@
 using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
+using System.Text.Json;
 
 internal static class OdbScanProgressChecks
 {
@@ -54,6 +55,15 @@ internal static class OdbScanProgressChecks
         retry.FinishSuccess([Item(c.Path)]);
         Check(c.HasPostprocessConfiguration && b.NeedsStructureRetry && !c.NeedsStructureRetry,
             "An incomplete success receipt must mark missing rows");
-        Console.WriteLine("10 incremental ODB structure checks passed");
+        var request = new OdbPostprocessScanCreateRequest { ClientRequestId = "one", Paths = [a.Path], Root = @"G:\fixture" };
+        Check(!JsonSerializer.Serialize(request).Contains("outputSelection"), "Default scan must retain the old payload");
+        var quick = JsonSerializer.Deserialize<OdbPostprocessScanItem>(
+            """{"structureCatalog":{"scope":"parameters","schemaVersion":1,"steps":[{"name":"Load","frames":[{"index":0,"value":0}]}]}}""")!;
+        Check(quick.StructureCatalog.ParametersOnly && quick.StructureCatalog.Steps.Single().Frames.Count == 1,
+            "A parameter catalog contains real frames but no checked fields");
+        Check(!Item(a.Path).StructureCatalog.ParametersOnly, "Legacy scans must not be marked partial");
+        a.ApplyPostprocessScan(Item(a.Path));
+        Check(a.PostprocessJob?.LoadDirection == "3", "Completing the catalog must retain edited parameters");
+        Console.WriteLine("14 incremental ODB structure checks passed");
     }
 }

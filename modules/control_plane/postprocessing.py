@@ -272,6 +272,7 @@ class PostprocessScanRequest:
     paths: tuple[Path, ...]
     parallel_workers: int
     force_rescan: bool
+    selection: dict[str, list[str]] | None = None
 
     @property
     def signature(self) -> tuple[Any, ...]:
@@ -281,6 +282,7 @@ class PostprocessScanRequest:
             tuple(os.path.normcase(str(path)) for path in self.paths),
             self.parallel_workers,
             self.force_rescan,
+            repr(self.selection),
         )
 
     def summary(self) -> dict[str, Any]:
@@ -290,6 +292,7 @@ class PostprocessScanRequest:
             "paths": [str(path) for path in self.paths],
             "parallelWorkers": self.parallel_workers,
             "forceRescan": self.force_rescan,
+            **({"outputSelection": self.selection} if self.selection else {}),
         }
 
     @classmethod
@@ -302,7 +305,11 @@ class PostprocessScanRequest:
             "parallelWorkers",
             "forceRescan",
         }
-        _validate_fields(payload, allowed)
+        _validate_fields(payload, allowed | {"outputSelection"}, required=allowed)
+        try:
+            selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
+        except ValueError as exc:
+            raise ApiProblem(400, "INVALID_OUTPUT_SELECTION", str(exc)) from exc
         root = _resolve_root(_text(payload, "root"))
         return cls(
             client_request_id=_client_request_id(payload),
@@ -312,6 +319,7 @@ class PostprocessScanRequest:
                 payload, "parallelWorkers", minimum=1, maximum=logical_cpu_count()
             ),
             force_rescan=_flag(payload, "forceRescan"),
+            selection=selection,
         )
 
 
@@ -913,6 +921,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
             defaults=effective_defaults,
             parallel_workers=request.parallel_workers,
             force_rescan=request.force_rescan,
+            selection=request.selection,
             progress=progress,
             log=log,
             controller=controller,

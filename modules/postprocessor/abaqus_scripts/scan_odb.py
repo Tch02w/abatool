@@ -29,6 +29,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--folder", required=True)
 parser.add_argument("--output", required=True)
 parser.add_argument("--selection")
+parser.add_argument("--parameters-only", action="store_true")
 args = parser.parse_args(arguments)
 
 folder = os.path.abspath(args.folder)
@@ -94,7 +95,7 @@ publish("SCAN_DISCOVERED|{0}".format(len(paths)))
 save_partial()
 for index, path in enumerate(paths, 1):
     publish("SCAN_START|{0}|{1}|{2}".format(index, len(paths), os.path.basename(path)))
-    report["odbs"].append(namespace["inspect_odb"](path))
+    report["odbs"].append(namespace["inspect_odb"](path, parameters_only=args.parameters_only))
     report["completed_count"] = index
     save_partial()
     publish("SCAN_DONE|{0}|{1}|{2}".format(index, len(paths), os.path.basename(path)))

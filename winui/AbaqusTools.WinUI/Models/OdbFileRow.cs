@@ -196,7 +196,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     public void MarkStructureAnalysisRunning()
     {
         PostprocessStatusDisplay = "正在分析";
-        PostprocessSummary = "Abaqus 正在读取分析步、集合与场输出";
+        PostprocessSummary = "Abaqus 正在读取分析步、帧和集合";
     }
 
     public void ApplyPostprocessScan(OdbPostprocessScanItem scan, bool cached = false)

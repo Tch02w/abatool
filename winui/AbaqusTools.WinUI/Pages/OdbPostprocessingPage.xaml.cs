@@ -977,7 +977,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private async void OnRetryStructureClicked(object sender, RoutedEventArgs e) =>
         await AnalyzeSelectedAsync(unfinishedOnly: true);
 
-    private async Task AnalyzeSelectedAsync(bool unfinishedOnly = false)
+    private async Task AnalyzeSelectedAsync(bool unfinishedOnly = false, bool fullCatalog = false)
     {
         if (GroupQueueBlocksOtherOperations || _postprocessBusy || _compatibilityBusy || _discoveryBusy || UpgradeBlocksEditing)
         {
@@ -1015,7 +1015,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 selected.Select(row => row.Path).ToArray(),
                 ParallelWorkerCount(),
                 ForceRescanCheckBox.IsChecked is true,
-                requestId);
+                requestId,
+                outputSelection: fullCatalog ? null : _outputSelection);
             _activePostprocessOperationId = initial.OperationId;
             ApplyPostprocessSnapshot(initial);
             var progress = new PostprocessProgressSink(ApplyPostprocessProgressSnapshot);
@@ -1782,6 +1783,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             {
                 var missing = _scanProgress!.FinishSuccess(result.Items);
                 PostprocessPhaseText.Text = $"结构读取完成 · {result.Count} 个 ODB · 缓存命中 {result.CacheHits}";
+                var quick = result.Items.Count(item => item.StructureCatalog.ParametersOnly);
+                if (quick > 0) PostprocessPhaseText.Text += $" · {quick} 个快速读取，浏览时补全场输出";
                 var issues = result.Items.Count(item => !string.IsNullOrWhiteSpace(item.Error));
                 App.Current.MainWindow.ShowFeedback("ODB 结构读取完成", PostprocessPhaseText.Text
                     + (issues + missing > 0 ? $" · {issues} 项错误 · {missing} 项未返回" : ""),
@@ -2245,6 +2248,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         if (retryCount > 0) RetryStructureButton.Content = $"继续读取未完成项（{retryCount}）";
         StructureBrowserButton.IsEnabled = canStartOtherOperation && selectedRows.Length == 1
             && selectedRows[0].ScanDetails is { Error.Length: 0 };
+        StructureBrowserButton.Content = selectedRows.Length == 1 && selectedRows[0].ScanDetails?.StructureCatalog.ParametersOnly == true
+            ? "补全结构并浏览可用输出…" : "浏览实例、集合与可用输出…";
         ApplyGroupButton.IsEnabled = idle && selectedVisible > 0;
         LegendButton.IsEnabled = CreateGroupsButton.IsEnabled
             && (selectedCount > 0 || _groupMemberOrder.Count != 0 || _legendOverridesByGroup.Count != 0);

@@ -84,6 +84,38 @@ def test_scan_closes_on_metadata_error(scanner, tmp_path):
     assert closed == [True]
 
 
+def test_parameters_keep_real_sets_and_frames_without_visiting_field_data(scanner, tmp_path):
+    class Frame:
+        def __init__(self, value):
+            self.frameValue = value
+
+        @property
+        def fieldOutputs(self):
+            raise AssertionError("field repository opened")
+
+    path = tmp_path / "model.odb"
+    path.write_bytes(b"model")
+    odb = fake_odb()
+    scanner.openOdb = lambda *args, **kwargs: odb
+    full = scanner.inspect_odb(str(path))
+    assert not full["error"]
+    odb.steps["Load"] = NS(frames=[Frame(0.), Frame(1.)])  # no historyRegions
+    del odb.sections
+    del odb.rootAssembly.nodeSets["SAME"].nodes[0][0].coordinates
+    closed = []
+    odb.close = lambda: closed.append(True)
+    fast = scanner.inspect_odb(str(path), parameters_only=True)
+    assert closed == [True] and not fast["error"]
+    assert fast["step_details"] == full["step_details"]
+    assert fast["instances"] == full["instances"]
+    assert fast["set_details"] == {"SAME": {"node_count": 1, "element_count": 1, "bbox": None}}
+    assert suggested_job_from_scan(full, {})["suggested"] == suggested_job_from_scan(fast, {})["suggested"]
+    catalog = fast["structure_catalog"]
+    assert catalog["scope"] == "parameters" and catalog["fieldAvailability"] == "not_scanned"
+    assert catalog["regions"] == full["structure_catalog"]["regions"]
+    assert catalog["steps"][0]["frames"] == [{"index": 0, "value": 0.}, {"index": 1, "value": 1.}]
+
+
 def test_empty_and_streamed_2d_bounds(scanner):
     assert scanner.bounding_box([]) is None
     assert scanner.bounding_box(NS(coordinates=point) for point in [(2, 3), (-1, 8)]) == {

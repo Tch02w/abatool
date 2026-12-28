@@ -13,6 +13,15 @@ public sealed partial class OdbPostprocessingPage
         if (GroupQueueBlocksOtherOperations) return;
         var rows = SelectedOdbRows();
         if (rows.Length != 1 || rows[0].ScanDetails is not { } scan) return;
+        if (scan.StructureCatalog.ParametersOnly)
+        {
+            await AnalyzeSelectedAsync(fullCatalog: true);
+            var current = SelectedOdbRows();
+            if (!IsLoaded || _postprocessBusy || current.Length != 1 || current[0] != rows[0]
+                || current[0].ScanDetails is not { Error.Length: 0 } complete
+                || complete.StructureCatalog.ParametersOnly) return;
+            scan = complete;
+        }
         var catalog = scan.StructureCatalog;
         if (catalog.SchemaVersion != 1)
         {

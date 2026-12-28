@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 TASK-002 [Excel 首次读取末页](ACTIVE_TASKS/TASK-002-migration.md#excel-首次读取末页)记录分块解析、异常工作簿恢复、源码对照和成品验收进度。
+
 2026-12-29 TASK-002 [长表优化成品实测](ACTIVE_TASKS/TASK-002-migration.md#长表优化成品实测)对照两个 Windows 包的完整响应，并区分首次进入末页、连续操作和返回首页。[计时和范围](../06-testing/VALIDATION.md#长表翻页计时)
 
 2026-12-29 TASK-002 [019da4c 实窗和安装验收](ACTIVE_TASKS/TASK-002-migration.md#随包自检的实窗和安装验收)已核对免安装和安装版报告、九项安装生命周期和数据保留。

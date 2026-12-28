@@ -4,7 +4,7 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 ## 第一次启动
 
-想看加载结束时的位移和反力，在「结果浏览」选中 `load_point_raw.csv`，点预览标题最右侧的「预览末页」。Excel 工作簿也可切换工作表后翻页。首次读取末页时原表保持可见，来回比较最后几页时可复用已读数据。[预览长表与复制数据](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)
+想看加载结束时的位移和反力，在「结果浏览」选中 `load_point_raw.csv`，或切到 Excel 工作簿的 `Load_Raw` 表，点预览标题最右侧的「预览末页」。工作台分块读取 Excel，等待期间保留原表。行号更新后即可复制，往返比较最后几页时会复用已读数据。[预览长表与复制数据](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)
 
 想快速查看沿 3 方向加载的荷载和位移，在「ODB 后处理」发现模型并读取结构，进入「输出与计算设置 → 选择输出变量 → 仅 U3 + RF3」。保存后确认「数据 2 · 静图 0 · GIF 0」，再点「运行后处理」。需要图片时，可为不同变量分别勾选逐帧极值、末帧静图和 GIF。旧工作区默认沿用完整输出。[输出示例和文件位置](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
 

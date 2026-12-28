@@ -192,6 +192,39 @@ def test_workbook_width_matches_direct_read_and_skipped_errors_stay_local(tmp_pa
     assert failed.value.code == "RESULT_PREVIEW_FAILED"
 
 
+def test_http_damaged_tail_never_returns_or_caches_a_partial_page(tmp_path):
+    path = tmp_path / "写入中.xlsx"
+    namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    sheet = f'<worksheet xmlns="{namespace}"><sheetData>' + '<row><c><v>7</v></c></row>' * 2000
+
+    def write_sheet(xml):
+        with ZipFile(path, "w") as archive:
+            archive.writestr("xl/worksheets/sheet1.xml", xml)
+
+    with running_control_plane(tmp_path / "profile") as runtime:
+        def read(status=200, **opts):
+            response = _post(runtime, "/api/v1/result-previews", request(path) | opts)
+            assert response[0] == status
+            data = json_response(response)
+            if status == 422:
+                assert data["error"]["code"] == "RESULT_PREVIEW_FAILED"
+                assert "重新选择文件" in data["error"]["message"] and "rows" not in data
+            return data
+
+        path.write_bytes(b"incomplete")
+        read(422)
+        write_sheet('<?xml version="1.0" encoding="unknown-xlsx-codec"?>' + sheet + '</sheetData></worksheet>')
+        read(422)
+        write_sheet(sheet + '<row><c><v>8')
+        first = read()
+        assert first["rows"] == [["7"]] * 3
+        for _ in range(2):
+            read(422, fileRevision=first["fileRevision"], lastPage=True)
+        write_sheet(sheet + '<row><c><v>8</v></c></row></sheetData></worksheet>')
+        assert read(409, fileRevision=first["fileRevision"], lastPage=True)["error"]["code"] == "RESULT_PREVIEW_CHANGED"
+        assert read(fileRevision=read()["fileRevision"], lastPage=True)["rows"] == [["7"], ["7"], ["8"]]
+
+
 def test_cache_bounds_eviction_and_parallel_readers():
     cache = TablePreviewCache(max_pages=2, max_bytes=512)
 

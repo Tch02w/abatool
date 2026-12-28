@@ -819,11 +819,14 @@ def preview_result(
             "文件含有无法解码的文字。请检查源文件的编码，或另存为 UTF-8 后重试。",
             details={"path": str(path), "reason": str(exc)},
         ) from exc
-    except (OSError, ValueError, IndexError, KeyError, BadZipFile, ParseError, csv.Error) as exc:
+    except (OSError, ValueError, LookupError, BadZipFile, ParseError, EOFError, zlib.error, csv.Error) as exc:
+        message = "无法读取结果预览"
+        if suffix == ".xlsx" and not isinstance(exc, OSError):
+            message = "无法解析 Excel 工作簿。请确认文件已写完且能正常打开，再重新选择文件。"
         raise ApiProblem(
             422,
             "RESULT_PREVIEW_FAILED",
-            "无法读取结果预览",
+            message,
             retryable=True,
             details={"path": str(path), "reason": str(exc)},
         ) from exc

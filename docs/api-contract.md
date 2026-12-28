@@ -114,6 +114,8 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、�
 
 ### Excel 工作表预览（F021）
 
+工作簿的压缩包、XML 或共享文本无法解析时返回 422 `RESULT_PREVIEW_FAILED`。错误消息提示确认文件写完后重新选择。失败请求不会写入相邻页缓存。已返回的首页只代表所读范围，不能据此判断后续页完整。读取期间或重新请求时版本已变化仍返回 409 `RESULT_PREVIEW_CHANGED`。
+
 `POST /api/v1/result-previews` 接受已读取结果目录 `root`、所选文件 `path` 和原有的可选行数上限 `maxRows`。XLSX 可附带 `worksheet` 精确选择工作表。省略时读取工作簿顺序中的第一张可见数据表。表格响应保留 `headers`、`rows`、`truncated`，并为 XLSX 附带可见数据表名称数组 `worksheets` 和当前名称 `selectedWorksheet`。旧式仅含单张表 XML 的文件仍可按默认方式读取，返回空名称数组和 `null`。CSV、文本和图像的原有响应字段不变。
 
 隐藏表、深度隐藏表和图表页不在可选范围。空工作表返回空的表头与行。名称不可用时返回 422 `RESULT_WORKSHEET_UNAVAILABLE`。工作簿没有可见数据表、数据关系损坏或无法读取时返回 422 `RESULT_PREVIEW_FAILED`。非 XLSX 文件指定工作表或传入无效名称类型时返回 400 `INVALID_RESULT_WORKSHEET`。选择表使用工作簿内部关系，文件路径仍按原有结果根目录限制校验。

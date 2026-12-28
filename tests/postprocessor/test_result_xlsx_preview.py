@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -153,19 +154,77 @@ def test_early_preview_closes_sheet_and_shared_string_parsers(tmp_path, monkeypa
     from modules.postprocessor import result_catalog
 
     path = workbook(tmp_path / "early.xlsx", '<row><c t="s"><v>0</v></c></row>' * 500, string_count=500)
-    parsers = []
-    original = result_catalog._xml_events
+    readers = []
+    original = result_catalog._xml_items
 
-    def observe(stream):
-        events = original(stream)
-        parsers.append(events)
-        return events
+    def observe(*args):
+        items = original(*args)
+        readers.append(items)
+        return items
 
-    monkeypatch.setattr(result_catalog, "_xml_events", observe)
+    monkeypatch.setattr(result_catalog, "_xml_items", observe)
     assert read_workbook_preview(path, 1).rows == [["载荷 N"]]
-    assert len(parsers) == 2
-    for events in parsers:
-        assert next(events, None) is None
+    assert len(readers) == 2
+    for items in readers:
+        assert next(items, None) is None
+
+
+@pytest.mark.parametrize("chunk_size", [1, 19, 16384])
+def test_block_boundaries_keep_complete_rows_and_shared_text(tmp_path, monkeypatch, chunk_size):
+    path = tmp_path / "分块.xlsx"
+    text = "受力图" * 2600
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/sharedStrings.xml", f'<sst xmlns="{NS}"><si><r><t>{text}</t></r>'
+                         '<r><t>&amp;末尾</t></r></si><si><t>不使用</t></si></sst>')
+        xml = (f'<?xml version="1.0" encoding="UTF-16"?><s:worksheet xmlns:s="{NS}">'
+               '<s:dimension ref="A1:AB7777"/><s:sheetData>'
+               '<s:row><s:c r="Z1"><s:v>7</s:v></s:c></s:row><s:row/>'
+               '<s:row r="5"><s:c r="AA5" t="s"><s:v>0</s:v></s:c>'
+               f'<s:c t="inlineStr"><s:is><s:t>{text}尾</s:t></s:is></s:c></s:row>'
+               '<s:row><s:c><s:f>1+2</s:f><s:v>3</s:v></s:c></s:row>'
+               '</s:sheetData><s:extLst><s:row r="99"/></s:extLst></s:worksheet>')
+        archive.writestr("xl/worksheets/sheet1.xml", xml.encode("utf-16"))
+    read = zipfile.ZipExtFile.read
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", lambda f, n=-1: read(f, min(chunk_size, n)))
+    last = read_workbook_preview(path, 3, row_offset=None)
+    assert last == read_workbook_preview(path, 3, row_offset=3)
+    assert last.row_offset == 3 and last.headers[-2:] == ["AA", "AB"]
+    assert last.rows == [[""] * 28, [""] * 26 + [text + "&末尾", text + "尾"], ["3"] + [""] * 27]
+
+
+@pytest.mark.parametrize("xml", [
+    "", "<worksheet", f'<worksheet xmlns="{NS}"><sheetData><row><c><v>1',
+    f'<worksheet xmlns="{NS}"><sheetData><row/></sheetData>',
+    f'<worksheet xmlns="{NS}"><sheetData/></worksheet><other/>',
+])
+def test_unfinished_xml_never_delivers_a_partial_tail(tmp_path, xml):
+    path = tmp_path / "damaged.xlsx"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", xml)
+    with pytest.raises(ElementTree.ParseError):
+        read_workbook_preview(path, 1, row_offset=None)
+
+
+def test_first_page_does_not_consume_the_sheet_or_its_metadata_tail(tmp_path, monkeypatch):
+    path = tmp_path / "long.xlsx"
+    xml = (f'<worksheet xmlns="{NS}"><sheetData>' + '<row><c><v>1</v></c></row>' * 5000 +
+           '</sheetData><extLst>' + 'x' * 500000 + '</extLst></worksheet>')
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", xml)
+    read = zipfile.ZipExtFile.read
+    sizes = []
+
+    def count(stream, n=-1):
+        block = read(stream, n)
+        sizes.append(len(block))
+        return block
+
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", count)
+    assert read_workbook_preview(path, 2).rows == [["1"], ["1"]]
+    assert 0 < sum(sizes) <= 16384
+    sizes.clear()
+    assert read_workbook_preview(path, 2, row_offset=None).row_offset == 4998
+    assert sum(sizes) < len(xml) // 3
 
 
 def test_tail_skips_unused_shared_references_in_previous_page(tmp_path, monkeypatch):

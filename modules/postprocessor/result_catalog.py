@@ -8,12 +8,13 @@ import os
 import posixpath
 import zipfile
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from io import TextIOWrapper
 from itertools import islice
 from pathlib import Path
+from typing import BinaryIO
 from xml.etree import ElementTree
 
 from .result_assets import (
@@ -444,6 +445,9 @@ def read_text_preview(path: Path, max_bytes: int) -> tuple[str, bool]:
 
 
 def _excel_column_index(reference: str) -> int:
+    # The last cell of every skipped row contributes to the preview width.
+    if len(reference) > 1 and "A" <= reference[0] <= "Z" and reference[1].isdigit():
+        return ord(reference[0]) - ord("A")
     letters = ""
     for character in reference:
         if not character.isalpha():
@@ -471,20 +475,14 @@ def _read_preview_shared_strings(
     if not required:
         return {}
     found: dict[int, str] = {}
-    with archive.open("xl/sharedStrings.xml") as stream, closing(_xml_events(stream)) as events:
-        first = next(events, None)
-        if first is None:
-            raise ValueError("工作簿共享文本表为空。")
-        _, root = first
+    with archive.open("xl/sharedStrings.xml") as stream, closing(_xml_items(stream, main_ns, "sst")) as items:
         index = 0
-        for event, item in events:
-            if event != "end" or item.tag != f"{{{main_ns}}}si":
+        string_tag = f"{{{main_ns}}}si"
+        for item in items:
+            if item.tag != string_tag:
                 continue
             if index in required:
                 found[index] = "".join(node.text or "" for node in item.iter(f"{{{main_ns}}}t"))
-            # Clearing alone leaves an empty element per workbook string in the root.
-            root.remove(item)
-            item.clear()
             index += 1
             if len(found) == len(required):
                 return found
@@ -545,41 +543,72 @@ def _visible_worksheets(archive: zipfile.ZipFile, main_ns: str) -> dict[str, str
     return visible
 
 
-def _xml_events(stream):
-    # Close early previews explicitly. Otherwise iterparse's iterator class can
-    # hold the suspended generator and its buffered XML until a later GC cycle.
-    return ElementTree.iterparse(stream, events=("start", "end"))
+def _xml_items(stream: BinaryIO, main_ns: str, part: str) -> Generator[ElementTree.Element]:
+    """Yield complete worksheet rows or shared strings without per-cell Python events."""
+    # Keep a reference to the document element while the native TreeBuilder
+    # is still parsing. The wrapper is never fed to the XML parser, so the
+    # declaration, namespaces and single-root checks apply to the original XML.
+    tree = ElementTree.TreeBuilder()
+    document = tree.start("preview", {})
+    parser = ElementTree.XMLParser(target=tree)
+    root_tag = f"{{{main_ns}}}{part}"
+    data_tag = f"{{{main_ns}}}sheetData"
+    parent = None
+    while True:
+        block = stream.read(16 * 1024)
+        if block:
+            parser.feed(block)
+        else:
+            tree.end("preview")
+            parser.close()
+        if len(document) == 0:
+            continue
+        root = document[0]
+        if parent is None:
+            if root.tag != root_tag:
+                if part == "worksheet":
+                    raise ValueError("所选工作表的内容不是数据工作表。")
+                raise ValueError("工作簿共享文本表无效。")
+            if part == "worksheet":
+                parent = root.find(data_tag)
+                if parent is None:
+                    if not block:
+                        return
+                    continue
+                dimension = root.find(f"{{{main_ns}}}dimension")
+                if dimension is not None:
+                    yield dimension
+            else:
+                parent = root
+        # A sibling proves that the preceding element is closed. A block
+        # boundary alone proves nothing, even in the middle of rich text.
+        done = not block or (parent is not root and root[-1] is not parent)
+        count = len(parent) if done else len(parent) - 1
+        if count > 0:
+            complete = parent[:count]
+            del parent[:count]
+            yield from complete
+            del complete
+        if done:
+            return
 
 
 def _worksheet_window(
-    events, main_ns: str, max_rows: int, offset: int | None,
+    items: Iterable[ElementTree.Element], main_ns: str, max_rows: int, offset: int | None,
     preceding: deque[tuple[int, int, list[ElementTree.Element | None]]] | None = None,
 ) -> tuple[list[ElementTree.Element | None], int, int]:
     """Keep the requested window and optionally a bounded tail for back navigation."""
-    if next(events)[1].tag != f"{{{main_ns}}}worksheet":
-        raise ValueError("所选工作表的内容不是数据工作表。")
     start = offset or 0
     last = maximum_column = 0
     rows: list[ElementTree.Element | None] = []
-    sheet_data = None
     cell_tag = f"{{{main_ns}}}c"
-    data_tag = f"{{{main_ns}}}sheetData"
     dimension_tag = f"{{{main_ns}}}dimension"
     row_tag = f"{{{main_ns}}}row"
-    for event, node in events:
-        if node.tag == data_tag:
-            if event == "end":
-                break
-            sheet_data = node
-        if event != "end":
-            continue
+    for node in items:
         if node.tag == dimension_tag:
             maximum_column = _excel_column_index(node.get("ref", "A1").split(":")[-1])
-        if node.tag != row_tag or sheet_data is None:
+        if node.tag != row_tag:
             continue
-        # Remove completed nodes from their parent. Clearing their text alone
-        # leaves a reference per skipped row for a long sheet.
-        sheet_data.remove(node)
         number = int(node.get("r", last + 1))
         if not last < number <= 1_048_576:
             raise ValueError("工作表行号无效或顺序错误。")
@@ -599,13 +628,14 @@ def _worksheet_window(
         if offset is None and number > start + max_rows:
             # Match the normal offset reader's one-row lookahead, including
             # columns first encountered at the start of the next page.
-            if preceding is not None and start and number == start + max_rows + 1 and len(rows) == max_rows:
-                if (maximum_column + 1) * max_rows <= 16_384:
-                    preceding.append((start, maximum_column, rows + [node]))
+            if (preceding is not None and start and number == start + max_rows + 1
+                    and len(rows) == max_rows and (maximum_column + 1) * max_rows <= 16_384):
+                preceding.append((start, maximum_column, rows + [node]))
             start = ((number - 1) // max_rows) * max_rows
             rows.clear()
         # Jump gaps arithmetically, even if the last cell is on row 1048576.
-        rows.extend([None] * (min(number - 1 - start, max_rows) - len(rows)))
+        if number > start + len(rows) + 1:
+            rows.extend([None] * (min(number - 1 - start, max_rows) - len(rows)))
         if len(rows) < max_rows:
             rows.append(node)
         if offset is not None and len(rows) == max_rows:
@@ -667,8 +697,8 @@ def read_workbook_preview(
         selected = worksheet if worksheet is not None else next(iter(visible), None)
         sheet_path = visible[selected] if selected is not None else "xl/worksheets/sheet1.xml"
         recent = deque(maxlen=3) if preceding is not None and row_offset is None else None
-        with archive.open(sheet_path) as stream, closing(_xml_events(stream)) as events:
-            nodes, maximum_column, start = _worksheet_window(events, main_ns, max_rows, row_offset, recent)
+        with archive.open(sheet_path) as stream, closing(_xml_items(stream, main_ns, "worksheet")) as items:
+            nodes, maximum_column, start = _worksheet_window(items, main_ns, max_rows, row_offset, recent)
         shared: dict[int, str] = {}
         headers, rows = _worksheet_values(nodes, maximum_column, main_ns, archive, shared)
         if recent and preceding is not None:
@@ -703,8 +733,8 @@ __all__ = [
     "format_file_size",
     "index_diagnostic_record",
     "preview_row_limit",
-    "read_csv_preview",
     "read_csv_page",
+    "read_csv_preview",
     "read_text_preview",
     "read_workbook_preview",
     "read_xlsx_preview",

@@ -8,7 +8,13 @@
 
 旧版 bdbed97 使用 `GPTWork/scan-1228` 的两份既有 ODB 测试副本，保留 480 × 360 桩身位移静图及混凝土 Mises 全程动画，仅从 U3 和位移逐帧极值变为只取 U3。见 `R1229b-prior`，两次均启动绘图。最初脚本在 `R1229a-prior` 用错历史队列编号，启动后台前失败。核对历史 SQLite 的 operation_id 后修正。两份源副本 SHA-256 已在验收前后比对，临时目录均在 G 盘，未提交求解。
 
-续接点为新版成品复用、强制重绘、原生窗口与数据内容校验。旧版基线和专项回归均已退出。
+新版 [b3cff7f 免安装包](../../05-development/RELEASE.md#开发机候选包-b3cff7f) 在同一组分别运行旧配置、加选、减选及更换变量，四批均无绘图进程。强制重扫启动两个进程重绘，重启后命中新绘制的原批次。[八批计时和校验](../../06-testing/VALIDATION.md#保留图像更换数据的双模型对照)对应 `R1229b-prior`、`R1229b-current`、`R1229b-render`、`R1229b-again` 及 `review-8.json`。各轮 `closed.json` 均为退出码 0 且已移除运行描述文件，`verified-sources.json` 记录源副本核验。
+
+同目录 `native-748865d4` 中，`real.json`、`ui.log`、`buttons.json`、`verified.json`、`review.json` 和 `only-ui-log.txt` 记录了八页导航、按钮位置、两次真实原生队列和图表核对。六列标题及本机行初始和刷新三次的记录见 `resource-rows.json`。四次选中状态、行标识、坐标 (313, 308)、宽高 1443 × 52 和表头位置均一致。仅验证了当前屏幕下的本机行。
+
+独立配置的随包自检见 `selfcheck/run-554b996/workbench-check-a140fc1419e94493b3b66f6f181927d1/report.json`。两个原生窗口、私有后台及检查进程均已退出。文档导航、安装清单和发布说明共 76 项检查通过，见 `docs-final/result.xml`。10 份过程脚本经摘要复核归档到 `GPTWork/Temp/visual-keys-1229-tools`，回放时按 `test-tools.json` 还原相对路径，更换运行与核验脚本中的批号，保留原证据目录。
+
+下一步在具备条件的独立 Windows 设备核对无开发工具启动、不同显示缩放下的选择窗口与远程连接中断恢复。首次绘制和新增数据需实读时应分阶段计时。仍保留 PySide6 回退入口。
 
 ## Excel 首次读取末页
 

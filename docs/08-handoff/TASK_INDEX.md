@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 TASK-002 [只换数据时复用原图](ACTIVE_TASKS/TASK-002-migration.md#只换数据时复用原图)跟踪数据勾选、图像索引兼容、双模型图表核对和原生界面验收。
+2026-12-29 TASK-002 [只换数据时复用原图](ACTIVE_TASKS/TASK-002-migration.md#只换数据时复用原图)已核对旧索引兼容、强制重绘和重启复用。[双模型八批和原生更换数据](../06-testing/VALIDATION.md#保留图像更换数据的双模型对照)记录实际计时、表格及图像核对。
 
 2026-12-29 TASK-002 [Excel 首次读取末页](ACTIVE_TASKS/TASK-002-migration.md#excel-首次读取末页)记录分块解析与源码对照。[免安装版验收](ACTIVE_TASKS/TASK-002-migration.md#分块读取成品验收)已核对异常工作簿恢复、连续百万行表、240 轮往返和八页导航。
 

@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 b3cff7f
+
+2026-12-29。Windows x64 免安装目录为 `GPTWork/release-win-x64-49d0389deb2f/AbaqusTools`，源码为干净提交 `b3cff7f3ba2700a764f3ec6195adea278bbcb102`，清单 SHA-256 为 `69fcfade8abeb2b3961c0de110e1653cd544f21a072fcd117091fbf0180c8c0c`。开发机 Windows PowerShell 5.1 随包检查通过 1,704 份文件、7 项依赖、八页导航和正常退出。另用原生窗口和随包后台完成[按变量输出及图像复用](../06-testing/VALIDATION.md#保留图像更换数据的双模型对照)。本轮未重新制作安装器或执行正式签名。安装升级记录仍以 e9c5f18 为准。
+
 ## 开发机候选包 bdbed97
 
 2026-12-29。源码提交 `bdbed976b698df30ea657eee76eb1340ddde5840` 的 Windows x64 目录为 `GPTWork/release-win-x64-c6f00113493a/AbaqusTools`。清单 SHA-256 为 `a63403a726881b403731ed18724abc3b61d576ea15e104797333650868761e3b`。Windows PowerShell 5.1 的随包检查通过 1,704 个文件、7 项依赖、8 个页面导航和退出检查。详见[工作表实测](../06-testing/VALIDATION.md#excel-分块读取实测)及[原生窗口](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#分块读取成品验收)。本次核对免安装版。上次安装升级验证的源码为 e9c5f18。

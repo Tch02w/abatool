@@ -1,6 +1,12 @@
 # Windows 安装、升级与卸载（F026）
 
-## 开发机候选包 52ce77a
+## 开发机候选包 dc7aec0
+
+Windows x64，0.1.0，未签名。安装文件为 `GPTWork/installer-win-x64-c486e7106438/AbaqusTools-0.1.0-win-x64-setup.exe`，127039804 字节，SHA-256 为 `e187dfa21f8df14728f2b0e6a641ed3f29de070e57d8ad0cfe9785c4431624c5`。未上传 GitHub Releases。
+
+相同负载使用独立测试标识从 52ce77a 升级，完成八项安装生命周期及中文向导。1,704 份文件（含清单）、67 份说明与 1,476 个本地链接通过核对。已检查运行中保护、数据保留、控制面启动及卸载后的登记与快捷方式清除。正式安装标识、签名信誉及独立无 SDK 机器仍待验证。[实测记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理候选包) · [免安装包](RELEASE.md)
+
+## 历史候选包 52ce77a
 
 Windows x64，0.1.0，未签名。位置为 `GPTWork/installer-win-x64-3ec3b70d4239/AbaqusTools-0.1.0-win-x64-setup.exe`，127030401 字节，SHA-256 为 `58feca2170e4e7c5c62ef97c3ce6f3fa18b4af2e595cfe42b76911bbe8e9833f`。该文件仅供本机候选验收，未上传 GitHub Releases。
 

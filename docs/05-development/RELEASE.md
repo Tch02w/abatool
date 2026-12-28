@@ -1,6 +1,10 @@
 # Windows 发布构建（F026）
 
-## 开发机候选包 52ce77a
+## 开发机候选包 dc7aec0
+
+Windows x64 免安装入口为 `GPTWork/release-win-x64-d9f8b9622c30/AbaqusTools/AbaqusTools.WinUI.exe`。源提交 `dc7aec0c1f7b12acfa1cc5e1eba5a279b5b6262a`，清单 SHA-256 为 `68a23d2ca61129c8d37de56f32298acfba0cb974d2ee0b52da5d220d2a998436`。本机的 `GPTWork/render-flow-1229/package-verified.json` 与 `probe.log` 核对 1,703 份负载、22 个工作脚本、1,476 个本地链接及 7 项检查。实窗完成八页导航、两份动画同批提取和日志验证。待独立无 SDK 机器验收。[开发机记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理候选包) · [安装程序](INSTALLATION.md) · [使用手册](../repowiki/user-guide.md)
+
+## 历史候选包 52ce77a
 
 Windows x64 免安装入口为 `GPTWork/release-win-x64-5d3c2322d4e3/AbaqusTools/AbaqusTools.WinUI.exe`。源提交 `52ce77a58ce4777ce4cd973e863a00151803fffc`，清单 SHA-256 为 `e8a3d323098e3b91d3e7c3a48017aeb9adcc94dd78b286f24529d7a8b679851d`。本机文件回执 `GPTWork/fields-1229/package-verified.json`，另见同目录 `probe.log`。核对 1,703 份负载、22 个 Abaqus 脚本和 7 项随包检查。程序已在开发机运行，覆盖八页导航、按变量同批输出、日志和分组色标。独立无 SDK 机器仍待验。[原生窗口与双模型实测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#预扫描候选包与整体验收) · [安装候选](INSTALLATION.md) · [使用手册](../repowiki/user-guide.md)
 

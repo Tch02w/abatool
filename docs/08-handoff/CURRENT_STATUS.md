@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 [dc7aec0 开发机候选](ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理候选包)已完成原生八页导航、双变量动画及[安装升级](../05-development/INSTALLATION.md)验收。两份 GIF 各 101 个不同画面，实窗显示整段动画用时和逐项累计用时。独立净机与[正式切换条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)仍待核验。
+
 2026-12-29 [多变量图像整理](ACTIVE_TASKS/TASK-002-migration.md#多变量图像整理与取消)完成两份 ODB 工程副本的全量与 1500 × 1000 自选对照。保留原色标、帧序、时长和画面。GIF 编码或校验时可通过控制器停止。详见[耗时口径](../repowiki/postprocessor.md#怎样看首次绘图的耗时)。
 
 2026-12-29 [52ce77a 候选包](ACTIVE_TASKS/TASK-002-migration.md#预扫描候选包与整体验收)已在开发机通过八页导航、本机资源刷新、按变量选择、双模型同组输出、手动及自动色标和[安装升级](../05-development/INSTALLATION.md)。双模型强制重扫 92.005 秒，同配置完整命中 0.911 秒，后者没有启动 Abaqus。两次结果均与基准图像一致。1,726 项回归、13 个子检查和独立 Qt 启动测试通过。独立净机和[正式切换条件](../06-testing/COMPLETION_AUDIT.md#原生主流程和输出选择)尚未全部核验。

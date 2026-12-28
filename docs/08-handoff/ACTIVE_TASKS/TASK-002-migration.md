@@ -23,7 +23,27 @@ G 盘 `GPTWork/scan-1228` 的 `desktop-56bf95cf/fixture/GJA-1-R_U100D.odb` 和 `
 
 使用项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_compatibility_api.py tests/control_plane/test_live_parallelism.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_postprocess_group_queue_http.py tests/winui -q`，597 项通过。覆盖补读、切换加载集、强制重扫、摘要损坏、缺场、取消、源文件变化、时间轴和纵筋标签冲突。复现冲突可执行 `pytest tests/postprocessor/test_prescan_reuse.py -k "mismatched or conflicting"`，应报明确错误且不保存拼接结果。纵筋标签冲突为模拟测试。
 
-测试目录 `GPTWork/reuse-1228` 内的 `reg2.xml`、`src/r1/comparison.json`、`src/r1/verified.json` 和各请求的 `*-child.json` 记录结果。原测试副本前后完整散列一致。分组后台及回归进程均已退出。未启动求解。待核查自包含包内的补读、静图和动画组合，并继续阶段 7 独立环境验收。
+测试目录 `GPTWork/reuse-1228` 内的 `reg2.xml`、`src/r1/comparison.json`、`src/r1/verified.json` 和各请求的 `*-child.json` 记录结果。原测试副本前后完整散列一致。分组后台及回归进程均已退出。未启动求解。后续包内检查见下节。
+
+### 预扫描复用候选包与原生实测
+
+2026-12-28。已推送[代码 767c92d](https://github.com/Tch02w/abatool/commit/767c92d678e826db8fb13c7937c09bcf5effddb9) 到 GitHub main。干净工作树通过项目虚拟环境运行 `packaging/build_release.py --no-restore`，得到 `GPTWork/release-win-x64-661282e4cdfa/AbaqusTools`。以下相对路径均在 `GPTWork/reuse-1228`。核对清单 1,702 项的长度与 SHA-256、1,363 处本地文档链接和三份 worker 脚本。包内后台自检七项通过。见 `package-verified.json`、`probe.log`。这是开发机自包含测试包，未作为正式安装程序发布。
+
+冻结后台提交同一批两个实际副本，3 次均命中结构缓存，均重新生成所选数据。以下为子操作耗时，单位秒。
+
+| 选择 | 预扫描 | 提取与渲染 | 后台总计 |
+|---|---:|---:|---:|
+| U3、RF3 已有记录 | 0.081 | 0.823 | 1.168 |
+| U3、RF3、CFN3 已有记录，新增 U2 | 24.087 | 0.688 | 25.007 |
+| RF3、CFN3、桩身位移静图、混凝土 Mises 应力 GIF，所需变量已有记录 | 0.054 | 39.218 | 39.481 |
+
+见 `frozen/pack1/comparison.json` 和 `verified.json`。六份工作簿中的所选加载点和历程表与 CSV 逐单元格核对，加载点对照默认完整输出，CFN3 对照独立验过的原始历程。混合请求与上轮 `scan-1228/frozen/end1` 的两张静图和两个 GIF 逐字节一致，实际组色标相同。此次没有复用渲染帧。
+
+WinUI 在两个独立桌面启动及重开，各访问八个页面，首次 10 项、重开 7 项检查通过，包括队列勾选、模型筛选和仅加载点预设。使用 G 盘占位文件测试发现和勾选，见 `package-59f5f83b/verified.json`。
+
+另从未注入驱动的成品窗口读取 GJA-1-R_U100D 测试副本。通过 UI 自动化点击发现、读取结构、选择输出和运行后处理。第一次「仅 U3 + RF3」用时 12.603 秒。第二次保留原选择，勾选 U2、CFN3，用时 10.886 秒。两次窗口均显示已发布 1 个结果目录。第二次在窗口实际读取到带时间戳的「按变量复用 RF3、U3，仅补读 H_CFN3、U2」。两轮分别核对 101 帧加载点，第二轮另核对 505 条 CFN3 历程。两份工作簿对应数据表和 CSV 一致，未生成图像。见 `native-67efddf9/verified.json`、`comparison.json`、`extend-ui-log.txt`。
+
+后台、窗口和测试进程均已结束。三个窗口均正常关闭，连接描述文件已移除，真实副本完整 SHA-256 未改变。六份过程脚本按散列归档至 `GPTWork/Temp/reuse-1228-ui` 和 `GPTWork/Temp/reuse-1228-native`，见 `package-tools.json` 与 `native-tools.json`。本轮未进行物理断网、系统关机、独立净机和真实 GPU/MPI 求解。下一项性能验证应分别记录 CAE 出帧与 GIF 编码耗时，检查可否安全复用同一视角、分辨率和色标下的帧。默认入口切换仍按[阶段 7](../../winui-migration.md#阶段-7整体验收与切换评审p0)。
 
 ## 结构读取提速与单次重扫
 

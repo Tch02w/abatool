@@ -2,6 +2,8 @@
 
 ## 原生主流程和输出选择
 
+2026-12-28 [成品窗口按变量补读](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#预扫描复用候选包与原生实测)通过。单模型通过 WinUI 操作产生两批仅数据结果，核对实际工作簿和窗口日志。双模型混合静图与动画通过冻结后台提交，逐文件与原图比较。两类验证各自独立。
+
 2026-12-28 已核对[第二阶段真实环境](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)、[第三阶段并发与性能](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)和[按变量输出](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f030)。使用 GitHub 仓库中的 [Wiki](../repowiki/README.md) 交接开发和操作说明。下方各日期为当时版本范围，最终切换仍按[迁移验收清单](../winui-migration.md#阶段-7整体验收与切换评审p0)执行。开发机测试、回环 SSH 和模拟故障均未代替独立净机、物理断网、真实异常作业和系统关机验收。
 
 ## SSD 输入保护与随包说明

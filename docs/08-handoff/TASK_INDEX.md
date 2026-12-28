@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-28 TASK-002 [预扫描复用候选包与原生实测](ACTIVE_TASKS/TASK-002-migration.md#预扫描复用候选包与原生实测)记录三次双模型请求及从 WinUI 勾选到两份工作簿的验证，列出对应的进程退出和文件校验记录。
+
 2026-12-28 TASK-002 [自选变量预扫描复用](ACTIVE_TASKS/TASK-002-migration.md#自选变量预扫描复用)（F017、F020、F022、F030）完成源码版回归、加载点和历程补读、分组静图及强制重扫比对。[实测数据](ACTIVE_TASKS/TASK-002-migration.md#双模型分组对照)
 
 2026-12-28 TASK-002 [结构提速候选包](ACTIVE_TASKS/TASK-002-migration.md#结构提速候选包)记录代码提交、随包清单及双模型实测。

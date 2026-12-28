@@ -1,6 +1,12 @@
 # Windows 安装、升级与卸载（F026）
 
-## 开发机候选包 a79910d
+## 开发机候选包 76b8c80
+
+Windows x64，0.1.0，未签名。安装包位于 `GPTWork/installer-win-x64-1bf6b0d93acb/AbaqusTools-0.1.0-win-x64-setup.exe`，127063558 字节，SHA-256 为 `5c7c8cf92a444045cd550c922e022062c17dd8e4326d11a20fa7aaa6d404f45d`。未上传 GitHub Releases。
+
+开发机使用同一负载和独立测试标识，从 a79910d 升级到 76b8c80。已验证目录保护、首次安装、占用拦截、升级、安装后启动与关闭、卸载和数据保留，共八项。升级前两项、卸载前十五项测试数据摘要保持一致。没有替换正式安装。此轮没有重验交互向导、正式标识或独立净机。[验收记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#成品归档验收) · [免安装包](RELEASE.md)
+
+## 历史候选包 a79910d
 
 Windows x64，0.1.0，未签名。候选位于 `GPTWork/installer-win-x64-bc0c88cb93d8/AbaqusTools-0.1.0-win-x64-setup.exe`，127049826 字节，SHA-256 为 `41e6ddb8b82ea7935a1bc85c1d4fd05fa7f6a5d168c2f8968b9d46d0b03d400e`。未上传 GitHub Releases。
 

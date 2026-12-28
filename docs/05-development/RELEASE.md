@@ -1,6 +1,12 @@
 # Windows 发布构建（F026）
 
-## 开发机候选包 a79910d
+## 开发机候选包 76b8c80
+
+Windows x64 免安装入口为 `GPTWork/release-win-x64-08c3e59d1ce0/AbaqusTools/AbaqusTools.WinUI.exe`。源码提交 `76b8c801298e9efc39dae88cd428c727f0f23ac2`，清单 SHA-256 为 `ac80f788979cd9fe19b79506a364d45f5256cbde0bad482b1981fd6eb4821192`。已核对 1,703 份文件（另有清单）、86 份 Markdown 中的 1,537 处本地链接、22 份工作脚本与 7 项随包自检。
+
+本版重点验证「作业概览」中的恢复和取消归档。启动后可按[用户手册](../repowiki/user-guide.md)操作。见[成品归档验收](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#成品归档验收)和[安装升级](INSTALLATION.md)。独立无 SDK 的 Windows 环境仍待验证。
+
+## 历史候选包 a79910d
 
 Windows x64 免安装入口为 `GPTWork/release-win-x64-f207eca1d63c/AbaqusTools/AbaqusTools.WinUI.exe`。源提交 `a79910d9d895fa4ecf9d0b5506393d8cca44ef3b`，清单 SHA-256 为 `ebfcb3f38594509ac248f0bbb112af984c8d6ceb2d3748f2c3556489c0b70829`。已核对 1,703 份文件、1,510 处本地链接、22 份工作脚本及 7 项随包自检。开发机上仅保留系统搜索路径，逐项核对加载的 105 个包内模块。该测试不覆盖独立无 SDK 设备。详见[八页运行和模块来源](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#目录包和安装)、[安装程序](INSTALLATION.md)和[使用手册](../repowiki/user-guide.md)。
 

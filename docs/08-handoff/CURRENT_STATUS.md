@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-29 [归档恢复与清理保护](ACTIVE_TASKS/TASK-002-migration.md#恢复归档时的文件保护和读取次数)已通过双进程中断和 2 GiB 合成文件恢复检查。归档取消增加操作编号核对，220 项定向检查通过，待成品复验。
+2026-12-29 [76b8c80 成品归档验收](ACTIVE_TASKS/TASK-002-migration.md#成品归档验收)通过 2 GiB 合成文件恢复、取消与旧请求拦截、双客户端中断重开、遗漏通知和[隔离安装升级](../05-development/INSTALLATION.md)。220 项归档相关检查、102 项自选输出及计算资源检查通过。最新[免安装候选包](../05-development/RELEASE.md)已在开发机核验。正式切换仍见[未完成条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。
 
 2026-12-29 [a79910d 成品与持续回放](ACTIVE_TASKS/TASK-004-ui-interaction.md#日志持续回放与成品验收)完成 43,700 条模拟记录、原生窗口、六列资源表、精简路径启动、隔离安装升级与整套回归。1,744 项及 13 个子检查通过，旧版 Windows 启动另验 1 项。见[免安装包](../05-development/RELEASE.md)、[安装包](../05-development/INSTALLATION.md)及[未完成条件](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。
 

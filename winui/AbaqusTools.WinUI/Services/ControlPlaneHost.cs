@@ -1758,6 +1758,19 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         string itemId, CancellationToken cancellationToken = default) =>
         ControlLocalQueueAsync(new LocalQueueControlRequest { Action = "retryArchive", ItemIds = [itemId] }, cancellationToken);
 
+    public Task<LocalQueueRuntimeSnapshot> CancelLocalArchiveAsync(
+        LocalJobRuntimeOperation target, CancellationToken cancellationToken = default)
+    {
+        if (!target.Active || target.Phase != "archiving" || string.IsNullOrWhiteSpace(target.AttemptId)
+            || string.IsNullOrWhiteSpace(target.ArchiveOperationId))
+            throw new ControlPlaneException("无法核对当前归档编号，请刷新或更新后台后重试。");
+        return ControlLocalQueueAsync(new LocalQueueControlRequest
+        {
+            Action = "cancelArchive", ItemIds = [target.ItemId],
+            AttemptId = target.AttemptId, ArchiveOperationId = target.ArchiveOperationId,
+        }, cancellationToken);
+    }
+
     private async Task<LocalQueueRuntimeSnapshot> ControlLocalQueueAsync(
         LocalQueueControlRequest request,
         CancellationToken cancellationToken)

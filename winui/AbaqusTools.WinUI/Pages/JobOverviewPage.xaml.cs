@@ -28,6 +28,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
     private ScrollViewer? _logScroll;
     private ScrollViewer? _staScroll;
     private bool _retryingArchive;
+    private LocalJobRuntimeOperation? _cancellingArchive;
     private long _snapshotRequest;
     private long _jobViewRevision;
     private readonly RuntimeLogUpdateState _runtimeLog;
@@ -315,7 +316,9 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         ArchiveStatusText.Visibility = string.IsNullOrWhiteSpace(item.ArchiveStatus) ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(ArchiveStatusText, item.ArchiveDetailsDisplay);
         var progress = operation?.Progress ?? 0;
-        ProgressSummaryText.Text = operation is null
+        var sendingCancellation = operation is { Active: true, Phase: "archiving" }
+            && _cancellingArchive?.ArchiveOperationId == operation.ArchiveOperationId;
+        ProgressSummaryText.Text = sendingCancellation ? "正在请求取消归档" : operation is null
             ? "—"
             : string.IsNullOrWhiteSpace(operation.Detail)
                 ? $"{progress}%"
@@ -335,7 +338,8 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         PauseResumeButton.Content = operation?.Paused is true ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation?.Active is true && !operation.IsArchiving;
         TerminateButton.Content = operation?.IsArchiving is true ? "取消归档" : "终止";
-        TerminateButton.IsEnabled = operation is { Active: true, Phase: not "archive_cancelling" };
+        TerminateButton.IsEnabled = operation is { Active: true, Phase: not "archive_cancelling" }
+            && !sendingCancellation;
         RetryArchiveButton.Visibility = item.ArchiveRecoveryAvailable ? Visibility.Visible : Visibility.Collapsed;
         RetryArchiveButton.IsEnabled = item.ArchiveRecoveryAvailable && operation?.Active is not true && !_retryingArchive;
         SetOutputButtons(item);
@@ -708,7 +712,9 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             return;
         }
         var jobName = remote?.Request.JobName ?? currentJob?.JobName ?? "作业";
-        var archiving = remote is null && _runtime?.Operations.FirstOrDefault(x => x.ItemId == currentJob?.ItemId)?.IsArchiving is true;
+        var localOperation = remote is null ? _runtime?.Operations.FirstOrDefault(x => x.ItemId == currentJob?.ItemId) : null;
+        var archiving = localOperation?.IsArchiving is true;
+        if (archiving && (_cancellingArchive is not null || localOperation!.Phase != "archiving")) return;
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -743,8 +749,14 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             {
                 return;
             }
-            var runtime = await App.Current.ControlPlane.TerminateLocalQueueItemsAsync(
-                [currentJob.ItemId]);
+            if (archiving)
+            {
+                _cancellingArchive = localOperation;
+                if (IsLoaded && _currentEntry?.Key == selectedKey) ApplyJob(_currentEntry);
+            }
+            var runtime = archiving
+                ? await App.Current.ControlPlane.CancelLocalArchiveAsync(localOperation!)
+                : await App.Current.ControlPlane.TerminateLocalQueueItemsAsync([currentJob.ItemId]);
             App.Current.MainWindow.ShowFeedback(archiving ? "已请求取消归档" : "已请求终止本机作业",
                 jobName, InfoBarSeverity.Informational);
             if (!IsLoaded || request != _snapshotRequest || _currentEntry?.Key != selectedKey)
@@ -759,6 +771,15 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         catch (Exception exception)
         {
             ShowActionError(archiving ? "取消归档失败" : "终止作业失败", jobName, exception);
+        }
+        finally
+        {
+            if (archiving)
+            {
+                _cancellingArchive = null;
+                if (IsLoaded && !App.Current.Session.IsClosing && _currentEntry?.Key == selectedKey)
+                    await RefreshAsync();
+            }
         }
     }
 

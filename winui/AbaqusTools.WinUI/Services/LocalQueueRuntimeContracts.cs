@@ -22,6 +22,14 @@ internal sealed class LocalQueueControlRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? ItemIds { get; init; }
 
+    [JsonPropertyName("attemptId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AttemptId { get; init; }
+
+    [JsonPropertyName("archiveOperationId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArchiveOperationId { get; init; }
+
     [JsonPropertyName("confirmationId")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ConfirmationId { get; init; }
@@ -242,6 +250,9 @@ public sealed class LocalJobRuntimeOperation
 
     [JsonPropertyName("archiveOnly")]
     public bool ArchiveOnly { get; init; }
+
+    [JsonPropertyName("archiveOperationId")]
+    public string ArchiveOperationId { get; init; } = string.Empty;
 
     [JsonIgnore]
     public bool IsArchiving => ArchiveOnly || Phase is "archiving" or "archive_cancelling";

@@ -107,6 +107,7 @@ class _RuntimeRecord:
             "active": self.active,
             "paused": self.paused,
             "archiveOnly": self.archive_only,
+            "archiveOperationId": self.archive_operation_id,
             "logs": list(self.logs),
         }
 
@@ -205,7 +206,7 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                 self._start(payload)
         elif action == "stop":
             self._stop(payload)
-        elif action == "terminate":
+        elif action in ("terminate", "cancelArchive"):
             self._terminate(payload)
         elif action == "previewTerminateAll":
             return self._preview_termination(payload)
@@ -300,7 +301,11 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         self._wake.set()
 
     def _terminate(self, payload: Mapping[str, Any]) -> None:
-        unknown = sorted(set(payload) - {"schemaVersion", "action", "itemIds"})
+        archive = payload["action"] == "cancelArchive"
+        allowed = {"schemaVersion", "action", "itemIds"}
+        if archive:
+            allowed.update(("attemptId", "archiveOperationId"))
+        unknown = sorted(set(payload) - allowed)
         if unknown:
             raise ApiProblem(400, "UNKNOWN_FIELDS", "本机作业终止请求包含未知字段")
         item_ids = payload.get("itemIds")
@@ -311,17 +316,28 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         requested = {item_id.strip() for item_id in item_ids if item_id.strip()}
         if not requested:
             raise ApiProblem(400, "EMPTY_ITEM_IDS", "请选择要终止的运行中作业")
+        if archive and (len(item_ids) != 1 or any(
+            not isinstance(payload.get(key), str) or not payload[key].strip()
+            for key in ("attemptId", "archiveOperationId")
+        )):
+            raise ApiProblem(400, "INVALID_ARCHIVE_TARGET", "取消归档需要一个作业、执行编号和归档编号")
         with self._lock:
             with self._scheduling.core.transaction():
                 def mark(_candidates, items):
                     records = []
                     for item in items:
                         if item.item_id in requested and (record := self._owned_cancellable(item)):
+                            if archive and (record.phase != "archiving"
+                                            or record.attempt_id != payload["attemptId"]
+                                            or record.archive_operation_id != payload["archiveOperationId"]):
+                                continue
                             self._mark_running_termination(item, record)
                             records.append(record)
                     return records
                 records = self.queue_service.runtime_transaction(mark)
             if not records:
+                if archive:
+                    raise ApiProblem(409, "ARCHIVE_TARGET_CHANGED", "原归档已结束或已变化，请核对当前状态后重新选择。")
                 raise ApiProblem(409, "NO_ACTIVE_LOCAL_JOBS", "所选作业当前没有可终止的本机执行")
             self._signal_terminations(records)
         self._wake.set()
@@ -659,6 +675,8 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                     return
                 if record.phase == "archive_cancelling":
                     return
+                if phase == "archiving" and not record.archive_operation_id:
+                    record.archive_operation_id = uuid4().hex
                 if record.paused:
                     if record.controller.cancel_requested or phase in {"archiving", "archive_cancelling"}:
                         record.paused = False

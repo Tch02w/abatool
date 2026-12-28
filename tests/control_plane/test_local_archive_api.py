@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,50 @@ from tests.control_plane.test_local_queue_runtime_api import (
     wait_until,
 )
 from tests.submitter.test_local_archive import archive_fixture
+
+
+def test_cancel_archive_cannot_stop_a_solve_and_checks_initial_archive_identity(tmp_path):
+    source, item = archive_fixture(tmp_path)
+    item.inp_path = str(source / "case.inp")
+    item.status, item.cores = STATUS_PENDING_RUN, 1
+    joblist = tmp_path / "joblist.json"
+    save_joblist_state([], [item], joblist)
+    solving, archiving = threading.Event(), threading.Event()
+    finish_solve, finish_copy = threading.Event(), threading.Event()
+
+    def runner(item, policy, controller, progress, log):
+        progress("solving", "运行中", 50, "")
+        solving.set()
+        assert finish_solve.wait(10) and not controller.cancel_requested
+
+        def observe(*args):
+            progress(*args)
+            archiving.set()
+            assert finish_copy.wait(10)
+
+        return _completed_result(item, source, "no solver fixture", "计算已完成", controller, observe)
+
+    with running_control_plane(tmp_path, joblist_path=joblist, local_job_runner=runner) as runtime:
+        try:
+            assert runtime_control(runtime, "start")[0] == 202
+            assert solving.wait(10)
+            operation, = runtime_snapshot(runtime)["operations"]
+            target = {"itemIds": [item.item_id], "attemptId": operation["attemptId"], "archiveOperationId": "old"}
+            assert runtime_control(runtime, "cancelArchive", **target)[0] == 409
+            finish_solve.set()
+            assert archiving.wait(10)
+            current, = runtime_snapshot(runtime)["operations"]
+            assert current["archiveOperationId"] and not current["archiveOnly"]
+            assert runtime_control(runtime, "cancelArchive", **target)[0] == 409
+            target["archiveOperationId"] = current["archiveOperationId"]
+            assert runtime_control(runtime, "cancelArchive", **target)[0] == 202
+        finally:
+            finish_solve.set()
+            finish_copy.set()
+        wait_until(lambda: not runtime_snapshot(runtime)["active"])
+        final, = runtime_snapshot(runtime)["queue"]["queueItems"]
+        assert final["status"] == STATUS_COMPLETED and final["archiveStatus"] == "归档已取消"
+        assert (source / "case.odb").read_bytes() == b"odb data"
 
 
 @pytest.mark.parametrize("fail", [False, True])

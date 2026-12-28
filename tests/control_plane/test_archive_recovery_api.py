@@ -45,8 +45,8 @@ def interrupted_fixture(tmp_path, monkeypatch, phase="prepared"):
     return source, item, store, joblist
 
 
-@pytest.mark.parametrize("whole_queue", [False, True])
-def test_http_archive_recovery_cancel_close_and_edit_guards_without_resolving(tmp_path, monkeypatch, whole_queue):
+@pytest.mark.parametrize("method", ["terminate", "whole_queue", "cancelArchive"])
+def test_http_archive_recovery_cancel_close_and_edit_guards_without_resolving(tmp_path, monkeypatch, method):
     source, item, store, joblist = interrupted_fixture(tmp_path, monkeypatch)
     before = source_bytes(source)
     entered, release = threading.Event(), threading.Event()
@@ -85,7 +85,19 @@ def test_http_archive_recovery_cancel_close_and_edit_guards_without_resolving(tm
                 assert result[0] == 409
             closing = api_request(runtime, "/api/v1/odb-upgrade-shutdown-check", method="POST", payload={})
             assert not json_response(closing)["safeToStop"]
-            if whole_queue:
+            if method == "cancelArchive":
+                operation = snapshot["operations"][0]
+                target = {"itemIds": [item.item_id], "attemptId": item.attempt_id,
+                          "archiveOperationId": operation["archiveOperationId"]}
+                assert target["archiveOperationId"]
+                for change in ({"archiveOperationId": "previous"}, {"attemptId": "previous"}):
+                    response = runtime_control(runtime, method, **(target | change))
+                    assert response[0] == 409 and "ARCHIVE_TARGET_CHANGED" in str(json_response(response))
+                for change in ({"archiveOperationId": ""}, {"itemIds": [item.item_id, "other"]}):
+                    assert runtime_control(runtime, method, **(target | change))[0] == 400
+                assert runtime_snapshot(runtime)["operations"][0]["phase"] == "archiving"
+                assert runtime_control(runtime, method, **target)[0] == 202
+            elif method == "whole_queue":
                 preview = json_response(runtime_control(runtime, "previewTerminateAll"))
                 assert preview["pending"] == [] and len(preview["running"]) == 1
                 assert preview["running"][0] == {"itemId": item.item_id, "attemptId": item.attempt_id,
@@ -104,7 +116,20 @@ def test_http_archive_recovery_cancel_close_and_edit_guards_without_resolving(tm
         assert row["status"] == STATUS_COMPLETED and row["archiveStatus"] == "归档已取消"
         assert runtime_snapshot(runtime)["operations"][0]["detail"] == "归档已取消"
         assert row["archiveRecoveryAvailable"] and source_bytes(source) == before
-        assert runtime_control(runtime, "retryArchive", itemIds=[item.item_id])[0] == 202
+        if method == "cancelArchive":
+            entered.clear()
+            release.clear()
+        try:
+            assert runtime_control(runtime, "retryArchive", itemIds=[item.item_id])[0] == 202
+            if method == "cancelArchive":
+                assert entered.wait(10)
+                next_op, = runtime_snapshot(runtime)["operations"]
+                assert next_op["attemptId"] == target["attemptId"]
+                assert next_op["archiveOperationId"] != target["archiveOperationId"]
+                assert runtime_control(runtime, method, **target)[0] == 409
+                assert runtime_snapshot(runtime)["operations"][0]["phase"] == "archiving"
+        finally:
+            release.set()
         wait_until(lambda: runtime_snapshot(runtime)["queue"]["queueItems"][0]["archiveStatus"] == "已归档", timeout=10)
         wait_until(lambda: not any(o["active"] for o in runtime_snapshot(runtime)["operations"]))
         final = runtime_snapshot(runtime)["queue"]["queueItems"][0]

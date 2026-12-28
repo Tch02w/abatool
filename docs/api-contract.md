@@ -192,6 +192,12 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 
 `remote-jobs` 的公开 DTO 结构保持兼容。收到成功文本后仍为 running（取消请求期间 cancelling），phase 说明正在确认，须 launcher/锁已停止且四种输出签名连续 3 次稳定才终结。数据检查不再凭进程连续消失判成功；稳定 5 次无成功证据返回 failed / `REMOTE_JOB_EXIT_UNCONFIRMED`。错误与非请求终止优先于成功，代码分别为 `ABAQUS_REMOTE_ERROR`、`REMOTE_JOB_TERMINATED`；不可读探测继续活动并重置确认。内部探针增加 launcher 创建时间、probe_complete、output_signature、DAT/MSG 尾部；它们不是新增公共请求字段。细节与连接中断/重启限制见 [远端作业说明](03-features/REMOTE_JOBS.md)。
 
+### 取消单次归档（F005）
+
+`GET /api/v1/local-queue-runtime` 中的本机执行条目增加 `archiveOperationId`。首次随计算归档时进入 `archiving` 才分配编号，每次独立恢复都分配新编号。同一 `attemptId` 可以有多次恢复。
+
+作业概览通过 `POST /api/v1/local-queue-controls` 发送 `schemaVersion=1`、`action=cancelArchive`、只含一项的 `itemIds`、`attemptId` 与 `archiveOperationId`。服务端在同一调度锁内核对作业、计算执行、归档编号和当前阶段。202 表示受理，随后读取实际终态。缺少执行或归档编号、多选返回 400 `INVALID_ARCHIVE_TARGET`，旧确认或已经结束返回 409 `ARCHIVE_TARGET_CHANGED`。无法核对编号时，前台不会回退到通用终止命令。原 `terminate` 和整队操作继续兼容已有客户端。
+
 ### 本机调度补充（2026-11-18，F004/F005）
 
 `POST /api/v1/local-queue-controls` 增加两种版本 1 的操作。使用 `previewTerminateAll` 获取 `confirmationId`、`schedulingActive`、`pending[]`、`running[]` 和 `untouchedCount`。每项目标包含正式队列的 `itemId`、`attemptId`、`jobName`、`inpPath`；活动项以 `archiveOnly` 区分归档。使用 `terminateAll` 回传原确认编号，由后台复查同一批作业、执行尝试和调度会话。返回 `status: accepted`、`pendingCancelled`、`terminationRequested` 和 `untouchedCount`。已受理的编号可在原队列读取相同回执。预览过期或范围变化返回 `LOCAL_QUEUE_TERMINATION_SCOPE_CHANGED`，记录中断返回 `LOCAL_QUEUE_TERMINATION_INTERRUPTED`。客户端应显示相应提示。[范围与用户流程](03-features/LOCAL_SCHEDULING.md#终止整个本机队列)

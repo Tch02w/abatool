@@ -8,7 +8,13 @@
 
 旧版 b3cff7f 使用 `GPTWork/scan-1228` 的 GJA、GJB 两份测试副本，记录在 `L1229a-prior`。纯数据队列成功后，外部脚本误读仅绘图批次才有的成员 metadata.json，导致脚本在启动下一次复用前退出。已核对 `run-child.json`、`closed.json` 和两份源副本 SHA-256，改读成员清单及共享数值目录。该次没有旧版复用队列计时。
 
-续接点为新版成品对照、完整结构补读和原生界面检查。
+新版 [e5943e1 免安装包](../../05-development/RELEASE.md#开发机候选包-e5943e1)的双模型回执为 `L1229a-current`，与旧版同组对照见 `comparison.json`。独立结构请求 29.812 → 15.279 秒。强制后处理子任务 50.336 → 35.460 秒。两版在最后整理时均命中数值资产。另一次加入 CFN3 的请求见 `L1229a-again`，三阶段均未命中缓存，33.673 秒。独立 Abaqus 只读核验在 `raw` 和 `audit.json`。详见[分阶段计时与逐项核对](../../06-testing/VALIDATION.md#加载点和接触历程的首次结构读取)。
+
+两个原生窗口使用 `native-05a02285` 和 `cold/native-e9a8e261`，查看各自的 `ui.log`、`fast.json`、`only-child.json`、`full.json`、`real.json`、`verified.json`。后者的 `audit.json` 还核对了未建缓存时的首次读取和补全。没有清除旧缓存，改用同一文件的上级夹具目录 `GPTWork/scan-1228/desktop-56bf95cf`，其 `cache` 是本轮生成。完整报告和快速报告均保留。
+
+随包自检 `selfcheck/run-f273dc3/workbench-check-8122421824334ade8b95a7d271fdb384/report.json` 通过。三个隔离后台、两个原生窗口及随包自检均确认退出，描述文件已移除。独立读取进程退出码 0。20 份过程脚本经摘要复核后转入 `GPTWork/Temp/struct-1229-tools`，清单见 `test-tools.json`。回放需按清单还原相对路径、更换批号，并为首次读取选择另一处未建缓存的已授权测试根目录。文档、安装清单和发布说明 76 项检查通过。
+
+下一步优先测加载点预扫描中重复打开模型及逐帧取值的耗时，保留各步的原始时间和接触区域，不用加载点帧号替代历程时刻。独立净机、混合 DPI、物理断线与正式签名待验。
 
 ## 只换数据时复用原图
 

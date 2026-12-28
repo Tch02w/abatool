@@ -37,11 +37,12 @@ from .legends import (
 )
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
-from .numeric_publication import prepare_numeric_asset
+from .numeric_publication import full_numeric_source, prepare_numeric_asset
 from .output_selection import (
     ENGINEERING,
     check_selection,
     configure_scan,
+    finalize_engineering_tables,
     finalize_selected,
     write_selected,
 )
@@ -614,21 +615,42 @@ def _execute_group(
                 run_numeric(config)
                 return
             scan = prepared[path]["range_scan"]
-            if not (ENGINEERING.keys() & set(selection["data"])):
+            tables = ENGINEERING.keys() & set(selection["data"])
+            if not tables:
                 write_selected(config.parent, payload, scan)
                 return
-            # FreeBody, longitudinal steel and section moments share the original
-            # worker. Dependency tables stay temporary and are never published.
+            skip_sections = tables <= {"REBAR", "LOAD_SHARING"}
+            if not skip_sections:
+                full = full_numeric_source(
+                    source, result_root, abaqus_version, numeric_snapshot,
+                    {ENGINEERING[key][1] for key in tables}, check_cancelled,
+                )
+                if full:
+                    raw, manifest = full
+                    write_selected(config.parent, payload, scan, raw, manifest=manifest)
+                    check_cancelled()
+                    require_odb_identity(path, source)
+                    extracted = False
+                    tagged(path, "从已校验的完整数值结果提取所选工程表，跳过截面力重算")
+                    return
+            # Only the temporary numeric job may skip FreeBody. Image requests
+            # remain independent and still use their original group legends.
             with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
                 work = Path(raw)
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
+                if skip_sections:
+                    job["engineering_tables_only"] = sorted(tables)
+                    tagged(path, "所选工程表无需轴力或弯矩，跳过截面力计算")
                 save_json(work / "job_config.json", job)
                 run_numeric(work / "job_config.json")
                 check_cancelled()
                 with finalizer_lock, timed("derive"):
-                    finalize_numeric_output(work)
-                if problems := numeric_payload_validation_errors(work):
+                    if skip_sections:
+                        finalize_engineering_tables(work, job, scan)
+                    else:
+                        finalize_numeric_output(work)
+                if not skip_sections and (problems := numeric_payload_validation_errors(work)):
                     raise ValueError("工程数据依赖不完整：" + "；".join(problems))
                 check_cancelled()
                 write_selected(config.parent, payload, scan, work)

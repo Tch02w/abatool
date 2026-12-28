@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -98,6 +99,19 @@ def scan_field_ranges(
         return json.load(stream)
 
 
+def _numeric_progress(line: str) -> str:
+    event = re.fullmatch(
+        r"FREEBODY_(START|DONE)\|(\d+)\|(\d+)\|(\d+)\|(\d+)(?:\|(\d+\.\d+))?", line
+    )
+    if event is None:
+        return line
+    action, current, total, sequence, cuts, elapsed = event.groups()
+    if (action == "DONE") != bool(elapsed):
+        return line
+    status = f"完成，用时 {elapsed} 秒" if elapsed else "开始计算"
+    return f"截面力 {current}/{total} · 帧序号 {sequence} · {cuts} 个截面 · {status}"
+
+
 def run_job(
     abaqus_command: str,
     job_config_path: Path,
@@ -113,7 +127,7 @@ def run_job(
             str(job_config_path),
         ],
         job_config_path.parent,
-        log,
+        (lambda line: log(_numeric_progress(line))) if log else None,
         controller,
     )
 

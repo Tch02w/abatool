@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import shutil
+from contextlib import closing
 from pathlib import Path
 
 from .render_integrity import FIELD_SETS
@@ -143,9 +144,75 @@ def selected_tables(keys):
     return result
 
 
-def write_selected(root: Path, payload, scan, raw: Path | None = None):
+def _same_time(value, expected):
+    # Abaqus CAE writes CSV floats with fewer significant digits than JSON.
+    return math.isfinite(float(value)) and math.isclose(
+        float(value), float(expected), rel_tol=1e-13
+    )
+
+
+def _check_history_input(path, frames, required, contact):
+    with closing(_table(path)) as rows:
+        columns = next(rows)
+        indices = [columns.index(k) for k in required]
+        if columns[: len(TIME)] != list(TIME):
+            raise ValueError(f"{path.name} 缺少时间轴")
+        for frame, row in zip(frames, rows, strict=True):
+            if any(
+                _cell(k, row[i]) != frame[k] for i, k in enumerate(TIME[:5])
+            ) or not (
+                _same_time(row[5], frame["StepTime"])
+                and _same_time(row[6], frame["TotalTime"])
+            ):
+                raise ValueError(f"{path.name} 与预扫描时间轴不符，帧序号 {row[0]}")
+            values = [row[i] for i in indices if not contact or row[i]]
+            if not values or not all(math.isfinite(float(v)) for v in values):
+                raise ValueError(f"{path.name} 缺失有效数据，帧序号 {row[0]}")
+
+
+def finalize_engineering_tables(work: Path, job, scan):
+    """Check the reduced worker receipt before deriving any temporary table."""
+    from .postprocess_core import build_load_resistance_table
+
+    receipt = json.loads((work / "metadata.json").read_bytes())
+    tables = job["engineering_tables_only"]
+    frames = scan["frame_catalog"]
+    if (
+        receipt.get("engineering_tables_only") != tables
+        or receipt.get("freebody_targets") != []
+        or receipt.get("render_outputs") is not False
+        or Path(receipt.get("odb_path", "")) != Path(job["odb_path"])
+        or receipt.get("selected_sequence_indices") != job["selected_sequence_indices"]
+        or receipt.get("canonical_timeline_points") != len(frames)
+    ):
+        raise ValueError("工程表提取记录与模型、选帧或请求不符")
+    if "REBAR" in tables and receipt.get("rebar_element_count", 0) <= 0:
+        raise ValueError("没有有效的纵筋单元")
+    if "LOAD_SHARING" in tables:
+        if not receipt.get("contact_history_columns"):
+            raise ValueError("荷载分担需要接触历程输出")
+        load_columns = [
+            COMPONENTS[f"{prefix}{i}"] for prefix in ("U", "RF") for i in (1, 2, 3)
+        ]
+        for name, required, contact in (
+            ("data/load_point_raw.csv", load_columns, False),
+            (
+                "History_Output/contact_history_raw.csv",
+                receipt["contact_history_columns"],
+                True,
+            ),
+        ):
+            _check_history_input(work / name, frames, required, contact)
+        if build_load_resistance_table(work) is None:
+            raise ValueError("荷载分担缺少加载点或接触历程")
+
+
+def write_selected(
+    root: Path, payload, scan, raw: Path | None = None, *, manifest=None
+):
     """Only the chosen columns and tables enter the durable asset."""
     from .config import save_json
+    from .numeric_integrity import file_digest
 
     keys = payload["output_selection"]["data"]
     frames = scan["frame_catalog"]
@@ -177,6 +244,12 @@ def write_selected(root: Path, payload, scan, raw: Path | None = None):
                 raise ValueError(f"当前模型未产生所选工程数据 {name}")
             (root / relative).parent.mkdir(exist_ok=True)
             shutil.copyfile(raw / relative, root / relative)
+            if (
+                manifest
+                and file_digest(root / relative)
+                != manifest["files"][relative]["sha256"]
+            ):
+                raise ValueError(f"复制期间工程数据发生变化 {name}")
         elif name in FIELD_SETS:
             rows = []
             for t, frame in zip(timeline, frames, strict=True):
@@ -196,6 +269,20 @@ def write_selected(root: Path, payload, scan, raw: Path | None = None):
                 ("StepName", "HistoryRegion", "OutputName", "StepTime", "Value"),
                 samples,
             )
+    details = {}
+    if raw is not None:
+        receipt = json.loads((raw / "metadata.json").read_bytes())
+        if "REBAR" in keys:
+            details["rebar_element_count"] = receipt["rebar_element_count"]
+        if manifest:
+            if (
+                file_digest(raw / "metadata.json")
+                != manifest["files"]["metadata.json"]["sha256"]
+            ):
+                raise ValueError("复制期间完整数值记录发生变化")
+            details["derived_from_full"] = manifest["asset_id"]
+        elif "numeric_worker_ms" in receipt:
+            details["numeric_worker_ms"] = receipt["numeric_worker_ms"]
     save_json(
         root / "metadata.json",
         dict(
@@ -204,6 +291,7 @@ def write_selected(root: Path, payload, scan, raw: Path | None = None):
             selected_sequence_indices=sorted(indices),
             canonical_timeline_points=len(frames),
             history_sample_counts=counts,
+            **details,
         ),
     )
 
@@ -273,6 +361,60 @@ def finalize_selected(root):
                     sheet.write(index, column, _cell(columns[column], value))
 
 
+def _engineering_rows(title, columns, rows, timeline, metadata):
+    """Check coverage while streaming the same rows used to verify the workbook."""
+    if columns[: len(TIME)] != list(TIME):
+        raise ValueError(f"{title} 缺少时间轴")
+    sharing = title == "Load_Sharing"
+    if sharing:
+        required = ["PileTopDisplacement_mm", "PileTopReaction_kN"]
+    else:
+        required = [
+            "CentroidZ_mm",
+            "ElementCount",
+            "S11_Mean_MPa",
+            "SteelForce_TensionPositive_N",
+        ]
+    indices = [columns.index(k) for k in required]
+    steel_counts = {}
+    previous = None
+    count = 0
+    for count, row in enumerate(rows, 1):
+        index = int(row[0])
+        frame = timeline.get(index)
+        if (
+            not frame
+            or frame[:3] != (int(row[1]), row[2], int(row[3]))
+            or not _same_time(row[6], frame[3])
+        ):
+            raise ValueError(f"{title} 时间轴不一致")
+        if not all(math.isfinite(float(row[i])) for i in indices):
+            raise ValueError(f"{title} 数值无效")
+        if sharing:
+            if index != count - 1:
+                raise ValueError("荷载分担帧缺失或重复")
+        else:
+            depth = float(row[indices[0]])
+            elements = int(row[indices[1]])
+            if elements <= 0 or (previous is not None and (index, depth) <= previous):
+                raise ValueError("纵筋高程重复、顺序错误或单元数无效")
+            previous = index, depth
+            steel_counts[index] = steel_counts.get(index, 0) + elements
+        yield row
+    if sharing:
+        if count != len(timeline):
+            raise ValueError("荷载分担未覆盖完整时间轴")
+    else:
+        # Earlier selected workbooks did not record the ODB element total.
+        expected = metadata.get(
+            "rebar_element_count", next(iter(steel_counts.values()), 0)
+        )
+        if list(steel_counts) != metadata["selected_sequence_indices"] or any(
+            total != expected for total in steel_counts.values()
+        ):
+            raise ValueError("纵筋数据未覆盖所选帧或全部单元")
+
+
 def validate_selected(root, metadata, timeline):
     from openpyxl import load_workbook
 
@@ -294,12 +436,13 @@ def validate_selected(root, metadata, timeline):
             raise ValueError("未请求数据时出现意外的工作簿")
         return
     tables = selected_tables(keys)
+    source = None
     book = load_workbook(root / "summary.xlsx", read_only=True, data_only=True)
     try:
         if book.sheetnames != ["Summary", *tables]:
             raise ValueError("工作簿与选择的变量不一致")
         for title, relative in tables.items():
-            rows = _table(root / relative)
+            source = rows = _table(root / relative)
             columns = next(rows)
             if title == "Load_Raw" and columns != [
                 *TIME,
@@ -320,6 +463,8 @@ def validate_selected(root, metadata, timeline):
             if tuple(columns) != next(sheet, ()):
                 raise ValueError(f"{title} 工作表列名不符")
             count = 0
+            if title in {"Rebar_Depth", "Load_Sharing"}:
+                rows = _engineering_rows(title, columns, source, timeline, metadata)
             for count, row in enumerate(rows, 1):
                 if title == "Load_Raw" or title in FIELD_SETS:
                     if int(row[0]) != count - 1 or timeline.get(count - 1) != (
@@ -366,4 +511,6 @@ def validate_selected(root, metadata, timeline):
             ):
                 raise ValueError(f"{title} 数据行数不符")
     finally:
+        if source is not None:
+            source.close()
         book.close()

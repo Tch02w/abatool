@@ -21,6 +21,7 @@ from .cache import (
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
 from .result_assets import (
+    ASSET_MANIFEST_NAME,
     RESULT_LAYOUT_VERSION,
     WORKBOOK_VERSION,
     copy_numeric_payload,
@@ -62,6 +63,37 @@ def _rebase_paths(staging: Path, target: Path) -> None:
             ensure_windows_hidden(path)
 
 
+def _editions(base: Path):
+    yield base
+    for path in sorted(base.parent.glob(base.name + "-r*")):
+        if re.fullmatch(re.escape(base.name) + r"-r[0-9a-f]{12}", path.name):
+            yield path
+
+
+def full_numeric_source(source, result_root, abaqus_version, snapshot, required, check_cancelled):
+    """Find an immutable, current full edition with exactly the same physics and frames."""
+    full = dict(snapshot)
+    del full["selected_data_v1"]
+    config_hash = stable_config_hash(full)
+    base = numeric_asset_dir(result_root, source.path, source.fingerprint, config_hash, abaqus_version)
+    if base.parent.resolve() != base.parent.absolute():
+        raise ValueError(f"公共数据目录不能重定向：{base.parent}")
+    for existing in _editions(base):
+        check_cancelled()
+        if not numeric_asset_is_valid(
+            existing, source_identity=source, content_fingerprint=source.fingerprint,
+            numeric_config_hash=config_hash, abaqus_version=abaqus_version,
+        ):
+            continue
+        manifest = json.loads((existing / ASSET_MANIFEST_NAME).read_bytes())
+        if "selected_data" in manifest or not required <= manifest["files"].keys():
+            continue
+        check_cancelled()
+        require_odb_identity(source.path, source)
+        return existing, manifest
+    return None
+
+
 def prepare_numeric_asset(
     source: OdbSourceIdentity, *, payload: dict, result_root: Path, cache_root: Path,
     abaqus_version: str, numeric_hash: str, numeric_snapshot: dict,
@@ -94,9 +126,7 @@ def prepare_numeric_asset(
         base.parent.mkdir(parents=True, exist_ok=True)
         if base.parent.resolve() != base.parent.absolute():
             raise ValueError(f"公共数据目录不能重定向：{base.parent}")
-        for existing in (base, *sorted(base.parent.glob(base.name + "-r*"))):
-            if existing != base and not re.fullmatch(re.escape(base.name) + r"-r[0-9a-f]{12}", existing.name):
-                continue
+        for existing in _editions(base):
             if numeric_asset_is_valid(existing, source_identity=source, **identity):
                 check()
                 log(f"复用 ODB 公共数据，配置={numeric_hash[:12]}")

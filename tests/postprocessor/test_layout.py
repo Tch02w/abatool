@@ -134,10 +134,12 @@ def test_frame_selection_preserves_history_and_full_gif_timeline() -> None:
     }
     exec(injection, generated, generated)
     patched = generated["source"]
-    assert patched.index('for item in timeline:\n    frame = item["frame"]') < patched.index(
-        "timeline = selected_timeline"
-    )
-    assert 'os.path.join(data_dir, "load_point_raw.csv")' in patched
+    load = patched.index("if need_load:")
+    select = patched.index("timeline = selected_timeline")
+    assert load < patched.index("for item in timeline:", load) < patched.index(
+        'os.path.join(data_dir, "load_point_raw.csv")'
+    ) < select
+    assert patched.index('"contact_history_raw.csv"') < select < patched.index("rebar_level_rows = []")
     assert 'os.path.join(data_dir, "selected_timeline_alignment.csv")' in patched
     assert "render_timeline = full_timeline" in patched
 

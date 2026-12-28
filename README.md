@@ -12,6 +12,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 首次绘制多个变量时，程序会共用同一帧的场名称列表。运行日志按模型列出场检查、切帧、色标和写图用时。[如何读绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)
 
+只查纵筋分层内力或荷载分担时，清空输出选择，再勾选需要的工程表。程序会跳过截面力计算。需要轴力或弯矩时，若同一模型已有匹配的完整结果，可直接生成所选表。[工程表选取和日志](docs/repowiki/postprocessor.md#怎样减少工程表的等待时间)
+
 已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
 | 你拿到的文件 | Windows x64 上的操作 |

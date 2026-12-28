@@ -10,6 +10,7 @@ import math
 import os
 import re
 import sys
+import time
 import traceback
 import visualization
 import displayGroupOdbToolset as dgo
@@ -71,6 +72,29 @@ def vector_sum(values, width=3):
     return output
 
 
+def requested_tables(config):
+    """Only the control plane's temporary, table-only job can omit section cuts."""
+    requested = config.get("engineering_tables_only")
+    if requested is None:
+        return set()
+    data = set(config["output_selection"]["data"])
+    tables = set(requested)
+    if (not tables or not tables <= {"LOAD_SHARING", "REBAR"}
+            or tables != data & {"LOAD_SHARING", "REBAR", "AXIAL", "MOMENT", "FULL"}
+            or config.get("render_outputs", True)):
+        raise ValueError("Invalid temporary engineering table request")
+    if "REBAR" in tables and config.get("reinforcement_mode") == "none":
+        raise ValueError("Cannot extract rebar from an unreinforced model")
+    return tables
+
+
+def record_stage(key):
+    global stage_started
+    now = time.perf_counter()
+    numeric_worker_ms[key] = round(1000 * (now - stage_started))
+    stage_started = now
+
+
 def safe_name(value):
     return "".join(character if character.isalnum() or character in "-_" else "_" for character in value)
 
@@ -110,7 +134,15 @@ log_path = os.path.join(output_dir, "abaqus_worker.log")
 
 def log(message):
     text = str(message)
-    print(text)
+    if text.startswith("FREEBODY_"):
+        # CAE redirects Python stdout. Its parent's pipe still receives fd 1.
+        try:
+            os.write(1, (text + "\n").encode("ascii"))
+        except OSError:
+            pass
+    else:
+        print(text)
+        sys.stdout.flush()
     with open(log_path, "a", encoding="utf-8") as stream:
         stream.write(text + "\n")
 
@@ -129,7 +161,10 @@ soil_set_name = config["soil_set"]
 reinforcement_mode = config.get("reinforcement_mode", "required")
 if reinforcement_mode not in ("required", "none"):
     raise RuntimeError("Unsupported reinforcement_mode: {0}".format(reinforcement_mode))
-reinforcement_enabled = reinforcement_mode == "required"
+table_request = requested_tables(config)
+need_sections = not table_request
+need_load = need_sections or "LOAD_SHARING" in table_request
+reinforcement_enabled = reinforcement_mode == "required" and (need_sections or "REBAR" in table_request)
 rebar_set_name = config.get("rebar_set", "")
 longitudinal_material_name = str(
     config.get("longitudinal_material", "HRB400")
@@ -231,6 +266,8 @@ def create_large_render_viewport(name, unit, requested_width, requested_height):
     )
 
 
+numeric_worker_ms = {}
+stage_started = time.perf_counter()
 viewport, render_viewport_mm = create_large_render_viewport(
     "ODB PostProcessor",
     image_size_unit,
@@ -241,15 +278,20 @@ viewport.makeCurrent()
 odb = session.openOdb(name=odb_path, readOnly=True)
 viewport.setValues(displayedObject=odb)
 assembly = odb.rootAssembly
-step_names = list(odb.steps.keys())
+record_stage("open")
+steps = odb.steps
+step_names = list(steps.keys())
 start_step_index = step_names.index(start_step_name)
 end_step_index = step_names.index(end_step_name)
 
 time_offsets = {}
 running_time = 0.0
-for step_name in step_names:
+step_frames = {}
+for step_index, step_name in enumerate(step_names[:end_step_index + 1]):
     time_offsets[step_name] = running_time
-    frames = odb.steps[step_name].frames
+    frames = steps[step_name].frames
+    if step_index >= start_step_index:
+        step_frames[step_name] = frames
     if frames:
         running_time += float(frames[-1].frameValue)
 
@@ -257,7 +299,7 @@ timeline = []
 sequence_index = 0
 for step_index in range(start_step_index, end_step_index + 1):
     step_name = step_names[step_index]
-    for frame_index, frame in enumerate(odb.steps[step_name].frames):
+    for frame_index, frame in enumerate(step_frames[step_name]):
         if step_index > start_step_index and frame_index == 0:
             continue
         timeline.append(
@@ -289,34 +331,42 @@ write_csv(
     [{name: item[name] for name in timeline_headers} for item in timeline],
 )
 
-load_region = assembly.nodeSets[load_set_name]
+record_stage("timeline")
 load_rows = []
-for item in timeline:
-    frame = item["frame"]
-    values = dict((name, [0.0, 0.0, 0.0]) for name in ("U", "UR", "RF", "RM"))
-    for variable in values:
-        if variable in frame.fieldOutputs:
-            subset = frame.fieldOutputs[variable].getSubset(region=load_region)
-            values[variable] = vector_sum(subset.values)
-    row = dict((name, item[name]) for name in timeline_headers)
-    row.update(
-        {
-            "U1_mm": values["U"][0],
-            "U2_mm": values["U"][1],
-            "U3_mm": values["U"][2],
-            "UR1_rad": values["UR"][0],
-            "UR2_rad": values["UR"][1],
-            "UR3_rad": values["UR"][2],
-            "RF1_N": values["RF"][0],
-            "RF2_N": values["RF"][1],
-            "RF3_N": values["RF"][2],
-            "RM1_Nmm": values["RM"][0],
-            "RM2_Nmm": values["RM"][1],
-            "RM3_Nmm": values["RM"][2],
-        }
-    )
-    load_rows.append(row)
-write_csv(os.path.join(data_dir, "load_point_raw.csv"), list(load_rows[0].keys()), load_rows)
+if need_load:
+    load_region = assembly.nodeSets[load_set_name]
+    for item in timeline:
+        frame = item["frame"]
+        values = dict((name, [0.0, 0.0, 0.0]) for name in ("U", "UR", "RF", "RM"))
+        outputs = frame.fieldOutputs
+        for variable in values:
+            if variable in outputs:
+                points = outputs[variable].getSubset(region=load_region).values
+                if len(points):
+                    values[variable] = vector_sum(points)
+                    continue
+            if variable in ("U", "RF") and "LOAD_SHARING" in table_request:
+                raise ValueError("Missing loading-point %s at sequence %s" % (variable, item["SequenceIndex"]))
+        row = dict((name, item[name]) for name in timeline_headers)
+        row.update(
+            {
+                "U1_mm": values["U"][0],
+                "U2_mm": values["U"][1],
+                "U3_mm": values["U"][2],
+                "UR1_rad": values["UR"][0],
+                "UR2_rad": values["UR"][1],
+                "UR3_rad": values["UR"][2],
+                "RF1_N": values["RF"][0],
+                "RF2_N": values["RF"][1],
+                "RF3_N": values["RF"][2],
+                "RM1_Nmm": values["RM"][0],
+                "RM2_Nmm": values["RM"][1],
+                "RM3_Nmm": values["RM"][2],
+            }
+        )
+        load_rows.append(row)
+    write_csv(os.path.join(data_dir, "load_point_raw.csv"), list(load_rows[0].keys()), load_rows)
+record_stage("loadPoint")
 
 
 def history_value_at(data, target_time):
@@ -368,9 +418,10 @@ def contact_history_column(output_name):
 history_sources_by_step = {}
 history_source_metadata = []
 all_history_columns = set()
-for step_index in range(start_step_index, end_step_index + 1):
+history_steps = range(start_step_index, end_step_index + 1) if need_load else ()
+for step_index in history_steps:
     step_name = step_names[step_index]
-    step = odb.steps[step_name]
+    step = steps[step_name]
     step_sources = {}
     for region_name, region in step.historyRegions.items():
         for output_name, history_output in region.historyOutputs.items():
@@ -433,6 +484,9 @@ with open(
         ensure_ascii=False,
         indent=2,
     )
+
+
+record_stage("contactHistory")
 
 
 def region_elements(region):
@@ -503,7 +557,7 @@ def collect_element_section_data():
     return output
 
 
-element_section_data = collect_element_section_data()
+element_section_data = collect_element_section_data() if reinforcement_enabled else {}
 
 
 def find(node):
@@ -784,6 +838,7 @@ def rebar_section_force(sequence, elevation):
     )
 
 
+record_stage("rebarGeometry")
 rebar_detailed_path = os.path.join(rebar_dir, "rebar_element_stress_force_timehistory.csv")
 rebar_headers = timeline_headers + [
     "BarID",
@@ -819,18 +874,21 @@ rebar_section_by_sequence = {}
 with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
     writer = csv.DictWriter(stream, fieldnames=rebar_headers)
     writer.writeheader()
-    for item in timeline:
+    for item in timeline if need_sections or reinforcement_enabled else ():
         frame = item["frame"]
         element_stresses = {}
-        current_nodes, coordinate_source, coordinate_source_counts = (
-            current_rebar_node_coordinates(frame)
-        )
+        if need_sections:
+            current_nodes, coordinate_source, coordinate_source_counts = (
+                current_rebar_node_coordinates(frame)
+            )
         if reinforcement_enabled and "S" in frame.fieldOutputs:
             subset = frame.fieldOutputs["S"].getSubset(region=rebar_region, position=INTEGRATION_POINT)
             for value in subset.values:
                 key = (value.instance.name, value.elementLabel)
                 if key in element_geometry:
                     element_stresses.setdefault(key, []).append(scalar(value))
+        if "REBAR" in table_request and len(element_stresses) != len(element_geometry):
+            raise ValueError("Incomplete longitudinal S11 at sequence " + str(item["SequenceIndex"]))
         by_z = {}
         tension_force_by_element = {}
         for key, stresses in element_stresses.items():
@@ -859,7 +917,8 @@ with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
                     "ElementAxialForce_CompressionPositive_N": -stress * geometry["area_mm2"],
                 }
             )
-            writer.writerow(row)
+            if need_sections:
+                writer.writerow(row)
             tension_force_by_element[key] = stress * geometry["area_mm2"]
             by_z.setdefault(round(z, 8), []).append(
                 (stress, geometry["area_mm2"])
@@ -887,6 +946,8 @@ with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
             )
             rebar_level_rows.append(level_row)
             sequence_points.append((z, force_compression))
+        if not need_sections:
+            continue
         rebar_force_by_sequence[item["SequenceIndex"]] = sequence_points
         rebar_section_by_sequence[item["SequenceIndex"]] = {
             "tension_force": tension_force_by_element,
@@ -957,22 +1018,26 @@ with open(os.path.join(rebar_dir, "rebar_metadata.json"), "w", encoding="utf-8")
         indent=2,
     )
 
-concrete_region = assembly.elementSets[concrete_set_name]
-concrete_coordinates = []
-for instance_name, element in region_elements(concrete_region):
-    if not instance_name:
-        continue
-    instance = assembly.instances[instance_name]
-    if instance_name not in node_maps:
-        node_maps[instance_name] = dict(
-            (node.label, tuple(float(value) for value in node.coordinates))
-            for node in instance.nodes
-        )
-    for label in element.connectivity:
-        concrete_coordinates.append(node_maps[instance_name][label])
-pile_z_min = min(point[2] for point in concrete_coordinates)
-pile_z_max = max(point[2] for point in concrete_coordinates)
-ground_z = pile_z_max - float(settings["pile_head_above_ground_mm"])
+record_stage("rebarValues")
+ground_z = None
+if need_sections:
+    concrete_region = assembly.elementSets[concrete_set_name]
+    concrete_coordinates = []
+    for instance_name, element in region_elements(concrete_region):
+        if not instance_name:
+            continue
+        if instance_name not in node_maps:
+            instance = assembly.instances[instance_name]
+            node_maps[instance_name] = dict(
+                (node.label, tuple(float(value) for value in node.coordinates))
+                for node in instance.nodes
+            )
+        for label in element.connectivity:
+            concrete_coordinates.append(node_maps[instance_name][label])
+    pile_z_min = min(point[2] for point in concrete_coordinates)
+    pile_z_max = max(point[2] for point in concrete_coordinates)
+    ground_z = pile_z_max - float(settings["pile_head_above_ground_mm"])
+record_stage("concreteGeometry")
 
 targets = []
 if full_freebody:
@@ -982,41 +1047,48 @@ else:
     if 0 <= prefracture_index < len(timeline) and prefracture_index != timeline[-1]["SequenceIndex"]:
         targets.append(("PRE_FRACTURE", timeline[prefracture_index]))
 
-viewport.odbDisplay.setFrame(step=timeline[0]["StepIndex"], frame=timeline[0]["FrameIndex"])
-viewport.odbDisplay.display.setValues(plotState=(UNDEFORMED,))
-viewport.odbDisplay.displayGroup.replace(
-    leaf=dgo.LeafFromElementSets(elementSets=(concrete_set_name,))
-)
-cut_name = "PILE_CON_XY_{0}".format(cut_count)
-cut = viewport.odbDisplay.ViewCut(
-    name=cut_name,
-    shape=PLANE,
-    origin=(0.0, 0.0, 0.5 * (pile_z_min + pile_z_max)),
-    normal=(0.0, 0.0, 1.0),
-    axis2=(1.0, 0.0, 0.0),
-    followDeformation=OFF,
-)
-cut.setValues(showModelAboveCut=OFF, showModelBelowCut=ON, showModelOnCut=ON, showFreeBodyCut=ON)
-viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(cut_name,))
-epsilon = max(1.0, (pile_z_max - pile_z_min) / 1600.0)
-viewport.odbDisplay.viewCutOptions.setValues(
-    displaySlicing=ON,
-    freeBodyCutThru=CURRENT_DISPLAY_GROUP,
-    freeBodyStepThru=ACTIVE_CUT_RANGE,
-    numCutFreeBody=cut_count,
-    cutFreeBodyMin=cut.cutRange[0] + epsilon,
-    cutFreeBodyMax=cut.cutRange[1] - epsilon,
-    componentResolution=CSYS,
-    csysName=GLOBAL,
-)
-session.freeBodyReportOptions.setValues(
-    numDigits=10,
-    forceThreshold=1.0e-12,
-    momentThreshold=1.0e-12,
-    numberFormat=SCIENTIFIC,
-    reportFormat=COMMA_SEPARATED_VALUES,
-    csysType=GLOBAL,
-)
+if not need_sections:
+    targets = []
+else:
+    viewport.odbDisplay.setFrame(step=timeline[0]["StepIndex"], frame=timeline[0]["FrameIndex"])
+    viewport.odbDisplay.display.setValues(plotState=(UNDEFORMED,))
+    freebody_set_names = (concrete_set_name,)
+    if config.get("pile_type") == "CFST" and config.get("pile_steel_set"):
+        freebody_set_names = (concrete_set_name, config["pile_steel_set"])
+    viewport.odbDisplay.displayGroup.replace(
+        leaf=dgo.LeafFromElementSets(elementSets=freebody_set_names)
+    )
+    cut_name = "PILE_CON_XY_{0}".format(cut_count)
+    cut = viewport.odbDisplay.ViewCut(
+        name=cut_name,
+        shape=PLANE,
+        origin=(0.0, 0.0, 0.5 * (pile_z_min + pile_z_max)),
+        normal=(0.0, 0.0, 1.0),
+        axis2=(1.0, 0.0, 0.0),
+        followDeformation=OFF,
+    )
+    cut.setValues(showModelAboveCut=OFF, showModelBelowCut=ON, showModelOnCut=ON, showFreeBodyCut=ON)
+    viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(cut_name,))
+    epsilon = max(1.0, (pile_z_max - pile_z_min) / 1600.0)
+    viewport.odbDisplay.viewCutOptions.setValues(
+        displaySlicing=ON,
+        freeBodyCutThru=CURRENT_DISPLAY_GROUP,
+        freeBodyStepThru=ACTIVE_CUT_RANGE,
+        numCutFreeBody=cut_count,
+        cutFreeBodyMin=cut.cutRange[0] + epsilon,
+        cutFreeBodyMax=cut.cutRange[1] - epsilon,
+        componentResolution=CSYS,
+        csysName=GLOBAL,
+    )
+    session.freeBodyReportOptions.setValues(
+        numDigits=10,
+        forceThreshold=1.0e-12,
+        momentThreshold=1.0e-12,
+        numberFormat=SCIENTIFIC,
+        reportFormat=COMMA_SEPARATED_VALUES,
+        csysType=GLOBAL,
+    )
+record_stage("setupCuts")
 
 
 def interpolate_rebar(sequence, elevation):
@@ -1043,7 +1115,10 @@ concrete_rows = []
 combined_rows = []
 section_diagnostic_rows = []
 rebar_force_failures = []
-for label, item in targets:
+for target_index, (label, item) in enumerate(targets, 1):
+    cut_start = time.perf_counter()
+    log("FREEBODY_START|%d|%d|%d|%d" % (
+        target_index, len(targets), item["SequenceIndex"], cut_count))
     viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
     raw_path = os.path.join(freebody_dir, "freebody_{0}_raw.csv".format(label))
     session.writeFreeBodyReport(
@@ -1229,52 +1304,57 @@ for label, item in targets:
             frame_count += 1
     if frame_count != cut_count:
         raise RuntimeError("{0} returned {1} cuts, expected {2}".format(label, frame_count, cut_count))
-    log("FREEBODY {0}: {1} cuts".format(label, frame_count))
+    log("FREEBODY_DONE|%d|%d|%d|%d|%.2f" % (
+        target_index, len(targets), item["SequenceIndex"], frame_count, time.perf_counter() - cut_start))
 
-concrete_force_path = os.path.join(
-    freebody_dir, "concrete_axial_force_time_aligned.csv"
-)
-pile_total_force_path = os.path.join(
-    freebody_dir, "pile_total_axial_force_time_aligned.csv"
-)
-section_diagnostics_path = os.path.join(
-    freebody_dir, "rebar_section_diagnostics.csv"
-)
-write_csv(
-    concrete_force_path,
-    list(concrete_rows[0].keys()),
-    concrete_rows,
-)
-write_csv(
-    section_diagnostics_path,
-    list(section_diagnostic_rows[0].keys()),
-    section_diagnostic_rows,
-)
-if rebar_force_failures:
-    if os.path.isfile(pile_total_force_path):
-        os.remove(pile_total_force_path)
-    preview = "\n".join(rebar_force_failures[:12])
-    if len(rebar_force_failures) > 12:
-        preview += "\n... {0} additional failures".format(
-            len(rebar_force_failures) - 12
-        )
-    raise RuntimeError(
-        "Incomplete or ambiguous reinforcement output: no complete pile-total result "
-        "was written. See rebar_section_diagnostics.csv.\n" + preview
+if need_sections:
+    concrete_force_path = os.path.join(
+        freebody_dir, "concrete_axial_force_time_aligned.csv"
     )
-write_csv(
-    pile_total_force_path,
-    list(combined_rows[0].keys()),
-    combined_rows,
-)
+    pile_total_force_path = os.path.join(
+        freebody_dir, "pile_total_axial_force_time_aligned.csv"
+    )
+    section_diagnostics_path = os.path.join(
+        freebody_dir, "rebar_section_diagnostics.csv"
+    )
+    write_csv(
+        concrete_force_path,
+        list(concrete_rows[0].keys()),
+        concrete_rows,
+    )
+    write_csv(
+        section_diagnostics_path,
+        list(section_diagnostic_rows[0].keys()),
+        section_diagnostic_rows,
+    )
+    if rebar_force_failures:
+        if os.path.isfile(pile_total_force_path):
+            os.remove(pile_total_force_path)
+        preview = "\n".join(rebar_force_failures[:12])
+        if len(rebar_force_failures) > 12:
+            preview += "\n... {0} additional failures".format(
+                len(rebar_force_failures) - 12
+            )
+        raise RuntimeError(
+            "Incomplete or ambiguous reinforcement output: no complete pile-total result "
+            "was written. See rebar_section_diagnostics.csv.\n" + preview
+        )
+    write_csv(
+        pile_total_force_path,
+        list(combined_rows[0].keys()),
+        combined_rows,
+    )
+record_stage("sectionForces")
 
-damage_rows = []
-for item in timeline:
-    frame = item["frame"]
-    row = dict((name, item[name]) for name in timeline_headers)
-    row.update(damage_metrics(frame, concrete_region, float(settings["damage_threshold"])))
-    damage_rows.append(row)
-write_csv(os.path.join(data_dir, "damage_scan.csv"), list(damage_rows[0].keys()), damage_rows)
+if need_sections:
+    damage_rows = []
+    for item in timeline:
+        frame = item["frame"]
+        row = dict((name, item[name]) for name in timeline_headers)
+        row.update(damage_metrics(frame, concrete_region, float(settings["damage_threshold"])))
+        damage_rows.append(row)
+    write_csv(os.path.join(data_dir, "damage_scan.csv"), list(damage_rows[0].keys()), damage_rows)
+record_stage("damage")
 
 session.pngOptions.setValues(imageSize=image_size_setting)
 viewport.viewportAnnotationOptions.setValues(
@@ -1433,6 +1513,8 @@ for spec in specs if render_outputs else []:
 
 metadata = {
     "odb_path": odb_path,
+    "numeric_worker_ms": numeric_worker_ms,
+    "engineering_tables_only": sorted(table_request),
     "start_step": start_step_name,
     "end_step": end_step_name,
     "timeline_points": len(timeline),

@@ -95,17 +95,7 @@ new_longitudinal = (
 )
 source = source.replace(old_longitudinal, new_longitudinal)
 
-# CFST FreeBody uses the union of concrete and steel sets.
-source = source.replace(
-    'viewport.odbDisplay.displayGroup.replace(\n    leaf=dgo.LeafFromElementSets(elementSets=(concrete_set_name,))\n)\ncut_name = "PILE_CON_XY_{0}".format(cut_count)',
-    'freebody_set_names = (concrete_set_name,)\n'
-    'if config.get("pile_type") == "CFST" and config.get("pile_steel_set"):\n'
-    '    freebody_set_names = (concrete_set_name, config["pile_steel_set"])\n'
-    'viewport.odbDisplay.displayGroup.replace(\n'
-    '    leaf=dgo.LeafFromElementSets(elementSets=freebody_set_names)\n'
-    ')\n'
-    'cut_name = "PILE_CON_XY_{0}".format(cut_count)',
-)
+# The stable worker selects the concrete and casing sets before creating the cut.
 
 # White viewport background is printed into PNG (not transparent), which also
 # keeps the GIF background white after Pillow conversion.

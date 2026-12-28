@@ -199,11 +199,11 @@ def test_worker_output_contract_blocks_pseudo_complete_missing_stress_result() -
     assert '"MissingS11CrossingCount"' in source
     assert '"RebarSectionForceValid"' in source
     assert 'os.remove(pile_total_force_path)' in source
-    assert source.index("write_csv(\n    section_diagnostics_path") < source.index(
+    assert source.index("write_csv(\n        section_diagnostics_path") < source.index(
         "if rebar_force_failures:"
     )
     assert source.index("if rebar_force_failures:") < source.index(
-        "write_csv(\n    pile_total_force_path"
+        "write_csv(\n        pile_total_force_path"
     )
     assert "missing_s11_count == 0 and duplicate_count == 0" in source
     assert "ambiguous duplicate T3D2 crossing" in source

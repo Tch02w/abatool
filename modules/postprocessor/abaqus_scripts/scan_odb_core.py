@@ -1,5 +1,3 @@
-from __future__ import print_function
-
 import argparse
 import json
 import os
@@ -8,33 +6,71 @@ import sys
 from odbAccess import openOdb
 
 
-def flatten(groups):
-    for group in groups:
+def _mesh_arrays(items):
+    """A flat mesh array, or one mesh array per instance in an assembly set."""
+    if isinstance(items, (tuple, list)) and items:
         try:
-            for item in group:
-                yield item
+            len(items[0])
         except TypeError:
-            yield group
+            pass  # Flat sequence of nodes or elements.
+        else:
+            return items
+    return (items,)
 
 
 def count_groups(groups):
-    return sum(1 for _ in flatten(groups))
+    return sum(len(group) for group in _mesh_arrays(groups))
 
 
 def bounding_box(nodes):
     limits = None
-    for node in flatten(nodes):
-        coordinates = list(node.coordinates)
-        coordinates += [0.0] * (3 - len(coordinates))
-        if limits is None:
-            limits = [[float(value), float(value)] for value in coordinates[:3]]
-        else:
-            for index, value in enumerate(coordinates[:3]):
-                limits[index][0] = min(limits[index][0], float(value))
-                limits[index][1] = max(limits[index][1], float(value))
+    for group in _mesh_arrays(nodes):
+        for node in group:
+            coordinates = node.coordinates
+            if len(coordinates) < 3:
+                coordinates = tuple(coordinates) + (0.0,) * (3 - len(coordinates))
+            if limits is None:
+                limits = [[float(value), float(value)] for value in coordinates[:3]]
+                continue
+            for index in range(3):
+                value = float(coordinates[index])
+                axis = limits[index]
+                if value < axis[0]:
+                    axis[0] = value
+                elif value > axis[1]:
+                    axis[1] = value
     if limits is None:
         return None
     return dict(zip(("x", "y", "z"), limits))
+
+
+def _element_types(elements):
+    types = {}
+    for element in elements:
+        key = str(element.type)
+        types[key] = types.get(key, 0) + 1
+    return types
+
+
+def _set_element_types(region, instance_name, instance_types):
+    """Only a fully counted single-type instance proves the type of its subsets."""
+    arrays = _mesh_arrays(region.elements)
+    names = (instance_name,) if instance_name else getattr(region, "instanceNames", None)
+    types = {}
+    for index, group in enumerate(arrays):
+        size = len(group)
+        if not size:
+            continue
+        name = names[index] if names and len(names) == len(arrays) else None
+        known = instance_types.get(name, {})
+        if (len(known) == 1 and size <= next(iter(known.values()))
+                and (instance_name or getattr(group[0], "instanceName", None) == name)):
+            key = next(iter(known))
+            types[key] = types.get(key, 0) + size
+        else:
+            for key, count in _element_types(group).items():
+                types[key] = types.get(key, 0) + count
+    return types
 
 
 def structure_catalog(odb):
@@ -45,15 +81,16 @@ def structure_catalog(odb):
     Field availability is per frame and does not guarantee data in a given set.
     """
     regions = []
+    assembly = odb.rootAssembly
+    instances = [(name, assembly.instances[name]) for name in sorted(assembly.instances.keys())]
+    instance_types = {name: _element_types(instance.elements) for name, instance in instances}
 
     def append_region(scope, instance_name, kind, name, region):
         element_types = {}
-        element_count = 0
-        if kind != "node_set":
-            for element in flatten(region.elements):
-                element_count += 1
-                key = str(element.type)
-                element_types[key] = element_types.get(key, 0) + 1
+        if kind == "instance":
+            element_types = instance_types[instance_name]
+        elif kind == "element_set":
+            element_types = _set_element_types(region, instance_name, instance_types)
         regions.append({
             "id": json.dumps([scope, instance_name, kind, name], ensure_ascii=False),
             "scope": scope,
@@ -61,13 +98,12 @@ def structure_catalog(odb):
             "kind": kind,
             "name": name,
             "nodeCount": count_groups(region.nodes) if kind != "element_set" else 0,
-            "elementCount": element_count,
+            "elementCount": sum(element_types.values()),
             "elementTypes": element_types,
         })
 
-    assembly = odb.rootAssembly
     for scope, instance_name, owner in [("assembly", "", assembly)] + [
-        ("instance", name, assembly.instances[name]) for name in sorted(assembly.instances.keys())
+        ("instance", name, instance) for name, instance in instances
     ]:
         if scope == "instance":
             append_region(scope, instance_name, "instance", instance_name, owner)
@@ -76,17 +112,19 @@ def structure_catalog(odb):
                 append_region(scope, instance_name, kind, name, repository[name])
 
     steps = []
-    for name in odb.steps.keys():
+    for name in odb.steps.keys():  # noqa: SIM118 - Abaqus repositories expose keys explicitly.
         frames = []
         for index, frame in enumerate(odb.steps[name].frames):
             fields = []
-            for field_name in sorted(frame.fieldOutputs.keys()):
-                field = frame.fieldOutputs[field_name]
+            # Getting the repository through Abaqus is expensive even for the same frame.
+            outputs = frame.fieldOutputs
+            for field_name in sorted(outputs.keys()):
+                field = outputs[field_name]
                 fields.append({
                     "name": field_name,
                     "components": list(field.componentLabels),
                     "type": str(field.type),
-                    "positions": sorted(set(str(location.position) for location in field.locations)),
+                    "positions": sorted({str(location.position) for location in field.locations}),
                 })
             frames.append({"index": index, "value": float(frame.frameValue), "fields": fields})
         steps.append({"name": name, "frames": frames})
@@ -100,8 +138,8 @@ def structure_catalog(odb):
             item["area"] = float(area)
         sections.append(item)
     assignments = []
-    for name in sorted(assembly.instances.keys()):
-        for assignment in assembly.instances[name].sectionAssignments:
+    for name, instance in instances:
+        for assignment in instance.sectionAssignments:
             assignments.append({"instance": name, "region": assignment.region.name,
                                 "section": assignment.sectionName})
     return {"schemaVersion": 1, "regions": regions, "steps": steps,
@@ -115,22 +153,26 @@ def inspect_odb(path):
     try:
         odb = openOdb(path, readOnly=True)
         assembly = odb.rootAssembly
-        step_names = list(odb.steps.keys())
+        catalog = structure_catalog(odb)
+        step_names = [entry["name"] for entry in catalog["steps"]]
         field_outputs = set()
         step_details = []
         history_output_details = []
-        for step_name in step_names:
+        for entry in catalog["steps"]:
+            step_name = entry["name"]
             step = odb.steps[step_name]
-            for frame in step.frames:
-                field_outputs.update(frame.fieldOutputs.keys())
+            frames = entry["frames"]
+            for frame in frames:
+                field_outputs.update(field["name"] for field in frame["fields"])
             history_regions = []
             for region_name, region in step.historyRegions.items():
-                output_names = sorted(region.historyOutputs.keys())
+                outputs = region.historyOutputs
+                output_names = sorted(outputs.keys())
                 if not output_names:
                     continue
                 output_previews = {}
                 for output_name in output_names:
-                    data = region.historyOutputs[output_name].data
+                    data = outputs[output_name].data
                     if data is None:
                         data = ()
                     output_previews[output_name] = {
@@ -156,33 +198,30 @@ def inspect_odb(path):
             step_details.append(
                 {
                     "name": step_name,
-                    "frame_count": len(step.frames),
-                    "end_time": float(step.frames[-1].frameValue) if step.frames else 0.0,
+                    "frame_count": len(frames),
+                    "end_time": frames[-1]["value"] if frames else 0.0,
                 }
             )
 
         node_names = sorted(assembly.nodeSets.keys())
         element_names = sorted(assembly.elementSets.keys())
-        details = {}
-        for name in sorted(set(node_names + element_names)):
-            node_set = assembly.nodeSets[name] if name in node_names else None
-            element_set = assembly.elementSets[name] if name in element_names else None
-            details[name] = {
-                "node_count": count_groups(node_set.nodes) if node_set is not None else 0,
-                "element_count": count_groups(element_set.elements) if element_set is not None else 0,
-                "bbox": bounding_box(node_set.nodes) if node_set is not None else None,
-            }
-
+        details = {name: {"node_count": 0, "element_count": 0, "bbox": None}
+                   for name in sorted(set(node_names + element_names))}
         instance_details = {}
-        for name, instance in assembly.instances.items():
-            element_types = {}
-            for element in instance.elements:
-                element_types[element.type] = element_types.get(element.type, 0) + 1
-            instance_details[name] = {
-                "nodes": len(instance.nodes),
-                "elements": len(instance.elements),
-                "element_types": element_types,
-            }
+        for region in catalog["regions"]:
+            name = region["name"]
+            if region["kind"] == "instance":
+                instance_details[name] = {
+                    "nodes": region["nodeCount"],
+                    "elements": region["elementCount"],
+                    "element_types": region["elementTypes"],
+                }
+            elif region["scope"] == "assembly":
+                if region["kind"] == "node_set":
+                    details[name]["node_count"] = region["nodeCount"]
+                    details[name]["bbox"] = bounding_box(assembly.nodeSets[name].nodes)
+                else:
+                    details[name]["element_count"] = region["elementCount"]
 
         result.update(
             {
@@ -194,11 +233,11 @@ def inspect_odb(path):
                 "assembly_element_sets": element_names,
                 "set_details": details,
                 "instances": instance_details,
-                "structure_catalog": structure_catalog(odb),
+                "structure_catalog": catalog,
                 "size_bytes": os.path.getsize(path),
             }
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - report vendor failures per ODB, then close the handle.
         result["error"] = repr(exc)
     finally:
         if odb is not None:

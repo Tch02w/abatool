@@ -67,6 +67,7 @@ def main() -> None:
                 "control-plane/AbaqusTools.ControlPlane.exe",
                 "control-plane/_internal/modules/postprocessor/defaults.json",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_odb.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_odb_core.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/selected_values.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/validate_odb_merge.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/restore_odb_history.py"]

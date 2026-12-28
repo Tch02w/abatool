@@ -27,3 +27,23 @@ def test_all_actions_and_filter_share_one_row_above_full_width_progress():
     assert panel[1] is nodes["CompatibilityProgress"]
     assert nodes["OdbList"].get("IsMultiSelectCheckBoxEnabled") == "True"
     assert nodes["OdbList"].get("ContextRequested") == "OnOdbContextRequested"
+
+
+def test_force_rescan_is_consumed_only_when_request_is_recognized():
+    pages = Path(__file__).resolve().parents[2] / "winui/AbaqusTools.WinUI/Pages"
+    page = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8-sig")
+    assert "ForceRescanCheckBox.IsChecked = request.ForceRescan" not in page
+    reset = "ForceRescanCheckBox.IsChecked = false;"
+    compatibility = page.split("private async Task ObserveCompatibilityAsync(", 1)[1].split(
+        "private void CompatibilityUnconfirmed(", 1
+    )[0]
+    assert compatibility.index("throw new InvalidDataException") < compatibility.index(reset)
+    assert compatibility.index(reset) < compatibility.index("ApplyOperationSnapshot(initial)")
+    scan = page.split("OdbPostprocessOperationSnapshot snapshot, bool recovered)", 1)[1]
+    assert scan.index("_postprocessTracking.Observe(snapshot, recovered)") < scan.index(reset)
+    assert 'snapshot.Kind == "odb.postprocess.scan"' in scan.split(reset, 1)[0]
+    editor = (pages / "OdbPostprocessingPage.GroupEditor.cs").read_text(encoding="utf-8-sig")
+    assert "syncedForceRescan = updated.ForceRescan;" in editor
+    assert editor.index("PostprocessGroupQueueAction.UpdatePending") < editor.index(reset)
+    queue = (pages / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8-sig")
+    assert f"if (added > 0) {reset}" in queue

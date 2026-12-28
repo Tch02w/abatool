@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-28 TASK-002 [结构读取提速与单次重扫](ACTIVE_TASKS/TASK-002-migration.md#结构读取提速与单次重扫)（F016、F017、F022）已完成真实双模型及 WinUI 重连验证。[回归和续接](ACTIVE_TASKS/TASK-002-migration.md#扫描回归和续接点)
+
 2026-12-28 TASK-002 [自选输出候选包验收](ACTIVE_TASKS/TASK-002-migration.md#自选输出候选包验收)记录源码版本、包内回执、耗时和独立环境待验项。
 
 2026-12-28 TASK-002 [按变量自选输出](ACTIVE_TASKS/TASK-002-migration.md#按变量自选输出f030)（F030，联动 F017、F020、F021、F022）已完成本机双模型核心对照，待独立环境验收。[使用手册](../repowiki/postprocessor.md#按变量选择数据静图和动画) · [接口](../api-contract.md#自选输出变量)

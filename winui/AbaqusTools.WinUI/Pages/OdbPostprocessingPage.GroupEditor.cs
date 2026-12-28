@@ -19,6 +19,7 @@ public sealed partial class OdbPostprocessingPage
         OdbPostprocessRunCreateRequest initial)
     {
         var plan = initial;
+        var syncedForceRescan = false;
         var group = plan.Groups.Single();
         var members = group.Members.ToList();
         var enabled = members.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -83,6 +84,7 @@ public sealed partial class OdbPostprocessingPage
                 var updated = BuildQueueRequest(local.Members.ToArray(), [local]);
                 if (updated is null) return;
                 plan = updated;
+                syncedForceRescan = updated.ForceRescan;
                 group = updated.Groups.Single() with { Id = initial.Groups.Single().Id };
                 members = group.Members.ToList();
                 enabled = members.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -111,7 +113,9 @@ public sealed partial class OdbPostprocessingPage
             {
                 var revised = plan with { ClientRequestId = Guid.NewGuid().ToString("D"), Root = queue.Root,
                     Jobs = paths.Select(path => jobs[path]).ToArray(), Groups = [group with { Members = paths }] };
-                await ChangeGroupQueueAsync(queue, PostprocessGroupQueueAction.UpdatePending, revised);
+                if (await ChangeGroupQueueAsync(queue, PostprocessGroupQueueAction.UpdatePending, revised)
+                    && syncedForceRescan)
+                    ForceRescanCheckBox.IsChecked = false;
             }
             return;
         }

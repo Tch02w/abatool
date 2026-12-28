@@ -1,5 +1,41 @@
 # TASK-002：后续迁移、完善与整理
 
+## 结构读取提速与单次重扫
+
+2026-12-28。F016、F017、F022。上轮强制重扫的主要耗时在结构阶段。此次用 `58d8238` 的扫描器作为对照，基准源码与 Git 中的 blob 一致。修改同一套 WinUI 和 PySide 共用的 Abaqus 扫描脚本，保留结构目录版本、文件身份校验、逐帧可用场和历程预览。详见[统计规则](../../03-features/POSTPROCESSING.md#结构读取与单次重扫)。打包时同时检查 `scan_odb.py` 与 `scan_odb_core.py`。
+
+### 扫描对照
+
+项目 `GPTWork/scan-1228`，控制面使用项目虚拟环境，扫描用 Abaqus 2025。输入为 `GPTWork/p23-1223/real-input` 两份既有测试副本，运行前后用历史验收输入清单核对完整 SHA-256。全部临时目录与结果位于 G 盘，未提交新求解。以下均为扫描耗时，不含后处理预扫描、绘图或导出。
+
+| 只读单模型，进程内计时 | 旧版（秒） | 新版（秒） |
+|---|---:|---:|
+| GJA-1-R_U100D | 23.86 | 9.17 |
+| GJB-15_V40D | 81.95 | 25.09 |
+
+`before-*.json` 与 `post1-*.json` 中各模型报告全字段相等。GJB 的旧版失时主要在帧目录 36.83 秒、区域目录 14.64 秒、集合摘要 14.32 秒和历程及场名 12.19 秒。旧版多次读取同一帧的场输出仓库，新版只读一次。GJB 的逐帧目录耗时降至 11.58 秒，节点包围盒仍占 9.21 秒。该步骤保留逐节点坐标检查。
+
+| 两个模型并行，应用扫描入口 | 第一轮（秒） | 第二轮（秒） | 平均（秒） |
+|---|---:|---:|---:|
+| 旧版强制重扫 | 86.61 | 84.31 | 85.46 |
+| 新版强制重扫 | 27.49 | 28.41 | 27.95 |
+
+`runner.scan_folder` 使用两个并行进程，第一轮先新后旧，第二轮先旧后新，四次均绕过结构缓存。耗时包含启动、文件身份核对和报告发布。两次均值下降 67.3%。这是这两份模型的实测，不代表其他模型、磁盘或端到端提取的加速比。新版读取旧缓存和新缓存均命中两项，分别为 0.244、0.252 秒。六份报告的 `odbs` 列表完全一致，逐项核对默认参数通过。见 `pairs/verified.json`。计时版与最终脚本的区别为清理兼容导入、去重集合写法和静态检查注释。最终脚本另经下述原生窗口复核。
+
+### 单次重扫的原生验收
+
+原来强制兼容性检查结束后仍可能保留勾选，恢复操作时也会把原参数写回下一次请求。现仅在后台确认匹配的检查或结构读取后消费该选项。同步本页设置到等待组时，需成功更新并且本次同步选用了强制重扫。原队列按已确认参数执行。
+
+隔离原生检查使用源文件副本注入测试驱动，连接项目控制面和真实 Abaqus。测试驱动不进入产品。`desktop-56bf95cf/verified.json` 和 `native.json` 显示 GJA-1-R_U100D 强制检查返回 valid，随后三次扫描的 forceRescan 为 false、true、false，缓存命中为 0、0、1，操作结束后保留选中模型。每次与完整基准逐字段比较，排除独立夹具路径，文件散列不变。
+
+首次兼容性接回试验 `desktop-d7b0cdec` 在其他回归并行期间等待窗口约 88 秒，后台 90 秒的测试同步断言先超时，兼容性回执记录 AssertionError。未确定当次启动较慢的原因。确认进程退出后，改为分别计时启动和接回。两轮均先在独立后台提交强制请求，让测试驱动在原窗口接回前暂缓进入实际 Abaqus 读取。新启动的 WinUI 自动接回该请求后继续。GJB-15_V40D 的兼容性检查和结构读取分别见 `desktop-961c3578`、`desktop-1b03a943` 的 `verified.json` 与 `native.json`。从窗口进入测试到接回分别约 1.33 秒、1.01 秒。原强制读取命中 0，接回后再普通读取命中 1，无额外提交。三个通过的窗口均以 0 退出，测试副本 SHA-256 与输入清单一致。
+
+### 扫描回归和续接点
+
+项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_compatibility_api.py tests/control_plane/test_live_parallelism.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_postprocess_group_queue_http.py tests/winui -q`，568 项通过。运行时 TEMP、TMP、TMPDIR 和 pytest 临时目录均指向 `GPTWork/scan-1228` 内部，详见 `reg.xml`。变更 Python 文件通过 Ruff，WinUI x64 Debug 与后处理 C# Release 均零警告零错误，后处理 C# 运行检查通过。见 `build.log`、`cs.log`、`cs-run.log`。等待组的同步选项路径有代码检查，尚未独立手动验收。
+
+上述进程已结束，十个过程脚本和扫描脚本快照已核对散列并归档至 `GPTWork/Temp/scan-1228`，对应 `process-tools.json`。复现时先使用新的隔离目录，不覆盖既有输入和报告。下一步核对随包扫描程序，后续独立环境及系统级检查仍见[迁移清单](../../winui-migration.md#阶段-7整体验收与切换评审p0)。
+
 ## 按变量自选输出（F030）
 
 2026-12-28。优先交付[按变量选择](../../03-features/POSTPROCESSING.md#按变量输出f030)。WinUI 单个弹窗保存根目录偏好并随分组请求发送。旧工作区省略该字段，沿用完整输出。入口见[使用手册](../../repowiki/postprocessor.md#按变量选择数据静图和动画)。未改动 GJA 工程原件、求解任务、集成仓库或暂存盘策略。

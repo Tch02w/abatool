@@ -86,5 +86,104 @@ def test_scan_closes_on_metadata_error(scanner, tmp_path):
 
 def test_empty_and_streamed_2d_bounds(scanner):
     assert scanner.bounding_box([]) is None
-    assert scanner.bounding_box((NS(coordinates=point) for point in [(2, 3), (-1, 8)])) == {
+    assert scanner.bounding_box(NS(coordinates=point) for point in [(2, 3), (-1, 8)]) == {
         "x": [-1., 2.], "y": [3., 8.], "z": [0., 0.]}
+
+
+def test_scan_opens_each_frame_repository_once_and_keeps_step_details(scanner, tmp_path):
+    class Frame:
+        def __init__(self, time, names):
+            self.frameValue = time
+            self.names = names
+            self.reads = 0
+
+        @property
+        def fieldOutputs(self):
+            self.reads += 1
+            assert self.reads == 1
+            return {name: NS(componentLabels=(), type="SCALAR", locations=[]) for name in self.names}
+
+    odb = fake_odb()
+    frames = [Frame(0., ("U", "A")), Frame(0.75, ("RF",)), Frame(2., ())]
+    odb.steps["Load"].frames = frames
+    odb.steps["Load"].historyRegions["contact"] = NS(
+        historyOutputs={"CFN3": NS(data=[(0., 0.), (1., 12.)]), "CFS1": NS(data=None)}
+    )
+    odb.steps["Empty"] = NS(frames=[], historyRegions={})
+    path = tmp_path / "sample.odb"
+    path.touch()
+    scanner.openOdb = lambda *args, **kwargs: odb
+    report = scanner.inspect_odb(str(path))
+    assert report["error"] == ""
+    assert [frame.reads for frame in frames] == [1, 1, 1]
+    assert report["field_outputs"] == ["A", "RF", "U"]
+    assert report["step_details"] == [
+        {"name": "Load", "frame_count": 3, "end_time": 2.},
+        {"name": "Empty", "frame_count": 0, "end_time": 0.},
+    ]
+    catalog = report["structure_catalog"]["steps"]
+    assert [[field["name"] for field in frame["fields"]] for frame in catalog[0]["frames"]] == [
+        ["A", "U"], ["RF"], []
+    ]
+    assert report["history_output_details"][0]["regions"][0]["output_previews"] == {
+        "CFN3": {"point_count": 2, "first": [0., 0.], "last": [1., 12.]},
+        "CFS1": {"point_count": 0, "first": None, "last": None},
+    }
+    assert report["set_details"]["SAME"] == {
+        "node_count": 1, "element_count": 1, "bbox": {"x": [2., 2.], "y": [3., 3.], "z": [0., 0.]}
+    }
+
+
+def test_counts_use_lengths_and_keep_per_instance_element_types(scanner):
+    class MeshArray:
+        def __init__(self, name, size):
+            self.name = name
+            self.size = size
+
+        def __len__(self):
+            return self.size
+
+        def __getitem__(self, i):
+            assert i == 0 and self.size > 0
+            return NS(instanceName=self.name)
+
+        def __iter__(self):
+            raise AssertionError("unnecessary mesh traversal")
+
+    arrays = (MeshArray("A", 2), MeshArray("B", 1), MeshArray("C", 0), MeshArray("D", 3))
+    assert scanner.count_groups(arrays) == 6
+    assert scanner.count_groups(arrays[0]) == 2
+    instances = {"A": {"T3D2": 20}, "B": {"C3D8R": 3}, "C": {}, "D": {"T3D2": 4}}
+    region = NS(elements=arrays, instanceNames=("A", "B", "C", "D"))
+    assert scanner._set_element_types(region, "", instances) == {"T3D2": 5, "C3D8R": 1}
+    assert scanner._set_element_types(NS(elements=arrays[0]), "A", instances) == {"T3D2": 2}
+
+
+@pytest.mark.parametrize("names", [None, ("Z",), ("A", "B"), ("A",), ("B",)])
+def test_unknown_mismatched_and_mixed_regions_are_counted_from_elements(scanner, names):
+    region = NS(instanceNames=names, elements=([
+        NS(instanceName="B", label=1, type="C3D8R"),
+        NS(instanceName="B", label=2, type="C3D4"),
+    ],))
+    instances = {"A": {"T3D2": 10}, "B": {"C3D8R": 5, "C3D4": 1}}
+    assert scanner._set_element_types(region, "", instances) == {"C3D8R": 1, "C3D4": 1}
+
+
+def test_single_type_cannot_be_inferred_from_first_element_of_mixed_instance(scanner):
+    odb = fake_odb()
+    instance = odb.rootAssembly.instances["A"]
+    instance.elements.extend([NS(label=2, type="C3D8R"), NS(label=3, type="T3D2")])
+    instance.elementSets["SAME"].elements = list(instance.elements[1:])
+    catalog = scanner.structure_catalog(odb)
+    regions = {(r["scope"], r["instance"], r["kind"]): r for r in catalog["regions"]}
+    assert regions["instance", "A", "instance"]["elementTypes"] == {"T3D2": 2, "C3D8R": 1}
+    assert regions["instance", "A", "element_set"]["elementTypes"] == {"C3D8R": 1, "T3D2": 1}
+    assert regions["assembly", "", "element_set"]["elementTypes"] == {"T3D2": 1}
+
+
+def test_grouped_nodes_and_empty_subarrays_keep_3d_bounds(scanner):
+    groups = ([], [NS(coordinates=(3., 4., -3.))], [NS(coordinates=(-5., 1., 2.))])
+    assert scanner.bounding_box(groups) == {"x": [-5., 3.], "y": [1., 4.], "z": [-3., 2.]}
+    assert scanner.count_groups(groups) == 2
+    assert scanner.count_groups([]) == 0
+    assert scanner.bounding_box(([], [])) is None

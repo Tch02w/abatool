@@ -282,7 +282,6 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         // An operation request contains only selected paths, not a complete workspace.
         // Do not persist this partial view; the next discovery must reload saved drafts.
         _lastDiscoveryRoot = null;
-        ForceRescanCheckBox.IsChecked = request.ForceRescan;
         ParallelWorkersNumberBox.Value = Math.Clamp(request.ParallelWorkers, 1, (int)ParallelWorkersNumberBox.Maximum);
         ReplaceOdbRows(request.Paths.Select(path => new OdbFileRow(CreateRecoveryDiscoveryItem(request.Root, path))));
         _activePathKeys.Clear();
@@ -342,6 +341,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             || (_activeOperationId is not null && _activeOperationId != initial.OperationId)
             || (_activeAttemptId is not null && _activeAttemptId != initial.AttemptId))
             throw new InvalidDataException("后台返回的检查与原请求不一致。");
+        // Reconnecting to an accepted request also consumes the one-shot option.
+        ForceRescanCheckBox.IsChecked = false;
         _activeOperationId = initial.OperationId;
         _activeAttemptId = initial.AttemptId;
         _cancelRequested = initial.Status == "cancelling";
@@ -387,7 +388,6 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RootTextBox.Text = request.Root;
         // Compatibility recovery is also a partial view, not an editable workspace snapshot.
         _lastDiscoveryRoot = null;
-        ForceRescanCheckBox.IsChecked = request.ForceRescan;
 
         ReplaceOdbRows(request.Paths.Select(path =>
         {
@@ -1016,7 +1016,6 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 ParallelWorkerCount(),
                 ForceRescanCheckBox.IsChecked is true,
                 requestId);
-            ForceRescanCheckBox.IsChecked = false;
             _activePostprocessOperationId = initial.OperationId;
             ApplyPostprocessSnapshot(initial);
             var progress = new PostprocessProgressSink(ApplyPostprocessProgressSnapshot);
@@ -1742,6 +1741,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return;
         }
         _postprocessTracking.Observe(snapshot, recovered);
+        if (snapshot.Kind == "odb.postprocess.scan" && ForceRescanCheckBox.IsChecked is true)
+            ForceRescanCheckBox.IsChecked = false;
         _activePostprocessOperationId ??= snapshot.OperationId;
         _activePostprocessKind ??= snapshot.Kind;
         _lastPostprocessVersion = snapshot.Version;

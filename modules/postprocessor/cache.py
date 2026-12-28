@@ -538,6 +538,31 @@ def numeric_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _static_range_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """Only still-only fields may omit bounds outside the selected frames."""
+    selection = payload.get("output_selection")
+    mode = payload.get("frame_mode")
+    if not selection or mode not in ("manual", "auto"):
+        return {}
+    expression = payload.get("manual_sequence_expression", "") if mode == "manual" else ""
+    if mode == "manual" and not expression:
+        return {}
+    # Even a manually selected DAMAGET still reports full fracture diagnostics.
+    fields = set(selection["staticFields"]).difference(
+        selection["animationFields"], selection["data"], {"PILE_CON_DAMAGET"}
+    )
+    if not fields:
+        return {}
+    return {
+        "static_ranges_v1": {
+            "fields": sorted(fields),
+            "mode": mode,
+            "expression": expression,
+            "override": int(payload.get("prefracture_sequence_index", -1)),
+        }
+    }
+
+
 def prescan_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     """Return inputs used by the field-range/damage prescan."""
 
@@ -561,6 +586,7 @@ def prescan_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "prescan_pipeline_version": 2,
+        **_static_range_plan(payload),
         **({"scan_fields_v1": payload["scan_fields"], "load_set": payload["load_set"],
             "read_values": payload["output_selection"]["data"]} if "scan_fields" in payload else {}),
         **{key: payload.get(key) for key in keys},

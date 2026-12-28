@@ -3,10 +3,73 @@
 Used by Abaqus Python and the CAE pre-scan. No GUI or host dependencies.
 """
 
+from __future__ import annotations
+
 import json
 import math
 import os
 import sys
+from collections.abc import Iterable
+from typing import Any
+
+
+# The control plane and isolated CAE scanner use the very same frame policy.
+def parse_sequence_expression(text: str, available: Iterable[int]) -> list[int]:
+    """Parse ``1,3,5-8`` against the canonical sequence-index catalog."""
+    allowed = {int(value) for value in available}
+    selected: set[int] = set()
+    for raw_token in text.replace("，", ",").split(","):
+        token = raw_token.strip()
+        if not token:
+            continue
+        if "-" in token:
+            left, right = token.split("-", 1)
+            start, end = int(left.strip()), int(right.strip())
+            if start > end:
+                start, end = end, start
+        else:
+            start = end = int(token)
+        # Stop at the first unavailable frame. An out-of-range endpoint must
+        # not allocate indices that are absent from the actual ODB catalog.
+        for index in range(start, end + 1):
+            if index not in allowed:
+                raise ValueError(f"时程序号不存在：{index}")
+            selected.add(index)
+    if not selected:
+        raise ValueError("手动选择帧不能为空")
+    return sorted(selected)
+
+
+def choose_sequences(
+    scan: dict[str, Any], mode: str, expression: str = "", *, prefracture_override: int = -1
+) -> list[int]:
+    catalog = [int(item["SequenceIndex"]) for item in scan["frame_catalog"]]
+    if not catalog:
+        raise ValueError("所选 Step 范围没有可用帧")
+    if prefracture_override >= 0 and prefracture_override not in catalog:
+        raise ValueError(f"断裂前帧序号不存在：{prefracture_override}")
+    if mode == "all":
+        return catalog
+    if mode == "manual":
+        return parse_sequence_expression(expression, catalog)
+    if mode == "auto":
+        chosen = [catalog[-1]]
+        prefracture = (
+            prefracture_override if prefracture_override >= 0
+            else scan.get("auto_detection", {}).get("prefracture_sequence_index")
+        )
+        if prefracture is not None:
+            if int(prefracture) not in catalog:
+                raise ValueError(f"自动识别的断裂前帧序号不存在：{prefracture}")
+            chosen.append(int(prefracture))
+        return sorted(set(chosen))
+    raise ValueError(f"未知帧模式：{mode}")
+
+
+def static_sequences(scan, plan):
+    return set(choose_sequences(
+        scan, plan["mode"], plan["expression"], prefracture_override=plan["override"]
+    ))
 
 
 def _load_components(row, outputs, vectors, region, load_set):

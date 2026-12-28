@@ -101,6 +101,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
     for f in frames:
         f.fieldOutputs["S"] = Field(15)
     position = {}
+    refreshed = []
     options = SimpleNamespace(setValues=lambda **kw: None)
 
     def set_frame(step, frame):
@@ -112,6 +113,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         position["variable"] = variable
 
     def refresh():
+        refreshed.append((position["variable"], position["frame"]))
         values = frames[position["frame"]].fieldOutputs[position["variable"]].values
         options.autoMinValue = options.autoMaxValue = values[0].data
 
@@ -155,18 +157,16 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         primary=set_primary,
         ring_coverage=lambda *args: 1.0,
     )
-    scan = scope["scan"](
-        {
-            "odb_path": "x",
-            "pile_concrete_set": "concrete",
-            "pile_display_set": "pile",
-            "soil_set": "soil",
-            "start_step": "step",
-            "end_step": "step",
-            "settings": {"damage_threshold": 0.8},
-        },
-        selected_values,
-    )
+    config = {
+        "odb_path": "x",
+        "pile_concrete_set": "concrete",
+        "pile_display_set": "pile",
+        "soil_set": "soil",
+        "start_step": "step",
+        "end_step": "step",
+        "settings": {"damage_threshold": 0.8},
+    }
+    scan = scope["scan"](config, selected_values)
     assert any("变量 2/3 · PILE_CON_DAMAGEC · 已检查 4/4 帧 · 缺场 4 帧" in line for line in messages)
     assert any("损伤环向覆盖率 · 核对 1 帧" in line for line in messages)
     missing = scan["unavailable_fields"]
@@ -200,6 +200,29 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         assert detect["first_fracture_sequence_index"] == 3 and choose_sequences(
             scan, "auto"
         ) == [2, 3]
+
+    for mode, expression, override, expected in [
+        ("manual", "3-2，0", -1, [0, 2, 3]),
+        ("auto", "", 1, [1, 3]),
+        ("auto", "", -1, [3] if partial else [2, 3]),
+    ]:
+        refreshed.clear()
+        name = "PILE_CON_S_MISES"
+        plan = {"fields": [name], "mode": mode, "expression": expression, "override": override}
+        limited = scope["scan"](dict(config, static_ranges_v1=plan), selected_values)
+        assert [i for k, i in refreshed if k == "S"] == expected
+        assert [i for k, i in refreshed if k == "DAMAGET"] == (
+            [2, 3] if partial else [0, 1, 2, 3]
+        )
+        assert limited["auto_detection"] == detect
+        assert limited["unavailable_fields"] == missing
+        for i, row in enumerate(limited["frame_catalog"]):
+            original = catalog[i]
+            if i not in expected:
+                original = dict(original, ranges={
+                    k: v for k, v in original["ranges"].items() if k != name
+                })
+            assert row == original
 
 
 def test_new_snapshots_cannot_reuse_old_zero_filled_assets_or_unqualified_prescans():

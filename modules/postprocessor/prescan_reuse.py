@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 
+from .abaqus_scripts.selected_values import static_sequences
 from .cache import (
     cache_entry_dir,
     load_json_cache,
@@ -18,7 +19,7 @@ from .output_selection import COMPONENTS, FIELD_SETS, HISTORIES, TIME
 from .source_identity import OdbSourceIdentity, require_odb_identity, source_matches
 
 _DAMAGE = "PILE_CON_DAMAGET"
-_SELECTION = {"scan_fields_v1", "load_set", "read_values"}
+_SELECTION = {"scan_fields_v1", "load_set", "read_values", "static_ranges_v1"}
 _INVALID_CACHE = (
     ValueError,
     KeyError,
@@ -67,6 +68,16 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 if fields is None
                 else set(fields) & FIELD_SETS.keys()
             )
+            # A partial column is eligible only for a matching still request.
+            # Other columns (including DAMAGET) remain reusable in full.
+            partial = snapshot.get("static_ranges_v1")
+            if partial:
+                plan = target.get("static_ranges_v1", {})
+                same_frames = all(
+                    partial[k] == plan.get(k) for k in ("mode", "expression", "override")
+                )
+                allowed = set(plan["fields"]) if same_frames else set()
+                available.difference_update(set(partial["fields"]) - allowed)
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
             if snapshot.get("load_set") == target["load_set"]:
@@ -107,8 +118,8 @@ def _timeline(scan):
     return times
 
 
-def _valid(scan, name):
-    """Each field must account for every frame, including explicit absences."""
+def _valid(scan, name, required=None):
+    """Account for each required frame, and validate explicit absences everywhere."""
     frames = scan["frame_catalog"]
     if name in COMPONENTS:
         return all(math.isfinite(row["load"][name]) for row in frames)
@@ -149,6 +160,8 @@ def _valid(scan, name):
         if index in missing:
             if bounds is not None:
                 return False
+        elif bounds is None and required is not None and index not in required:
+            continue
         elif (
             bounds is None
             or not math.isfinite(bounds["min"])
@@ -157,6 +170,15 @@ def _valid(scan, name):
         ):
             return False
     return True
+
+
+def _valid_columns(scan, names, plan, *, detection=None):
+    partial = names.intersection(plan["fields"]) if plan else set()
+    required = None
+    if partial:
+        view = scan if detection is None else dict(scan, auto_detection=detection)
+        required = static_sequences(view, plan)
+    return all(_valid(scan, k, required if k in partial else None) for k in names)
 
 
 def _merge(result, scan, names):
@@ -189,6 +211,7 @@ def _merge(result, scan, names):
 
 
 def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
+    plan = snapshot.get("static_ranges_v1")
     wanted = set(snapshot["scan_fields_v1"])
     wanted.update(set(snapshot["read_values"]) & (COMPONENTS.keys() | HISTORIES))
     missing = wanted.copy()
@@ -202,7 +225,7 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
             times = _timeline(cached)
             if result is not None and times != timeline:
                 continue
-            if not all(_valid(cached, name) for name in names):
+            if not _valid_columns(cached, names, plan):
                 continue
         except _INVALID_CACHE:
             continue
@@ -228,10 +251,11 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
         return result, True
 
     log(f"按变量复用 {reused}，仅补读 {'、'.join(sorted(missing))}")
-    extra = run(missing)
+    extra = run(missing, result["auto_detection"])
     if _timeline(extra) != timeline:
         raise ValueError("补读帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
-    if not all(_valid(extra, name) for name in missing):
+    detection = None if _DAMAGE in missing else result["auto_detection"]
+    if not _valid_columns(extra, missing, plan, detection=detection):
         raise ValueError("预扫描补读结果不完整，请检查所选变量及可用帧")
     _merge(result, extra, missing)
     return result, False
@@ -252,18 +276,32 @@ def prepare_prescan(
     snapshot = prescan_config_snapshot(payload)
     key = stable_config_hash(snapshot)
 
-    def run(missing=None):
+    plan = snapshot.get("static_ranges_v1")
+
+    def run(missing=None, detection=None):
         check_cancelled()
         require_odb_identity(source.path, source)
+        request = payload
+        if plan:
+            fields = set(plan["fields"])
+            if missing is not None:
+                fields.intersection_update(missing)
+            if fields:
+                policy = dict(plan, fields=sorted(fields))
+                if detection and plan["mode"] == "auto" and plan["override"] < 0:
+                    before = detection.get("prefracture_sequence_index")
+                    if before is not None:
+                        policy["override"] = int(before)
+                request = dict(payload, static_ranges_v1=policy)
         if missing is None:
-            return worker(payload)
+            return worker(request)
         # The worker reads only raw channels from data, and CAE fields from scan_fields.
         # A channels-only supplement runs Abaqus Python without starting CAE.
         fields = sorted(missing & FIELD_SETS.keys())
         data = sorted(missing & (COMPONENTS.keys() | HISTORIES))
         return worker(
             dict(
-                payload,
+                request,
                 scan_fields=fields,
                 output_selection={
                     "data": data,
@@ -273,7 +311,7 @@ def prepare_prescan(
             )
         )
 
-    scan = None
+    scan, hit = None, False
     if not force:
         scan = load_json_cache(
             root,
@@ -284,6 +322,13 @@ def prepare_prescan(
             source_identity=source,
             verify_snapshot="scan_fields" in payload,
         )
+        if scan is not None and plan:
+            try:
+                _timeline(scan)
+                if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
+                    scan = None
+            except _INVALID_CACHE:
+                scan = None
         if scan is not None:
             log(f"命中预扫描缓存：{source.fingerprint[:12]}/{key[:12]}")
             return scan, True
@@ -291,11 +336,15 @@ def prepare_prescan(
             scan, hit = _reuse(
                 root, source, version, snapshot, key, run, log, check_cancelled
             )
-            if hit:
-                return scan, True
     if scan is None:
         scan = run()
     check_cancelled()
+    if plan:
+        _timeline(scan)
+        if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
+            raise ValueError("预扫描所选帧的范围不完整，请检查变量或强制重扫")
+    if hit:
+        return scan, True
     save_json_cache(
         root,
         "prescan",

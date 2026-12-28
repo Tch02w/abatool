@@ -61,6 +61,14 @@ def _input_hash(config, *, visual_only):
         for key in ("unavailable_fields", "legend_scan_sequences"):
             if key in inputs:
                 inputs[key] = {name: rows for name, rows in inputs[key].items() if name in fields}
+        # Adding a per-frame table can expand coverage outside the still's
+        # legend. Retain every selected index and every animation index.
+        if inputs.get("selected_sequence_indices") and "legend_scan_sequences" in inputs:
+            selected = set(inputs["selected_sequence_indices"])
+            coverage = inputs["legend_scan_sequences"]
+            for name in set(selection["staticFields"]).difference(selection["animationFields"]):
+                if name in coverage:
+                    coverage[name] = [i for i in coverage[name] if i in selected]
     return stable_config_hash(inputs)
 
 

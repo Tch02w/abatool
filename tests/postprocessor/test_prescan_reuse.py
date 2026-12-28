@@ -346,3 +346,74 @@ def test_cancel_and_source_change_prevent_publication(cache):
 
     with pytest.raises(OdbSourceChangedError):
         invoke(job(["RF3"], [U, S]), worker=overwrite)
+
+
+def limited_sample(request):
+    scan = sample(request)
+    plan = request.get("static_ranges_v1")
+    if plan:
+        selected = choose_sequences(
+            scan, plan["mode"], plan["expression"], prefracture_override=plan["override"]
+        )
+        for row in scan["frame_catalog"]:
+            if row["SequenceIndex"] not in selected:
+                for name in plan["fields"]:
+                    del row["ranges"][name]
+    return scan
+
+
+def test_only_still_fields_skip_unselected_ranges(cache):
+    _, invoke, calls, _, _ = cache
+    request = job([U], [U, S, D, R], [R], manual_sequence_expression="2,1")
+    result, hit = invoke(request, worker=limited_sample)
+    assert not hit and calls[-1]["static_ranges_v1"]["fields"] == [S]
+    assert set(result["frame_catalog"][0]["ranges"]) == {U, D, R}
+    assert all(set(row["ranges"]) == {U, S, D, R} for row in result["frame_catalog"][1:])
+    assert invoke(request) == (result, True) and len(calls) == 1
+    assert "static_ranges_v1" not in prescan_config_snapshot(job(static=[S], frame_mode="all"))
+
+
+@pytest.mark.parametrize("change", ["data", "animation", "frames", "all", "auto"])
+def test_limited_cache_cannot_hide_unscanned_values(cache, change):
+    _, invoke, calls, _, _ = cache
+    invoke(job([U], [S], manual_sequence_expression="2"), worker=limited_sample)
+    request = {
+        "data": job([U, S]),
+        "animation": job([U], [S], [S], manual_sequence_expression="2"),
+        "frames": job([U], [S], manual_sequence_expression="1,2"),
+        "all": job([U], [S], frame_mode="all"),
+        "auto": job([U], [S], frame_mode="auto"),
+    }[change]
+    result, hit = invoke(request, worker=limited_sample)
+    assert not hit and len(calls) == 2
+    assert set(calls[-1]["scan_fields"]) == ({S, D} if change == "auto" else {S})
+    assert [i for i, row in enumerate(result["frame_catalog"]) if S in row["ranges"]] == (
+        {"frames": [1, 2], "auto": [0, 2]}.get(change, [0, 1, 2])
+    )
+
+
+def test_incremental_stills_reuse_auto_detection_including_frame_zero(cache):
+    _, invoke, calls, _, _ = cache
+    invoke(job(static=[U], frame_mode="auto"), worker=limited_sample)
+    result, hit = invoke(job(static=[U, S], frame_mode="auto"), worker=limited_sample)
+    assert not hit and calls[-1]["scan_fields"] == [S]
+    assert calls[-1]["static_ranges_v1"]["override"] == 0
+    assert result["auto_detection"]["prefracture_sequence_index"] == 0
+    assert set(result["frame_catalog"][0]["ranges"]) == {D, U, S}
+    assert set(result["frame_catalog"][1]["ranges"]) == {D}
+    assert invoke(job(static=[S], frame_mode="auto"))[1] and len(calls) == 2
+
+
+def test_corrupt_partial_selection_cannot_pass_validation_or_be_published(cache):
+    seed, invoke, calls, _, _ = cache
+    request = job(static=[S], manual_sequence_expression="1,2")
+    bad = sample(request)
+    del bad["frame_catalog"][1]["ranges"][S]
+    seed(request, bad)
+    with pytest.raises(ValueError, match="所选帧"):
+        invoke(request, worker=lambda _: bad)
+    assert len(calls) == 1
+    bad["unavailable_fields"][S] = {"field_absent": [1]}
+    recovered, hit = invoke(request, worker=lambda _: bad)
+    assert not hit and S not in recovered["frame_catalog"][1]["ranges"]
+    assert invoke(request)[1]

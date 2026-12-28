@@ -211,7 +211,11 @@ def scan_open_odb(odb, config, reader, log):
     total = len(catalog)
     log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒".format(total, len(specs), time.perf_counter() - start))
     unavailable = {}
-    for ordinal, (spec, variable, region_key, refinement, position, soil_section) in enumerate(specs, 1):
+    plan = config.get("static_ranges_v1", {})
+    limited = set(plan.get("fields", ()))
+
+    def scan_spec(ordinal, definition, selected=None):
+        spec, variable, region_key, refinement, position, soil_section = definition
         field_start = last_update = time.perf_counter()
         label = "变量 {}/{} · {}".format(ordinal, len(specs), spec)
         skipped = 0
@@ -234,6 +238,10 @@ def scan_open_odb(odb, config, reader, log):
                 skipped += 1
                 unavailable.setdefault(spec, {}).setdefault(reason, []).append(item["SequenceIndex"])
                 continue
+            # Preserve real absences for the renderer's camera anchor, including
+            # unselected frames. Omitted limits are neither absences nor zeroes.
+            if selected is not None and index not in selected:
+                continue
             viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
             if active_step != item["StepIndex"]:
                 primary(viewport, variable, refinement, position)
@@ -246,6 +254,12 @@ def scan_open_odb(odb, config, reader, log):
 
         log("{} · 已检查 {}/{} 帧 · 缺场 {} 帧 · 用时 {:.2f} 秒".format(
             label, total, total, skipped, time.perf_counter() - field_start))
+
+    # Keep the old order for complete runs. Automatic selection needs the
+    # full DAMAGET history before still-only variables can be evaluated.
+    complete = [spec for spec in specs if spec[0] not in limited]
+    for ordinal, definition in enumerate(complete, 1):
+        scan_spec(ordinal, definition)
 
     damage_threshold = float(config["settings"]["damage_threshold"])
     coverage_threshold = float(config["settings"].get("damage_angular_coverage", 0.9))
@@ -292,6 +306,12 @@ def scan_open_odb(odb, config, reader, log):
         "first_observed_candidate_sequence_index": first_observed,
         "damage_threshold": damage_threshold, "coverage_threshold": coverage_threshold,
         "first_fracture_sequence_index": first_fracture, "prefracture_sequence_index": before}}
+    if limited:
+        selected = reader.static_sequences(result, plan)
+        deferred = [spec for spec in specs if spec[0] in limited]
+        log(f"仅静图变量 {len(deferred)} 个 · 色标按所选 {len(selected)}/{total} 帧计算")
+        for ordinal, definition in enumerate(deferred, len(complete) + 1):
+            scan_spec(ordinal, definition, selected)
     if "output_selection" in config:
         reader.add_history(odb, config, result)
         result["longitudinal_labels"] = rebar_labels

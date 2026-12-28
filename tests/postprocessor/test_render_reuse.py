@@ -14,7 +14,7 @@ from modules.postprocessor.gif_playback import Playback, retime_copy, validate_d
 from modules.postprocessor.postprocess_core import build_gifs, finalize_render_output
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.render_integrity import MANIFEST, verify_render_manifest
-from modules.postprocessor.render_reuse import RenderCache
+from modules.postprocessor.render_reuse import RenderCache, render_snapshot
 from modules.postprocessor.result_assets import (
     GROUP_MEMBER_MANIFEST_NAME,
     INCOMPLETE_OUTPUT_MARKER,
@@ -138,6 +138,18 @@ def test_change_data_only_preserves_visual_inputs_and_uses_current_asset(tmp_pat
     assert meta["numeric_cache_source"] == str(asset)
     assert meta["group_render_receipt"]["source_data"] == []
     assert meta["group_render_receipt"]["source_batch"] == "batch_001"
+
+
+def test_only_still_coverage_outside_selection_is_irrelevant(tmp_path):
+    _, _, _, cfg, _, _ = setup(tmp_path, animation=False, scan=True)
+    cfg["selected_sequence_indices"] = [0, 2]
+    still = render_snapshot(cfg)
+    cfg["output_selection"]["data"] = [FIELD]
+    cfg["legend_scan_sequences"][FIELD] = [0, 1, 2]
+    assert render_snapshot(cfg) == still
+    assert cfg["legend_scan_sequences"][FIELD] == [0, 1, 2]
+    cfg["legend_scan_sequences"][FIELD] = [1, 2]
+    assert render_snapshot(cfg) != still
 
 
 def test_data_only_scan_fields_do_not_change_images_or_stale_metadata(tmp_path):

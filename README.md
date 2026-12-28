@@ -4,7 +4,7 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 ## 第一次启动
 
-想快速查看荷载和位移时，在「ODB 后处理」发现模型并读取结构，进入「输出与计算设置 → 选择输出变量 → 仅 U3 + RF3」。保存后点「运行后处理」。也可以为不同变量分别勾选逐帧极值、末帧静图和 GIF。旧工作区默认沿用完整输出。[输出示例和文件位置](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
+想快速查看沿 3 方向加载的荷载和位移，在「ODB 后处理」发现模型并读取结构，进入「输出与计算设置 → 选择输出变量 → 仅 U3 + RF3」。保存后确认「数据 2 · 静图 0 · GIF 0」，再点「运行后处理」。需要图片时，可为不同变量分别勾选逐帧极值、末帧静图和 GIF。旧工作区默认沿用完整输出。[输出示例和文件位置](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
 
 想在求解期间查找警告，在「作业概览」中向上翻阅日志，或切换到「STA 增量」。翻阅或选中文字时，新记录不会冲走正在读的内容。点「查看最新」可回到末尾。[作业概览和日志](docs/repowiki/user-guide.md#作业概览和日志)
 

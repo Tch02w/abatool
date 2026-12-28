@@ -1,5 +1,20 @@
 # TASK-002：后续迁移、完善与整理
 
+## 同一模型切换输出
+
+2026-12-29，F030、F008、F026，`76b8c80` Windows x64 免安装包。在独立桌面实测八个页面的导航和控件定位、计算资源刷新、两次原生提交及关闭。使用 `GPTWork/scan-1228/desktop-56bf95cf/fixture` 中的单份 G 盘测试副本。输出和缓存均在该测试目录。没有启动求解。核对前后 ODB 的 SHA-256 一致。原生窗口与自有后台均退出。操作步骤见[从混合输出切换到只取荷载和位移](../../repowiki/postprocessor.md#从混合输出切换到只取荷载和位移)。
+
+- 计算资源页选中本机，读取初始值并手动刷新三次。四个不同时间戳下，六列表头内容、横纵坐标和宽度一致。选中行保持同一标识和选择，左上角 (313, 308)，宽 1,443，高 52 像素。此次没有连接用户服务器。窄窗口滚动另见[前版实测](TASK-004-ui-interaction.md#窄窗口资源列)。
+- 同[前版混合输出](#自选数据静图与动画同批输出)，选择 U3、RF3、桩身轴力、桩身内力与弯矩、桩身位移大小静图及桩身混凝土 Mises 应力 GIF。预扫描和数值命中缓存并沿用同一数值目录，复用已校验的图像。子任务 772 毫秒。5 份 CSV 摘要和 5 张表的值与前版一致。两张 480 × 360 位移 PNG 和 101 帧 GIF 的文件摘要及各帧像素相同。GIF 保留 101 个不同画面，共 4.04 秒。
+- 在选择窗口点「清空」再「取消」，核对摘要仍为「数据 4 · 静图 1 · GIF 1」。改选「仅 U3 + RF3」并保存，显示「数据 2 · 静图 0 · GIF 0」。新批次复用预扫描，单独生成数值，跳过绘图和编码。子任务 878 毫秒。工作簿只含 Summary、Timeline、Load_Raw。时间轴和 101 行加载点值逐行相同，加载点 CSV 摘要相同，没有 PNG、GIF 或截面计算表。耗时均为该次后台子任务记录，不包含启动、交互和发现模型，也不代表首次处理。
+- 证据在 `GPTWork/repick-1229/native-352af147`。见 `comparison.json`、`verified.json`、`resource-rows.json`、`real.json`、两组 `*-child.json` 和 `*-ui-log.txt`。四份过程脚本已按摘要转存至 `GPTWork/Temp/repick-1229-tools`，记录在 `GPTWork/repick-1229/test-tools.json`。
+
+### 归档与输出选择的整套回归
+
+用源码 `76b8c80` 和文档提交 `1eb90a8` 对应的代码执行项目解释器 `-m pytest tests --ignore=tests/submitter/test_native_window_startup.py -q --tb=short --durations=18`。临时目录、配置、缓存和 `--basetemp` 均设在 G 盘 GPTWork 独立子目录。1,768 项和 13 个子检查通过，用时 603.57 秒。单列的 Windows 原生 PySide6 启动回退检查 1 项通过，用时 3.34 秒。两份 XML 的失败、错误、跳过均为零。见 `GPTWork/archive-guard-1229-suite/suite.xml` 和 `GPTWork/archive-guard-1229-qt/qt.xml`。定向测试与全套有重合，不累加。
+
+准确续接点见[跨页与发布验收](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。本轮测试会话均已结束。开发机仍有 SDK，独立净机、真实跨 DPI、物理断网、整机关闭和多小时真实 GPU 或 MPI 作业待验，保留原回退入口。新操作示例在成品构建后加入仓库手册。
+
 ## 恢复归档时的文件保护和读取次数
 
 ### 成品归档验收
@@ -10,7 +25,7 @@
 - 再次恢复期间发送同一作业和求解编号、上次归档编号的取消请求。收到 HTTP 409，新归档仍在运行。恢复约 149.76 秒，595 次进度采样覆盖复制、校验副本、复核原件和归档，纵向位置未变。取消时显示「归档已取消」，完成时显示 100%。302 份归档文件的 SHA-256、原始输入、已完成文件复用、清理和重开后三条通知均通过。见 `ui.log`、`rejected-old.json`、`comparison.json`、`verified.json`。
 - `archive-recovery-live-2f70709fdb4b/verification.json`。两个正式 C# 客户端与随包后台，两个 128 MiB 合成件竞争单一槽位，忙碌重试 10 次。复制及清理中断后重开两次，已完成文件复用、残件保留、全量摘要、原执行编号及跨进程占用释放通过。此轮为同卷。`archive-notice-live-588ff0965512/verification.json` 核对队列条目已移除时找回遗漏的回调通知，正式客户端确认已读，再次启动仍为已读。
 - `archive-guard-1229/package3-verified.json` 与 `probe3.log` 核对清单和随包自检。安装测试用 `installer-win-x64-7baad066d472` 与 `installer-win-x64-97a238fb599b` 两份独立标识构建报告，`installer-lifecycle-70509175a68f/verification.json` 的八项检查通过。注册已清除，没有强制清理或遗留的自有进程。
-- 归档及接口等定向检查 220 项。另验自选数据、工程表、预扫描、图像复用及计算资源表头和增量更新 102 项，见 `archive-guard-1229/selection-resources.xml`。未重复执行 a79910d 的全套回归和前版[真实模型混合输出](#自选数据静图与动画同批输出)。九份过程脚本按摘要移至 `Temp/archive-guard-1229-tools`，见 `archive-guard-1229/test-tools.json`。复现实窗时按该清单恢复脚本相对位置，另建隔离样例。
+- 归档及接口等定向检查 220 项。另验自选数据、工程表、预扫描、图像复用及计算资源表头和增量更新 102 项，见 `archive-guard-1229/selection-resources.xml`。后续见[同一模型切换输出](#同一模型切换输出)。九份过程脚本按摘要移至 `Temp/archive-guard-1229-tools`，见 `archive-guard-1229/test-tools.json`。复现实窗时按该清单恢复脚本相对位置，另建隔离样例。
 
 准确续接点是[阶段 7 清单](../../winui-migration.md#阶段-7整体验收与切换评审p0)。本批窗口、后台、安装程序及验证会话均已结束。待独立无 SDK 环境、物理断电或断网、长期真实任务及正式切换评审，保留 PySide6 回退入口。
 

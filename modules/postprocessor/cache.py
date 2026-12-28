@@ -36,7 +36,7 @@ from .source_identity import (
 
 CACHE_SCHEMA_VERSION = 2
 NUMERIC_PIPELINE_VERSION = 3
-CACHE_KINDS = ("compatibility", "initial", "prescan", "numeric")
+CACHE_KINDS = ("compatibility", "initial", "prescan", "numeric", "render")
 
 # A successful current numeric extraction must expose both the element-cut
 # result and the legacy interpolation result.  These contracts deliberately

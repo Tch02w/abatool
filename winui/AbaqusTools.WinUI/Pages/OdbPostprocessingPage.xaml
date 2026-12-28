@@ -104,7 +104,7 @@
                         <Button x:Name="SelectNoneButton" Grid.Column="1" Padding="7,4" Click="OnSelectNoneClicked" Content="全不选" IsEnabled="False" />
                         <Button x:Name="InvertSelectionButton" Grid.Column="2" Padding="7,4" Click="OnInvertSelectionClicked" Content="反选" IsEnabled="False" />
                         <CheckBox x:Name="ForceRescanCheckBox" Grid.Column="3" MinWidth="0" VerticalAlignment="Center" Content="本次强制重扫" IsEnabled="False"
-                                  ToolTipService.ToolTip="仅本次检查、读取结构或运行后处理时跳过相应的扫描缓存。后台受理后自动取消勾选。" />
+                                  ToolTipService.ToolTip="本次跳过扫描缓存。运行后处理时也会重新绘制所选图像。后台受理后自动取消勾选。" />
                         <Button x:Name="CompatibilityCheckButton" Grid.Column="4" Padding="7,4" Click="OnCompatibilityCheckClicked" Content="检查兼容性" IsEnabled="False" />
                         <Button x:Name="AnalyzeButton" Grid.Column="5" Padding="7,4" Click="OnAnalyzeClicked" Content="读取结构与默认参数" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
                         <Grid Grid.Column="6">

@@ -282,8 +282,10 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     if group_renderer:
         scope = functions(
             "render_group_contours_core.py",
-            {"field_available", "render"},
+            {"field_available", "render", "print_png"},
             **common,
+            time=SimpleNamespace(perf_counter=iter([2.0, 2.25, 4.0]).__next__),
+            png_seconds={"static": 0.0, "animation": 0.0},
             check_member_scan=no_op,
             unavailable_sequences={"PILE_CON_DAMAGET": {0, 2}} if use_prescan else {},
             animation_legend_ranges={},
@@ -298,6 +300,8 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
         )
     scope["render"](spec)
     assert prints == ["0001_step_F0001"]
+    if group_renderer:
+        assert scope["png_seconds"] == {"static": 0.0, "animation": 0.25}
     assert scope["unavailable_fields"] == reasons
 
     def printer_failure(**kwargs):

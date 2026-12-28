@@ -186,6 +186,10 @@ def render_files(root: Path, originals: set[str], manifest: dict) -> dict[str, d
     return {name: _file_record(path, decode=True) for name, path in sorted(files.items())}
 
 
+def render_image_paths(root: Path) -> dict[str, Path]:
+    return _images(root, (*WHITE, *TRANSPARENT, "animations"))
+
+
 def verify_render_manifest(root: Path, *, expected_digest: str | None = None, selection=None) -> None:
     """Revalidate exact contents, without following paths supplied by the receipt."""
     path = root / MANIFEST
@@ -205,7 +209,7 @@ def verify_render_manifest(root: Path, *, expected_digest: str | None = None, se
         raise ValueError("渲染清单与原始变量选择不符")
     if not isinstance(records, dict) or not records:
         raise ValueError("渲染清单缺少逐文件校验信息，请人工复核")
-    files = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+    files = render_image_paths(root)
     _check_paths(set(files), set(records))
     for name, image in files.items():
         if records[name] != _file_record(image, decode=False):

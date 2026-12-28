@@ -8,6 +8,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 同一模型想加选变量时，保留需要的输出并再次运行。后台会检查已有的预扫描记录，复用通过校验的变量。[如何从日志判断本次读了什么](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)
 
+只想调整动画速度时，修改「GIF 播放方式」下的帧率或时长，再点「运行后处理」。已有画面通过校验后可直接生成新批次，保留原动画。[播放速度与重绘条件](docs/repowiki/postprocessor.md#只改-gif-播放速度)
+
 已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
 | 你拿到的文件 | Windows x64 上的操作 |

@@ -7,8 +7,7 @@ import re
 import shutil
 from collections import defaultdict
 from collections.abc import Iterable
-from decimal import ROUND_HALF_UP, Decimal
-from itertools import pairwise
+from time import perf_counter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
@@ -17,6 +16,7 @@ from PIL import GifImagePlugin, Image, ImageChops
 
 from .config import save_json
 from .file_attributes import hide_internal_result_json_files
+from .gif_playback import Playback, timing
 from .render_integrity import (
     MANIFEST,
     check_gif,
@@ -109,17 +109,8 @@ def count_render_pngs(output_dir: Path, folder_names: tuple[str, ...]) -> int:
     )
 
 
-def _gif_total_ticks(count: int, fps: int, duration_seconds: float | None) -> int:
-    if duration_seconds is None:
-        if not 1 <= fps <= 100:
-            raise ValueError("GIF 帧率必须在 1 到 100 帧/秒之间")
-        return (200 * count + fps) // (2 * fps)
-    if not math.isfinite(duration_seconds) or duration_seconds <= 0:
-        raise ValueError("GIF 单轮时长必须是有限正数")
-    ticks = int((Decimal(str(duration_seconds)) * 100).to_integral_value(rounding=ROUND_HALF_UP))
-    if not count <= ticks <= 65535 * count:
-        raise ValueError(f"{count} 个源帧的 GIF 单轮时长需在 {count / 100:.2f} 至 {65535 * count / 100:.2f} 秒之间")
-    return ticks
+def _elapsed_ms(start):
+    return round((perf_counter() - start) * 1000)
 
 
 def _same_gif_frame(previous: Image.Image, current: Image.Image) -> bool:
@@ -132,7 +123,7 @@ def _same_gif_frame(previous: Image.Image, current: Image.Image) -> bool:
         return ImageChops.difference(left, right).getbbox(alpha_only=False) is None
 
 
-def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> None:
+def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> int:
     first = stream.tell() == 0
     transparency = frame.info.get("transparency")
     if first:
@@ -142,18 +133,29 @@ def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> None:
         frame.putpalette(frame.getpalette("RGB"))
         header, _ = GifImagePlugin.getheader(frame, info={"loop": 0, "optimize": False})
         stream.writelines(header)
+    offset = stream.tell()
     stream.writelines(GifImagePlugin.getdata(
         frame, duration=delay_ms, disposal=2, include_color_table=not first,
         transparency=transparency,
     ))
+    return offset
 
 
 def _write_gif(
     stream: BinaryIO, paths: list[Path], delays: Iterable[int]
-) -> tuple[list[tuple[int, bytes]], tuple[int, int]]:
+) -> tuple[list[tuple[int, bytes]], tuple[int, int], list]:
     pending = None
     pending_ms = 0
+    count = 0
     runs = []
+    layout = []
+
+    def flush():
+        digest = frame_digest(pending)
+        runs.append((pending_ms, digest))
+        offset = _write_gif_run(stream, pending, pending_ms)
+        layout.append([offset, count, digest.hex()])
+
     try:
         for path, delay in zip(paths, delays, strict=True):
             with Image.open(path) as source, source.convert("P", palette=Image.Palette.ADAPTIVE) as frame:
@@ -163,18 +165,18 @@ def _write_gif(
                     # A GIF delay fits in 16 bits, even for an uninterrupted still image.
                     if pending_ms + delay <= 655350 and _same_gif_frame(pending, frame):
                         pending_ms += delay
+                        count += 1
                         continue
-                    runs.append((pending_ms, frame_digest(pending)))
-                    _write_gif_run(stream, pending, pending_ms)
+                    flush()
                     pending.close()
                 pending = frame.copy()
                 pending_ms = delay
+                count = 1
         if pending is None:
             raise ValueError("GIF 缺少源帧")
-        runs.append((pending_ms, frame_digest(pending)))
-        _write_gif_run(stream, pending, pending_ms)
+        flush()
         stream.write(b";")
-        return runs, pending.size
+        return runs, pending.size, layout
     finally:
         if pending is not None:
             pending.close()
@@ -188,7 +190,8 @@ def _animation_frame_order(path: Path) -> tuple[int, int, str]:
     return 1, 0, path.name
 
 
-def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None = None) -> dict[str, int]:
+def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None = None,
+               layouts: dict | None = None, costs: dict | None = None) -> dict[str, int]:
     frame_root = output_dir / "frames"
     animation_dir = output_dir / "animations"
     animation_dir.mkdir(parents=True, exist_ok=True)
@@ -204,21 +207,23 @@ def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None
         if len(set(sequences)) != len(sequences):
             raise ValueError(f"{folder.name} 动画存在重复帧序号")
         try:
-            ticks = _gif_total_ticks(count, fps, duration_seconds)
+            delays = Playback(count, fps, duration_seconds).delays()
         except ValueError as error:
             raise ValueError(f"{folder.name}：{error}") from error
-        # Round cumulative frame boundaries so errors never accumulate over a loop.
-        if duration_seconds is None:
-            boundaries = ((200 * i + fps) // (2 * fps) for i in range(count + 1))
-        else:
-            boundaries = ((i * ticks + count // 2) // count for i in range(count + 1))
-        delays = (10 * (end - start) for start, end in pairwise(boundaries))
         temporary = NamedTemporaryFile(dir=animation_dir, suffix=".gif.part", delete=False)
         temporary_path = Path(temporary.name)
         try:
+            start = perf_counter()
             with temporary as stream:
-                runs, size = _write_gif(stream, paths, delays)
+                runs, size, layout = _write_gif(stream, paths, delays)
+            if costs is not None:
+                costs["gifEncode"] += _elapsed_ms(start)
+            start = perf_counter()
             check_gif(temporary_path, runs, size)
+            if costs is not None:
+                costs["gifVerify"] += _elapsed_ms(start)
+            if layouts is not None:
+                layouts[folder.name] = {"size": list(size), "runs": layout}
             temporary_path.replace(animation_dir / f"{folder.name}.gif")
         finally:
             temporary_path.unlink(missing_ok=True)
@@ -928,6 +933,7 @@ def finalize_render_output(
         export_white_background_png = export_transparent_background_png = False
     elif not export_white_background_png and not export_transparent_background_png:
         raise ValueError("At least one PNG background output must be enabled")
+    start = perf_counter()
     originals = source_pngs(output_dir, render_config, discard_white=not keep_frames or not export_white_background_png)
     white_png_count = sum(keep_frames or name.startswith("contours/") for name in originals)
     transparent_png_count = (
@@ -939,7 +945,10 @@ def finalize_render_output(
         remove_render_png_directories(
             output_dir, ("frames_transparent", "contours_transparent")
         )
-    animations = build_gifs(output_dir, fps, duration_seconds=duration_seconds)
+    costs = {"pngPrepare": _elapsed_ms(start), "gifEncode": 0, "gifVerify": 0}
+    layouts = {}
+    animations = build_gifs(output_dir, fps, duration_seconds=duration_seconds, layouts=layouts, costs=costs)
+    start = perf_counter()
     if not keep_frames:
         # build_gifs has decoded and verified the animation. Only discard the
         # exact worker PNGs validated against this batch's timeline.
@@ -953,10 +962,7 @@ def finalize_render_output(
         frames = output_dir / "frames"
         if frames.is_dir() and not any(frames.iterdir()):
             frames.rmdir()
-    timing = {}
-    for field, count in animations.items():
-        ticks = _gif_total_ticks(count, fps, duration_seconds)
-        timing[field] = {"source_frames": count, "seconds": ticks / 100, "average_fps": count * 100 / ticks}
+    playback = timing(animations, fps, duration_seconds)
     if not export_white_background_png:
         remove_render_png_directories(output_dir, ("frames", "contours") if keep_frames else ("contours",))
     manifest = {"white_png_count": white_png_count if export_white_background_png else 0,
@@ -965,12 +971,11 @@ def finalize_render_output(
         "export_white_background_png": bool(export_white_background_png),
         "export_transparent_background_png": bool(export_transparent_background_png),
         "animations": animations,
-        "animation_timing": {"mode": "fps" if duration_seconds is None else "duration",
-                             "target_fps": fps if duration_seconds is None else None,
-                             "target_seconds": duration_seconds, "fields": timing}}
+        "animation_timing": playback, "gif_layouts": layouts, "processing_ms": costs}
     if selection:
         manifest["outputSelection"] = selection
     manifest["files"] = render_files(output_dir, originals, manifest)
+    costs["cleanupAndInventory"] = _elapsed_ms(start)
     save_json(output_dir / MANIFEST, manifest)
     hide_internal_result_json_files(output_dir)
     return manifest

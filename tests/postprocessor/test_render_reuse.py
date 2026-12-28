@@ -1,0 +1,297 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from modules.postprocessor.cache import invalidate_content_fingerprint
+from modules.postprocessor.gif_playback import Playback, retime_copy, validate_duration
+from modules.postprocessor.postprocess_core import build_gifs, finalize_render_output
+from modules.postprocessor.process_runner import ProcessCancelled
+from modules.postprocessor.render_integrity import MANIFEST, verify_render_manifest
+from modules.postprocessor.render_reuse import RenderCache
+from modules.postprocessor.result_assets import (
+    GROUP_MEMBER_MANIFEST_NAME,
+    INCOMPLETE_OUTPUT_MARKER,
+    write_group_member_manifest,
+)
+from modules.postprocessor.source_identity import capture_odb_identity
+from tests.postprocessor.test_render_integrity import render_case
+
+FIELD = "PILE_U_MAG"
+GIF = "animations/PILE_U_MAG.gif"
+
+
+@pytest.mark.parametrize("custom", [True, False])
+def test_duration_preflight_counts_only_available_animation_frames(custom):
+    other = "PILE_CON_DAMAGET"
+    config = {"odb_path": "pile.odb", "settings": {"animation_duration_seconds": 0.01}}
+    if custom:
+        config["output_selection"] = {
+            "staticFields": [other],
+            "animationFields": [FIELD],
+        }
+    scan = {
+        "frame_catalog": [
+            {"ranges": {FIELD: {}}},
+            {"ranges": {FIELD: {}}},
+            {"ranges": {}},
+        ]
+    }
+    with pytest.raises(ValueError, match=r"pile.odb.*PILE_U_MAG.*2 个源帧.*0.02"):
+        validate_duration(config, scan)
+    config["settings"]["animation_duration_seconds"] = 0.02
+    validate_duration(config, scan)
+    if custom:
+        for row in scan["frame_catalog"]:
+            row["ranges"][other] = {}
+        validate_duration(config, scan)
+        config["output_selection"]["animationFields"] = []
+        config["settings"]["animation_duration_seconds"] = 0.01
+        validate_duration(config, scan)
+
+
+def noop():
+    pass
+
+
+def setup(tmp_path, full=False, still=True, animation=True):
+    odb = tmp_path / "model.odb"
+    odb.write_bytes(b"model")
+    source = capture_odb_identity(odb)
+    out = tmp_path / "group/batch_001/model"
+    config = render_case(out)
+    config.update(
+        odb_path=str(odb),
+        output_dir=str(out),
+        settings={"animation_fps": 25, "image_width": 900},
+        comparison_group="group",
+        legend_ranges={FIELD: {"min": 0, "max": 1}},
+    )
+    asset = Path(config["source_output_dir"])
+    if full:
+        (asset / "rebar").mkdir()
+        (asset / "rebar/rebar_element_stress_force_timehistory.csv").write_text(
+            "InstanceName,ElementLabel\n"
+        )
+    else:
+        config["output_selection"] = {
+            "data": [],
+            "staticFields": [FIELD] if still else [],
+            "animationFields": [FIELD] if animation else [],
+        }
+        if not still or not animation:
+            metadata = json.loads((out / "metadata.json").read_bytes())
+            metadata["applied_legend_ranges"][
+                "animation" if not animation else "static"
+            ] = {}
+            (out / "metadata.json").write_text(json.dumps(metadata))
+            shutil.rmtree(out / ("frames" if not animation else "contours"))
+    cache = tmp_path / "cache"
+    log = []
+    producer = RenderCache(cache, source, "2025", config, log.append)
+    receipt = finalize_render_output(out, 25, render_config=config)
+    write_group_member_manifest(
+        out,
+        asset_dir=asset,
+        comparison_group="group",
+        odb_path=odb,
+        content_fingerprint=source.fingerprint,
+        numeric_config_hash="data",
+    )
+    producer.remember()
+    target = tmp_path / "group/batch_002/model"
+    target.mkdir(parents=True)
+    config.update(output_dir=str(target), render_request_id="next")
+
+    def consume(check=noop, version="2025"):
+        return RenderCache(
+            cache, capture_odb_identity(odb), version, config, log.append
+        ).restore(check)
+
+    return consume, out, target, config, receipt, log
+
+
+@pytest.mark.parametrize(
+    ("full", "still", "animation"),
+    [
+        (True, True, True),
+        (False, True, True),
+        (False, True, False),
+        (False, False, True),
+    ],
+)
+def test_reuse_publishes_independent_verified_files(tmp_path, full, still, animation):
+    consume, out, target, config, receipt, log = setup(tmp_path, full, still, animation)
+    result = consume()
+    assert result["files"] == receipt["files"] and "复用已发布" in log[-1]
+    verify_render_manifest(target, selection=config.get("output_selection"))
+    assert (target / "frames").exists() is full
+    meta = json.loads((target / "metadata.json").read_bytes())
+    assert meta["group_render_receipt"] == {
+        "method": "reused",
+        "status": "succeeded",
+        "request_id": "next",
+        "source_request_id": "current",
+        "source_batch": "batch_001",
+    }
+    for name in result["files"]:
+        assert not (target / name).samefile(out / name)
+        assert (target / name).read_bytes() == (out / name).read_bytes()
+    assert not list((tmp_path / "cache").rglob("*.gif"))
+    assert not list((tmp_path / "cache").rglob("*.png"))
+
+
+@pytest.mark.parametrize(("fps", "duration", "ms"), [(37, None, 50), (25, 1.155, 1160)])
+def test_retime_uses_source_count_for_repeated_images(tmp_path, fps, duration, ms):
+    consume, out, target, config, receipt, log = setup(tmp_path)
+    original = (out / GIF).read_bytes()
+    config["settings"].update(animation_fps=fps, animation_duration_seconds=duration)
+    result = consume()
+    assert result["animations"][FIELD] == 2 and "仅调整" in log[-1]
+    assert result["animation_timing"]["fields"][FIELD]["seconds"] == ms / 1000
+    with Image.open(target / GIF) as image:
+        assert image.n_frames == 1 and image.info["duration"] == ms
+    verify_render_manifest(target, selection=config["output_selection"])
+    assert (out / GIF).read_bytes() == original
+    assert result["files"][GIF] != receipt["files"][GIF]
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "file",
+        "extra",
+        "manifest",
+        "member",
+        "metadata",
+        "incomplete",
+        "moved",
+        "cache",
+        "source",
+        "timeline",
+        "version",
+        "range",
+        "selection",
+        "frame",
+        "group",
+        "camera",
+        "resolution",
+        "labels",
+        "coverage",
+        "background",
+        "worker",
+    ],
+)
+def test_mismatch_requires_worker_and_keeps_target_clean(tmp_path, defect, monkeypatch):
+    consume, out, target, config, _, _ = setup(tmp_path)
+    if defect in ("file", "extra", "manifest", "member", "metadata", "incomplete"):
+        rel = {
+            "file": GIF,
+            "extra": "animations/unexpected.gif",
+            "manifest": MANIFEST,
+            "member": GROUP_MEMBER_MANIFEST_NAME,
+            "metadata": "metadata.json",
+            "incomplete": INCOMPLETE_OUTPUT_MARKER,
+        }[defect]
+        # CREATE_ALWAYS fails on hidden receipts on Windows. Alter the existing
+        # file in place without clearing the attributes used by the application.
+        path = out / rel
+        with path.open("r+b" if path.exists() else "xb") as stream:
+            stream.write(b"broken")
+    elif defect == "moved":
+        out.rename(out.with_name("moved"))
+    elif defect == "cache":
+        next((tmp_path / "cache").rglob("payload.json")).write_text("{}")
+    elif defect == "source":
+        Path(config["odb_path"]).write_bytes(b"different")
+    elif defect == "timeline":
+        (out / "asset/data/timeline_alignment.csv").write_text("broken")
+    elif defect == "range":
+        config["legend_ranges"][FIELD]["max"] = 2
+    elif defect == "selection":
+        config["output_selection"]["animationFields"] = []
+    elif defect == "frame":
+        config["selected_sequence_indices"] = [1]
+    elif defect == "group":
+        config["comparison_group"] = "other"
+    elif defect == "camera":
+        config["settings"]["camera_up_vector"] = [1, 0, 0]
+    elif defect == "resolution":
+        config["settings"]["image_width"] = 1000
+    elif defect == "background":
+        config["settings"]["export_white_background_png"] = False
+    elif defect == "labels":
+        config["longitudinal_labels"] = {"PILE": [10]}
+    elif defect == "coverage":
+        config["legend_scan_sequences"] = {FIELD: [0]}
+    elif defect == "worker":
+        monkeypatch.setattr(
+            "modules.postprocessor.render_reuse.abaqus_script", lambda _: Path(__file__)
+        )
+    assert consume(version="2024" if defect == "version" else "2025") is None
+    assert not list(target.iterdir())
+
+
+def test_odb_cache_clear_and_cancellation_do_not_affect_published_results(tmp_path):
+    consume, out, target, config, _, _ = setup(tmp_path)
+    checks = 0
+
+    def cancel():
+        nonlocal checks
+        checks += 1
+        if checks == 3:
+            raise ProcessCancelled("cancel")
+
+    with pytest.raises(ProcessCancelled):
+        consume(cancel)
+    assert not list(target.iterdir())
+    source = capture_odb_identity(Path(config["odb_path"]))
+    assert invalidate_content_fingerprint(tmp_path / "cache", source.fingerprint) == [
+        tmp_path / "cache/render" / source.fingerprint
+    ]
+    assert consume() is None
+    verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize(
+    "bad", ["delay", "frame_count", "offset", "digest", "size", "signature"]
+)
+def test_unsafe_retime_never_passes_validation(tmp_path, bad):
+    _, out, _, _, receipt, _ = setup(tmp_path)
+    copy = tmp_path / "copy.gif"
+    shutil.copyfile(out / GIF, copy)
+    layout = receipt["gif_layouts"][FIELD]
+    if bad == "frame_count":
+        layout["runs"][0][1] = 1
+    if bad == "offset":
+        layout["runs"][0][0] += 1
+    if bad == "digest":
+        layout["runs"][0][2] = "a" * 64
+    if bad == "size":
+        layout["size"] = [1, 1]
+    if bad == "signature":
+        with copy.open("r+b") as stream:
+            stream.seek(layout["runs"][0][0])
+            stream.write(b"x")
+    with pytest.raises(ValueError):
+        retime_copy(
+            copy, layout, Playback(2, 25, 900 if bad == "delay" else None), noop
+        )
+
+
+@pytest.mark.parametrize("fps,duration", [(11, None), (60, None), (30, 2.317)])
+def test_multi_palette_retime_matches_fresh_encode(tmp_path, fps, duration):
+    frames = tmp_path / "frames/field"
+    frames.mkdir(parents=True)
+    for i, tone in enumerate([25, 20, 20, 40, 80, 20, 50, 50, 50, 210, 10]):
+        Image.new("RGB", (18, 14), (tone, i // 4 * 50, 0)).save(frames / f"{i:04}.png")
+    layouts = {}
+    build_gifs(tmp_path, fps=25, layouts=layouts)
+    copy = tmp_path / "work.gif"
+    path = tmp_path / "animations/field.gif"
+    shutil.copyfile(path, copy)
+    retime_copy(copy, layouts["field"], Playback(11, fps, duration), noop)
+    build_gifs(tmp_path, fps=fps, duration_seconds=duration)
+    assert copy.read_bytes() == path.read_bytes()

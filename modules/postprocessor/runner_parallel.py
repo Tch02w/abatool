@@ -151,6 +151,9 @@ def render_group_contours(
         raise RuntimeError(receipt.get("error") or "云图渲染失败，请检查渲染日志")
     if process_error:
         raise process_error
+    timing = metadata.get("cae_render_ms")
+    if timing and log:
+        log(f"CAE 渲染 {timing['fields']} ms · 其中动画帧写出 {timing['frames']} ms · 静图写出 {timing['still']} ms")
 
 
 __all__ = [

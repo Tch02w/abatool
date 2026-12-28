@@ -11,6 +11,7 @@ import json
 import math
 import os
 import sys
+import time
 import traceback
 
 
@@ -378,6 +379,15 @@ specs = tuple(spec for spec in specs if not (
 ))
 
 
+png_seconds = {"animation": 0.0, "static": 0.0}
+
+
+def print_png(base, kind):
+    start = time.perf_counter()
+    session.printToFile(fileName=base, format=PNG, canvasObjects=(viewport,))
+    png_seconds[kind] += time.perf_counter() - start
+
+
 def render(spec):
     selection = config.get("output_selection")
     animate = not selection or spec["name"] in selection["animationFields"]
@@ -435,7 +445,7 @@ def render(spec):
             ),
         )
         try:
-            session.printToFile(fileName=base, format=PNG, canvasObjects=(viewport,))
+            print_png(base, "animation")
             if config.get("render_request_id") and not os.path.getsize(base + ".png"):
                 raise IOError("Empty frame image")
             written.append(base + ".png")
@@ -458,11 +468,7 @@ def render(spec):
         set_static_limits(spec)
         static_base = os.path.join(contour_dir, spec["name"] + "_LAST")
         try:
-            session.printToFile(
-                fileName=static_base,
-                format=PNG,
-                canvasObjects=(viewport,),
-            )
+            print_png(static_base, "static")
             if config.get("render_request_id") and not os.path.getsize(static_base + ".png"):
                 raise IOError("Empty static contour image")
         except Exception:
@@ -473,8 +479,13 @@ def render(spec):
     log("RENDER {0}: {1} frames".format(spec["name"], len(written)))
 
 
+render_start = time.perf_counter()
 for spec in specs:
     render(spec)
+
+render_ms = {"fields": int(round(1000 * (time.perf_counter() - render_start))),
+             "frames": int(round(1000 * png_seconds["animation"])),
+             "still": int(round(1000 * png_seconds["static"]))}
 
 if config.get("render_request_id") and not (applied_legends["static"] or applied_legends["animation"]):
     raise RuntimeError("当前模型和帧均无可绘制的场输出：" + odb_path)
@@ -494,6 +505,7 @@ metadata.update(
         "soil_view_vector": [0.0, 1.0, 0.0],
         "soil_camera_up_vector": [0.0, 0.0, 1.0],
         "numeric_cache_source": source_output_dir,
+        "cae_render_ms": render_ms,
         "render_viewport_mm": list(render_viewport_mm),
         "image_size_unit": image_size_unit,
         "requested_image_size": [image_width, image_height],

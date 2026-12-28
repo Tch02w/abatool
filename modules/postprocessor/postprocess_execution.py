@@ -28,6 +28,7 @@ from .cache import (
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
+from .gif_playback import validate_duration
 from .legends import (
     aggregate_group_animation_ranges,
     aggregate_group_ranges,
@@ -50,6 +51,7 @@ from .postprocess import finalize_numeric_output, finalize_render_output
 from .preflight import job_scan_issues
 from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
+from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
 from .runner import ScanEvent, scan_folder
 from .runner_parallel import (
@@ -510,6 +512,7 @@ def _execute_group(
             )
         payload["selected_sequence_indices"] = indices
         check_selection(payload, range_scan)
+        validate_duration(payload, range_scan)
         if "unavailable_fields" in range_scan:
             payload["unavailable_fields"] = range_scan["unavailable_fields"]
             for field, reasons in range_scan["unavailable_fields"].items():
@@ -662,7 +665,14 @@ def _execute_group(
         save_json(config_path, payload)
         settings = payload["settings"]
         manifest = None
+        renderer = None
         if render_requested:
+            renderer = RenderCache(cache_root, source, abaqus_version, payload, lambda text: tagged(path, text))
+            if not plan.options.force_rescan:
+                with timed("renderLookup"):
+                    manifest = renderer.restore(check_cancelled)
+        fresh_render = render_requested and manifest is None
+        if fresh_render:
             tagged(path, f"按对比组渲染所选图像，组={group.name}")
             with timed("renderWorker"):
                 render_group_contours(
@@ -678,11 +688,16 @@ def _execute_group(
                     export_white_background_png=bool(settings.get("export_white_background_png", True)),
                     export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
                 )
-        else:
+        elif not render_requested:
             tagged(path, "只输出数据，跳过图像渲染和 GIF 编码")
             save_json(output_dir / "render_postprocess_manifest.json",
                       {"files": {}, "dataOnly": True, "outputSelection": selection})
         if manifest:
+            costs = manifest.get("processing_ms", {})
+            if "gifEncode" in costs:
+                tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · GIF 编码 {costs['gifEncode']} ms · 动画校验 {costs['gifVerify']} ms · 清单与清理 {costs['cleanupAndInventory']} ms")
+            elif "copyAndVerify" in costs:
+                tagged(path, f"图像整理 · 复制与校验 {costs['copyAndVerify']} ms · GIF 改速与校验 {costs['gifRetimeAndVerify']} ms")
             timings = manifest["animation_timing"]["fields"].values()
             for frames, seconds in sorted({(item["source_frames"], item["seconds"]) for item in timings}):
                 tagged(path, f"GIF · {frames} 个源帧 · {seconds:g} 秒/轮 · 平均 {frames / seconds:.2f} 帧/秒")
@@ -698,6 +713,10 @@ def _execute_group(
         )
         check_cancelled()
         require_odb_identity(path, source)
+        if fresh_render and manifest:
+            renderer.remember()
+            check_cancelled()
+            require_odb_identity(path, source)
         pending_marker.unlink()
         if log:
             log(f"INDEX_INCREMENTAL|{output_dir}")

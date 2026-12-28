@@ -174,11 +174,16 @@ def test_animation_and_static_contours_use_fixed_scoped_legends() -> None:
         "viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)",
         group_renderer.index("for animation_index, item in enumerate(render_timeline):"),
     )
+    writer = group_renderer[group_renderer.index("def print_png("):group_renderer.index("def render(spec):")]
+    assert "session.printToFile(fileName=base, format=PNG, canvasObjects=(viewport,))" in writer
     print_call = group_renderer.index(
-        "session.printToFile(fileName=base",
+        'print_png(base, "animation")',
         group_renderer.index("for animation_index, item in enumerate(render_timeline):"),
     )
     assert frame_call < animation_call < print_call
+    assert group_renderer.index("set_static_limits(spec)", print_call) < group_renderer.index(
+        'print_png(static_base, "static")', print_call
+    )
 
 
 def test_worker_extracts_root_key_and_pile_contact_histories() -> None:

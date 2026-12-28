@@ -47,6 +47,14 @@ Content-Type: application/json
 
 本文件记录 WinUI 3 前端与 Python 3.14 控制面的 v1 合同及后续扩展；基础切片和新增业务约定并列保留。准确入口见[功能索引](03-features/FUNCTION_INDEX.md)，功能完成状态与运行证据见[当前状态](08-handoff/CURRENT_STATUS.md)，不以协议存在证明迁移已验收。控制面只监听 IPv4 回环地址，不导入 Qt，也不允许前端直接提交 shell 命令。
 
+## 图像复用回执
+
+沿用已有的分组请求和动画参数。运行后处理时，`forceRescan=true` 同时跳过图像复用，公共数值资产仍按自身规则核查。提取阶段的 `taskMs.renderLookup` 包含索引核对、图像复制、改速与复核。新绘图才会有 `renderWorker` 和 `renderFinalize`。这些分项按成员累加，不能相加作为墙钟时间。最后阶段的 `cacheHits` 仅统计公共数值资产。
+
+成员目录中 `metadata.json` 的 `group_render_receipt` 保留本次请求编号和状态。命中原图时额外记录 `method`（`reused` 或 `retimed`）、`source_batch` 与 `source_request_id`。CAE 新绘制的 `cae_render_ms.fields` 包含循环内切帧、显示设置和绘图，`frames`、`still` 是其中动态帧与静图调用 PNG 输出接口的时间。该循环不含 CAE 启动。
+
+`render_postprocess_manifest.json` 的 `processing_ms` 分别记录 PNG 准备、GIF 编码、GIF 校验、清理及清单统计，或本次复制校验和改速校验。`gif_layouts` 按场保存画布尺寸和每个连续画面的延时块位置、覆盖的源帧数及像素摘要。旧清单继续支持查看与恢复，只有带新索引的原始批次参与复用。[实现与约束](03-features/POSTPROCESSING.md#图像复用与-gif-改速)
+
 ## 结构读取与分组回执
 
 F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、并行数和重扫选项。操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。

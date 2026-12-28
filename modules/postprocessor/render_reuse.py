@@ -1,0 +1,228 @@
+"""Reuse only original, published renders. The cache holds references, never images."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from .cache import load_json_cache, save_json_cache, stable_config_hash
+from .config import abaqus_script, save_json
+from .file_attributes import hide_internal_result_json_files
+from .gif_playback import Playback, retime_copy, timing
+from .numeric_integrity import file_digest
+from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
+from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER
+
+_INVALID = (
+    OSError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+    OverflowError,
+)
+_BATCH = re.compile(r"[a-zA-Z0-9_-]+")
+
+
+def render_snapshot(config):
+    """The hash binds all visual inputs, including the actual worker code and ordered time rows."""
+    inputs = {
+        key: value
+        for key, value in config.items()
+        if key
+        not in {"output_dir", "source_output_dir", "render_request_id", "settings"}
+    }
+    inputs["settings"] = {
+        key: value
+        for key, value in config["settings"].items()
+        if key
+        not in {"animation_duration_seconds", "animation_fps", "parallel_odb_workers"}
+    }
+    data = Path(config["source_output_dir"])
+    deps = ["data/timeline_alignment.csv"]
+    if (data / "data/selected_timeline_alignment.csv").is_file():
+        deps.append("data/selected_timeline_alignment.csv")
+    if not config.get("output_selection"):
+        deps.append("rebar/rebar_element_stress_force_timehistory.csv")
+    return {
+        "render_pipeline_version": 1,
+        "inputs": stable_config_hash(inputs),
+        "files": {rel: file_digest(data / rel) for rel in deps},
+        "worker": {
+            name: file_digest(abaqus_script(name))
+            for name in ("render_group_contours.py", "render_group_contours_core.py")
+        },
+    }
+
+
+def _load_checked(path, digest):
+    if path.is_symlink():
+        raise ValueError(f"原批次记录不允许链接 {path.name}")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError(f"原批次记录已更改 {path.name}")
+    return json.loads(raw)
+
+
+def _original(out, ref):
+    # Only an immediate sibling batch under this exact group is eligible.
+    batch = ref["batch"]
+    if not _BATCH.fullmatch(batch) or batch == out.parent.name:
+        raise ValueError("原批次目录无效")
+    src = out.parent.parent / batch / out.name
+    if src.resolve(strict=True) != src or (src / INCOMPLETE_OUTPUT_MARKER).exists():
+        raise ValueError("原批次未发布或目录已移动")
+    receipt = _load_checked(src / GROUP_MEMBER_MANIFEST_NAME, ref["member"])
+    manifest = _load_checked(src / MANIFEST, receipt["render_manifest_sha256"])
+    meta = _load_checked(src / "metadata.json", ref["metadata"])
+    origin = meta["group_render_receipt"]
+    if (
+        origin["status"] != "succeeded"
+        or origin["request_id"] != ref["request"]
+        or "method" in origin
+    ):
+        raise ValueError("原批次渲染回执不一致")
+    return src, manifest, meta
+
+
+def _prepare(stage, out, config, ref, check_cancelled):
+    start = perf_counter()
+    src, manifest, meta = _original(out, ref)
+    if manifest.get("outputSelection") != config.get("output_selection"):
+        raise ValueError("图像选择已变化")
+    paths = render_image_paths(src)
+    if not paths or paths.keys() != manifest["files"].keys():
+        raise ValueError("原批次图像清单不一致")
+    # Use enumerated names only. Never follow a file name from the index.
+    for name, path in paths.items():
+        check_cancelled()
+        target = stage / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    save_json(stage / MANIFEST, manifest)
+    verify_render_manifest(stage, selection=config.get("output_selection"))
+    copied = round(1000 * (perf_counter() - start))
+    settings = config["settings"]
+    fps = int(settings.get("animation_fps", 5))
+    duration = settings.get("animation_duration_seconds")
+    counts = manifest["animations"]
+    new = timing(counts, fps, duration)
+    changed = bool(counts) and new != manifest["animation_timing"]
+    start = perf_counter()
+    if changed:
+        for field, count in counts.items():
+            name = f"animations/{field}.gif"
+            if name not in paths:
+                raise ValueError("动画变量与清单不一致")
+            path = stage / name
+            retime_copy(
+                path,
+                manifest["gif_layouts"][field],
+                Playback(count, fps, duration),
+                check_cancelled,
+            )
+            manifest["files"][name] = {
+                "bytes": path.stat().st_size,
+                "sha256": file_digest(path),
+            }
+    costs = {
+        "copyAndVerify": copied,
+        "gifRetimeAndVerify": round(1000 * (perf_counter() - start)) if changed else 0,
+    }
+    manifest.update(processing_ms=costs, animation_timing=new)
+    meta.pop("cae_render_ms", None)
+    meta["numeric_cache_source"] = config["source_output_dir"]
+    meta["group_render_receipt"] = {
+        "request_id": config["render_request_id"],
+        "status": "succeeded",
+        "method": "retimed" if changed else "reused",
+        "source_request_id": ref["request"],
+        "source_batch": ref["batch"],
+    }
+    save_json(stage / "metadata.json", meta)
+    save_json(stage / MANIFEST, manifest)
+    return manifest, changed
+
+
+class RenderCache:
+    def __init__(self, root, source, version, config, log):
+        self.root = root
+        self.source = source
+        self.version = version
+        self.config = config
+        self.log = log
+        self.out = Path(config["output_dir"])
+        try:
+            self.snapshot = render_snapshot(config)
+            self.key = stable_config_hash(self.snapshot)
+        except _INVALID:
+            self.key = None
+
+    def restore(self, check_cancelled):
+        if self.key is None:
+            return None
+        check_cancelled()
+        try:
+            ref = load_json_cache(
+                self.root,
+                "render",
+                self.source.fingerprint,
+                self.version,
+                self.key,
+                source_identity=self.source,
+                verify_snapshot=True,
+            )
+        except _INVALID:
+            return None
+        if ref is None:
+            return None
+        with TemporaryDirectory(dir=self.out, prefix=".render-") as temp:
+            stage = Path(temp)
+            try:
+                manifest, changed = _prepare(
+                    stage, self.out, self.config, ref, check_cancelled
+                )
+            except _INVALID as error:
+                self.log(f"无法复用原图，重新渲染：{error}")
+                return None
+            check_cancelled()
+            # Publication failures are fatal. Do not render over a partial copy.
+            for part in list(stage.iterdir()):
+                if part.is_dir() or part.name in ("metadata.json", MANIFEST):
+                    part.rename(self.out / part.name)
+            hide_internal_result_json_files(self.out)
+        note = "仅调整 GIF 播放时间并逐帧校验" if changed else "图像逐文件校验通过"
+        self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")
+        return manifest
+
+    def remember(self):
+        if self.key is None:
+            return
+        out = self.out
+        try:
+            ref = {
+                "batch": out.parent.name,
+                "request": self.config["render_request_id"],
+                "member": file_digest(out / GROUP_MEMBER_MANIFEST_NAME),
+                "metadata": file_digest(out / "metadata.json"),
+            }
+            save_json_cache(
+                self.root,
+                "render",
+                self.source.path,
+                self.source.fingerprint,
+                self.version,
+                ref,
+                config_hash=self.key,
+                config_snapshot=self.snapshot,
+                source_identity=self.source,
+            )
+        except _INVALID as error:
+            # Optional index writes must not invalidate the published result.
+            self.log(f"图像复用索引无法更新：{error}")

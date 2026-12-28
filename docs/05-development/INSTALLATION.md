@@ -1,5 +1,11 @@
 # Windows 安装、升级与卸载（F026）
 
+## 在目标机检查随包程序
+
+从开始菜单快捷方式定位当前的 `versions/<负载编号>`，在该目录按[工作台自检步骤](../repowiki/user-guide.md#在新电脑上检查工作台)运行 `Check-Workbench.ps1`。脚本和程序文件都随版本安装。工作文件夹选在安装目录以外，便于升级后从相同位置比对两份报告中的提交号和清单摘要。每次都使用新配置。
+
+开发机隔离安装的命令可在文末 `packaging/verify_installer.py` 的参数后加 `--check-desktop`。须使用有交互桌面的 Windows 会话，旧安装包可不含自检，新版本必须包含。只允许对同一测试身份的前后两版运行。升级后会实际打开安装目录中的工作台，核对返回的八个页面、七项依赖、提交号、清单摘要及退出记录，并再次校验安装文件。未指定此参数时沿用原有后台和客户端检查。
+
 ## 开发机候选包 e6cc542
 
 Windows x64，0.1.0，未签名。安装包位于 `GPTWork/installer-win-x64-de840eb5fb8a/AbaqusTools-0.1.0-win-x64-setup.exe`，127075799 字节，SHA-256 为 `e75caaa1e0441fc4b925e4f02cb5708b5f8b3f4ddf7b5d5eaf461bee6f603574`。只在开发机生成候选，未上传 GitHub Releases。

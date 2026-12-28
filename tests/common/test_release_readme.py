@@ -47,7 +47,7 @@ def test_shipped_documentation_links_resolve_inside_relocated_package(release_to
     inventory.write_release_manifest(ROOT, bundle)
 
     entry = (bundle / "README.md").read_text(encoding="utf-8")
-    for target in ("AbaqusTools.WinUI.exe", "release-manifest.json", "docs/repowiki/user-guide.md",
+    for target in ("AbaqusTools.WinUI.exe", "release-manifest.json", "Check-Workbench.ps1", "docs/repowiki/user-guide.md",
                    "docs/repowiki/postprocessor.md"):
         assert f"]({target})" in entry
     assert "GPTWork" not in entry

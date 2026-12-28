@@ -30,6 +30,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 | 含 `AbaqusTools.WinUI.exe` 的完整程序目录 | 整体解压后双击该程序。保留同目录的 `control-plane`、运行库和文档。随包 `README.md` 记录这份程序对应的源码提交。 |
 | GitHub 源码或「Code → Download ZIP」 | 源码包内可见 `pyproject.toml`、`winui` 和 `docs`。按下方步骤从源码启动。交接记录中的 `GPTWork/` 路径指向开发机上的构建或验收产物。 |
 
+换电脑后想确认程序能否启动，可在完整程序目录使用随包的 `Check-Workbench.ps1`。[只查文件或试开八个页面](docs/repowiki/user-guide.md#在新电脑上检查工作台)均可用系统自带的 Windows PowerShell 完成，无需安装开发工具。
+
 **从源码启动。** 在 Windows x64 上准备 Git、uv 和 .NET 10 SDK。第一次获取代码时，在准备存放项目的目录打开 PowerShell。已经解压源码 ZIP 的用户可直接在包含 `pyproject.toml` 的目录执行第二组命令。
 
 ```powershell

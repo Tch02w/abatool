@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F026 [随包自检](../05-development/RELEASE.md#随包自检)由 `packaging/build_release.py` 的 `copy_release_docs` 装入 `packaging/Check-Workbench.ps1`。脚本的 `Test-Package`、`Test-Dependencies` 和 `Test-Desktop` 分别核对文件、冻结依赖和原生入口。`packaging/verify_installer.py` 的 `check_desktop_receipt` 校验升级后的报告。回归见 `tests/common/test_workbench_check.py`、`tests/common/test_installer_manifest.py` 和 `tests/common/test_release_readme.py`。
+
 F021 [表格预览行翻页](POSTPROCESSING.md#预览长表的首末页f021)入口为 `winui/AbaqusTools.WinUI/Pages/ResultBrowserPage.xaml.cs` 的 `OnPreviewPageClicked`、`ChangeTableAsync`。列组和行号见 `winui/AbaqusTools.WinUI/Controls/ResultPreviewTable.xaml.cs`、`winui/AbaqusTools.WinUI/Services/ResultTablePreview.cs`。分页字段和回执校验见同目录 `ResultContracts.cs`、`ControlPlaneHost.cs`。控制面 `modules/control_plane/results.py` 的 `preview_result` 校验页码和文件版本，调用 `modules/postprocessor/result_catalog.py` 的 `read_csv_page`、`read_workbook_preview`、`_worksheet_window`。测试见 `tests/control_plane/test_results_api.py`、`tests/postprocessor/test_result_xlsx_preview.py`、`tests/winui_host/test_results_api.py`、`tests/winui_results/Program.cs`。
 
 F005 [取消单次归档](../api-contract.md#取消单次归档f005)的前台入口为 `winui/AbaqusTools.WinUI/Pages/JobOverviewPage.xaml.cs` 的 `OnTerminateClicked`，`winui/AbaqusTools.WinUI/Services/ControlPlaneHost.cs` 的 `CancelLocalArchiveAsync` 经 `LocalQueueRuntimeContracts.cs` 传递原归档编号。后台在 `modules/control_plane/local_queue_runtime.py` 的 `_terminate` 中核对。回归见 `tests/control_plane/test_local_archive_api.py`、`tests/control_plane/test_archive_recovery_api.py` 及 `tests/winui/test_overview_selector.py`。

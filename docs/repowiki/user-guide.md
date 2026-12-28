@@ -1,6 +1,6 @@
 # Abaqus Tools 使用手册
 
-更新于 2026-11-28。本手册随 WinUI 3 源码维护并随程序一起提供。核对手中版本时，请查看程序目录的 `release-manifest.json` 中的 `sourceCommit`。开发与验收历史见[发布说明](../05-development/RELEASE.md)和[当前状态](../08-handoff/CURRENT_STATUS.md)。
+更新于 2026-12-29。本手册随 WinUI 3 源码维护并随程序一起提供。核对手中版本时，请查看程序目录的 `release-manifest.json` 中的 `sourceCommit`。开发与验收历史见[发布说明](../05-development/RELEASE.md)和[当前状态](../08-handoff/CURRENT_STATUS.md)。
 
 ## 按页面查找
 
@@ -32,6 +32,35 @@ Windows x64 目录版可从程序目录双击 `AbaqusTools.WinUI.exe` 启动。�
 队列会自动更新运行状态、耗时和内存；相同数据不重建列表，候选/正式行选择与勾选保持。后台自动观测不让“扫描”按钮闪烁。作业名按[Abaqus 2025规则](../03-features/JOB_NAMING.md)校验，允许`GJA-8+2`这类加号名称。
 
 后台正在保存作业时，你可以继续阅读已显示的队列。写入完成后，下一次自动刷新会显示新的状态或失败原因。刚打开页面、尚未取得队列时，会先显示等待读取的提示。
+
+## 在新电脑上检查工作台
+
+适用于随附 `Check-Workbench.ps1` 的 Windows x64 程序包。先核实软件来源。请在资源管理器中打开含 `AbaqusTools.WinUI.exe` 的目录。安装版可在开始菜单快捷方式属性中选择「打开文件所在的位置」。在资源管理器地址栏输入 `powershell` 并回车。
+
+准备一个程序目录以外、可写的本地工作文件夹。以下命令中的 `D:\工作台检查` 请换成你已有的目录。任选一种方式运行。
+
+**只检查文件**。适合复制后怀疑缺少文件，整个过程不会打开工作台。
+
+```powershell
+powershell.exe -NoProfile -STA -File .\Check-Workbench.ps1 -WorkDirectory "D:\工作台检查" -FilesOnly
+```
+
+**检查文件并试开八页**。保持桌面已登录，等待测试窗口自行切换页面并关闭。检查会在独立配置中生成示例图和表格，不用选择模型，也不会提交计算。请勿在测试窗口进行其他操作。
+
+```powershell
+powershell.exe -NoProfile -STA -File .\Check-Workbench.ps1 -WorkDirectory "D:\工作台检查"
+```
+
+每次命令都会显示一个新报告的位置。打开该目录里的 `report.json` 查看结果。
+
+| 看到的内容 | 含义和处理 |
+|---|---|
+| `passed`，范围为 `files` | 清单与程序文件一致。需要检查启动时再运行第二条命令。 |
+| `passed`，范围为 `files-and-startup` | 随包后台通过七项检查，八页入口和退出已核对。实际求解、ODB 提取、服务器连接须另行验证。 |
+| `failed`，阶段为 `manifest` 或 `files` | 查看控制台提示，核对软件来源和程序是否完整。保留已有版本，另选空目录重新解压可信程序包再试。 |
+| 其他失败或停留在 `running` | 查看 `stage`、`pages` 和控制台提示。先确认本次窗口及报告记录的进程是否退出，避免重复启动。 |
+
+如系统策略禁止运行脚本，请联系管理员按组织要求处理。反馈故障时只需提供 `report.json`，不要打包工作目录，里面可能含临时连接信息。检查结果不自动证明机器未安装开发工具，也不能替代安装包来源和签名核验。
 
 ## 关闭窗口
 

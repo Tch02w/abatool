@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## Windows 随包自检与安装后复核
+
+以项目虚拟环境运行 `tests/common/test_workbench_check.py`、`tests/common/test_installer_manifest.py`、`tests/common/test_release_readme.py` 和 `tests/common/test_documentation_navigation.py`，共 86 项通过，见 `GPTWork/portable-smoke-1229/release.xml`。覆盖两次独立目录、相同大小内容被替换、额外文件、缺文件、越界清单、空页面、非法摘要、非干净来源、拒绝向程序目录内写报告，以及不接受缺项或其他版本的启动报告。安装验收客户端已在 `host` 构建完成，零警告和错误。
+
+2026-12-29，F026 补充[随包自检](../../05-development/RELEASE.md#随包自检)和[安装后检查](../../05-development/INSTALLATION.md#在目标机检查随包程序)。此前净机验收需要开发环境的测试驱动。现可从程序目录直接运行 Windows PowerShell。报告分别记录文件、依赖、八个页面和前后台退出，安装验收可选 `--check-desktop` 比对升级后实际负载。
+
+开发机在 `GPTWork/portable-smoke-1229` 隔离临时路径和配置。未操作日常配置、真实作业或用户模型。首次脚本在沙箱内受执行策略限制，使用正常 Windows 会话按现有策略执行。开发副本首次实窗检查在 `try1/ui.log` 提示找不到 `Get-FileHash`，改用 .NET 文件流计算 SHA-256 后，`try2` 和 `try3` 用 Windows PowerShell 5.1 核对了八页。后一次额外检查结束前仍连接及关闭后连接文件清除。两次均为 e6cc542 的测试副本，正式构建须另验。独立 Windows 目标机尚无实测。
+
 ## 结果预览行翻页
 
 ### 表格翻页成品验收

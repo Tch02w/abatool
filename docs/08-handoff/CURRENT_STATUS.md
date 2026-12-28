@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 [F026 随包自检](ACTIVE_TASKS/TASK-002-migration.md#windows-随包自检与安装后复核)增加只查文件及试开八页两种方式。已在开发机独立桌面验证脚本，[目标机运行说明](../repowiki/user-guide.md#在新电脑上检查工作台)已同步。未取得独立净机证据。
+
 2026-12-29 [翻页版本全量验证与续接](ACTIVE_TASKS/TASK-002-migration.md#翻页版本全量验证与续接)已通过 1,775 项及 13 个子检查，另验旧版原生启动 1 项，失败、错误、跳过均为零。
 
 2026-12-29 [e6cc542 表格翻页成品验收](ACTIVE_TASKS/TASK-002-migration.md#表格翻页成品验收)已在开发机核对[自包含包](../05-development/RELEASE.md)、[隔离安装升级](../05-development/INSTALLATION.md)、窄窗口和 48 次往返。CSV 和 Excel 可以[直达末页](../repowiki/user-guide.md#怎么直接看最后一级荷载)，保留当前列组，文件变化后会要求重读。独立净机及长期运行等项目仍见[迁移验收](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。

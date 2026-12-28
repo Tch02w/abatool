@@ -13,3 +13,5 @@
 ## 核对这份程序的来源
 
 本包的源码提交为 `{source_commit}`，构建时的工作区{source_state}。反馈问题时可以一并提供此提交号。随包的 [release-manifest.json](release-manifest.json) 记录同一提交号、工作区状态以及各文件的 SHA-256 校验值。
+
+换电脑或遇到启动故障时，可在本目录用 Windows PowerShell 运行 [Check-Workbench.ps1](Check-Workbench.ps1)。它能单独检查文件，也能用独立配置依次打开八个页面。请先核实安装包来源，参阅[运行命令和报告说明](docs/repowiki/user-guide.md#在新电脑上检查工作台)。

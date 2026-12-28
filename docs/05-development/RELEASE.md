@@ -1,5 +1,13 @@
 # Windows 发布构建（F026）
 
+## 随包自检
+
+`packaging/build_release.py` 将带 UTF-8 BOM 的 `packaging/Check-Workbench.ps1` 复制到程序目录，纳入发布清单和安装器负载。使用 Windows PowerShell 5.1 x64 运行，命令和排查步骤见[新电脑检查](../repowiki/user-guide.md#在新电脑上检查工作台)。本地清单用于发现缺失或损坏，不能鉴别发布者。
+
+两种模式均核对来源状态、架构、启动文件、八页 XBF 及清单全部内容。按程序实际目录逐项读取，发现链接、额外文件、缺项或摘要变化时在启动前失败。完整模式先运行冻结后台的 `--check-bundle`，然后从同一程序目录启动 WinUI。子进程的 PATH 限于系统目录，移除源码启动、Python 和 .NET 开发变量，配置及临时目录指向新工作目录。按本次进程号选择窗口，逐页检查选项卡、标题和两个控件，复查连接及退出后的进程和描述文件。
+
+报告中只有 `status=passed` 且 `scope=files-and-startup` 才表示启动检查完成。超时或异常时保留报告和现场，不强制结束进程。中断后先核对本次进程状态。报告不收集主机名、配置内容或令牌，`cleanMachine=not-assessed` 表示需另行记录独立机器的环境。
+
 ## 开发机候选包 e6cc542
 
 Windows x64 免安装入口为 `GPTWork/release-win-x64-ee0be000cea8/AbaqusTools/AbaqusTools.WinUI.exe`。源码提交 `e6cc5425de9f86dfc9054fd7a5ea7669eb1a9210`，清单 SHA-256 为 `857219a4a6776a83a148aa5e64c2247af50e96a20254b982f37d10c0b0fa0d39`。已核对 1,703 份文件（另有清单）、86 份 Markdown 中的 1,574 处本地链接、22 份工作脚本与 7 项随包自检。

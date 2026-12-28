@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def copy_release_docs(root: Path, bundle: Path) -> None:
     shutil.copytree(root / "docs", bundle / "docs")
+    shutil.copy2(root / "packaging/Check-Workbench.ps1", bundle)
     # The feature index also links to this test's instructions outside docs/.
     for relative in ("AGENTS.md", "tests/winui_explorer/README.md"):
         destination = bundle / relative

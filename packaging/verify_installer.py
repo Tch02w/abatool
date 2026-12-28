@@ -109,13 +109,29 @@ def check_install_log(path, *, historical=False):
     return {"exceptions": errors, "suppressedDialogs": suppressed}
 
 
-def verify(old_report, new_report, host, *, legacy_old=False):
+def check_desktop_receipt(receipt, build):
+    expected_pages = ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"]
+    expected_checks = ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"]
+    if (receipt.get("schemaVersion") != 1 or receipt.get("scope") != "files-and-startup"
+            or receipt.get("status") != "passed" or receipt.get("stage") != "complete"
+            or receipt.get("sourceCommit") != build["bundleSourceCommit"]
+            or receipt.get("manifestSha256") != build["bundleManifestSha256"]
+            or receipt.get("pages") != expected_pages or receipt.get("checks") != expected_checks
+            or not all(receipt.get(key) is True for key in ("clientExited", "backendExited", "descriptorRemoved"))):
+        raise ValueError("Incomplete or mismatched installed desktop check")
+
+
+def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=False):
+    if not __debug__:
+        raise RuntimeError("Installer acceptance requires Python assertions")
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in (old_report, new_report)]
     old, new = reports
     # Old test installers predate the XAML publishing fix. Only their exact
     # historical inventory may be accepted; new payloads always use the full gate.
     verified_bundle(Path(old["bundle"]), require_ui_resources=not legacy_old)
-    verified_bundle(Path(new["bundle"]))
+    _, new_entries = verified_bundle(Path(new["bundle"]))
+    if check_desktop and "Check-Workbench.ps1" not in new_entries:
+        raise ValueError("New payload does not include the desktop check")
     for report in reports:
         assert report["testOnly"] and report["status"] == "compiled"
         assert report["appId"].startswith(APP_ID + ".Test.")
@@ -238,6 +254,19 @@ def verify(old_report, new_report, host, *, legacy_old=False):
         assert run([host, "--launch-bundle", payload, profile], work / "installed-host.log", owners,
                    environment=environment) == 0
         step("installed production host startup APIs and shutdown passed")
+        if check_desktop:
+            powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            log = work / "installed-desktop.log"
+            code = run([powershell, "-NoProfile", "-STA", "-NonInteractive", "-File", payload / "Check-Workbench.ps1",
+                        "-WorkDirectory", work], log, owners, timeout=600)
+            receipts = list(work.glob("workbench-check-*/report.json"))
+            if code != 0 or len(receipts) != 1:
+                raise RuntimeError(f"Installed desktop check failed, see {log}")
+            evidence = json.loads(receipts[0].read_text(encoding="utf-8-sig"))
+            check_desktop_receipt(evidence, new)
+            installed_hashes(target, new)
+            report.update(nativeWindowOpened=True, desktopReceipt=str(receipts[0]))
+            step("installed desktop, frozen dependencies, eight pages and shutdown verified")
         before_uninstall = user_data_hashes(work)
         assert "installed-host/submitter/scheduler_state.db" in before_uninstall
         assert "installed-host/job-notifications.sqlite3" in before_uninstall
@@ -276,7 +305,10 @@ if __name__ == "__main__":
     parser.add_argument("old_report", type=Path)
     parser.add_argument("new_report", type=Path)
     parser.add_argument("host", type=Path)
+    parser.add_argument("--check-desktop", action="store_true",
+                        help="Run the installed Windows PowerShell check on an interactive desktop after upgrade")
     parser.add_argument("--legacy-old", action="store_true",
                         help="Verify historical old test payload inventory without claiming complete UI resources; new payload stays strict")
     args = parser.parse_args()
-    verify(args.old_report, args.new_report, args.host.resolve(), legacy_old=args.legacy_old)
+    verify(args.old_report, args.new_report, args.host.resolve(), legacy_old=args.legacy_old,
+           check_desktop=args.check_desktop)

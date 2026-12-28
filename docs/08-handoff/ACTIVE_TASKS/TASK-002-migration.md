@@ -6,7 +6,11 @@
 
 - `bench-python`、`bench-cae` 分解逐帧读取耗时。Abaqus 2025 不支持帧序列切片，直接迭代仍要构造帧对象。`display-cae` 和 `listview-cae` 记录对变量列表直接取长度和下标失败，`vlist-cae` 通过视口的 `variableList` 取得变量。两份工程副本全 153 帧，U、S、DAMAGET、DAMAGEC、PEEQ、PEMAG 共 918 次判断与原始场名一致。仅比较绘图器需要的变量。
 - `check-visible` 为 GJB 单模型预试，不能代表两版并发性能。两份已知损伤场测试件复验通过，记录见 `ring.log` 与 `GPTWork/damage-ring-_pqannug/verified.json`。专项回归 144 项通过，契约构建无警告或错误。变动文件的 Ruff 既有报告 30 项，已消除新增项。
-- 接续时使用两版成品，按旧、新、新、旧顺序核对强制重扫，并额外核对六项静图与动画、缩减图像选择及改速。
+- `broad/result.xml` 的 782 项后处理、控制面和 WinUI 回归通过。期间细化了视口接口异常类型和测试写法，调整后另跑的 `field-final/result.xml` 144 项通过，计数不累加。`contracts.log`、`lint.log` 及 `docs-final/result.xml` 分别记录后处理契约、Ruff 对照和文档发布检查。
+- 在两版成品上按旧、新、新、旧顺序完成强制重扫，并额外核对六项静图与动画、缩减图像选择及改速。[9 批 18 份输出比较](../../06-testing/VALIDATION.md#当前视口核对与原始帧核对的性能比较)见 `comparison.json`，6 个隔离后台均已退出。保留源 ODB 全文件摘要，未启动求解。
+- [c6f4068 免安装版](../../05-development/RELEASE.md#开发机候选包-c6f4068)在 `final-ui-7288c309` 通过八页操作、资源六列表头和三次刷新、U3 与 RF3 加静图及 GIF 正式输出、补全结构并保留选择。原生任务用时 11.242 秒，实际运行 CAE 绘图。101 行 CSV 已对照独立读数和工作簿。1500 × 1000 白底、透明底静图与 101 帧动画均与 52effda 的实际发布文件摘要及色标一致。见 `final-proof.json` 与 `native-comparison.json`。随包自检回执在 `selfcheck/run-dcdbb10`。两次前后台均已退出。
+
+准确续接点。27 份过程脚本已转入 `GPTWork/Temp/first-read-1229-tools`，记录见 `test-tools.json`。本次未涉及实际远程断网、多显示器缩放、独立净机或签名。预扫描仍要取得真实时间、增量和各变量范围。下一步按阶段测量这些读取，保留逐帧选取及缺场语义，并用未命中过公共数值资产的任务补测首次工程表提取。
 
 ## 减少出图变量时复用原批次
 

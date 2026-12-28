@@ -135,6 +135,35 @@ def test_reader_never_invents_missing_values():
         timeline(odb, cfg)
 
 
+def test_time_offsets_read_only_required_frames_and_never_repeat_a_tail():
+    class Frames:
+        def __init__(self, *times):
+            self.times = times
+            self.reads = []
+
+        def __len__(self):
+            return len(self.times)
+
+        def __getitem__(self, i):
+            assert i not in self.reads
+            self.reads.append(i)
+            return Obj(frameValue=self.times[i], incrementNumber=i)
+
+    steps = {
+        "Gravity": Obj(frames=Frames(0, 2.5)),
+        "First": Obj(frames=Frames(0, 1, 2)),
+        "Empty": Obj(frames=Frames()),
+        "Single": Obj(frames=Frames(0.25)),
+        "Last": Obj(frames=Frames(0, 0.25, 1.25)),
+        "Ignored": Obj(frames=Frames(0, 2.0)),
+    }
+    config = {"start_step": "First", "end_step": "Last"}
+    rows = timeline(Obj(steps=steps), config)
+    assert [s.frames.reads for s in steps.values()] == [[1], [0, 1, 2], [], [0], [1, 2], []]
+    assert [row["TotalTime"] for row in rows] == [2.5, 3.5, 4.5, 5.0, 6.0]
+    assert [row["FrameIndex"] for row in rows] == [0, 1, 2, 1, 2]
+
+
 def test_read_all_load_components_with_one_frame_repository_access():
     reads = []
 

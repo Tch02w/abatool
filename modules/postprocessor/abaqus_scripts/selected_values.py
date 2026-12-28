@@ -63,11 +63,14 @@ def timeline(odb, config, observe=None):
     offset = 0.0
     for step_index, name in enumerate(names[: end + 1]):
         frames = steps[name].frames
+        count = len(frames)
+        last_time = None
         if step_index >= start:
-            for index, frame in enumerate(frames):
-                if step_index > start and index == 0:
-                    continue
+            # Avoid materializing the duplicate frame at a step boundary.
+            for index in range(1 if step_index > start else 0, count):
+                frame = frames[index]
                 time = float(frame.frameValue)
+                last_time = time
                 row = {
                     "SequenceIndex": len(catalog),
                     "StepIndex": step_index,
@@ -85,8 +88,10 @@ def timeline(odb, config, observe=None):
                     if vectors:
                         _load_components(row, outputs, vectors, region, config["load_set"])
                 catalog.append(row)
-        if step_index < end and frames:
-            offset += float(frames[-1].frameValue)
+        if step_index < end and count:
+            # Only preceding steps and a one-frame continuation have no
+            # retained timestamp. In that case the actual tail is required.
+            offset += last_time if last_time is not None else float(frames[count - 1].frameValue)
     if not catalog:
         raise ValueError("No frames in requested steps")
     return catalog

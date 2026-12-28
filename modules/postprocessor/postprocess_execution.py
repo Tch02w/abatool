@@ -239,6 +239,7 @@ def analyze_postprocess_inputs(
     controller: MultiProcessController | None = None,
     scan_event: ScanEvent | None = None,
     selection: dict[str, list[str]] | None = None,
+    accept_frame_counts: bool = False,
 ) -> dict[str, Any]:
     """Read steps, sets, outputs and filename-derived defaults for selected ODBs."""
 
@@ -275,6 +276,7 @@ def analyze_postprocess_inputs(
         abaqus_version=abaqus_version,
         scan_event=report,
         parameters_only=channels_only(selection),
+        counts_only=accept_frame_counts and channels_only(selection),
     )
     if payload.get("cancelled"):
         raise ProcessCancelled("ODB structure scan cancelled")
@@ -372,12 +374,14 @@ def execute_postprocess_plan(
     if progress:
         progress(0, "正在校验所有 ODB 的分析步与提取集合")
     identities = plan.source_identities or {path.resolve(): capture_odb_identity(path) for path in plan.jobs}
+    simple = channels_only(plan.options.selection)
     scans = scan_folder(
         plan.options.abaqus_command, plan.options.root, scan_cache_dir(plan.options.root),
         log, controller, selected_paths=tuple(plan.jobs), source_identities=identities,
         parallel_workers=plan.options.parallel_workers,
         force_rescan=plan.options.force_rescan,
-        parameters_only=channels_only(plan.options.selection),
+        parameters_only=simple,
+        counts_only=simple,
         abaqus_version=abaqus_cache_version(dict(plan.options.settings, abaqus_command=plan.options.abaqus_command)),
     )
     if scans.get("cancelled") or controller.cancel_requested:

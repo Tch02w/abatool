@@ -116,6 +116,32 @@ def test_parameters_keep_real_sets_and_frames_without_visiting_field_data(scanne
     assert catalog["steps"][0]["frames"] == [{"index": 0, "value": 0.}, {"index": 1, "value": 1.}]
 
 
+def test_parameters_can_count_frames_without_accessing_them(scanner, tmp_path):
+    class CountedFrames:
+        def __len__(self):
+            return 75000
+
+        def __getitem__(self, index):
+            raise AssertionError(f"Unexpected frame access {index}")
+
+    path = tmp_path / "model.odb"
+    path.write_bytes(b"model")
+    odb = fake_odb()
+    odb.steps = {"Empty": NS(frames=[]), "Load": NS(frames=CountedFrames())}
+    scanner.openOdb = lambda *args, **kwargs: odb
+    result = scanner.inspect_odb(str(path), parameters_only=True, counts_only=True)
+    assert not result["error"]
+    assert result["step_details"] == [
+        {"name": "Empty", "frame_count": 0},
+        {"name": "Load", "frame_count": 75000},
+    ]
+    catalog = result["structure_catalog"]
+    assert catalog["frameAvailability"] == "counts_only"
+    assert catalog["steps"] == [{"name": "Empty", "frameCount": 0}, {"name": "Load", "frameCount": 75000}]
+    with pytest.raises(ValueError, match="parameter scan"):
+        scanner.structure_catalog(odb, counts_only=True)
+
+
 def test_empty_and_streamed_2d_bounds(scanner):
     assert scanner.bounding_box([]) is None
     assert scanner.bounding_box(NS(coordinates=point) for point in [(2, 3), (-1, 8)]) == {

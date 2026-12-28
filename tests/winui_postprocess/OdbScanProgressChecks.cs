@@ -64,6 +64,16 @@ internal static class OdbScanProgressChecks
         Check(!Item(a.Path).StructureCatalog.ParametersOnly, "Legacy scans must not be marked partial");
         a.ApplyPostprocessScan(Item(a.Path));
         Check(a.PostprocessJob?.LoadDirection == "3", "Completing the catalog must retain edited parameters");
-        Console.WriteLine("14 incremental ODB structure checks passed");
+        var countRequest = new OdbPostprocessScanCreateRequest
+        {
+            ClientRequestId = "two", Root = @"G:\fixture", Paths = [a.Path],
+            OutputSelection = new() { Data = ["U3"], StaticFields = [], AnimationFields = [] },
+        };
+        Check(JsonSerializer.SerializeToElement(countRequest).GetProperty("acceptFrameCounts").GetBoolean(),
+            "New scans should accept counts");
+        var counted = JsonSerializer.Deserialize<OdbStepDescriptor>("""{"name":"Load","frameCount":75000}""")!;
+        Check(counted.FrameCount == 75000 && counted.Frames.Count == 0 &&
+            quick.StructureCatalog.Steps.Single().FrameCount == 1, "Accept counts without synthesizing timestamps");
+        Console.WriteLine("16 incremental ODB structure checks passed");
     }
 }

@@ -73,13 +73,15 @@ def _set_element_types(region, instance_name, instance_types):
     return types
 
 
-def structure_catalog(odb, *, parameters_only=False):
+def structure_catalog(odb, *, parameters_only=False, counts_only=False):
     """Metadata only: scoped region identities, without materializing field values.
 
     An ODB exposes assembly instances, not the CAE part repository. Never combine
     node/element sets with equal names or labels from different instances.
     Field availability is per frame and does not guarantee data in a given set.
     """
+    if counts_only and not parameters_only:
+        raise ValueError("Frame counts require a parameter scan")
     regions = []
     assembly = odb.rootAssembly
     instances = [(name, assembly.instances[name]) for name in sorted(assembly.instances.keys())]
@@ -113,6 +115,11 @@ def structure_catalog(odb, *, parameters_only=False):
 
     steps = []
     for name in odb.steps.keys():  # noqa: SIM118 - Abaqus repositories expose keys explicitly.
+        if counts_only:
+            # Even frame.frameValue can load a large ODB block. No frame or
+            # timestamp is needed to validate manual indices in the editor.
+            steps.append({"name": name, "frameCount": len(odb.steps[name].frames)})
+            continue
         frames = []
         for index, frame in enumerate(odb.steps[name].frames):
             if parameters_only:
@@ -136,6 +143,7 @@ def structure_catalog(odb, *, parameters_only=False):
         # The editor needs real frame counts, set sizes and element types. An
         # unvisited field repository must not look like a frame with no output.
         return {"schemaVersion": 1, "scope": "parameters", "regions": regions, "steps": steps,
+                **({"frameAvailability": "counts_only"} if counts_only else {}),
                 "units": "model_defined", "fieldAvailability": "not_scanned"}
     sections = []
     for name in sorted(odb.sections.keys()):
@@ -155,19 +163,22 @@ def structure_catalog(odb, *, parameters_only=False):
             "units": "model_defined", "fieldAvailability": "frame_only_not_region_validated"}
 
 
-def inspect_odb(path, *, parameters_only=False):
+def inspect_odb(path, *, parameters_only=False, counts_only=False):
     result = {"path": path, "error": ""}
     odb = None
     try:
         odb = openOdb(path, readOnly=True)
         assembly = odb.rootAssembly
-        catalog = structure_catalog(odb, parameters_only=parameters_only)
+        catalog = structure_catalog(odb, parameters_only=parameters_only, counts_only=counts_only)
         step_names = [entry["name"] for entry in catalog["steps"]]
         field_outputs = set()
         step_details = []
         history_output_details = []
         for entry in catalog["steps"]:
             step_name = entry["name"]
+            if counts_only:
+                step_details.append({"name": step_name, "frame_count": entry["frameCount"]})
+                continue
             frames = entry["frames"]
             step_details.append(
                 {

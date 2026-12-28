@@ -71,6 +71,7 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 
 操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
 
+- 请求可显式声明布尔值 `acceptFrameCounts=true`，表示快速读取可只返回每步的准确帧数，参与重复请求判定。此时若没有信息更完整的缓存，`structureCatalog.frameAvailability` 为 `counts_only`，每个 step 只有 `name`、`frameCount`，不生成帧数组及假时间。仅当该标记出现时按 `frameCount` 读取，其他情况沿用 `frames`。未声明或为 false 时仍返回原有逐帧时间。完整读取不受该选项影响。
 - `scanSequence` 是当前操作的非负游标。每次路径状态变化时增加，独立于操作版本和日志偏移。操作列表只返回游标。恢复轮询时先取详情，不能直接从列表给出的游标向后读。
 - `scanChanges` 按序号升序返回每条发生过变化的完整路径的**最新状态**。省略查询参数或传 `afterScanSequence=0` 取全部，传上次成功应用的游标仅取较新项，无变化返回空数组。中间状态可能合并，序号不要求连续。非法、重复、越界游标或在非扫描操作上使用游标返回 HTTP 400 和 `INVALID_QUERY`。
 - 每条包含 `sequence`、`path`、`status` 及 `message`。状态为 `running`、`cached`、`succeeded`、`failed` 或 `cancelled`。成功和缓存命中含 `item`（与最终结构项相同），单项错误可附带含错误原因的结构项。未收到变化的模型仍在等待。源文件复核失败可以撤销较早的成功。

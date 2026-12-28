@@ -49,6 +49,10 @@ public sealed class OdbStepDescriptor
 {
     [JsonPropertyName("name")]
     public string Name { get; init; } = string.Empty;
+    [JsonPropertyName("frameCount")]
+    public int? ReportedFrameCount { get; init; }
+    [JsonIgnore]
+    public int FrameCount => ReportedFrameCount ?? Frames.Count;
     [JsonPropertyName("frames")]
     public IReadOnlyList<OdbFrameDescriptor> Frames { get; init; } = [];
 }

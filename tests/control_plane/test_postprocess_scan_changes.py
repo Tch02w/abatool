@@ -87,6 +87,50 @@ def test_structure_scope_depends_on_all_output_columns(tmp_path, monkeypatch, da
         assert modes == [quick]
 
 
+def test_count_response_requires_explicit_support_and_channel_selection(tmp_path, monkeypatch):
+    path, = sources(tmp_path, 1)
+    modes = []
+
+    def worker(args, *_):
+        _, report = paths_for(args)
+        counts = "--frame-counts" in args
+        quick = "--parameters-only" in args
+        modes.append((quick, counts))
+        catalog = {"schemaVersion": 1}
+        if quick:
+            catalog["scope"] = "parameters"
+        if counts:
+            catalog.update(frameAvailability="counts_only", steps=[{"name": "A", "frameCount": 5}])
+        runner.save_json(report, {"odbs": [{
+            "path": str(path), "steps": ["A"], "step_details": [{"name": "A", "frame_count": 5}],
+            "structure_catalog": catalog,
+        }]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        def create(key, **options):
+            payload = dict(_scan_payload(tmp_path, path, key), forceRescan=True, **options)
+            return api_request(runtime, "/api/v1/odb-postprocess-scans", method="POST", payload=payload)
+
+        channels = {"data": ["U3"], "staticFields": [], "animationFields": []}
+        for key, options in [
+            ("counts", {"outputSelection": channels, "acceptFrameCounts": True}),
+            ("legacy", {"outputSelection": channels}),
+            ("explicit", {"outputSelection": channels, "acceptFrameCounts": False}),
+            ("all", {"acceptFrameCounts": True}),
+            ("plot", {"acceptFrameCounts": True, "outputSelection": dict(channels, staticFields=["PILE_U_MAG"])}),
+        ]:
+            response = create(key, **options)
+            assert response[0] == 202
+            final = _wait(runtime, json_response(response)["operationId"])
+            assert final["status"] == "succeeded"
+            catalog = final["result"]["items"][0]["structureCatalog"]
+            assert ("frameAvailability" in catalog) == (key == "counts")
+        assert create("counts", outputSelection=channels)[0] == 409
+        assert create("bad", outputSelection=channels, acceptFrameCounts=1)[0] == 400
+        assert modes == [(True, True), (True, False), (True, False), (False, False), (False, False)]
+
+
 def test_incremental_scan_same_filename_uses_paths_and_verified_cache(tmp_path, monkeypatch):
     files = sources(tmp_path, 3)
     started, release = Event(), Event()

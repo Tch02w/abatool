@@ -233,7 +233,7 @@ public sealed class OdbPostprocessParameterComparison
             if (!selected) continue;
             var entry = scan.StructureCatalog.Steps.FirstOrDefault(s => s.Name == step);
             if (entry is null) return null;
-            count += first ? entry.Frames.Count : Math.Max(0, entry.Frames.Count - 1);
+            count += first ? entry.FrameCount : Math.Max(0, entry.FrameCount - 1);
             if (step == end) return count;
         }
         return null;

@@ -75,7 +75,7 @@ public sealed partial class OdbPostprocessingPage
 
         var basis = inputs.Select(item => new { item.Job, item.Scan.Steps, item.Scan.AssemblyNodeSets,
             item.Scan.AssemblyElementSets, FrameCounts = item.Scan.StructureCatalog.Steps
-                .Select(step => new { step.Name, Count = step.Frames.Count }).ToArray() }).ToArray();
+                .Select(step => new { step.Name, Count = step.FrameCount }).ToArray() }).ToArray();
         dialogRoot.Changed += OnRootChanged;
         try
         {

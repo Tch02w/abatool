@@ -273,6 +273,7 @@ class PostprocessScanRequest:
     parallel_workers: int
     force_rescan: bool
     selection: dict[str, list[str]] | None = None
+    accept_frame_counts: bool = False
 
     @property
     def signature(self) -> tuple[Any, ...]:
@@ -283,6 +284,7 @@ class PostprocessScanRequest:
             self.parallel_workers,
             self.force_rescan,
             repr(self.selection),
+            self.accept_frame_counts,
         )
 
     def summary(self) -> dict[str, Any]:
@@ -293,6 +295,7 @@ class PostprocessScanRequest:
             "parallelWorkers": self.parallel_workers,
             "forceRescan": self.force_rescan,
             **({"outputSelection": self.selection} if self.selection else {}),
+            **({"acceptFrameCounts": True} if self.accept_frame_counts else {}),
         }
 
     @classmethod
@@ -305,7 +308,7 @@ class PostprocessScanRequest:
             "parallelWorkers",
             "forceRescan",
         }
-        _validate_fields(payload, allowed | {"outputSelection"}, required=allowed)
+        _validate_fields(payload, allowed | {"outputSelection", "acceptFrameCounts"}, required=allowed)
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
         except ValueError as exc:
@@ -320,6 +323,7 @@ class PostprocessScanRequest:
             ),
             force_rescan=_flag(payload, "forceRescan"),
             selection=selection,
+            accept_frame_counts=_flag(payload, "acceptFrameCounts") if "acceptFrameCounts" in payload else False,
         )
 
 
@@ -922,6 +926,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
             parallel_workers=request.parallel_workers,
             force_rescan=request.force_rescan,
             selection=request.selection,
+            accept_frame_counts=request.accept_frame_counts,
             progress=progress,
             log=log,
             controller=controller,

@@ -4,12 +4,12 @@ using AbaqusTools.WinUI.Services;
 internal static class ParameterComparisonChecks
 {
     // DTO-only models; no ODB, solver or filesystem access.
-    private static OdbFileRow Row(string path, bool reinforced, bool legacy = false)
+    private static OdbFileRow Row(string path, bool reinforced, bool legacy = false, bool counts = false)
     {
         var row = new OdbFileRow(new OdbDiscoveryItem { Path = path, Name = "shared.odb" });
         var load = reinforced ? "LOAD_A" : "LOAD_B";
         var steps = new[] { "Gravity", "Load" };
-        OdbStepDescriptor Step(string name, int count) => new()
+        OdbStepDescriptor Step(string name, int count) => counts ? new() { Name = name, ReportedFrameCount = count } : new()
         {
             Name = name, Frames = Enumerable.Range(0, count).Select(i => new OdbFrameDescriptor { Index = i }).ToArray()
         };
@@ -116,6 +116,13 @@ internal static class ParameterComparisonChecks
         matrix.SetValue(a.Path, pre, "1.5");
         ExpectInvalid(matrix, a.Path, pre);
         var old = new OdbPostprocessParameterComparison([legacy, b]);
+        var quick = Row(@"G:\test\D\quick.odb", true, counts: true);
+        var mixed = new OdbPostprocessParameterComparison([quick, b]);
+        mixed.SetValue(quick.Path, mode, "manual");
+        mixed.SetValue(quick.Path, frames, "0-3");
+        Check(mixed.TryBuild(out _, out _), "Counts-only scan rejected the last valid frame");
+        mixed.SetValue(quick.Path, frames, "0-4");
+        ExpectInvalid(mixed, quick.Path, frames);
         old.SetValue(legacy.Path, mode, "manual");
         old.SetValue(legacy.Path, frames, "0-120");
         Check(old.TryBuild(out changed, out _) && changed.Count == 1 && changed.ContainsKey(legacy.Path),

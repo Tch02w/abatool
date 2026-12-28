@@ -59,6 +59,73 @@ def test_parameter_scan_isolated_with_full_fallback_and_source_recheck(tmp_path,
     assert modes == [True, False, True, True]
 
 
+def _count_result(count):
+    return {
+        "steps": ["Load"],
+        "step_details": [{"name": "Load", "frame_count": count}],
+        "structure_catalog": {
+            "scope": "parameters", "frameAvailability": "counts_only", "schemaVersion": 1,
+            "steps": [{"name": "Load", "frameCount": count}],
+        },
+    }
+
+
+@pytest.mark.parametrize("invalid", [False, -1, None, 1.5, "1", 2**31])
+def test_invalid_count_cannot_be_accepted_as_frames(invalid):
+    assert not runner._matches_structure_report(_count_result(invalid), "counts")
+
+
+def test_count_cache_does_not_replace_timed_or_full_catalog(tmp_path, monkeypatch):
+    path = tmp_path / "one.odb"
+    path.write_bytes(b"test")
+    calls = []
+
+    def worker(args, *_):
+        _, out = _worker_paths(args)
+        if "--frame-counts" in args:
+            assert "--parameters-only" in args
+            report = _count_result(3)
+        elif "--parameters-only" in args:
+            report = {"structure_catalog": {"scope": "parameters"}}
+        else:
+            report = {"structure_catalog": {"sections": []}}
+        calls.append(report)
+        runner.save_json(out, {"odbs": [dict(report, path=str(path))]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    options = {"counts_only": True, "parameters_only": True}
+    assert _scan(path, **options)["cache_hits"] == 0
+    assert _scan(path, **options)["cache_hits"] == 1
+    assert _scan(path, parameters_only=True)["cache_hits"] == 0
+    timed = (tmp_path / "cache/parameters_report.json").read_bytes()
+    assert _scan(path, **options)["odbs"][0]["structure_catalog"] == {"scope": "parameters"}
+    assert _scan(path, force_rescan=True, **options)["cache_hits"] == 0
+    assert (tmp_path / "cache/parameters_report.json").read_bytes() == timed
+    assert _scan(path)["cache_hits"] == 0
+    assert _scan(path, **options)["odbs"][0]["structure_catalog"] == {"sections": []}
+    assert len(calls) == 4
+
+
+def test_count_report_rejects_timeline_mismatch_and_changed_sources(tmp_path, monkeypatch):
+    source = tmp_path / "a.odb"
+    source.write_bytes(b"original")
+    entry = _count_result(2)
+    entry["step_details"][0]["frame_count"] = 3
+    assert not runner._matches_structure_report(entry, "counts")
+    assert not runner._matches_structure_report(_count_result(2), "parameters")
+
+    def changed(args, *_):
+        _, out = _worker_paths(args)
+        runner.save_json(out, {"odbs": [dict(_count_result(2), path=str(source))]})
+        source.write_bytes(b"changed")
+
+    monkeypatch.setattr(runner, "run_process", changed)
+    with pytest.raises(RuntimeError, match="a.odb"):
+        _scan(source, parameters_only=True, counts_only=True)
+    assert not list((tmp_path / "cache").rglob("payload.json"))
+    assert not (tmp_path / "cache/parameter_counts_report.json").exists()
+
+
 @pytest.mark.parametrize("quick", [True, False])
 def test_reject_mismatched_scan_scope(tmp_path, monkeypatch, quick):
     path = tmp_path / "bad.odb"

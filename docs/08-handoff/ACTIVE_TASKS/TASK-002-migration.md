@@ -4,7 +4,13 @@
 
 2026-12-29。F016、F017、F022。原先带图片的请求在用户编辑参数和运行校验时均可能遍历全部场目录。`job_scan_issues` 只检查角色、集合、实际单元类型、分析步和帧数。现在按[结构请求协议](../../api-contract.md#结构读取与分组回执)显式区分参数读取与完整浏览。预扫描、分组计算、渲染和成果校验沿用原流程。
 
-G 盘 `GPTWork/plot-read-1229` 下 `contracts-build.log` 记录零警告零错误，`contracts.log` 记录 18 项结构检查和 40 项多模型参数对照等 C# 检查通过。`Plot1229a-prior` 为 59fbd47 成品在两份只读测试副本上完成强制重绘的记录。下一步使用新版同组同参数对照，并复验原生窗口。
+以下位置相对于 G 盘 `GPTWork/plot-read-1229`。项目虚拟环境下 `broad/result.xml` 记录 677 项后处理和控制面测试通过。`docs-final/result.xml` 记录文档导航、安装清单及发布说明 76 项检查。`contracts-build.log` 记录零警告零错误，`contracts.log` 记录 18 项结构检查和 40 项多模型参数对照等 C# 检查通过。变动的 Python 文件已有 11 项 Ruff 提示，未增加，见 `lint.log`。本次未重跑全仓库测试。
+
+- `Plot1229a-prior`、`Plot1229a-current`、`Plot1229a-again`、`Plot1229a-render` 依次为 59fbd47、ba7b467、ba7b467、59fbd47。`comparison.json` 汇总四次强制重绘和一次复用。采用同两份只读测试副本及相同输出选项，检查时间轴、逐帧极值、表格、PNG、GIF、渲染请求和组内色标。见[实测数据与限制](../../06-testing/VALIDATION.md#绘图参数与强制重绘的四轮对照)。
+- `native-a052ccc6` 保存六个表头和本机行采样、原生快速读取、运行、带时间戳日志、完整目录补读和关闭回执。`native-proof.json` 核对实际成品。另用 `Preflight1229a-current` 验证取消、重试、错误集合拒绝和不发布。复现时只在测试请求的第二个模型把 `pileDisplaySet` 设为 `NO_SUCH_TEST_SET`。
+- [免安装包](../../05-development/RELEASE.md#开发机候选包-ba7b467)自检见 `selfcheck/run-72459b6/workbench-check-25403aa462564a8281d9bc60184f4f9c/report.json`。[隔离升级](../../05-development/INSTALLATION.md#开发机候选包-ba7b467)用 `GPTWork/installer-win-x64-ea37939afa65` 和 `GPTWork/installer-win-x64-24fc3b5af36f` 两份测试标识包。九项检查见 `GPTWork/installer-lifecycle-9dc8ba0f1cbd/verification.json`，同目录 `workbench-check-cdda91b046644c79aa92be235daeb363/report.json` 记录安装后八页自检。
+
+准确续接点。五个独立后台、原生窗口和两次随包自检均已退出，测试标识已卸载。16 个过程脚本已归档至 `GPTWork/Temp/plot-read-1229-tools`，摘要在 `test-tools.json`。未启动求解、移动模型或向 C 盘写入 ODB。下一步分别检查预扫描和 CAE 实际绘图中的场查找，保留缺场处理、逐帧色标和分组回执核验。开发机测试仍无法覆盖独立净机、物理断线、混合缩放和签名。保留 PySide6 回滚入口。
 
 ## 快速读取帧数与跨步时间
 

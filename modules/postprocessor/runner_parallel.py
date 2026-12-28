@@ -153,7 +153,13 @@ def render_group_contours(
         raise process_error
     timing = metadata.get("cae_render_ms")
     if timing and log:
-        log(f"CAE 渲染 {timing['fields']} ms · 其中动画帧写出 {timing['frames']} ms · 静图写出 {timing['still']} ms")
+        details = ""
+        if all(key in timing for key in ("fieldLookup", "frameSwitch", "limits")):
+            details = (
+                f" · 场检查 {timing['fieldLookup']} ms · 切帧 {timing['frameSwitch']} ms"
+                f" · 色标 {timing['limits']} ms"
+            )
+        log(f"CAE 渲染 {timing['fields']} ms{details} · 动画帧写出 {timing['frames']} ms · 静图写出 {timing['still']} ms")
 
 
 __all__ = [

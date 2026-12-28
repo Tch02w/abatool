@@ -171,18 +171,18 @@ def test_animation_and_static_contours_use_fixed_scoped_legends() -> None:
         group_renderer.index("for animation_index, item in enumerate(render_timeline):"),
     )
     frame_call = group_renderer.index(
-        "viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)",
+        "if not display_frame(spec, item):",
         group_renderer.index("for animation_index, item in enumerate(render_timeline):"),
     )
     writer = group_renderer[group_renderer.index("def print_png("):group_renderer.index("def render(spec):")]
     assert "session.printToFile(fileName=base, format=PNG, canvasObjects=(viewport,))" in writer
     print_call = group_renderer.index(
-        'print_png(base, "animation")',
+        'print_png(base, "frames")',
         group_renderer.index("for animation_index, item in enumerate(render_timeline):"),
     )
     assert frame_call < animation_call < print_call
     assert group_renderer.index("set_static_limits(spec)", print_call) < group_renderer.index(
-        'print_png(static_base, "static")', print_call
+        'print_png(static_base, "still")', print_call
     )
 
 

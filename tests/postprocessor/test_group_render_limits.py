@@ -98,3 +98,23 @@ def test_cae_zero_exit_requires_current_receipt(tmp_path, monkeypatch, receipt, 
             runner_parallel.render_group_contours("abaqus", path)
     else:
         runner_parallel.render_group_contours("abaqus", path)
+
+
+@pytest.mark.parametrize("extended", [True, False])
+def test_render_log_accepts_both_timing_formats(tmp_path, monkeypatch, extended):
+    path = tmp_path / "job_config.json"
+    path.write_text(json.dumps({
+        "output_dir": str(tmp_path), "odb_path": "a.odb", "render_request_id": "now",
+    }), encoding="utf-8")
+    timing = {"fields": 15, "frames": 4, "still": 5}
+    if extended:
+        timing.update(fieldLookup=1, frameSwitch=2, limits=3)
+    (tmp_path / "metadata.json").write_text(json.dumps({
+        "group_render_receipt": {"request_id": "now", "status": "succeeded"}, "cae_render_ms": timing,
+    }), encoding="utf-8")
+    monkeypatch.setattr(runner_parallel, "run_process", lambda *args: None)
+    lines = []
+    runner_parallel.render_group_contours("abaqus", path, lines.append)
+    assert len(lines) == 1
+    assert ("场检查 1 ms · 切帧 2 ms · 色标 3 ms" in lines[0]) == extended
+    assert "动画帧写出 4 ms · 静图写出 5 ms" in lines[0]

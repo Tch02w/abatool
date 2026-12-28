@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-28 TASK-002 [首次绘图的帧查找与校验](ACTIVE_TASKS/TASK-002-migration.md#首次绘图的帧查找与校验)（F020、F022、F030）记录两模型逐项计时、全量与自选图像对照。[绘图日志](../repowiki/postprocessor.md#怎样看首次绘图的耗时)
+
 2026-12-28 TASK-002 [图像复用候选包与 WinUI 调速](ACTIVE_TASKS/TASK-002-migration.md#图像复用候选包与-winui-调速)完成成品窗口 25 到 37 帧/秒调速、两模型跨后台复用、不可表示的过短时长拦截及文件核对。
 
 2026-12-28 TASK-002 [图像复用与改速实测](ACTIVE_TASKS/TASK-002-migration.md#图像复用与改速实测)（F020、F022、F030）记录源码七组对照及 PNG、GIF 验证。参见[实现](../03-features/POSTPROCESSING.md#图像复用与-gif-改速)。

@@ -6,6 +6,7 @@ import csv
 import io
 import os
 import traceback
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -282,10 +283,14 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     if group_renderer:
         scope = functions(
             "render_group_contours_core.py",
-            {"field_available", "render", "print_png"},
+            {"field_available", "display_frame", "render", "print_png"},
             **common,
-            time=SimpleNamespace(perf_counter=iter([2.0, 2.25, 4.0]).__next__),
-            png_seconds={"static": 0.0, "animation": 0.0},
+            steps=common["odb"].steps,
+            step_names=("step",),
+            frames_by_step={},
+            field_names_by_frame={},
+            time=SimpleNamespace(perf_counter=count(0.0, 0.25).__next__),
+            render_seconds=dict.fromkeys(("fieldLookup", "frameSwitch", "limits", "frames", "still"), 0.0),
             check_member_scan=no_op,
             unavailable_sequences={"PILE_CON_DAMAGET": {0, 2}} if use_prescan else {},
             animation_legend_ranges={},
@@ -301,7 +306,9 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     scope["render"](spec)
     assert prints == ["0001_step_F0001"]
     if group_renderer:
-        assert scope["png_seconds"] == {"static": 0.0, "animation": 0.25}
+        assert scope["render_seconds"] == {
+            "fieldLookup": 1.0, "frameSwitch": 0.25, "limits": 0.25, "frames": 0.25, "still": 0.0,
+        }
     assert scope["unavailable_fields"] == reasons
 
     def printer_failure(**kwargs):
@@ -316,6 +323,10 @@ def test_new_group_request_cannot_skip_unexpected_field_loss_even_with_manual_li
     scope = functions(
         "render_group_contours_core.py",
         {"field_available"},
+        steps={"s": SimpleNamespace(frames=[frame(0, {})])},
+        step_names=("s",),
+        frames_by_step={},
+        field_names_by_frame={},
         unavailable_sequences={},
         unavailable_fields={},
         config={
@@ -326,6 +337,97 @@ def test_new_group_request_cannot_skip_unexpected_field_loss_even_with_manual_li
     with pytest.raises(RuntimeError, match="availability changed"):
         scope["field_available"](
             {"name": "PILE_CON_DAMAGET", "variable": "DAMAGET"},
-            {"SequenceIndex": 0},
-            frame(0, {}),
+            {"SequenceIndex": 0, "StepIndex": 0, "FrameIndex": 0},
         )
+
+
+def test_group_fields_shared_by_step_and_frame_without_skipping_region_checks():
+    reads = []
+    switches = []
+
+    class Sequence:
+        def __init__(self, label):
+            self.label = label
+
+        def __getitem__(self, index):
+            reads.append((self.label, index))
+            fields = {"U": Field(0)}
+            if self.label == "load" and index == 0:
+                fields["S"] = Field(1)
+            return frame(index, fields)
+
+    class Step:
+        def __init__(self, label):
+            self.label = label
+            self.accesses = 0
+
+        @property
+        def frames(self):
+            self.accesses += 1
+            return Sequence(self.label)
+
+    steps = {name: Step(name) for name in ("load", "restart", "unused")}
+    scope = functions(
+        "render_group_contours_core.py",
+        {"field_available", "display_frame"},
+        steps=steps,
+        step_names=tuple(steps),
+        frames_by_step={},
+        field_names_by_frame={},
+        unavailable_sequences={"soil": {0}},
+        config={"unavailable_fields": {}},
+        time=SimpleNamespace(perf_counter=lambda: 0.0),
+        render_seconds={"fieldLookup": 0.0, "frameSwitch": 0.0},
+        viewport=SimpleNamespace(odbDisplay=SimpleNamespace(setFrame=lambda **kw: switches.append(kw))),
+    )
+    show = scope["display_frame"]
+    pile = {"name": "pile", "variable": "S"}
+    displacement = {"name": "disp", "variable": "U"}
+    first = {"SequenceIndex": "0", "StepIndex": "0", "FrameIndex": "0"}
+    assert show(pile, first)
+    assert show(displacement, first)
+    assert not show({"name": "soil", "variable": "S"}, first)
+    for step, index in ((0, 1), (1, 0)):
+        row = {"SequenceIndex": 1 + step, "StepIndex": step, "FrameIndex": index}
+        assert show(displacement, row)
+        with pytest.raises(RuntimeError, match="availability changed"):
+            show(pile, row)
+    for invalid in ("StepIndex", "FrameIndex"):
+        with pytest.raises(ValueError, match="step/frame"):
+            show(displacement, {**first, invalid: -1})
+    assert reads == [("load", 0), ("load", 1), ("restart", 0)]
+    assert [step.accesses for step in steps.values()] == [1, 1, 0]
+    assert scope["field_names_by_frame"] == {(0, 0): {"S", "U"}, (0, 1): {"U"}, (1, 0): {"U"}}
+    assert switches == [
+        {"step": 0, "frame": 0}, {"step": 0, "frame": 0},
+        {"step": 0, "frame": 1}, {"step": 1, "frame": 0},
+    ]
+
+
+def test_old_damage_request_still_queries_each_concrete_region_in_same_frame():
+    regions = []
+
+    class Damage:
+        def getSubset(self, *, region, position, readOnly):
+            assert position == "IP" and readOnly
+            regions.append(region)
+            return Field(0) if region == "solid" else Field()
+
+    scope = functions(
+        "render_group_contours_core.py",
+        {"field_available"},
+        steps={"s": SimpleNamespace(frames=[frame(0, {"DAMAGET": Damage()})])},
+        step_names=("s",),
+        frames_by_step={},
+        field_names_by_frame={},
+        unavailable_sequences={},
+        unavailable_fields={},
+        config={},
+        odb=SimpleNamespace(rootAssembly=SimpleNamespace(elementSets={"a": "solid", "b": "empty"})),
+        INTEGRATION_POINT="IP",
+    )
+    item = {"SequenceIndex": 0, "StepIndex": 0, "FrameIndex": 0}
+    assert scope["field_available"]({"name": "first", "variable": "DAMAGET", "set": "a"}, item)
+    assert not scope["field_available"]({"name": "second", "variable": "DAMAGET", "set": "b"}, item)
+    assert regions == ["solid", "empty"]
+    assert scope["unavailable_fields"] == {"second": {"no_concrete_integration_points": [0]}}

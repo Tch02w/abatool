@@ -243,15 +243,25 @@ unavailable_sequences = {
 }
 
 
-def field_available(spec, item, frame):
+def field_available(spec, item):
     name, variable, index = spec["name"], spec["variable"], int(item["SequenceIndex"])
     if index in unavailable_sequences.get(name, ()):
         return False
-    if variable not in frame.fieldOutputs:
+    step, frame = int(item["StepIndex"]), int(item["FrameIndex"])
+    if step < 0 or frame < 0:
+        raise ValueError("Invalid step/frame index at sequence " + str(index))
+    key = (step, frame)
+    check_region = "unavailable_fields" not in config and variable in ("DAMAGET", "DAMAGEC")
+    if key not in field_names_by_frame or check_region:
+        if step not in frames_by_step:
+            frames_by_step[step] = steps[step_names[step]].frames
+        outputs = frames_by_step[step][frame].fieldOutputs
+        field_names_by_frame[key] = frozenset(outputs.keys())
+    if variable not in field_names_by_frame[key]:
         reason = "field_absent"
-    elif "unavailable_fields" not in config and variable in ("DAMAGET", "DAMAGEC"):
+    elif check_region:
         region = odb.rootAssembly.elementSets[spec["set"]]
-        if len(frame.fieldOutputs[variable].getSubset(region=region, position=INTEGRATION_POINT, readOnly=True).values):
+        if len(outputs[variable].getSubset(region=region, position=INTEGRATION_POINT, readOnly=True).values):
             return True
         reason = "no_concrete_integration_points"
     else:
@@ -379,13 +389,24 @@ specs = tuple(spec for spec in specs if not (
 ))
 
 
-png_seconds = {"animation": 0.0, "static": 0.0}
+render_seconds = {"fieldLookup": 0.0, "frameSwitch": 0.0, "limits": 0.0, "frames": 0.0, "still": 0.0}
+
+
+def display_frame(spec, item):
+    start = time.perf_counter()
+    available = field_available(spec, item)
+    render_seconds["fieldLookup"] += time.perf_counter() - start
+    if available:
+        start = time.perf_counter()
+        viewport.odbDisplay.setFrame(step=int(item["StepIndex"]), frame=int(item["FrameIndex"]))
+        render_seconds["frameSwitch"] += time.perf_counter() - start
+    return available
 
 
 def print_png(base, kind):
     start = time.perf_counter()
     session.printToFile(fileName=base, format=PNG, canvasObjects=(viewport,))
-    png_seconds[kind] += time.perf_counter() - start
+    render_seconds[kind] += time.perf_counter() - start
 
 
 def render(spec):
@@ -423,12 +444,8 @@ def render(spec):
     fitted = False
     render_timeline = full_timeline
     for animation_index, item in enumerate(render_timeline):
-        step_index = int(item["StepIndex"])
-        frame_index = int(item["FrameIndex"])
-        frame = list(odb.steps.values())[step_index].frames[frame_index]
-        if not field_available(spec, item, frame):
+        if not display_frame(spec, item):
             continue
-        viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)
         if not fitted:
             primary_variable(spec["variable"], spec.get("refinement"))
             viewport.odbDisplay.display.setValues(plotState=state)
@@ -436,16 +453,18 @@ def render(spec):
             fitted = True
         if not animate:
             break
+        start = time.perf_counter()
         check_member_scan(spec, item, animation_legend_ranges, "动画")
         set_animation_limits(spec)
+        render_seconds["limits"] += time.perf_counter() - start
         base = os.path.join(
             folder,
             "{0:04d}_{1}_F{2:04d}".format(
-                animation_index, item["StepName"], frame_index
+                animation_index, item["StepName"], int(item["FrameIndex"])
             ),
         )
         try:
-            print_png(base, "animation")
+            print_png(base, "frames")
             if config.get("render_request_id") and not os.path.getsize(base + ".png"):
                 raise IOError("Empty frame image")
             written.append(base + ".png")
@@ -457,18 +476,16 @@ def render(spec):
     if not still:
         return
     static_item = selected_timeline[-1]
-    step_index = int(static_item["StepIndex"])
-    frame_index = int(static_item["FrameIndex"])
-    static_frame = list(odb.steps.values())[step_index].frames[frame_index]
-    if field_available(spec, static_item, static_frame):
-        viewport.odbDisplay.setFrame(step=step_index, frame=frame_index)
+    if display_frame(spec, static_item):
         if not fitted:
             raise RuntimeError("No available frame to initialize " + spec["name"])
+        start = time.perf_counter()
         check_member_scan(spec, static_item, legend_ranges, "静态云图")
         set_static_limits(spec)
+        render_seconds["limits"] += time.perf_counter() - start
         static_base = os.path.join(contour_dir, spec["name"] + "_LAST")
         try:
-            print_png(static_base, "static")
+            print_png(static_base, "still")
             if config.get("render_request_id") and not os.path.getsize(static_base + ".png"):
                 raise IOError("Empty static contour image")
         except Exception:
@@ -480,12 +497,19 @@ def render(spec):
 
 
 render_start = time.perf_counter()
+# Walking odb.steps for every image is expensive in CAE. Keep only the
+# sequence handles and the names seen in this read-only ODB, never field data.
+steps = odb.steps
+step_names = tuple(steps.keys())
+frames_by_step = {}
+field_names_by_frame = {}
 for spec in specs:
     render(spec)
 
-render_ms = {"fields": int(round(1000 * (time.perf_counter() - render_start))),
-             "frames": int(round(1000 * png_seconds["animation"])),
-             "still": int(round(1000 * png_seconds["static"]))}
+render_seconds["fields"] = time.perf_counter() - render_start
+render_ms = {key: round(1000 * seconds) for key, seconds in render_seconds.items()}
+frames_by_step.clear()
+field_names_by_frame.clear()
 
 if config.get("render_request_id") and not (applied_legends["static"] or applied_legends["animation"]):
     raise RuntimeError("当前模型和帧均无可绘制的场输出：" + odb_path)

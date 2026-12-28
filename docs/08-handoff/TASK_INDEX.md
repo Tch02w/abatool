@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 TASK-002 [Windows 随包自检与安装后复核](ACTIVE_TASKS/TASK-002-migration.md#windows-随包自检与安装后复核)覆盖 F026 程序目录、八页入口、依赖、连接和关闭，支持核对升级后安装目录中的实际程序。
+2026-12-29 TASK-002 [019da4c 实窗和安装验收](ACTIVE_TASKS/TASK-002-migration.md#随包自检的实窗和安装验收)已核对免安装和安装版报告、九项安装生命周期和数据保留。
 
 2026-12-29 TASK-002 [结果预览行翻页](ACTIVE_TASKS/TASK-002-migration.md#结果预览行翻页)记录长表首末页、工作表切换、列数保持、文件变化、窄窗口边界及后台耗时。[成品验收](ACTIVE_TASKS/TASK-002-migration.md#表格翻页成品验收)通过 48 次往返、旧版首屏及隔离安装升级检查。
 

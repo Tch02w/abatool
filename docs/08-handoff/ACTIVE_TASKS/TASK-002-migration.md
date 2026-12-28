@@ -2,6 +2,18 @@
 
 ## Windows 随包自检与安装后复核
 
+### 随包自检的实窗和安装验收
+
+2026-12-29，[构建 019da4c](../../05-development/RELEASE.md#开发机候选包-019da4c) 和[安装候选](../../05-development/INSTALLATION.md#开发机候选包-019da4c)已在开发机验过。使用项目虚拟环境调起独立桌面，桌面内以系统自带 Windows PowerShell 5.1 直接执行随包脚本。下列路径相对项目的 `GPTWork`。
+
+- `portable-smoke-1229/package-verified.json` 记录程序清单和文档校验。`portable-smoke-1229/portable/workbench-check-55a3f68e8d27417bab14404eae05ffa9/report.json` 记录免安装版自检。核对 1,704 份文件、7 项依赖、8 个选项卡及各自两个控件，复核连接、前后台退出和连接文件清除。随后运行 `-FilesOnly`，见 `portable-smoke-1229/recheck/workbench-check-7c1855782f2e48d6b61d49bd44816d76/report.json`，清单一致。
+- 测试安装报告来自 `installer-win-x64-66f2a02f6621` 和 `installer-win-x64-2634d573fc73`。`packaging/verify_installer.py` 启用 `--check-desktop`，在 `installer-lifecycle-1572addb4410/verification.json` 记录九项通过。安装后启动报告在同目录 `workbench-check-0a4c94a647254e76988741ceb18f8726/report.json`，与免安装版的提交、清单摘要、文件数、依赖、八个页面和退出状态一致。开发机本次重定向的控制台日志使用代码页 936，JSON 为带 BOM 的 UTF-8。测试安装已卸载，注册、快捷方式、测试进程均无残留，未强制清理进程。未运行正式标识安装器。
+- 测试进程及启动它们的验证会话均已退出。只读复核时正常账号无权访问沙箱的 `pre-docs`，分开按各自账号检查。免安装目录、测试安装工作区、启动检查及回归目录未见 ODB。未启动求解。六份临时脚本已转存 `Temp/portable-smoke-1229-tools`，摘要见 `portable-smoke-1229/test-tools.json`。
+
+准确续接点为[独立 Windows 环境验收](../../05-development/INSTALLATION.md#在目标机检查随包程序)。当前没有不含开发环境的独立 Windows 设备，仍需在目标机核对首次安装、升级与卸载、签名和组织策略。该工具不会自动判定净机。不同 DPI 跨屏、整机关闭、物理断网、长期在线及 GPU/MPI 工程仍按[验收表](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)跟进。本次没有改动八页业务逻辑，也未切换默认入口或移除旧版。
+
+### 脚本开发与故障回归
+
 以项目虚拟环境运行 `tests/common/test_workbench_check.py`、`tests/common/test_installer_manifest.py`、`tests/common/test_release_readme.py` 和 `tests/common/test_documentation_navigation.py`，共 86 项通过，见 `GPTWork/portable-smoke-1229/release.xml`。覆盖两次独立目录、相同大小内容被替换、额外文件、缺文件、越界清单、空页面、非法摘要、非干净来源、拒绝向程序目录内写报告，以及不接受缺项或其他版本的启动报告。安装验收客户端已在 `host` 构建完成，零警告和错误。
 
 2026-12-29，F026 补充[随包自检](../../05-development/RELEASE.md#随包自检)和[安装后检查](../../05-development/INSTALLATION.md#在目标机检查随包程序)。此前净机验收需要开发环境的测试驱动。现可从程序目录直接运行 Windows PowerShell。报告分别记录文件、依赖、八个页面和前后台退出，安装验收可选 `--check-desktop` 比对升级后实际负载。

@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 019da4c
+
+2026-12-29。干净提交 `019da4c1a15ca0550061bfe392ddacb4c955b202` 的 Windows x64 目录为 `GPTWork/release-win-x64-964dd299427a/AbaqusTools`。发布清单 SHA-256 为 `7d6bbcf415583f497d125ac969ca5984a9687915fc3fd7feacfc64bd42d9b0f2`。清单列出 1,704 份文件。已用构建校验器检查所有文件并解析 86 份 Markdown 中 1,604 处本地链接。随包启动检查在免安装版和[升级后的测试版](INSTALLATION.md#开发机候选包-019da4c)各通过一次。两版自检报告均对应上述提交和清单。独立机器、签名及正式标识验收仍待完成。
+
 ## 随包自检
 
 `packaging/build_release.py` 将带 UTF-8 BOM 的 `packaging/Check-Workbench.ps1` 复制到程序目录，纳入发布清单和安装器负载。使用 Windows PowerShell 5.1 x64 运行，命令和排查步骤见[新电脑检查](../repowiki/user-guide.md#在新电脑上检查工作台)。本地清单用于发现缺失或损坏，不能鉴别发布者。

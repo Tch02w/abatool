@@ -706,6 +706,7 @@ def _execute_group(
             with finalizer_lock, timed("renderFinalize"):
                 manifest = finalize_render_output(
                     output_dir, int(settings.get("animation_fps", 5)), render_config=payload,
+                    check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
                     duration_seconds=settings.get("animation_duration_seconds"),
                     export_white_background_png=bool(settings.get("export_white_background_png", True)),
                     export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
@@ -717,7 +718,10 @@ def _execute_group(
         if manifest:
             costs = manifest.get("processing_ms", {})
             if "gifEncode" in costs:
-                tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · GIF 编码 {costs['gifEncode']} ms · 动画校验 {costs['gifVerify']} ms · 清单与清理 {costs['cleanupAndInventory']} ms")
+                wall = f"GIF 实际用时 {costs['gifWall']} ms · " if "gifWall" in costs else ""
+                tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · {wall}"
+                             f"GIF 编码累计 {costs['gifEncode']} ms · 动画校验累计 {costs['gifVerify']} ms · "
+                             f"清单与清理 {costs['cleanupAndInventory']} ms")
             elif "copyAndVerify" in costs:
                 tagged(path, f"图像整理 · 复制与校验 {costs['copyAndVerify']} ms · GIF 改速与校验 {costs['gifRetimeAndVerify']} ms")
             timings = manifest["animation_timing"]["fields"].values()

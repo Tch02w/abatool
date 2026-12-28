@@ -6,10 +6,13 @@ import csv
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageSequence
+
+from .image_tasks import no_check
 
 MANIFEST = "render_postprocess_manifest.json"
 WHITE = ("frames", "contours")
@@ -77,7 +80,7 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
     return result
 
 
-def _images(root: Path, folders: tuple[str, ...]) -> dict[str, Path]:
+def _images(root: Path, folders: tuple[str, ...], check_cancelled=no_check) -> dict[str, Path]:
     files = {}
     for name in folders:
         folder = root / name
@@ -89,6 +92,7 @@ def _images(root: Path, folders: tuple[str, ...]) -> dict[str, Path]:
             raise ValueError(f"图像目录无效 {name}")
         suffix = ".gif" if name == "animations" else ".png"
         for path in folder.rglob("*"):
+            check_cancelled()
             if path.is_symlink() or path.is_junction():
                 raise ValueError(f"图像路径不允许链接 {path.name}")
             if path.suffix.lower() == suffix and path.is_file():
@@ -103,8 +107,11 @@ def _check_paths(actual: set[str], expected: set[str]) -> None:
         raise ValueError(f"多余或重复的渲染输出 {min(actual - expected)}")
 
 
-def source_pngs(root: Path, config: dict | None, *, discard_white: bool) -> set[str]:
-    images = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+def source_pngs(
+    root: Path, config: dict | None, *, discard_white: bool,
+    check_cancelled: Callable[[], None] = no_check,
+) -> set[str]:
+    images = _images(root, (*WHITE, *TRANSPARENT, "animations"), check_cancelled)
     names = {name for name in images if name.partition("/")[0] in WHITE}
     if not names:
         raise ValueError("未生成任何云图或动画帧 PNG，无法确认渲染完成")
@@ -117,6 +124,7 @@ def source_pngs(root: Path, config: dict | None, *, discard_white: bool) -> set[
         # Transparency conversion can silently repair a truncated PNG trailer.
         # Validate the worker files before conversion when we cannot do it later.
         for name in names:
+            check_cancelled()
             _file_record(images[name], decode=True)
     return names
 
@@ -131,7 +139,10 @@ def frame_digest(image: Image.Image) -> bytes:
     return digest.digest()
 
 
-def check_gif(path: Path, expected: list[tuple[int, bytes]], size: tuple[int, int]) -> None:
+def check_gif(
+    path: Path, expected: list[tuple[int, bytes]], size: tuple[int, int], *,
+    check_cancelled: Callable[[], None] = no_check,
+) -> None:
     """Decode the temporary GIF and compare its actual runs before replacement."""
     try:
         with path.open("rb") as stream:
@@ -142,6 +153,7 @@ def check_gif(path: Path, expected: list[tuple[int, bytes]], size: tuple[int, in
             with Image.open(stream, formats=["GIF"]) as animation:
                 observed = []
                 for frame in ImageSequence.Iterator(animation):
+                    check_cancelled()
                     frame.load()
                     if frame.size != size:
                         raise ValueError("GIF 帧尺寸不一致")
@@ -171,7 +183,10 @@ def _file_record(path: Path, *, decode: bool) -> dict:
         return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
 
-def render_files(root: Path, originals: set[str], manifest: dict) -> dict[str, dict]:
+def render_files(
+    root: Path, originals: set[str], manifest: dict, *,
+    check_cancelled: Callable[[], None] = no_check,
+) -> dict[str, dict]:
     frames = Counter(Path(name).parent.name for name in originals if name.startswith("frames/"))
     if frames != manifest["animations"]:
         raise ValueError("GIF 场量或源帧数与请求不一致")
@@ -181,16 +196,22 @@ def render_files(root: Path, originals: set[str], manifest: dict) -> dict[str, d
     if manifest["export_transparent_background_png"]:
         expected.update(name.replace("/", "_transparent/", 1) for name in originals)
     expected.update(f"animations/{field}.gif" for field in manifest["animations"])
-    files = _images(root, (*WHITE, *TRANSPARENT, "animations"))
+    files = _images(root, (*WHITE, *TRANSPARENT, "animations"), check_cancelled)
     _check_paths(set(files), expected)
-    return {name: _file_record(path, decode=True) for name, path in sorted(files.items())}
+    records = {}
+    for name, path in sorted(files.items()):
+        check_cancelled()
+        records[name] = _file_record(path, decode=True)
+    return records
 
 
-def render_image_paths(root: Path) -> dict[str, Path]:
-    return _images(root, (*WHITE, *TRANSPARENT, "animations"))
+def render_image_paths(root: Path, *, check_cancelled=no_check) -> dict[str, Path]:
+    return _images(root, (*WHITE, *TRANSPARENT, "animations"), check_cancelled)
 
 
-def verify_render_manifest(root: Path, *, expected_digest: str | None = None, selection=None) -> None:
+def verify_render_manifest(
+    root: Path, *, expected_digest: str | None = None, selection=None, check_cancelled=no_check,
+) -> None:
     """Revalidate exact contents, without following paths supplied by the receipt."""
     path = root / MANIFEST
     if path.is_symlink():
@@ -209,8 +230,9 @@ def verify_render_manifest(root: Path, *, expected_digest: str | None = None, se
         raise ValueError("渲染清单与原始变量选择不符")
     if not isinstance(records, dict) or not records:
         raise ValueError("渲染清单缺少逐文件校验信息，请人工复核")
-    files = render_image_paths(root)
+    files = render_image_paths(root, check_cancelled=check_cancelled)
     _check_paths(set(files), set(records))
     for name, image in files.items():
+        check_cancelled()
         if records[name] != _file_record(image, decode=False):
             raise ValueError(f"云图或动画内容与发布时不一致 {name}")

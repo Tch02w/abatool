@@ -57,6 +57,8 @@ Content-Type: application/json
 
 `render_postprocess_manifest.json` 的 `processing_ms` 分别记录 PNG 准备、GIF 编码、GIF 校验、清理及清单统计，或本次复制校验和改速校验。`gif_layouts` 按场保存画布尺寸和每个连续画面的延时块位置、覆盖的源帧数及像素摘要。旧清单继续支持查看与恢复，只有带新索引的原始批次参与复用。[实现与约束](03-features/POSTPROCESSING.md#图像复用与-gif-改速)
 
+新生成的动画在 `processing_ms.gifWall` 记录整个 GIF 编码、解码核对和写入阶段的实际用时（毫秒）。`gifEncode` 和 `gifVerify` 保留各变量累计耗时，并行时会重叠。旧回执没有 `gifWall`，读取时不把缺失值补成零。透明处理与动画调度见[多变量图像整理](03-features/POSTPROCESSING.md#多变量图像整理)。
+
 ## 结构读取与分组回执
 
 F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交原有的路径、并行数和重扫选项。操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。

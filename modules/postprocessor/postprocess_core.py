@@ -6,10 +6,10 @@ import math
 import re
 import shutil
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from time import perf_counter
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 from PIL import GifImagePlugin, Image, ImageChops
@@ -17,6 +17,7 @@ from PIL import GifImagePlugin, Image, ImageChops
 from .config import save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, timing
+from .image_tasks import image_worker_limit, map_images, no_check, transparent_png
 from .render_integrity import (
     MANIFEST,
     check_gif,
@@ -62,26 +63,22 @@ def normalize_white_backgrounds(output_dir: Path) -> int:
     return len(paths)
 
 
-def build_transparent_backgrounds(output_dir: Path, *, include_frames: bool = True) -> int:
+def build_transparent_backgrounds(
+    output_dir: Path, *, include_frames: bool = True, workers: int = 1,
+    check_cancelled: Callable[[], None] = no_check,
+) -> int:
     """Create transparent PNG copies while preserving every Abaqus source PNG."""
-    import numpy as np
+    def convert(pair):
+        check_cancelled()
+        transparent_png(*pair)
+        return 1
 
     count = 0
-    for folder_name in (("frames", "contours") if include_frames else ("contours",)):
-        source_root = output_dir / folder_name
-        if not source_root.exists():
-            continue
-        target_root = output_dir / f"{folder_name}_transparent"
-        for source_path in source_root.rglob("*.png"):
-            target_path = target_root / source_path.relative_to(source_root)
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            with Image.open(source_path) as source:
-                rgb = np.asarray(source.convert("RGB")).copy()
-            alpha = np.full(rgb.shape[:2], 255, dtype=np.uint8)
-            alpha[np.all(rgb >= 250, axis=2)] = 0
-            rgba = np.dstack((rgb, alpha))
-            Image.fromarray(rgba, "RGBA").save(target_path)
-            count += 1
+    for name in (("frames", "contours") if include_frames else ("contours",)):
+        source = output_dir / name
+        target = output_dir / f"{name}_transparent"
+        pairs = ((path, target / path.relative_to(source)) for path in source.rglob("*.png"))
+        count += sum(map_images(workers, convert, pairs))
     return count
 
 
@@ -142,7 +139,8 @@ def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> int:
 
 
 def _write_gif(
-    stream: BinaryIO, paths: list[Path], delays: Iterable[int]
+    stream: BinaryIO, paths: list[Path], delays: Iterable[int],
+    check_cancelled: Callable[[], None] = no_check,
 ) -> tuple[list[tuple[int, bytes]], tuple[int, int], list]:
     pending = None
     pending_ms = 0
@@ -158,6 +156,7 @@ def _write_gif(
 
     try:
         for path, delay in zip(paths, delays, strict=True):
+            check_cancelled()
             with Image.open(path) as source, source.convert("P", palette=Image.Palette.ADAPTIVE) as frame:
                 if pending is not None:
                     if pending.size != frame.size:
@@ -190,19 +189,24 @@ def _animation_frame_order(path: Path) -> tuple[int, int, str]:
     return 1, 0, path.name
 
 
-def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None = None,
-               layouts: dict | None = None, costs: dict | None = None) -> dict[str, int]:
+def build_gifs(
+    output_dir: Path, fps: int = 5, *, duration_seconds: float | None = None,
+    layouts: dict | None = None, costs: dict | None = None, workers: int = 1,
+    check_cancelled: Callable[[], None] = no_check,
+    log: Callable[[str], None] | None = None,
+) -> dict[str, int]:
     frame_root = output_dir / "frames"
     animation_dir = output_dir / "animations"
     animation_dir.mkdir(parents=True, exist_ok=True)
-    counts = {}
     if not frame_root.exists():
-        return counts
-    for folder in sorted(path for path in frame_root.iterdir() if path.is_dir()):
+        return {}
+
+    def encode(folder: Path):
+        check_cancelled()
         paths = sorted(folder.glob("*.png"), key=_animation_frame_order)
         count = len(paths)
         if not count:
-            continue
+            return None
         sequences = [index for kind, index, _ in map(_animation_frame_order, paths) if kind == 0]
         if len(set(sequences)) != len(sequences):
             raise ValueError(f"{folder.name} 动画存在重复帧序号")
@@ -210,24 +214,41 @@ def build_gifs(output_dir: Path, fps: int = 5, *, duration_seconds: float | None
             delays = Playback(count, fps, duration_seconds).delays()
         except ValueError as error:
             raise ValueError(f"{folder.name}：{error}") from error
-        temporary = NamedTemporaryFile(dir=animation_dir, suffix=".gif.part", delete=False)
-        temporary_path = Path(temporary.name)
-        try:
-            start = perf_counter()
-            with temporary as stream:
-                runs, size, layout = _write_gif(stream, paths, delays)
-            if costs is not None:
-                costs["gifEncode"] += _elapsed_ms(start)
-            start = perf_counter()
-            check_gif(temporary_path, runs, size)
-            if costs is not None:
-                costs["gifVerify"] += _elapsed_ms(start)
+        path = stage / f"{folder.name}.gif"
+        start = perf_counter()
+        with path.open("xb") as stream:
+            runs, size, layout = _write_gif(stream, paths, delays, check_cancelled)
+        encoded = _elapsed_ms(start)
+        check_cancelled()
+        start = perf_counter()
+        check_gif(path, runs, size, check_cancelled=check_cancelled)
+        return folder.name, count, {"size": list(size), "runs": layout}, encoded, _elapsed_ms(start)
+
+    folders = sorted(path for path in frame_root.iterdir() if path.is_dir())
+    counts = {}
+    # Each field streams in timeline order. Only the coordinator updates the
+    # receipt and publishes files after every encoder has passed verification.
+    with TemporaryDirectory(dir=animation_dir, prefix=".encoding-") as tmp:
+        stage = Path(tmp)
+        for result in map_images(min(workers, len(folders)), encode, folders):
+            if result is None:
+                continue
+            field, count, layout, encoded, verified = result
+            counts[field] = count
             if layouts is not None:
-                layouts[folder.name] = {"size": list(size), "runs": layout}
-            temporary_path.replace(animation_dir / f"{folder.name}.gif")
-        finally:
-            temporary_path.unlink(missing_ok=True)
-        counts[folder.name] = count
+                layouts[field] = layout
+            if costs is not None:
+                costs["gifEncode"] += encoded
+                costs["gifVerify"] += verified
+            if log:
+                from .result_catalog import VARIABLE_LABELS
+
+                label = f"{VARIABLE_LABELS[field]}（{field}）" if field in VARIABLE_LABELS else field
+                log(f"GIF 校验通过 · {label} · {count} 个源帧")
+        check_cancelled()
+        for field in counts:
+            path = stage / f"{field}.gif"
+            path.replace(animation_dir / path.name)
     return counts
 
 
@@ -926,6 +947,8 @@ def finalize_render_output(
     export_white_background_png: bool = True,
     export_transparent_background_png: bool = True,
     render_config: dict | None = None,
+    check_cancelled: Callable[[], None] = no_check,
+    log: Callable[[str], None] | None = None,
 ) -> dict:
     selection = (render_config or {}).get("output_selection")
     keep_frames = selection is None
@@ -934,10 +957,19 @@ def finalize_render_output(
     elif not export_white_background_png and not export_transparent_background_png:
         raise ValueError("At least one PNG background output must be enabled")
     start = perf_counter()
-    originals = source_pngs(output_dir, render_config, discard_white=not keep_frames or not export_white_background_png)
+    check_cancelled()
+    originals = source_pngs(
+        output_dir, render_config, discard_white=not keep_frames or not export_white_background_png,
+        check_cancelled=check_cancelled,
+    )
+    workers = image_worker_limit(output_dir, originals, check_cancelled)
+    if log:
+        log(f"正在整理 {len(originals)} 张原图 · 图像处理线程上限 {workers}")
     white_png_count = sum(keep_frames or name.startswith("contours/") for name in originals)
     transparent_png_count = (
-        build_transparent_backgrounds(output_dir, include_frames=keep_frames)
+        build_transparent_backgrounds(
+            output_dir, include_frames=keep_frames, workers=workers, check_cancelled=check_cancelled,
+        )
         if export_transparent_background_png
         else 0
     )
@@ -947,12 +979,19 @@ def finalize_render_output(
         )
     costs = {"pngPrepare": _elapsed_ms(start), "gifEncode": 0, "gifVerify": 0}
     layouts = {}
-    animations = build_gifs(output_dir, fps, duration_seconds=duration_seconds, layouts=layouts, costs=costs)
+    start = perf_counter()
+    animations = build_gifs(
+        output_dir, fps, duration_seconds=duration_seconds, layouts=layouts, costs=costs,
+        workers=workers, check_cancelled=check_cancelled, log=log,
+    )
+    costs["gifWall"] = _elapsed_ms(start)
+    check_cancelled()
     start = perf_counter()
     if not keep_frames:
         # build_gifs has decoded and verified the animation. Only discard the
         # exact worker PNGs validated against this batch's timeline.
         for name in originals:
+            check_cancelled()
             if name.startswith("frames/"):
                 (output_dir / name).unlink()
         for key in animations:
@@ -974,7 +1013,8 @@ def finalize_render_output(
         "animation_timing": playback, "gif_layouts": layouts, "processing_ms": costs}
     if selection:
         manifest["outputSelection"] = selection
-    manifest["files"] = render_files(output_dir, originals, manifest)
+    manifest["files"] = render_files(output_dir, originals, manifest, check_cancelled=check_cancelled)
+    check_cancelled()
     costs["cleanupAndInventory"] = _elapsed_ms(start)
     save_json(output_dir / MANIFEST, manifest)
     hide_internal_result_json_files(output_dir)

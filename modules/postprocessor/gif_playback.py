@@ -111,4 +111,4 @@ def retime_copy(path, layout, playback: Playback, check_cancelled):
             total += count
     if total != playback.count:
         raise ValueError("GIF 源帧计数不完整")
-    check_gif(path, expected, tuple(layout["size"]))
+    check_gif(path, expected, tuple(layout["size"]), check_cancelled=check_cancelled)

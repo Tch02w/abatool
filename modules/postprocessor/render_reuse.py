@@ -96,7 +96,7 @@ def _prepare(stage, out, config, ref, check_cancelled):
     src, manifest, meta = _original(out, ref)
     if manifest.get("outputSelection") != config.get("output_selection"):
         raise ValueError("图像选择已变化")
-    paths = render_image_paths(src)
+    paths = render_image_paths(src, check_cancelled=check_cancelled)
     if not paths or paths.keys() != manifest["files"].keys():
         raise ValueError("原批次图像清单不一致")
     # Use enumerated names only. Never follow a file name from the index.
@@ -106,7 +106,7 @@ def _prepare(stage, out, config, ref, check_cancelled):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
     save_json(stage / MANIFEST, manifest)
-    verify_render_manifest(stage, selection=config.get("output_selection"))
+    verify_render_manifest(stage, selection=config.get("output_selection"), check_cancelled=check_cancelled)
     copied = round(1000 * (perf_counter() - start))
     settings = config["settings"]
     fps = int(settings.get("animation_fps", 5))

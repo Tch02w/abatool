@@ -414,6 +414,7 @@ def load_json_cache(
     config_hash: str = "",
     *,
     source_identity: OdbSourceIdentity | None = None,
+    verify_snapshot: bool = False,
 ) -> dict[str, Any] | None:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     metadata_path = entry / "cache_metadata.json"
@@ -432,6 +433,11 @@ def load_json_cache(
             ):
                 return None
             if not source_matches(metadata, source_identity):
+                return None
+            if verify_snapshot and (
+                not metadata.get("payload_sha256")
+                or stable_config_hash(metadata.get("config_snapshot")) != config_hash
+            ):
                 return None
             data = payload_path.read_bytes()
             if "payload_sha256" in metadata and hashlib.sha256(data).hexdigest() != metadata["payload_sha256"]:

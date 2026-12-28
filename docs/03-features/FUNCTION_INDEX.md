@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[预扫描复用](POSTPROCESSING.md#自选变量的预扫描复用)从 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 进入 `modules/postprocessor/prescan_reuse.py` 的 `prepare_prescan`。配置和正文校验见 `modules/postprocessor/cache.py` 的 `load_json_cache`。补读加载点和历程见 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `add_values`。测试见 `tests/postprocessor/test_prescan_reuse.py`、`tests/postprocessor/test_output_selection.py`。
+
 [本机真实环境复核](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)及[第三阶段性能与并发](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)沿用以下功能编号。
 
 | 范围 | 实现与入口 | 重点回归 |

@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-28 TASK-002 [自选变量预扫描复用](ACTIVE_TASKS/TASK-002-migration.md#自选变量预扫描复用)（F017、F020、F022、F030）完成源码版回归、加载点和历程补读、分组静图及强制重扫比对。[实测数据](ACTIVE_TASKS/TASK-002-migration.md#双模型分组对照)
+
 2026-12-28 TASK-002 [结构提速候选包](ACTIVE_TASKS/TASK-002-migration.md#结构提速候选包)记录代码提交、随包清单及双模型实测。
 
 2026-12-28 TASK-002 [结构读取提速与单次重扫](ACTIVE_TASKS/TASK-002-migration.md#结构读取提速与单次重扫)（F016、F017、F022）已完成真实双模型及 WinUI 重连验证。[回归和续接](ACTIVE_TASKS/TASK-002-migration.md#扫描回归和续接点)

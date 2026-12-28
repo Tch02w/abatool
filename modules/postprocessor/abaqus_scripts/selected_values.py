@@ -21,16 +21,16 @@ def timeline(odb, config):
                 if step_index > start and index == 0:
                     continue
                 catalog.append(
-                    dict(
-                        SequenceIndex=len(catalog),
-                        StepIndex=step_index,
-                        StepName=name,
-                        FrameIndex=index,
-                        IncrementNumber=int(frame.incrementNumber),
-                        StepTime=float(frame.frameValue),
-                        TotalTime=offset + float(frame.frameValue),
-                        ranges={},
-                    )
+                    {
+                        "SequenceIndex": len(catalog),
+                        "StepIndex": step_index,
+                        "StepName": name,
+                        "FrameIndex": index,
+                        "IncrementNumber": int(frame.incrementNumber),
+                        "StepTime": float(frame.frameValue),
+                        "TotalTime": offset + float(frame.frameValue),
+                        "ranges": {},
+                    }
                 )
         if frames:
             offset += float(frames[-1].frameValue)
@@ -49,18 +49,17 @@ def add_values(odb, config, result):
         region = odb.rootAssembly.nodeSets[config["load_set"]]
         for row in result["frame_catalog"]:
             frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
+            outputs = frame.fieldOutputs
             components = {}
             for field, names in vectors.items():
-                if field not in frame.fieldOutputs:
+                if field not in outputs:
                     raise ValueError(
-                        "Missing {0} at sequence {1}".format(
-                            field, row["SequenceIndex"]
-                        )
+                        "Missing {} at sequence {}".format(field, row["SequenceIndex"])
                     )
-                values = frame.fieldOutputs[field].getSubset(region=region).values
+                values = outputs[field].getSubset(region=region).values
                 if not len(values):
                     raise ValueError(
-                        "No {0} for {1} at sequence {2}".format(
+                        "No {} for {} at sequence {}".format(
                             field, config["load_set"], row["SequenceIndex"]
                         )
                     )
@@ -75,7 +74,7 @@ def add_values(odb, config, result):
                         index = int(name[-1]) - 1
                         if index >= len(data) or not math.isfinite(float(data[index])):
                             raise ValueError(
-                                "Invalid {0} at sequence {1}".format(
+                                "Invalid {} at sequence {}".format(
                                     name, row["SequenceIndex"]
                                 )
                             )
@@ -101,8 +100,8 @@ def add_values(odb, config, result):
                         history[key].append(
                             [name, region, channel, float(t), float(value)]
                         )
-        for name in history:
-            if not history[name]:
+        for name, samples in history.items():
+            if not samples:
                 raise ValueError("No history output for " + name)
         result["history_samples"] = history
 
@@ -114,12 +113,12 @@ def main():
         config = json.load(stream)
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
-        result = dict(
-            odb_path=config["odb_path"],
-            frame_catalog=timeline(odb, config),
-            unavailable_fields={},
-            auto_detection={},
-        )
+        result = {
+            "odb_path": config["odb_path"],
+            "frame_catalog": timeline(odb, config),
+            "unavailable_fields": {},
+            "auto_detection": {},
+        }
         add_values(odb, config, result)
         with open(sys.argv[2], "w", encoding="utf-8") as stream:
             json.dump(result, stream, allow_nan=False)

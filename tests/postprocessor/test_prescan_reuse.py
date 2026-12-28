@@ -1,0 +1,348 @@
+import json
+
+import pytest
+
+from modules.postprocessor.cache import (
+    cache_entry_dir,
+    prescan_config_snapshot,
+    save_json_cache,
+    stable_config_hash,
+)
+from modules.postprocessor.legends import (
+    aggregate_group_animation_ranges,
+    aggregate_group_ranges,
+    choose_sequences,
+)
+from modules.postprocessor.output_selection import (
+    COMPONENTS,
+    configure_scan,
+    normalize_selection,
+)
+from modules.postprocessor.prescan_reuse import prepare_prescan
+from modules.postprocessor.process_runner import ProcessCancelled
+from modules.postprocessor.source_identity import (
+    OdbSourceChangedError,
+    capture_odb_identity,
+)
+
+U = "PILE_U_MAG"
+S = "PILE_CON_S_MISES"
+D = "PILE_CON_DAMAGET"
+R = "REBAR_LONG_S11_UNDEFORMED"
+M = "REBAR_LONG_S_MISES_UNDEFORMED"
+
+
+def job(data=(), static=(), animated=(), **kwargs):
+    payload = {
+        "odb_path": "sample.odb",
+        "start_step": "Load",
+        "end_step": "Load",
+        "frame_mode": "manual",
+        "prefracture_sequence_index": -1,
+        "load_set": "LOAD",
+        "pile_display_set": "PILE",
+        "pile_concrete_set": "CON",
+        "rebar_set": "BAR",
+        "settings": {"soil_section_coordinate": 2, "damage_threshold": 0.9},
+        **kwargs,
+    }
+    if data or static or animated:
+        configure_scan(
+            payload,
+            normalize_selection(
+                {
+                    "data": list(data),
+                    "staticFields": list(static),
+                    "animationFields": list(animated),
+                }
+            ),
+        )
+    return payload
+
+
+def sample(payload):
+    fields = payload.get("scan_fields", [U, S, D])
+    values = payload.get("output_selection", {}).get("data", [])
+    frames = []
+    scan = {"frame_catalog": frames, "unavailable_fields": {}, "auto_detection": {}}
+    for i in range(3):
+        loads = {
+            k: i + (100 if payload["load_set"] == "OTHER" else 0)
+            for k in values
+            if k in COMPONENTS
+        }
+        row = {
+            "SequenceIndex": i,
+            "StepIndex": 1,
+            "StepName": "Load",
+            "FrameIndex": i,
+            "IncrementNumber": i,
+            "StepTime": float(i),
+            "TotalTime": float(i + 1),
+            "ranges": {key: {"min": -i, "max": i + 1} for key in fields},
+        }
+        if loads:
+            row["load"] = loads
+        if D in fields:
+            row.update(
+                MaxDAMAGET=i,
+                DamageAngularCoverage=float(i > 0),
+                FractureCandidate=i > 0,
+            )
+        frames.append(row)
+    if D in fields:
+        scan["auto_detection"] = {
+            "prefracture_sequence_index": 0,
+            "total_frames": 3,
+            "evaluated_frames": 3,
+        }
+    if R in fields or M in fields:
+        scan["longitudinal_labels"] = {"BAR-1": [5, 6]}
+    for channel in values:
+        if channel.startswith("H_"):
+            scan.setdefault("history_samples", {})[channel[2:]] = [
+                ["Load", "Node 1", channel[2:] + " ASSEMBLY", 0.1, 8.0]
+            ]
+    return scan
+
+
+@pytest.fixture
+def cache(tmp_path):
+    path = tmp_path / "sample.odb"
+    path.write_bytes(b"sample")
+    source = capture_odb_identity(path)
+    calls, logs = [], []
+
+    def seed(payload, scan=None):
+        snapshot = prescan_config_snapshot(payload)
+        return save_json_cache(
+            tmp_path,
+            "prescan",
+            path,
+            source.fingerprint,
+            "2025",
+            sample(payload) if scan is None else scan,
+            config_hash=stable_config_hash(snapshot),
+            config_snapshot=snapshot,
+            source_identity=source,
+        )
+
+    def invoke(
+        payload, *, force=False, version="2025", worker=sample, cancel=lambda: None
+    ):
+        def record(request):
+            calls.append(request)
+            return worker(request)
+
+        return prepare_prescan(
+            tmp_path,
+            source,
+            version,
+            payload,
+            force=force,
+            worker=record,
+            log=logs.append,
+            check_cancelled=cancel,
+        )
+
+    return seed, invoke, calls, logs, source
+
+
+def test_merges_two_verified_entries_and_removes_unused_fields(cache):
+    seed, invoke, calls, logs, _ = cache
+    seed(job(["U3", "RF3"], [U, D]))
+    seed(job(["H_CFN3", "H_CFS1"], [S, R]))
+    request = job(["U3", "H_CFN3"], [U], [S])
+    result, hit = invoke(request)
+    assert hit and not calls and "按变量复用" in logs[-1]
+    assert result["auto_detection"] == {} and "longitudinal_labels" not in result
+    assert set(result["history_samples"]) == {"CFN3"}
+    assert result["frame_catalog"] == sample(request)["frame_catalog"]
+    assert choose_sequences(result, "auto") == [2]
+    jobs = [
+        {
+            "comparison_group": "new",
+            "range_scan": result,
+            "selected_sequence_indices": [1],
+        }
+    ]
+    assert aggregate_group_ranges(jobs)["new"][U]["max"] == 2
+    assert aggregate_group_animation_ranges(jobs)["new"][S]["max"] == 3
+
+
+def test_incremental_channels_use_python_then_only_new_field_uses_cae(cache):
+    seed, invoke, calls, logs, _ = cache
+    seed(job(["U3"], [U]))
+    request = job(["U3", "RF3", "H_CFN3"], [U])
+    result, hit = invoke(request)
+    assert not hit and calls[0]["scan_fields"] == []
+    assert calls[0]["output_selection"]["data"] == ["H_CFN3", "RF3"]
+    assert "仅补读" in logs[-1]
+    assert result["frame_catalog"] == sample(request)["frame_catalog"]
+    assert invoke(request) == (result, True)
+    expanded = job(["U3", "RF3", "H_CFN3"], [U], [S])
+    mixed, hit = invoke(expanded)
+    assert not hit and len(calls) == 2 and calls[-1]["scan_fields"] == [S]
+    assert not calls[-1]["output_selection"]["data"]
+    assert mixed["frame_catalog"] == sample(expanded)["frame_catalog"]
+    assert mixed["history_samples"] == result["history_samples"]
+    assert expanded["scan_fields"] == sorted([U, S])
+
+
+def test_raw_channels_cannot_cross_load_set_but_history_and_contours_can(cache):
+    seed, invoke, calls, _, _ = cache
+    seed(job(["U3", "H_CFN3"], [S]))
+    result, hit = invoke(job(["U3", "H_CFN3"], [S], load_set="OTHER"))
+    assert not hit and calls[-1]["scan_fields"] == []
+    assert calls[-1]["output_selection"]["data"] == ["U3"]
+    assert result["frame_catalog"][0]["load"] == {"U3": 100}
+
+
+def test_original_catalog_can_supply_ranges_but_not_rebar_labels(cache):
+    seed, invoke, calls, _, _ = cache
+    seed(job())
+    result, hit = invoke(job(static=[U], frame_mode="auto"))
+    assert hit and not calls
+    assert choose_sequences(result, "auto") == [0, 2]
+    assert set(result["frame_catalog"][0]["ranges"]) == {U, D}
+    result, hit = invoke(job(static=[R, U]))
+    assert not hit and calls[-1]["scan_fields"] == [R]
+    assert result["longitudinal_labels"] == {"BAR-1": [5, 6]}
+
+
+def test_absence_is_preserved_and_not_promoted_to_zero(cache):
+    seed, invoke, calls, _, _ = cache
+    original = job(static=[U, S])
+    scan = sample(original)
+    del scan["frame_catalog"][0]["ranges"][U]
+    scan["unavailable_fields"] = {U: {"field_absent": [0]}}
+    seed(original, scan)
+    result, hit = invoke(job(animated=[U]))
+    assert hit and not calls
+    assert result["frame_catalog"][0]["ranges"] == {}
+    assert result["unavailable_fields"] == scan["unavailable_fields"]
+
+
+@pytest.mark.parametrize("cached_second", [True, False])
+def test_conflicting_longitudinal_label_maps_are_never_combined(cache, cached_second):
+    seed, invoke, _, _, _ = cache
+    seed(job(static=[R]))
+
+    def different(request):
+        scan = sample(request)
+        scan["longitudinal_labels"] = {"BAR-1": [7]}
+        return scan
+
+    if cached_second:
+        request = job(static=[M])
+        seed(request, different(request))
+    with pytest.raises(ValueError, match="纵筋单元标签"):
+        invoke(job(static=[R, M]), worker=different)
+
+
+@pytest.mark.parametrize("key", ["payload_sha256", "config_snapshot"])
+def test_exact_custom_entry_also_requires_integrity_evidence(cache, key):
+    seed, invoke, calls, _, _ = cache
+    request = job(["U3"], [U])
+    meta = seed(request) / "cache_metadata.json"
+    metadata = json.loads(meta.read_bytes())
+    del metadata[key]
+    meta.write_text(json.dumps(metadata), encoding="utf8")
+    result, hit = invoke(request)
+    assert not hit and calls == [request] and result == sample(request)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["version", "start_step", "pile_display_set", "settings", "force", "legacy"],
+)
+def test_new_context_and_forced_scan_bypass_reuse(cache, change):
+    seed, invoke, calls, _, _ = cache
+    seed(job(["RF3"], [U, S]))
+    request = job(static=[U]) if change != "legacy" else job()
+    if change in ("start_step", "pile_display_set"):
+        request[change] = "DIFFERENT"
+    if change == "settings":
+        request["settings"]["soil_section_coordinate"] = 3
+    result, hit = invoke(
+        request,
+        version="2026" if change == "version" else "2025",
+        force=change == "force",
+    )
+    assert not hit and calls == [request] and result == sample(request)
+
+
+@pytest.mark.parametrize(
+    "defect",
+    ["digest", "source", "snapshot", "truncated", "missing_row", "nan", "conflict"],
+)
+def test_bad_sibling_never_supplies_data(cache, defect):
+    seed, invoke, calls, _, _ = cache
+    original = job(["RF3"], [U, S])
+    scan = sample(original)
+    if defect == "missing_row":
+        del scan["frame_catalog"][0]["ranges"][U]
+    if defect == "nan":
+        scan["frame_catalog"][1]["ranges"][U]["min"] = float("nan")
+    if defect == "conflict":
+        scan["unavailable_fields"] = {U: {"field_absent": [0]}}
+    folder = seed(original, scan)
+    meta = folder / "cache_metadata.json"
+    metadata = json.loads(meta.read_bytes())
+    if defect == "digest":
+        metadata.pop("payload_sha256")
+    if defect == "source":
+        metadata["source_identity"]["mtime_ns"] += 1
+    if defect == "snapshot":
+        metadata["config_snapshot"]["read_values"] = []
+    if defect == "truncated":
+        (folder / "payload.json").write_bytes(b"{")
+    meta.write_text(json.dumps(metadata), encoding="utf8")
+    request = job(static=[U])
+    _, hit = invoke(request)
+    assert not hit and calls == [request]
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["StepName", "IncrementNumber", "FrameIndex", "TotalTime", "StepTime"]
+)
+def test_mismatched_supplement_cannot_be_published(cache, mismatch):
+    seed, invoke, _, _, source = cache
+    seed(job(["RF3"], [U]))
+
+    def changed(request):
+        result = sample(request)
+        result["frame_catalog"][1][mismatch] = (
+            "Different" if mismatch == "StepName" else 20
+        )
+        return result
+
+    payload = job(["RF3"], [U, S])
+    with pytest.raises(ValueError, match="时间轴"):
+        invoke(payload, worker=changed)
+    folder = cache_entry_dir(
+        source.path.parent,
+        "prescan",
+        source.fingerprint,
+        stable_config_hash(prescan_config_snapshot(payload)),
+    )
+    assert not (folder / "cache_metadata.json").exists()
+
+
+def test_cancel_and_source_change_prevent_publication(cache):
+    seed, invoke, calls, _, source = cache
+    seed(job(["RF3"], [U]))
+
+    def cancel():
+        raise ProcessCancelled("cancel")
+
+    with pytest.raises(ProcessCancelled):
+        invoke(job(["RF3"], [U, S]), cancel=cancel)
+    assert not calls
+
+    def overwrite(request):
+        source.path.write_bytes(b"other")
+        return sample(request)
+
+    with pytest.raises(OdbSourceChangedError):
+        invoke(job(["RF3"], [U, S]), worker=overwrite)

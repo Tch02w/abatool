@@ -135,6 +135,25 @@ def test_reader_never_invents_missing_values():
         add_values(odb, cfg, scan)
 
 
+def test_read_all_load_components_with_one_frame_repository_access():
+    reads = []
+
+    class Frame:
+        @property
+        def fieldOutputs(self):
+            reads.append(1)
+            field = Obj(getSubset=lambda region: Obj(values=[Obj(data=(1, 2, 3))]))
+            return dict.fromkeys(("U", "UR", "RF", "RM"), field)
+
+    odb = Obj(
+        steps={"Step": Obj(frames=[Frame()])}, rootAssembly=Obj(nodeSets={"N": "n"})
+    )
+    row = {"StepName": "Step", "FrameIndex": 0}
+    config = {"load_set": "N", "output_selection": plan(COMPONENTS)}
+    add_values(odb, config, {"frame_catalog": [row]})
+    assert reads == [1] and set(row["load"]) == set(COMPONENTS)
+
+
 def test_selected_asset_contains_only_requested_values(tmp_path):
     choice = normalize_selection(plan(["U3", "PILE_U_MAG", "H_CFN3"]))
     payload = dict(

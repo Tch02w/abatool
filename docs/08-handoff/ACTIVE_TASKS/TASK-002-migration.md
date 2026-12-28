@@ -1,5 +1,30 @@
 # TASK-002：后续迁移、完善与整理
 
+## 自选变量预扫描复用
+
+2026-12-28。F017、F020、F022、F030。自选输出调整前，预扫描按整份选择匹配，新增一个加载点分量也会重读所有场。现在先查相同配置，再从同一源文件的已验证预扫描中提取可用变量，按需补读。详见[复用条件](../../03-features/POSTPROCESSING.md#自选变量的预扫描复用)和[日志示例](../../repowiki/postprocessor.md#加选一个变量要重读整个模型吗)。原完整输出和 PySide 回滚路径保留。
+
+### 双模型分组对照
+
+G 盘 `GPTWork/scan-1228` 的 `desktop-56bf95cf/fixture/GJA-1-R_U100D.odb` 和 `recovery-input/GJB-15_V40D.odb` 为现有测试副本。通过项目虚拟环境的控制面、分组请求和 Abaqus 2025 实测，并行上限 2。使用上轮混合输出留下的预扫描，依次提交以下请求。耗时为后台子操作计时，单位秒，命中数只统计预扫描。
+
+| 请求记录 | 选择和实际读取 | 命中 | 预扫描 | 后台总计 |
+|---|---|---:|---:|---:|
+| raw | U3 和桩身位移大小逐帧极值，均已缓存 | 2/2 | 0.106 | 0.894 |
+| extend | 保留前两项，补 RF3 | 0/2 | 20.115 | 20.927 |
+| extendhist | 位移极值，补 CFN3 历程 | 0/2 | 14.188 | 15.020 |
+| soil | 位移极值和静图，补土体 XZ 截面 S33 静图所需范围 | 0/2 | 21.180 | 28.802 |
+| parts | 合并上述四种数据和两种静图 | 2/2 | 0.052 | 6.804 |
+| reference | 与 parts 相同，勾选本次强制重扫 | 0/2 | 34.857 | 72.293 |
+
+两次最后请求中，结构读取分别为 0.250 和 30.177 秒，提取与渲染为 6.500 和 7.256 秒。强制重扫重新取得逐帧数据，仍命中两份公共数值资产。为独立验证，另取仅有其他配置的 JSON 缓存，排除精确匹配项，禁止调用 worker，重新组合后与强制扫描的原始记录逐项比较。两模型共 142 帧，时间轴、U3、RF3、两个场的极值、缺场记录、自动选帧结果和 1,341 条 CFN3 样本相符。分别从两套记录直接生成 CSV，10 份文件均与正式流程输出逐字节一致。四张静图文件摘要及实际色标一致。结果只适用于这两个副本和已有预扫描可用的条件，尚未测定首次提取和 GIF 重新编码的提速比例。
+
+### 预扫描回归与续接点
+
+使用项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_compatibility_api.py tests/control_plane/test_live_parallelism.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_postprocess_group_queue_http.py tests/winui -q`，597 项通过。覆盖补读、切换加载集、强制重扫、摘要损坏、缺场、取消、源文件变化、时间轴和纵筋标签冲突。复现冲突可执行 `pytest tests/postprocessor/test_prescan_reuse.py -k "mismatched or conflicting"`，应报明确错误且不保存拼接结果。纵筋标签冲突为模拟测试。
+
+测试目录 `GPTWork/reuse-1228` 内的 `reg2.xml`、`src/r1/comparison.json`、`src/r1/verified.json` 和各请求的 `*-child.json` 记录结果。原测试副本前后完整散列一致。分组后台及回归进程均已退出。未启动求解。待核查自包含包内的补读、静图和动画组合，并继续阶段 7 独立环境验收。
+
 ## 结构读取提速与单次重扫
 
 2026-12-28。F016、F017、F022。上轮强制重扫的主要耗时在结构阶段。此次用 `58d8238` 的扫描器作为对照，基准源码与 Git 中的 blob 一致。修改同一套 WinUI 和 PySide 共用的 Abaqus 扫描脚本，保留结构目录版本、文件身份校验、逐帧可用场和历程预览。详见[统计规则](../../03-features/POSTPROCESSING.md#结构读取与单次重扫)。打包时同时检查 `scan_odb.py` 与 `scan_odb_core.py`。

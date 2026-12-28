@@ -22,11 +22,8 @@ from uuid import uuid4
 
 from .cache import (
     abaqus_cache_version,
-    load_json_cache,
     numeric_config_snapshot,
     numeric_payload_validation_errors,
-    prescan_config_snapshot,
-    save_json_cache,
     stable_config_hash,
 )
 from .config import save_json
@@ -51,6 +48,7 @@ from .parallel_activity import dispatch
 from .paths import batch_temp_dir, result_root_for_odb, scan_cache_dir
 from .postprocess import finalize_numeric_output, finalize_render_output
 from .preflight import job_scan_issues
+from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
 from .runner import ScanEvent, scan_folder
@@ -474,48 +472,27 @@ def _execute_group(
             configure_scan(payload, plan.options.selection)
         source = identities[path] if identities is not None else capture_odb_identity(path)
         require_odb_identity(path, source)
-        fingerprint = source.fingerprint
-        snapshot = prescan_config_snapshot(payload)
-        config_hash = stable_config_hash(snapshot)
-        range_scan = None
-        if not plan.options.force_rescan:
-            range_scan = load_json_cache(
-                cache_root,
-                "prescan",
-                fingerprint,
-                abaqus_version,
-                config_hash,
-                source_identity=source,
-            )
-        if range_scan is not None:
-            if activity:
-                activity.hit(path)
-            tagged(path, f"命中预扫描缓存：{fingerprint[:12]}/{config_hash[:12]}")
-        else:
+
+        def worker(request):
             scan_dir = scratch_root / "prescan" / prescan_names[path]
-            payload["output_dir"] = str(scan_dir)
-            payload["comparison_group"] = "范围预扫描"
             config_path = scan_dir / "job_config.json"
-            save_json(config_path, payload)
-            tagged(path, "读取所选数据与时间轴" if payload.get("scan_fields") == [] else "重建场值、帧目录与损伤预扫描缓存")
-            range_scan = scan_field_ranges(
+            save_json(config_path, dict(request, output_dir=str(scan_dir), comparison_group="范围预扫描"))
+            tagged(path, "读取所选数据与时间轴" if request.get("scan_fields") == [] else "预扫描所需场值、帧目录与损伤")
+            return scan_field_ranges(
                 plan.options.abaqus_command,
                 config_path,
                 scan_dir / "frame_catalog_and_ranges.json",
                 (lambda line: log(f"[{path.name}] {line}")) if log else None,
                 controller,
             )
-            save_json_cache(
-                cache_root,
-                "prescan",
-                path,
-                fingerprint,
-                abaqus_version,
-                range_scan,
-                config_hash=config_hash,
-                config_snapshot=snapshot,
-                source_identity=source,
-            )
+
+        range_scan, cached = prepare_prescan(
+            cache_root, source, abaqus_version, payload, force=plan.options.force_rescan,
+            worker=worker, log=lambda text: tagged(path, text), check_cancelled=check_cancelled,
+        )
+        if cached and activity:
+            activity.hit(path)
+        check_cancelled()
         require_odb_identity(Path(path), source)
         override = int(payload["prefracture_sequence_index"])
         indices = choose_sequences(

@@ -6,6 +6,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 想快速查看荷载和位移时，在「ODB 后处理」发现模型并读取结构，进入「输出与计算设置 → 选择输出变量 → 仅 U3 + RF3」。保存后点「运行后处理」。也可以为不同变量分别勾选逐帧极值、末帧静图和 GIF。旧工作区默认沿用完整输出。[输出示例和文件位置](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) · [八个页面的使用手册](docs/repowiki/user-guide.md) · [开发交接](docs/repowiki/README.md)
 
+同一模型想加选变量时，保留需要的输出并再次运行。后台会检查已有的预扫描记录，复用通过校验的变量。[如何从日志判断本次读了什么](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)
+
 已有 PySide 后处理工程可在 WinUI 的「ODB 后处理」页选择原目录并点击「发现 ODB」，继续使用原来的对比组、色标和模型参数。[从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
 | 你拿到的文件 | Windows x64 上的操作 |

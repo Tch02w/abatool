@@ -6,7 +6,13 @@
 
 G 盘 `GPTWork/curve-path-1230` 已完成[18 批交替试验](../../06-testing/VALIDATION.md#全程曲线与临时文件同步对照)。`targeted` 129 项通过，`post-test.log` 包含 59 项运行范围测试，`dialog-tests/verification.json` 的 202 项原生控件检查通过，覆盖深浅主题、布局、添加动画、取消和失败重试。
 
-`suite` 的 1,190 项后处理、控制面和 WinUI 外壳等回归通过。准确续接点为在清洁构建的 WinUI 目录版连续核对混合出图、仅保留数据、全程曲线强制重新读取、关闭全程后恢复原自动计划，以及独立测试标识升级。
+`suite` 的 1,190 项后处理、控制面和 WinUI 外壳等回归通过。[目录版 bc8c4e8](../../05-development/RELEASE.md#开发机候选包-bc8c4e8)的 1,704 个文件和 22 份 Abaqus 脚本已核对。[四批原生切换](../../06-testing/VALIDATION.md#bc8c4e8-全程曲线原生切换)、八个页面和[独立标识升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-bc8c4e8)均通过。两份来源各自的自动与全程数值缓存均有效。
+
+`docs-final` 的文档导航、安装清单和随包说明 76 项通过。README 与 docs 下共 65 份 Markdown 的 1,905 处本地锚点通过核对。
+
+本轮原生窗口、后台、工作区观察、计时与安装检查均已结束。未启动求解，未改动原始模型。4 份测试脚本和 4 份对照源码副本核验 SHA-256 后移至 `GPTWork/Temp/curve-path-1230-tools`。测试记录仍在 `GPTWork/curve-path-1230` 和 `GPTWork/installer-lifecycle-97bd540b6c38`。
+
+准确续接点为分开计量仅数据预扫描的工作进程启动、打开 ODB、加载点场值和接触历程读取。强制重读的结构占 2.471 秒、预扫描占 5.347 秒，先核对各段实耗再调整，保留方向、缺项和时间轴对照。另按[迁移核对](../../06-testing/COMPLETION_AUDIT.md)保留独立净机、正式标识和签名、跨 DPI、远端断网、GPU / MPI 工程验收与切换评审。
 
 ## 数值缓存按来源恢复
 

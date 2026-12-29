@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 bc8c4e8
+
+2026-12-30。从干净的 `bc8c4e8eae76383acc5f8eae66c5e1f520781341` 构建 `GPTWork/release-win-x64-ad8c605c1c0b/AbaqusTools`。清单 SHA-256 为 `222aa6474f43d3a11f157ebf3d93b7ccfa7fc883bd20d501a8cc1b7c13fd7ed9`。已核对 1,704 个文件的路径与摘要、22 份 Abaqus 脚本和随包 Wiki 的全程曲线说明。见 `GPTWork/curve-path-1230/bundle-verification.json`、[原生四批切换](../06-testing/VALIDATION.md#bc8c4e8-全程曲线原生切换)及[安装检查](INSTALLATION.md#开发机候选包-bc8c4e8)。
+
 ## 开发机候选包 2e84c8b
 
 2026-12-30。使用项目解释器从干净的 `2e84c8baded5638be57e2896a3bef3d90617a308` 构建 `GPTWork/release-win-x64-bca3af6b86bb/AbaqusTools`。清单 SHA-256 为 `f7bdf2755742fcaf8bf12802cf4aa392a870b50299b96b05445118a30f7f5d74`。1,704 个文件逐一校验通过，22 份 Abaqus 脚本与源码一致。随包 Wiki 已包含数值恢复及新计时说明。见 `GPTWork/input-reuse-1230/bundle-verification.json`、[原生界面核对](../06-testing/VALIDATION.md#2e84c8b-数值恢复与原生输出选择)与[安装检查](INSTALLATION.md#开发机候选包-2e84c8b)。

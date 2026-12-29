@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 荷载分担全程曲线](ACTIVE_TASKS/TASK-002-migration.md#荷载分担全程曲线)完成可选全程输出、临时同步优化、[18 批计时比对](../06-testing/VALIDATION.md#全程曲线与临时文件同步对照)和原生控件检查。 后处理等 1,190 项回归通过。
+2026-12-30 [TASK-002 荷载分担全程曲线](ACTIVE_TASKS/TASK-002-migration.md#荷载分担全程曲线)完成可选全程输出、临时同步优化、[18 批计时比对](../06-testing/VALIDATION.md#全程曲线与临时文件同步对照)和原生控件检查。后处理等 1,190 项回归通过。 bc8c4e8 已通过[原生四批切换](../06-testing/VALIDATION.md#bc8c4e8-全程曲线原生切换)及[开发机升级](../05-development/INSTALLATION.md#开发机候选包-bc8c4e8)。
 
 2026-12-30 [TASK-002 数值缓存按来源恢复](ACTIVE_TASKS/TASK-002-migration.md#数值缓存按来源恢复)覆盖同指纹数值缓存、复制完整性和分段计时。[分段计时与恢复](../06-testing/VALIDATION.md#持久数值缓存的恢复与计时)、1,189 项回归和 76 项文档与打包检查通过。 2e84c8b 的[原生双副本复验](../06-testing/VALIDATION.md#2e84c8b-数值恢复与原生输出选择)和[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-2e84c8b)通过。
 

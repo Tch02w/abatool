@@ -99,34 +99,54 @@ def primary(viewport, variable, refinement, position):
         viewport.odbDisplay.setPrimaryVariable(variableLabel=variable, outputPosition=position, refinement=refinement)
 
 
-def damaged_elements(field, threshold):
-    """Return each element with at least one qualifying IP, keeping instance identity."""
+def _bulk_damage(field, threshold, expected, region_labels=None):
+    """Read one complete set of IPs or return None, never a partial match."""
     import numpy as np
 
-    values = field.values
-    if not len(values):
-        raise ValueError("No concrete DAMAGET integration points for angular coverage")
     matched = set()
     count = 0
     try:
+        # A region/position filter only removes points from an IP-only field.
+        # Materializing its bulk blocks can be much slower than reading the
+        # native blocks. Keep the subset count authoritative on every frame.
+        if region_labels is not None and len(field.values) != expected:
+            return None
         for block in field.bulkDataBlocks:
+            owner = block.instance.name
+            if region_labels is not None:
+                if block.position != INTEGRATION_POINT or owner not in region_labels:
+                    return None
             # Compare the stored single-precision values as Python floats. In
             # particular float32(0.9) is slightly below a threshold of 0.9.
             data = np.asarray(block.data, dtype=np.float64).reshape(-1)
             labels = np.asarray(block.elementLabels)
             if labels.shape != data.shape or not np.isfinite(data).all():
-                break
+                return None
+            if region_labels is not None and not np.isin(labels, region_labels[owner]).all():
+                return None
             count += len(data)
-            owner = block.instance.name
             matched.update((owner, int(label)) for label in np.unique(labels[data >= threshold]))
-        else:
-            if count == len(values):
-                return matched
     except Exception:  # noqa: BLE001 - some ODBs reject bulk or double-precision access.
-        pass
+        return None
+    return matched if count == expected else None
+
+
+def damaged_elements(field, threshold, source=None, region_labels=None):
+    """Return each element with at least one qualifying IP, keeping instance identity."""
+    values = field.values
+    expected = len(values)
+    if not expected:
+        raise ValueError("No concrete DAMAGET integration points for angular coverage")
+    if source is not None and region_labels and source is not field:
+        matched = _bulk_damage(source, threshold, expected, region_labels)
+        if matched is not None:
+            return matched
+    matched = _bulk_damage(field, threshold, expected)
+    if matched is not None:
+        return matched
 
     # Never mix a partial block read with FieldValue data.
-    matched.clear()
+    matched = set()
     for value in values:
         raw = value.dataDouble if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION" else value.data
         try:
@@ -176,15 +196,16 @@ def active_specs(config):
 
 def available_field(outputs, field_names, variable, concrete_region):
     if variable not in field_names:
-        return "field_absent", None
+        return "field_absent", None, None
     if variable in ("DAMAGET", "DAMAGEC"):
-        field = outputs[variable].getSubset(
+        source = outputs[variable]
+        field = source.getSubset(
             region=concrete_region, position=INTEGRATION_POINT, readOnly=True
         )
         if not len(field.values):
-            return "no_concrete_integration_points", None
-        return None, field
-    return None, None
+            return "no_concrete_integration_points", None, None
+        return None, field, source
+    return None, None, None
 
 
 def view_confirms_fields(display, row, variables):
@@ -268,7 +289,7 @@ def scan_open_odb(odb, config, reader, log):
                                  "max": float(viewport.odbDisplay.contourOptions.autoMaxValue)}
         return active_step
 
-    def inspect_damage(row, field):
+    def inspect_damage(row, field, source):
         # Inspect the already filtered subset while the frame is open. Keep
         # only a scalar, never an ODB object or a per-frame set of labels.
         nonlocal geometry, damage_seconds, damage_step
@@ -278,11 +299,12 @@ def scan_open_odb(odb, config, reader, log):
         started = time.perf_counter()
         if geometry is None:
             log("正在核对损伤环向覆盖率")
-            _, centroids = element_data(assembly, concrete_region)
+            labels, centroids = element_data(assembly, concrete_region)
             z = [p[2] for p in centroids.values()]
-            geometry = centroids, min(z), max(z)
-        keys = damaged_elements(field, damage_threshold)
-        row["DamageAngularCoverage"] = ring_coverage(keys, *geometry)
+            geometry = labels, centroids, min(z), max(z)
+        labels, centroids, z_min, z_max = geometry
+        keys = damaged_elements(field, damage_threshold, source, labels)
+        row["DamageAngularCoverage"] = ring_coverage(keys, centroids, z_min, z_max)
         damage_seconds += time.perf_counter() - started
 
     def observe(row, frame, outputs):
@@ -302,11 +324,11 @@ def scan_open_odb(odb, config, reader, log):
                 outputs = frame.fieldOutputs
             fields = frozenset(outputs.keys())
             for variable in variables:
-                reason, subset = available_field(outputs, fields, variable, concrete_region)
+                reason, subset, source = available_field(outputs, fields, variable, concrete_region)
                 if reason:
                     missing.setdefault(index, {})[variable] = reason
                 elif variable == "DAMAGET":
-                    inspect_damage(row, subset)
+                    inspect_damage(row, subset, source)
         now = time.perf_counter()
         if now - last_update >= 5:
             log("帧目录已检查 {} 帧".format(index + 1))

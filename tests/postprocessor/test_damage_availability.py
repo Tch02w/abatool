@@ -38,7 +38,73 @@ def functions(file, names, **scope):
 
 
 def _damage_reader():
-    return functions("scan_legend_limits.py", {"damaged_elements"}, math=math)["damaged_elements"]
+    return functions(
+        "scan_legend_limits.py", {"_bulk_damage", "damaged_elements"},
+        math=math, INTEGRATION_POINT="IP",
+    )["damaged_elements"]
+
+
+def _block(owner, labels, values, position="IP"):
+    return SimpleNamespace(
+        instance=SimpleNamespace(name=owner), elementLabels=labels, position=position,
+        data=np.array(values, dtype=np.float32).reshape(-1, 1),
+    )
+
+
+def test_matching_source_skips_subset_bulk_including_when_no_points_qualify():
+    class Subset:
+        values = [None] * 4
+
+        @property
+        def bulkDataBlocks(self):
+            pytest.fail("matching source should avoid materializing subset blocks")
+
+    source = SimpleNamespace(values=[None] * 4, bulkDataBlocks=[
+        _block("A", [1, 1, 2], [0, 0.91, 0.9]), _block("B", [1], [0.93])
+    ])
+    region = {"A": [1, 2], "B": [1]}
+    read = _damage_reader()
+    assert read(Subset(), 0.9, source, region) == {("A", 1), ("B", 1)}
+    assert read(Subset(), 0.95, source, region) == set()
+
+
+@pytest.mark.parametrize("fault", [
+    "subset_only", "short", "wrong_owner", "wrong_label", "wrong_position",
+    "nonfinite", "unsupported", "misaligned",
+])
+def test_unverified_source_discards_every_block_and_uses_only_subset(fault):
+    region = {"A": [1, 2], "B": [3]}
+    first = _block("A", [1], [0.99])
+    second = _block("B", [3], [0.0])
+    source = SimpleNamespace(values=[None, None], bulkDataBlocks=[first, second])
+    if fault == "subset_only":
+        source.values.append(None)
+    elif fault == "short":
+        source.bulkDataBlocks.pop()
+    elif fault == "wrong_owner":
+        second.instance.name = "other"
+    elif fault == "wrong_label":
+        second.elementLabels = [1]  # exists in A, not B
+    elif fault == "wrong_position":
+        second.position = "NODAL"
+    elif fault == "nonfinite":
+        second.data = [math.inf]
+    elif fault == "unsupported":
+        source.bulkDataBlocks[-1] = object()
+    elif fault == "misaligned":
+        second.elementLabels = [3, 3]
+    subset = SimpleNamespace(values=[None, None], bulkDataBlocks=[_block("A", [1, 2], [0, 1])])
+    assert _damage_reader()(subset, 0.9, source, region) == {("A", 2)}
+
+
+def test_empty_or_invalid_subset_cannot_be_hidden_by_a_source_block():
+    read = _damage_reader()
+    region = {"pile": [2]}
+    source = SimpleNamespace(values=[None], bulkDataBlocks=[_block("pile", [2], [math.nan])])
+    with pytest.raises(ValueError, match="No concrete"):
+        read(SimpleNamespace(values=[]), 0.9, source, region)
+    with pytest.raises(ValueError, match="Non-finite"):
+        read(SimpleNamespace(values=[SimpleNamespace(data=math.nan)]), 0.9, source, region)
 
 
 def test_bulk_damage_preserves_precision_multiple_points_and_instance_identity():
@@ -233,7 +299,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         longitudinal_data=lambda *args: ({}, {}),
         set_group=lambda *args: None,
         primary=set_primary,
-        damaged_elements=lambda field, threshold: inspected.append(field) or {1},
+        damaged_elements=lambda field, threshold, source, labels: inspected.append((field, source)) or {1},
         ring_coverage=lambda *args: 1.0,
     )
     config = {
@@ -246,7 +312,8 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         "settings": {"damage_threshold": 0.8},
     }
     scan = scope["scan"](config, selected_values)
-    assert inspected == [frames[3].fieldOutputs["DAMAGET"]]
+    damage = frames[3].fieldOutputs["DAMAGET"]
+    assert inspected == [(damage, damage)]
     assert all(f.fieldOutputs["DAMAGET"].subsets == 1 for f in frames if "DAMAGET" in f.fieldOutputs)
     assert any("变量 2/3 · PILE_CON_DAMAGEC · 已检查 4/4 帧 · 缺场 4 帧" in line for line in messages)
     assert any("损伤环向覆盖率 · 核对 1 帧" in line for line in messages)

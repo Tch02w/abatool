@@ -1,5 +1,14 @@
 # TASK-002：后续迁移、完善与整理
 
+## 混凝土损伤积分点读取
+
+2026-12-30，F017、F020、F022。实测 CAE 的耗时集中在生成已筛选子集的数据块。改为逐帧核对子集点数、原场点数、块位置与单元归属，合格才复用原场块。形状异常、数据不完整或读取失败全部回退。保持 CAE 活动显示组峰值、每帧的损伤阈值、自动选帧和缓存判据。实现见[功能说明](../../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录)。
+
+- `GPTWork/scan-timing-1230` 中 `damage/result.xml` 的 64 项专项通过，已包含在 `post-tests/result.xml` 的 978 项中。项目解释器执行 `-B -X utf8 -m pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py --tb=short -q`，缓存和临时目录均位于测试区。
+- [分段与成对扫描](../../06-testing/VALIDATION.md#混凝土损伤积分点读取对照)在测试区用 Abaqus 2025 执行 `cae noGUI=profile_scan.py --` 后接任务名。首次找不到分隔符，见 `errors.log` 与 `profile.log`。改为读取任务参数后通过，见 `timings.jsonl`、`pairs.log` 和 `more.log`。按 `pass0` 至 `pass9` 对应旧、新、新、旧、旧、新、新、旧、旧、新，使用 `gjb.json`。补验用 `m12.json` 和 `m13.json`，分别旧后新、新后旧。受限进程不能读历史 `ranges.json`，授权只读比对后 `same-frame-check.json` 核对 14 份回执与 82 个独立计数。三个模型均使用已有 G 盘副本。
+- 项目解释器执行 `-B -X utf8 tests/abaqus/verify_damage_fixture.py --abaqus D:\SIMULIA\Commands\abaqus.bat` 通过。见 `damage-ring.log` 和 `GPTWork/damage-ring-wzevo_c8/verified.json`。各测试进程已正常结束。下一项核对目录版的无缓存选帧与工作簿，独立电脑等缺口见[迁移清单](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+- 首次文档检查将以脚本路径开头的整条命令当成文件名，见 `docs-before/test.log`。补齐实际执行的解释器参数，复测记录见 `docs-code/result.xml`。
+
 ## 输出选择与长表对照
 
 2026-12-30，F030。WinUI 输出选择框抽出 `OutputSelectionDialog`，实时统计当前草稿。只留数据不影响工程选项和历程。回调写入成功后才更新页面，取消或写入失败不覆盖原选择。`GPTWork/display-1230` 下 `app-compile.log` 构建通过，`posttests.log` 含 46 项范围请求与 48 项草稿检查。`check-01.json` 首次在深色弹窗的位置检查失败。测试改用布局完成后的同行坐标。`check-02.json`、`check-03.json` 在独立通知测试的首次显示时失败，后者记录右下留白均为 12。测试改为等待宿主 Loaded 再测基准。`check-04.json` 和 `check-05.json` 连续两次通过全部 194 项，包含新增的 21 项输出检查。`choices/result.xml` 的 183 项后处理、控制面、界面约定和文档测试通过。未修改通知实现。

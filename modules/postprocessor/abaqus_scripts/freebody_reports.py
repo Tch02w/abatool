@@ -3,6 +3,7 @@
 import csv
 import math
 import struct
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,6 +13,21 @@ _NAME = b"PILE_CON_XY_100"
 
 class ReportMismatch(ValueError):
     """The single-cut path cannot demonstrate agreement with this CAE report."""
+
+
+@contextmanager
+def report_viewport(viewport, release, count):
+    """Pause redraw in the worker's private viewport, never frame selection."""
+    pause = getattr(viewport, "disableRefresh", None)
+    resume = getattr(viewport, "enableRefresh", None)
+    if str(release) != "2025" or count != 100 or not callable(pause) or not callable(resume):
+        yield
+        return
+    pause()
+    try:
+        yield
+    finally:
+        resume()
 
 
 def _single(value):

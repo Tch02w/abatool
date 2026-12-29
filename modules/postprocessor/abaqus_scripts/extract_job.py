@@ -293,6 +293,7 @@ end_step_index = step_names.index(end_step_name)
 sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
 try:
     from damage_blocks import damage_peak
+    from freebody_reports import report_viewport, write_section_report
     from rebar_fields import longitudinal_stresses, nodal_vectors
     from extract_job_worker_base import processing_frames, section_targets
     from selected_values import (
@@ -919,11 +920,6 @@ if need_sections:
 record_stage("concreteGeometry")
 
 if need_sections:
-    sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
-    try:
-        from freebody_reports import write_section_report
-    finally:
-        sys.path.pop(0)
     viewport.odbDisplay.setFrame(step=timeline[0]["StepIndex"], frame=timeline[0]["FrameIndex"])
     viewport.odbDisplay.display.setValues(plotState=(UNDEFORMED,))
     freebody_set_names = (concrete_set_name,)
@@ -1008,202 +1004,204 @@ concrete_rows = []
 combined_rows = []
 section_diagnostic_rows = []
 rebar_force_failures = []
-for target_index, (label, item) in enumerate(targets, 1):
-    cut_start = time.perf_counter()
-    log("FREEBODY_START|%d|%d|%d|%d" % (
-        target_index, len(targets), item["SequenceIndex"], cut_count))
-    viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
-    raw_path = os.path.join(freebody_dir, "freebody_{0}_raw.csv".format(label))
-    report_start = time.perf_counter()
-    report_method, anchors = write_section_report(
-        raw_path, item, settings.get("local_abaqus_release"), cut_count,
-        cut_bounds, cut, set_report_count, partial(write_native_report, item),
-    )
-    report_elapsed = time.perf_counter() - report_start
-    frame_count = 0
-    with open(raw_path, "r", encoding="utf-8-sig") as stream:
-        for cut_index, raw in enumerate(csv.DictReader(stream), 1):
-            elevation = float(raw["CutZ"])
-            concrete_force = float(raw["Fz"])
-            base = dict((name, item[name]) for name in timeline_headers)
-            base.update(
-                {
-                    "Status": label,
-                    "CutIndex": cut_index,
-                    "Elevation_mm": elevation,
-                    "DepthFromGround_mm": ground_z - elevation,
-                    "ConcreteAxial_TensionPositive_N": concrete_force,
-                    "ConcreteAxial_CompressionPositive_N": -concrete_force,
-                    "Fx_N": float(raw["Fx"]),
-                    "Fy_N": float(raw["Fy"]),
-                    "Fz_N": concrete_force,
-                    "Mx_Nmm": float(raw["Mx"]),
-                    "My_Nmm": float(raw["My"]),
-                    "Mz_Nmm": float(raw["Mz"]),
-                }
-            )
-            concrete_rows.append(base)
-            legacy_compression, legacy_rule = interpolate_rebar(
-                item["SequenceIndex"], elevation
-            )
-            legacy_tension = (
-                -legacy_compression if legacy_compression is not None else None
-            )
-            (
-                section_available_tension,
-                crossing_count,
-                duplicate_count,
-                coordinate_source,
-                coordinate_source_counts,
-                missing_s11_count,
-                missing_s11_keys,
-            ) = rebar_section_force(item["SequenceIndex"], elevation)
-            inside_rebar_extent = (
-                rebar_z_min - rebar_cut_tolerance_mm
-                <= elevation
-                <= rebar_z_max + rebar_cut_tolerance_mm
-            )
-            expected_for_cut = (
-                effective_expected_rebar_count if inside_rebar_extent else ""
-            )
-            crossing_matches_expected = (
-                crossing_count == effective_expected_rebar_count
-                if inside_rebar_extent
-                else ""
-            )
-            if inside_rebar_extent and not crossing_matches_expected:
-                log(
-                    "REBAR CUT WARNING {0} z={1:.6f}: {2} crossing elements, expected {3}".format(
+report_release = settings.get("local_abaqus_release")
+with report_viewport(viewport if targets else None, report_release, cut_count):
+    for target_index, (label, item) in enumerate(targets, 1):
+        cut_start = time.perf_counter()
+        log("FREEBODY_START|%d|%d|%d|%d" % (
+            target_index, len(targets), item["SequenceIndex"], cut_count))
+        viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
+        raw_path = os.path.join(freebody_dir, "freebody_{0}_raw.csv".format(label))
+        report_start = time.perf_counter()
+        report_method, anchors = write_section_report(
+            raw_path, item, report_release, cut_count,
+            cut_bounds, cut, set_report_count, partial(write_native_report, item),
+        )
+        report_elapsed = time.perf_counter() - report_start
+        frame_count = 0
+        with open(raw_path, "r", encoding="utf-8-sig") as stream:
+            for cut_index, raw in enumerate(csv.DictReader(stream), 1):
+                elevation = float(raw["CutZ"])
+                concrete_force = float(raw["Fz"])
+                base = dict((name, item[name]) for name in timeline_headers)
+                base.update(
+                    {
+                        "Status": label,
+                        "CutIndex": cut_index,
+                        "Elevation_mm": elevation,
+                        "DepthFromGround_mm": ground_z - elevation,
+                        "ConcreteAxial_TensionPositive_N": concrete_force,
+                        "ConcreteAxial_CompressionPositive_N": -concrete_force,
+                        "Fx_N": float(raw["Fx"]),
+                        "Fy_N": float(raw["Fy"]),
+                        "Fz_N": concrete_force,
+                        "Mx_Nmm": float(raw["Mx"]),
+                        "My_Nmm": float(raw["My"]),
+                        "Mz_Nmm": float(raw["Mz"]),
+                    }
+                )
+                concrete_rows.append(base)
+                legacy_compression, legacy_rule = interpolate_rebar(
+                    item["SequenceIndex"], elevation
+                )
+                legacy_tension = (
+                    -legacy_compression if legacy_compression is not None else None
+                )
+                (
+                    section_available_tension,
+                    crossing_count,
+                    duplicate_count,
+                    coordinate_source,
+                    coordinate_source_counts,
+                    missing_s11_count,
+                    missing_s11_keys,
+                ) = rebar_section_force(item["SequenceIndex"], elevation)
+                inside_rebar_extent = (
+                    rebar_z_min - rebar_cut_tolerance_mm
+                    <= elevation
+                    <= rebar_z_max + rebar_cut_tolerance_mm
+                )
+                expected_for_cut = (
+                    effective_expected_rebar_count if inside_rebar_extent else ""
+                )
+                crossing_matches_expected = (
+                    crossing_count == effective_expected_rebar_count
+                    if inside_rebar_extent
+                    else ""
+                )
+                if inside_rebar_extent and not crossing_matches_expected:
+                    log(
+                        "REBAR CUT WARNING {0} z={1:.6f}: {2} crossing elements, expected {3}".format(
+                            label,
+                            elevation,
+                            crossing_count,
+                            effective_expected_rebar_count,
+                        )
+                    )
+                if duplicate_count:
+                    log(
+                        "REBAR CUT WARNING {0} z={1:.6f}: {2} duplicate crossing candidates".format(
+                            label, elevation, duplicate_count
+                        )
+                    )
+
+                section_force_valid = (
+                    missing_s11_count == 0 and duplicate_count == 0
+                )
+                interpolation_force_valid = legacy_compression is not None
+                force_result_valid = section_force_valid and interpolation_force_valid
+                if missing_s11_count:
+                    failure = (
+                        "{0} z={1:.6f}: missing S/S11 for {2}/{3} crossing T3D2 "
+                        "elements ({4})"
+                    ).format(
                         label,
                         elevation,
+                        missing_s11_count,
                         crossing_count,
-                        effective_expected_rebar_count,
+                        ", ".join(missing_s11_keys),
                     )
-                )
-            if duplicate_count:
-                log(
-                    "REBAR CUT WARNING {0} z={1:.6f}: {2} duplicate crossing candidates".format(
-                        label, elevation, duplicate_count
+                    rebar_force_failures.append(failure)
+                    log("REBAR S11 ERROR: " + failure)
+                if duplicate_count:
+                    failure = (
+                        "{0} z={1:.6f}: {2} ambiguous duplicate T3D2 crossing "
+                        "candidates share an already selected longitudinal bar"
+                    ).format(label, elevation, duplicate_count)
+                    rebar_force_failures.append(failure)
+                    log("REBAR CUT ERROR: " + failure)
+                elif inside_rebar_extent and not interpolation_force_valid:
+                    failure = "{0} z={1:.6f}: no S11 points available for interpolation".format(
+                        label, elevation
                     )
-                )
+                    rebar_force_failures.append(failure)
+                    log("REBAR S11 ERROR: " + failure)
 
-            section_force_valid = (
-                missing_s11_count == 0 and duplicate_count == 0
-            )
-            interpolation_force_valid = legacy_compression is not None
-            force_result_valid = section_force_valid and interpolation_force_valid
-            if missing_s11_count:
-                failure = (
-                    "{0} z={1:.6f}: missing S/S11 for {2}/{3} crossing T3D2 "
-                    "elements ({4})"
-                ).format(
-                    label,
-                    elevation,
-                    missing_s11_count,
-                    crossing_count,
-                    ", ".join(missing_s11_keys),
-                )
-                rebar_force_failures.append(failure)
-                log("REBAR S11 ERROR: " + failure)
-            if duplicate_count:
-                failure = (
-                    "{0} z={1:.6f}: {2} ambiguous duplicate T3D2 crossing "
-                    "candidates share an already selected longitudinal bar"
-                ).format(label, elevation, duplicate_count)
-                rebar_force_failures.append(failure)
-                log("REBAR CUT ERROR: " + failure)
-            elif inside_rebar_extent and not interpolation_force_valid:
-                failure = "{0} z={1:.6f}: no S11 points available for interpolation".format(
-                    label, elevation
-                )
-                rebar_force_failures.append(failure)
-                log("REBAR S11 ERROR: " + failure)
+                if force_result_valid:
+                    section_tension = section_available_tension
+                    active_tension = (
+                        legacy_tension
+                        if rebar_method == "legacy_interpolation"
+                        else section_tension
+                    )
+                    pile_total_tension = concrete_force + active_tension
+                    balance_denominator = max(
+                        abs(concrete_force), abs(active_tension), 1.0
+                    )
+                    balance_relative = abs(pile_total_tension) / balance_denominator
+                else:
+                    section_tension = ""
+                    legacy_tension = ""
+                    legacy_compression = ""
+                    active_tension = ""
+                    pile_total_tension = ""
+                    balance_relative = ""
 
-            if force_result_valid:
-                section_tension = section_available_tension
-                active_tension = (
-                    legacy_tension
+                active_rule = (
+                    legacy_rule
                     if rebar_method == "legacy_interpolation"
-                    else section_tension
+                    else REBAR_SECTION_RULE
                 )
-                pile_total_tension = concrete_force + active_tension
-                balance_denominator = max(
-                    abs(concrete_force), abs(active_tension), 1.0
+                combined = dict(base)
+                combined.update(
+                    {
+                        "RebarMethod": rebar_method,
+                        "RebarAxial_Section_TensionPositive_N": section_tension,
+                        "RebarAxial_Section_CompressionPositive_N": (
+                            -section_tension if force_result_valid else ""
+                        ),
+                        "RebarAxial_Interpolated_TensionPositive_N": legacy_tension,
+                        "RebarAxial_Interpolated_CompressionPositive_N": legacy_compression,
+                        "PileTotalAxial_TensionPositive_N": pile_total_tension,
+                        "PileTotalAxial_CompressionPositive_N": (
+                            -pile_total_tension if force_result_valid else ""
+                        ),
+                        "RebarSectionRule": REBAR_SECTION_RULE,
+                        "RebarInterpolationRule": legacy_rule,
+                        "RebarActiveRule": active_rule,
+                        "CrossingT3D2ElementCount": crossing_count,
+                        "CrossingT3D2WithS11Count": crossing_count - missing_s11_count,
+                        "MissingS11CrossingCount": missing_s11_count,
+                        "MissingS11ElementKeys": ";".join(missing_s11_keys),
+                        "RebarSectionForceValid": section_force_valid,
+                        "RebarInterpolationForceValid": interpolation_force_valid,
+                        "RebarForceResultValid": force_result_valid,
+                        "RebarAxial_Section_AvailablePart_TensionPositive_N": section_available_tension,
+                        "ExpectedLongitudinalRebarCount": expected_for_cut,
+                        "ExpectedLongitudinalRebarCountSource": (
+                            expected_rebar_count_source if inside_rebar_extent else ""
+                        ),
+                        "CrossingCountValidationApplicable": inside_rebar_extent,
+                        "CrossingCountMatchesExpected": crossing_matches_expected,
+                        "DuplicateCrossingCandidateCount": duplicate_count,
+                        "RebarDirectionCoordinateSource": coordinate_source,
+                        "RebarDirectionCOORDNodeCount": coordinate_source_counts.get(
+                            "COORD", 0
+                        ),
+                        "RebarDirectionReferencePlusUNodeCount": coordinate_source_counts.get(
+                            "reference_plus_U", 0
+                        ),
+                        "RebarDirectionReferenceNodeCount": coordinate_source_counts.get(
+                            "reference_geometry", 0
+                        ),
+                        "AxialBalanceResidual_TensionPositive_N": pile_total_tension,
+                        "AxialBalanceRelative": balance_relative,
+                    }
                 )
-                balance_relative = abs(pile_total_tension) / balance_denominator
-            else:
-                section_tension = ""
-                legacy_tension = ""
-                legacy_compression = ""
-                active_tension = ""
-                pile_total_tension = ""
-                balance_relative = ""
-
-            active_rule = (
-                legacy_rule
-                if rebar_method == "legacy_interpolation"
-                else REBAR_SECTION_RULE
-            )
-            combined = dict(base)
-            combined.update(
-                {
-                    "RebarMethod": rebar_method,
-                    "RebarAxial_Section_TensionPositive_N": section_tension,
-                    "RebarAxial_Section_CompressionPositive_N": (
-                        -section_tension if force_result_valid else ""
-                    ),
-                    "RebarAxial_Interpolated_TensionPositive_N": legacy_tension,
-                    "RebarAxial_Interpolated_CompressionPositive_N": legacy_compression,
-                    "PileTotalAxial_TensionPositive_N": pile_total_tension,
-                    "PileTotalAxial_CompressionPositive_N": (
-                        -pile_total_tension if force_result_valid else ""
-                    ),
-                    "RebarSectionRule": REBAR_SECTION_RULE,
-                    "RebarInterpolationRule": legacy_rule,
-                    "RebarActiveRule": active_rule,
-                    "CrossingT3D2ElementCount": crossing_count,
-                    "CrossingT3D2WithS11Count": crossing_count - missing_s11_count,
-                    "MissingS11CrossingCount": missing_s11_count,
-                    "MissingS11ElementKeys": ";".join(missing_s11_keys),
-                    "RebarSectionForceValid": section_force_valid,
-                    "RebarInterpolationForceValid": interpolation_force_valid,
-                    "RebarForceResultValid": force_result_valid,
-                    "RebarAxial_Section_AvailablePart_TensionPositive_N": section_available_tension,
-                    "ExpectedLongitudinalRebarCount": expected_for_cut,
-                    "ExpectedLongitudinalRebarCountSource": (
-                        expected_rebar_count_source if inside_rebar_extent else ""
-                    ),
-                    "CrossingCountValidationApplicable": inside_rebar_extent,
-                    "CrossingCountMatchesExpected": crossing_matches_expected,
-                    "DuplicateCrossingCandidateCount": duplicate_count,
-                    "RebarDirectionCoordinateSource": coordinate_source,
-                    "RebarDirectionCOORDNodeCount": coordinate_source_counts.get(
-                        "COORD", 0
-                    ),
-                    "RebarDirectionReferencePlusUNodeCount": coordinate_source_counts.get(
-                        "reference_plus_U", 0
-                    ),
-                    "RebarDirectionReferenceNodeCount": coordinate_source_counts.get(
-                        "reference_geometry", 0
-                    ),
-                    "AxialBalanceResidual_TensionPositive_N": pile_total_tension,
-                    "AxialBalanceRelative": balance_relative,
-                }
-            )
-            combined_rows.append(combined)
-            section_diagnostic_rows.append(dict(combined))
-            frame_count += 1
-    if frame_count != cut_count:
-        raise RuntimeError("{0} returned {1} cuts, expected {2}".format(label, frame_count, cut_count))
-    report_stats.append({
-        "sequence": item["SequenceIndex"], "method": report_method, "matched_positions": anchors,
-        "report_ms": round(1000 * report_elapsed),
-        "processing_ms": round(1000 * (time.perf_counter() - report_start - report_elapsed)),
-    })
-    log("FREEBODY_REPORT|%d|%s|%d|%.3f" % (
-        item["SequenceIndex"], report_method, anchors, report_elapsed))
-    log("FREEBODY_DONE|%d|%d|%d|%d|%.2f" % (
-        target_index, len(targets), item["SequenceIndex"], frame_count, time.perf_counter() - cut_start))
+                combined_rows.append(combined)
+                section_diagnostic_rows.append(dict(combined))
+                frame_count += 1
+        if frame_count != cut_count:
+            raise RuntimeError("{0} returned {1} cuts, expected {2}".format(label, frame_count, cut_count))
+        report_stats.append({
+            "sequence": item["SequenceIndex"], "method": report_method, "matched_positions": anchors,
+            "report_ms": round(1000 * report_elapsed),
+            "processing_ms": round(1000 * (time.perf_counter() - report_start - report_elapsed)),
+        })
+        log("FREEBODY_REPORT|%d|%s|%d|%.3f" % (
+            item["SequenceIndex"], report_method, anchors, report_elapsed))
+        log("FREEBODY_DONE|%d|%d|%d|%d|%.2f" % (
+            target_index, len(targets), item["SequenceIndex"], frame_count, time.perf_counter() - cut_start))
 
 if need_sections:
     concrete_force_path = os.path.join(

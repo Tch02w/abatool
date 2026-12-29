@@ -233,5 +233,5 @@ def test_zero_configured_expected_count_uses_detected_bars_and_depth_scope() -> 
 
     assert "else detected_rebar_count" in source
     assert 'else "odb_detected_bar_count"' in source
-    assert "if inside_rebar_extent\n                else \"\"" in source
+    assert 'if inside_rebar_extent else ""' in " ".join(source.split())
     assert '"CrossingCountValidationApplicable": inside_rebar_extent' in source

@@ -6,6 +6,7 @@ import pytest
 
 from modules.postprocessor.abaqus_scripts.freebody_reports import (
     _plan,
+    report_viewport,
     write_section_report,
 )
 from modules.postprocessor.runner_parallel import _numeric_progress
@@ -127,3 +128,34 @@ def test_method_log_reports_verified_and_native_paths():
     assert "已改用整帧计算" in _numeric_progress("FREEBODY_REPORT|7|fallback|0|18.410")
     assert "整帧计算" in _numeric_progress("FREEBODY_REPORT|0|native|0|15.920")
     assert _numeric_progress("FREEBODY_REPORT|1|unknown") == "FREEBODY_REPORT|1|unknown"
+
+
+class Viewport:
+    def __init__(self):
+        self.operations = []
+
+    def disableRefresh(self):
+        self.operations.append("pause")
+
+    def enableRefresh(self):
+        self.operations.append("resume")
+
+
+def test_redraw_is_restored_once_after_all_reports_and_on_failure():
+    viewport = Viewport()
+    with report_viewport(viewport, "2025", 100):
+        viewport.operations.extend(["first", "last"])
+    assert viewport.operations == ["pause", "first", "last", "resume"]
+    with pytest.raises(OSError, match="report"), report_viewport(viewport, "2025", 100):
+        raise OSError("report failed")
+    assert viewport.operations[-2:] == ["pause", "resume"]
+
+
+def test_other_versions_counts_and_missing_viewport_keep_original_behavior():
+    viewport = Viewport()
+    with report_viewport(viewport, "2024", 100), report_viewport(viewport, "2025", 5):
+        assert not viewport.operations
+    viewport.enableRefresh = None
+    with report_viewport(viewport, "2025", 100), report_viewport(None, "2025", 100):
+        assert not viewport.operations
+    assert not viewport.operations

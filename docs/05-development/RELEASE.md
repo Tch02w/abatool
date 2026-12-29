@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 38e11b9
+
+2026-12-29。使用项目解释器执行 `packaging/build_release.py --no-restore`，从干净提交 `38e11b9195a06153c07e6869408fb05f3ed7bdf7` 构建 `GPTWork/release-win-x64-c81299963585/AbaqusTools`。清单 SHA-256 为 `8262b9814a9a61a8836283f96fd2318d356893fdb9d73678d2347e64abdffd0e`。自检回执 `GPTWork/frame-profile-pages-1229/pages/run-9921931/workbench-check-c5765f071543467194bf0208c9c14535/report.json` 核对 1,704 份文件、随包依赖和八页启动，前后台已退出且连接描述已移除。另见[正式队列与 WinUI](../06-testing/VALIDATION.md#38e11b9-单模型并行绘图)、[安装器](INSTALLATION.md#开发机候选包-38e11b9)。只在开发机隔离环境验收，尚未对外分发。 另一次复验发现视口差异，保留为历史对照。
+
 ## 开发机候选包 b1fee0e
 
 2026-12-29。提交 `b1fee0e2bfa7244d1a201bce456fc0ac4d3dccfd` 的干净工作树构建产物为 `GPTWork/release-win-x64-44b03a7ddf53/AbaqusTools`。发布清单 SHA-256 为 `9a2ffe4dd025fb0017d3cc3a52b1829fd6f5243dc92fcbd57f69a076dc22b062`。自检回执 `GPTWork/image-upgrade-pages-1229/pages/run-a21219e/workbench-check-06ffdc1c90384a29a48774ab75f094b8/report.json` 确认 1,704 份文件、随包依赖和八页启动检查通过。前后台已退出，连接描述已移除。另见[应用导出与分组核对](../06-testing/VALIDATION.md#b1fee0e-静图追加动画与分组色标)和[升级、卸载复验](INSTALLATION.md#开发机候选包-b1fee0e)。候选包留在本机验收目录，未作为正式版发布。

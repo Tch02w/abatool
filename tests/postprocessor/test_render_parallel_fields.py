@@ -15,6 +15,7 @@ from modules.postprocessor.postprocess_core import finalize_render_output
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.render_integrity import image_plan, verify_render_manifest
 from modules.postprocessor.render_parallel_fields import (
+    _worker_jobs,
     can_share_model,
     field_batches,
     render_frames,
@@ -84,6 +85,31 @@ def test_plan_preserves_static_and_all_animation_frames_and_gaps(request_data):
     assert plan["animation", S][1].endswith("0002_Step_F0002.png")
 
 
+@pytest.mark.parametrize("still", [True, False])
+def test_second_view_repeats_first_fit_without_requesting_extra_output(
+    request_data, still
+):
+    if not still:
+        request_data["output_selection"]["staticFields"] = []
+    plan, groups = field_batches(request_data)
+    stress, displacement = _worker_jobs(request_data, plan, groups, lambda: None)
+    assert stress["viewport_anchor"] == {"field": U, "static": still}
+    assert U not in stress["output_selection"]["animationFields"]
+    assert U not in stress["output_selection"]["staticFields"]
+    assert "viewport_anchor" not in displacement
+    assert "viewport_anchor" not in request_data
+
+
+def test_no_displacement_starts_both_views_on_stress(request_data):
+    field = "PILE_CON_DAMAGEC"
+    request_data["animation_legend_ranges"][field] = {"min": 0, "max": 1}
+    request_data["output_selection"].update(staticFields=[], animationFields=[field, S])
+    plan, groups = field_batches(request_data)
+    stress, damage = _worker_jobs(request_data, plan, groups, lambda: None)
+    assert damage["viewport_anchor"] == {"field": S, "static": False}
+    assert "viewport_anchor" not in stress
+
+
 @pytest.mark.parametrize(
     "case", ["single", "soil", "short", "stills", "missing_limit", "limit_lowered"]
 )
@@ -151,6 +177,8 @@ def worker(path, stream, error):
             "status": "succeeded",
         },
     }
+    if "viewport_anchor" in job and error != "anchor":
+        meta["group_render_receipt"]["viewport_anchor"] = job["viewport_anchor"]
     if S in actual["animation"]:
         if error == "missing":
             (root / plan["animation", S][0]).unlink()
@@ -226,12 +254,25 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     merged = json.loads((out / "metadata.json").read_bytes())
     assert merged["group_render_receipt"]["request_id"] == "parent"
     assert len({p["requestId"] for p in merged["group_render_receipt"]["parts"]}) == 2
+    assert [p["viewportAnchor"] for p in merged["group_render_receipt"]["parts"]] == [
+        {"field": U, "static": True},
+        None,
+    ]
     assert not list(out.glob(".draw-*"))
 
 
 @pytest.mark.parametrize(
     "error",
-    ["missing", "viewport", "legend", "receipt", "sequences", "cancel", "crash"],
+    [
+        "missing",
+        "viewport",
+        "anchor",
+        "legend",
+        "receipt",
+        "sequences",
+        "cancel",
+        "crash",
+    ],
 )
 def test_failed_half_never_publishes(request_data, error):
     exc = {"cancel": ProcessCancelled, "crash": RuntimeError}.get(error, ValueError)

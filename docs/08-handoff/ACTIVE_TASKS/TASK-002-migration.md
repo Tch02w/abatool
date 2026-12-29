@@ -12,7 +12,23 @@ F017、F020、F022、F030。增加按工作区保存的可选项，默认关闭�
 
 ### 开发验证
 
-新增分配与合并测试 18 项通过。既有回归与控制面请求检查 208 项通过。`dotcheck/dotnet.log` 中的 46 项请求作用域、37 项恢复状态及工作区兼容检查通过。后处理、控制面两份相关套件及文档导航共 1,017 项通过，首轮 WinUI 编译通过。随后更新并行进程悬浮说明和实时进程与模型计数，待验最终目录包。
+新增分配与合并测试 18 项通过。既有回归与控制面请求检查 208 项通过。`dotcheck/dotnet.log` 中的 46 项请求作用域、37 项恢复状态及工作区兼容检查通过。后处理、控制面两份相关套件及文档导航共 1,017 项通过，首轮 WinUI 编译通过。随后更新并行进程悬浮说明和实时进程与模型计数，目录包见下方复验。
+
+### 38e11b9 准确续接点
+
+[候选包](../../05-development/RELEASE.md#开发机候选包-38e11b9)、[正式队列与原生复验](../../06-testing/VALIDATION.md#38e11b9-单模型并行绘图)和[隔离安装](../../05-development/INSTALLATION.md#开发机候选包-38e11b9)的过程资料均在本项目 G 盘 `GPTWork`。没有启动求解、操作用户原始模型或替换日常安装。
+
+- `frame-profile-1229/Motion-prior` 中的 `round-001` 至 `round-004` 为随包后台发起的分组队列，分别执行双进程、单进程、跨组复用及勾选双进程但上限为 1 的操作。每轮提交内容、子任务、峰值、结果与退出证据在该目录下。对照文件 `frame-profile-1229/package-results.json` 已复核四批的数值、清单与色标。普通沙盒读取隔离输出 PNG 遇访问拒绝，使用同一隔离权限只读核对通过。
+- `native-frame-profile-1229/native-ui-524566ac` 首轮自动化在写测试脚本自身的 ui.log 时遇共享冲突。确认进程退出后在新目录重跑，期间避免读取该日志。`native-ui-b8ba2d60` 完成双动画发布后，验收脚本仍按单动画检查“同步编码 37 帧”，导致“查看最新”的文本等待超时。后台实际明确记录 74 帧和两条各 37 帧的校验。确认窗口和后台正常退出，修改测试脚本检查两种变量与合计帧数。
+
+- `native-ui-e7cb072d` 完成八页原生交互并正常退出。六列表头和选中行在三次刷新时保持不动。24 字符的日志选区保留到点击「查看最新」。前后台均已退出。发布两段动画后，独立核对发现混凝土应力 GIF 与 b1fee0e 同名动画摘要不同。该候选包只保留为对照。
+- 三组互不重叠的 `pytest` 记录在 `frame-profile-1229`。用项目解释器执行 `-m pytest`，`postprocess` 运行 `tests/postprocessor`、`tests/control_plane/test_postprocess_group_queue.py`、`tests/control_plane/test_postprocessing_api.py` 和 `tests/common/test_documentation_navigation.py` 共 1,017 项。另用 `all-native` 运行 `tests/common/test_workbench_check.py`、`tests/submitter/test_native_window_startup.py` 共 11 项。`other` 在 `tests` 排除前述六个路径，1,154 项及 13 个子测试通过。逐组比对 JUnit 的类名和用例名，合计 2,182 项及 13 个子测试通过。
+
+### 修正双进程视口定位
+
+同一份 GJB-10 V40D 输入和同样的双动画变量，在 `frame-profile-1229/serialCompare`、`dualCompare` 复现 13 帧共 15 个像素不一致。前者最初的过程脚本按精简清单核对保留全部中间帧的输出，报告变量选择不符。改用完整清单验证并独立比对选择与色标，复核原文件通过。`primeView` 先按桩身位移定位视口后再绘应力，37 张均与串行一致。
+
+正式代码从实际绘图顺序中选择首个桩身变量。在另一路只执行该变量的首个有效帧定位和末帧切换，记录并核对视口回执。开发版 `dualAnchor` 与上述串行对照的 75 张白底 PNG、75 张透明 PNG 和 2 段 GIF 摘要逐一相同。原模型和求解状态不变。候选包需重建后再核对。
 
 ## 静图追加动画与逐帧极值
 

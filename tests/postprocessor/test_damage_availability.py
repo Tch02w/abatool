@@ -441,6 +441,43 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
         scope["render"](spec)
 
 
+@pytest.mark.parametrize("still", [True, False])
+def test_parallel_viewport_fits_first_valid_frame_without_publishing(tmp_path, still):
+    events = []
+    anchor = {"field": "PILE_U_MAG", "static": still}
+    timeline = list(range(5))
+
+    def display(spec, row):
+        events.append(row)
+        return row not in (0, 4)
+
+    def ignored(**kwargs):
+        pass
+
+    scope = functions(
+        "render_group_contours_core.py", {"render"},
+        config={"viewport_anchor": anchor, "output_selection": {
+            "staticFields": [], "animationFields": ["PILE_CON_S_MISES"],
+        }},
+        viewport=SimpleNamespace(
+            view=SimpleNamespace(setViewpoint=ignored, fitView=lambda: events.append("fit")),
+            odbDisplay=SimpleNamespace(
+                setValues=ignored, display=SimpleNamespace(setValues=ignored),
+                displayGroup=SimpleNamespace(replace=ignored),
+            ),
+        ),
+        dgo=SimpleNamespace(LeafFromElementSets=ignored),
+        os=os, OFF=False, CONTOURS_ON_DEF="DEF", frame_root=str(tmp_path),
+        full_timeline=timeline, selected_timeline=[1, 2], unavailable_sequences={},
+        settings={"camera_view_vector": (0, 1, 0), "camera_up_vector": (0, 0, 1)},
+        display_frame=display, primary_variable=lambda *args: None,
+    )
+    spec = {"name": "PILE_U_MAG", "variable": "U", "set": "pile"}
+    assert scope["render"](spec) == anchor
+    assert events == [0, 1, "fit", *([2] if still else [4, 3])]
+    assert not list(tmp_path.iterdir())
+
+
 def test_new_group_request_cannot_skip_unexpected_field_loss_even_with_manual_limit():
     scope = functions(
         "render_group_contours_core.py",

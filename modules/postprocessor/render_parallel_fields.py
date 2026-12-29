@@ -30,7 +30,7 @@ def field_batches(config):
     """Keep both views of one variable together and start both viewports on the pile."""
     plan = image_plan(config, config["unavailable_fields"])
     # A fresh viewport initialized directly on the soil cut can change the
-    # first frame. Keep the measured pile-first order in each CAE instance.
+    # first frame. Both streams must start with a pile field.
     first = {"PILE_CON_S_MISES", "PILE_STEEL_S_MISES", "SOIL_PEEQ_XZ", "SOIL_PEMAG_XZ"}
     groups = [
         [slot for slot in plan if (slot[1] in first) == side] for side in (True, False)
@@ -53,6 +53,20 @@ def field_batches(config):
     return plan, groups
 
 
+def _worker_jobs(config, plan, groups, check):
+    jobs = [_worker_config(config, slots, check) for slots in groups]
+    # CAE's fitView depends on prior camera state. Reproduce the serial
+    # first fit in the other viewport without exporting that field twice.
+    _, field = next(iter(plan))
+    for slots, job in zip(groups, jobs, strict=True):
+        if slots[0][1] != field:
+            job["viewport_anchor"] = {
+                "field": field,
+                "static": ("static", field) in plan,
+            }
+    return jobs
+
+
 def _collect(config, plan, jobs, check):
     """Validate both workers before moving a single image into the pending member."""
     out = Path(config["output_dir"])
@@ -66,6 +80,9 @@ def _collect(config, plan, jobs, check):
         # timeline, selection and exact PNG inventory, including linked paths.
         names = source_pngs(folder, job, discard_white=False, check_cancelled=check)
         meta = json.loads((folder / "metadata.json").read_bytes())
+        anchor = meta["group_render_receipt"].get("viewport_anchor")
+        if anchor != job.get("viewport_anchor"):
+            raise ValueError("并行绘图的视口定位与任务不一致")
         if files.keys() & names:
             raise ValueError("并行绘图返回了重复图像")
         files.update({name: folder / name for name in names})
@@ -115,6 +132,7 @@ def _collect(config, plan, jobs, check):
                 "requestId": job["render_request_id"],
                 "fields": meta["contour_sequences"],
                 "caeMs": meta["cae_render_ms"],
+                "viewportAnchor": anchor,
             }
         )
     if files.keys() != {name for paths in plan.values() for name in paths}:
@@ -184,7 +202,7 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
         plan, groups = batches
         # Resolving rebar labels can take time. Re-read the live limit before
         # admitting the pair, after all potentially large table reads.
-        jobs = [_worker_config(config, slots, check) for slots in groups]
+        jobs = _worker_jobs(config, plan, groups, check)
         check()
     if not batches or not can_split():
         if batches:

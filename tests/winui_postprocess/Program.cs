@@ -102,6 +102,39 @@ requiresBars.ReinforcementMode = "required";
 noBars.UpdatePostprocessJob(requiresBars);
 Check(!noBars.HasPostprocessConfiguration, "Switching back to reinforced must require a valid set");
 Console.WriteLine("2 reinforcement mode checks passed");
+var mixed = new OdbOutputSelection
+{
+    Data = ["U3", "RF3"], StaticFields = ["PILE_U_MAG"], AnimationFields = ["PILE_CON_S_MISES"]
+};
+noBars.SetOutputSelection(mixed);
+Check(noBars.HasPostprocessConfiguration && noBars.PostprocessJob!.ReinforcementMode == "required"
+    && noBars.PostprocessJob.RebarSet == "", "Unrequested bar outputs must not block or modify the draft");
+var mixedEditor = new OdbPostprocessParameterComparison([noBars]);
+mixedEditor.SetValue(noBars.Path, nameof(OdbPostprocessJobDraft.LoadDirection), "3");
+Check(mixedEditor.TryBuild(out _, out _), "Parameter comparison must use the same output dependencies");
+foreach (string key in new[] { "REBAR", "AXIAL", "MOMENT", "FULL", "REBAR_LONG_S11_UNDEFORMED" })
+{
+    noBars.SetOutputSelection(new() { Data = [key], StaticFields = [], AnimationFields = [] });
+    Check(!noBars.HasPostprocessConfiguration, $"Missing bar set should block {key}");
+}
+noBars.SetOutputSelection(mixed);
+noBars.SetOutputSelection(null);
+Check(!noBars.HasPostprocessConfiguration, "Default full output must revalidate the existing draft");
+noBars.SetOutputSelection(new() { Data = [], StaticFields = ["REBAR_LONG_S_MISES_UNDEFORMED"], AnimationFields = [] });
+noBars.UpdatePostprocessJob(plainScan.Suggested);
+Check(!noBars.HasPostprocessConfiguration, "Unreinforced model cannot supply a bar image");
+noBars.SetOutputSelection(new() { Data = ["LOAD_SHARING"], StaticFields = [], AnimationFields = [] });
+Check(noBars.HasPostprocessConfiguration, "Load sharing does not use bars");
+var scanLater = new OdbFileRow(new OdbDiscoveryItem { Path = "later.odb" });
+scanLater.SetOutputSelection(mixed);
+var missingBars = Scan();
+missingBars.Suggested.RebarSet = "";
+missingBars.Suggested.LongitudinalMaterial = "";
+scanLater.ApplyPostprocessScan(missingBars);
+Check(scanLater.HasPostprocessConfiguration, "Output choice before discovery must survive the scan");
+scanLater.SetOutputSelection(new() { Data = [], StaticFields = [], AnimationFields = ["REBAR_LONG_S11_UNDEFORMED"] });
+Check(!scanLater.HasPostprocessConfiguration, "Bar animation requires bar inputs");
+Console.WriteLine("12 output-dependent reinforcement checks passed");
 var edited = row.PostprocessJob!.Clone();
 edited.LoadDirection = "3";
 edited.RebarDiameterMm = 28;

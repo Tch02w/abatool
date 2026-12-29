@@ -1,12 +1,18 @@
 # TASK-002：后续迁移、完善与整理
 
+## 自选输出与空纵筋集合
+
+2026-12-29，F017、F020、F022。开发机 4b2ec34 的工程模型对照批次成功，使用配置中显式的无纵筋模式。改用实际 WinUI 窗口的扫描默认值后，GJB-12_V40D 选择 U3、RF3、位移静图及混凝土 Mises 动画，界面提示「请重新选择纵筋集合」，运行按钮不可用。复现见 `GPTWork/prefracture-1229/native-ui-89af89e8` 的 `fast.json`、`failure-tree.txt` 和 `real.json`。前后台已退出，未发起后处理。
+
+[按输出检查纵筋参数](../../03-features/POSTPROCESSING.md#按输出检查纵筋参数)同步修改行状态、批量参数对照、请求解析、运行前检查。选择改变时不写回模型配筋状态。`bars` 的 HTTP、结构预检、队列和 WinUI 工具栏 69 项通过。`bars-contracts.log` 新增 12 项 .NET 配筋依赖检查通过，构建零警告零错误。`bars-broad` 执行 849 项，其中 848 项通过。旧版 Qt 目录变更用例在固定 225 毫秒后仍未收到信号，读取空列表触发 `IndexError`，单独复跑通过。`tests/postprocessor/test_enhancements.py` 现用 `QSignalSpy` 等待实际信号并核对完整路径，2 秒仍无信号则失败，关闭流程移到 `finally`。`signal` 两个目录用例通过，未调整产品的 200 毫秒防抖。`bars-docs` 76 项通过。下一步核对 `final-broad`、重建免安装版并按相同路径重试原生窗口。
+
 ## 工程损伤判断与单次读取
 
 2026-12-29，F017、F020、F022。[工程模型的选帧结果及性能对照](../../06-testing/VALIDATION.md#工程模型的自动选帧与对照) · [实现与记录](../../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录) · [日志读法](../../repowiki/postprocessor.md#怎么看自动选择了哪些帧)。
 
 测试区 `GPTWork/prefracture-1229`。只读核查两份原件，隔离副本的哈希记录在 `copies.json`。未启动求解。仅替换逐点循环的方案见 `timing`。在所有场上提前统计积分点的方案见 `onepass`，低损伤样本两轮从约 4.77 秒增到 7.27 秒，未采用。最终方案先在同一帧读 CAE 显示峰值，达标后复用已过滤的积分点子集，分块读取，遇到块不可用或不完整时整帧回退。选帧日志区分手动覆盖、无须判断、缺失、未达标及达标。保留现有色标、静图和 GIF 规则。
 
-`pipeline` 101 项聚焦测试通过。`broad` 覆盖整个后处理测试目录、控制面兼容性、并发、预扫描、分组队列、API 和 WinUI，839 项通过，包含上述聚焦范围。`docs-pre` 文档导航、发布说明及安装清单 76 项通过。`contracts.log`、`log-check.log` 的两个 .NET 项目均零警告零错误并通过运行检查。`tests/abaqus/verify_damage_fixture.py` 在 `GPTWork/damage-ring-2vijps_t` 复验早晚阈值、跨层覆盖、跨步缺场、所选静图和实际色标。旧免安装版 2873fbd 双模型基线在 `OlderA-prior`，已正常退出。下一步用新版目录包核对重新扫描、复用、补读、覆盖及随包自检。
+`pipeline` 101 项聚焦测试通过。`broad` 覆盖整个后处理测试目录、控制面兼容性、并发、预扫描、分组队列、API 和 WinUI，839 项通过，包含上述聚焦范围。`docs-pre` 文档导航、发布说明及安装清单 76 项通过。`contracts.log`、`log-check.log` 的两个 .NET 项目均零警告零错误并通过运行检查。`tests/abaqus/verify_damage_fixture.py` 在 `GPTWork/damage-ring-2vijps_t` 复验早晚阈值、跨层覆盖、跨步缺场、所选静图和实际色标。旧免安装版 2873fbd 双模型基线在 `OlderA-prior`，已正常退出。[4b2ec34 测试包](../../05-development/RELEASE.md#开发机候选包-4b2ec34)已验证重扫、复用、补读与覆盖。记录在 `CurrentA-current`、`comparison.json` 和 `selfcheck/run-891e369`。`OlderB-prior`、`CurrentB-prior`、`CurrentC-prior`、`OlderC-prior` 按顺序复测重绘，结果见 `warm-results.json`。进程均已退出。
 
 ## 连续十六组验收
 

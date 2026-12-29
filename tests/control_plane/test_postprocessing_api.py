@@ -271,6 +271,32 @@ def test_optional_variable_selection_validated_before_launch(tmp_path):
         assert len(captured) == 1
 
 
+def test_unselected_rebar_does_not_block_a_mixed_request_or_change_the_job(tmp_path):
+    odb = tmp_path / "case.odb"
+    odb.write_bytes(b"fixture")
+    captured = []
+
+    def runner(plan, *args):
+        captured.append(plan.jobs[odb.resolve()])
+        return {"outputCount": 0, "outputs": [], "groups": [], "resultRoots": []}
+
+    url = "/api/v1/odb-postprocess-operations"
+    with running_control_plane(tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=_settings) as runtime:
+        request = _run_payload(tmp_path, odb)
+        request["jobs"][0].update(rebarSet="", longitudinalMaterial="")
+        plan = {"data": ["U3", "RF3"], "staticFields": ["PILE_U_MAG"], "animationFields": ["PILE_CON_S_MISES"]}
+        request["outputSelection"] = plan
+        accepted = api_request(runtime, url, method="POST", payload=request)
+        assert accepted[0] == 202
+        assert _wait(runtime, json_response(accepted)["operationId"])["status"] == "succeeded"
+        assert captured[0].reinforcement_mode == "required" and not captured[0].rebar_set
+        for i, key in enumerate(("FULL", "REBAR", "AXIAL", "MOMENT")):
+            request["clientRequestId"] = f"strict-{i}"
+            request["outputSelection"] = dict(plan, data=[key])
+            assert api_request(runtime, url, method="POST", payload=request)[0] == 400
+        assert len(captured) == 1
+
+
 def test_explicit_no_rebar_mode_reaches_execution_plan(tmp_path):
     odb = tmp_path / "plain.odb"
     odb.write_bytes(b"fixture")

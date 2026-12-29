@@ -75,6 +75,12 @@ public sealed class OdbOutputSelection
     [JsonPropertyName("animationFields")]
     public required string[] AnimationFields { get; init; }
 
+    internal bool RequestsRebar => Data.Contains("REBAR") ||
+        Data.Concat(StaticFields).Concat(AnimationFields).Any(k => k.StartsWith("REBAR_", StringComparison.Ordinal));
+
+    // Keep this in sync with the section worker and output_selection.needs_rebar_inputs.
+    internal bool NeedsRebarInputs => RequestsRebar || Data.Any(k => k is "FULL" or "AXIAL" or "MOMENT");
+
     public void Validate()
     {
         var fields = Fields.Select(f => f.Field).ToHashSet();

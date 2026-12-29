@@ -2,31 +2,38 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from .output_selection import needs_rebar_inputs
 
 if TYPE_CHECKING:
     from .postprocess_execution import PostprocessJob
 
 
-def job_scan_issues(job: PostprocessJob, scan: Mapping[str, Any]) -> list[str]:
+def job_scan_issues(
+    job: PostprocessJob, scan: Mapping[str, Any], selection: dict[str, list[str]] | None = None
+) -> list[str]:
     """Return actionable issues without silently replacing user-selected roles."""
     if scan.get("error"):
         return [f"ODB 无法读取：{scan['error']}"]
     issues: list[str] = []
     if job.reinforcement_mode not in ("required", "none"):
         issues.append("请选择有效的纵筋配置")
-    has_rebar = job.reinforcement_mode != "none"
-    # The legacy worker requires longitudinal T3D2 bars for both pile types.
+    has_rebar = job.reinforcement_mode != "none" and needs_rebar_inputs(selection)
+    # Full and section workers require T3D2 bars when reinforcement is enabled.
     # Only reject when every instance supplied type metadata; old cached scans
     # without it are inconclusive, not evidence that bars are absent.
     instances = scan.get("instances", {})
-    if has_rebar and instances and all("element_types" in item for item in instances.values()):
-        if not any(
+    if (
+        has_rebar and instances and all("element_types" in item for item in instances.values())
+        and not any(
             str(kind).upper().startswith("T3D2") and count > 0
             for item in instances.values()
             for kind, count in item["element_types"].items()
-        ):
-            issues.append("模型中没有 T3D2 纵筋单元；当前旧版提取流程不支持无纵筋模型，不能用实体钢管或根键集合替代")
+        )
+    ):
+        issues.append("模型中没有 T3D2 纵筋单元，请核对配筋设置和输出变量。实体钢管和根键集合不能代替纵筋。")
     steps = list(scan.get("steps", []))
     for label, name in (("起始分析步", job.start_step), ("结束分析步", job.end_step)):
         if name not in steps:

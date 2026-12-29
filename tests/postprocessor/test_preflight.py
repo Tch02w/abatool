@@ -26,6 +26,27 @@ def test_explicit_supported_roles_pass(pile_type, steel):
     assert job_scan_issues(replace(job, pile_type=pile_type, pile_steel_set=steel), scan) == []
 
 
+@pytest.mark.parametrize(("data", "static", "animated", "needs_bars"), [
+    (["U3", "RF3"], ["PILE_U_MAG"], ["PILE_CON_S_MISES"], False),
+    (["LOAD_SHARING", "H_CFN3"], [], [], False),
+    (["FULL"], [], [], True),
+    (["AXIAL"], [], [], True),
+    (["MOMENT"], [], [], True),
+    (["REBAR"], [], [], True),
+    (["REBAR_LONG_S11_UNDEFORMED"], [], [], True),
+    ([], ["REBAR_LONG_S_MISES_UNDEFORMED"], [], True),
+    ([], [], ["REBAR_LONG_S11_UNDEFORMED"], True),
+])
+def test_rebar_dependencies_follow_the_worker(data, static, animated, needs_bars):
+    job, scan = fixture()
+    scan["instances"] = {"Solid": {"element_types": {"C3D8R": 80}}}
+    selection = {"data": data, "staticFields": static, "animationFields": animated}
+    issues = job_scan_issues(replace(job, rebar_set=""), scan, selection)
+    assert any("T3D2" in issue for issue in issues) == needs_bars
+    assert any("纵筋集合" in issue for issue in issues) == needs_bars
+    assert len(issues) == (2 if needs_bars else 0)
+
+
 def test_cf_steel_remains_optional_as_in_legacy_extraction():
     job, scan = fixture()
     assert job_scan_issues(replace(job, pile_type="CFST"), scan) == []

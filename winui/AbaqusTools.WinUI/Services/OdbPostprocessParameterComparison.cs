@@ -55,7 +55,7 @@ public sealed class OdbPostprocessParameterComparison
         }
     }
 
-    private sealed record Model(OdbPostprocessScanItem Scan, OdbPostprocessJobDraft Original)
+    private sealed record Model(OdbPostprocessScanItem Scan, OdbPostprocessJobDraft Original, OdbOutputSelection? Selection)
     {
         public Dictionary<string, string> Edits { get; } = [];
     }
@@ -68,7 +68,7 @@ public sealed class OdbPostprocessParameterComparison
         {
             if (row.ScanDetails is not { } scan || !string.IsNullOrWhiteSpace(scan.Error) || row.PostprocessJob is null)
                 throw new InvalidOperationException($"{row.Name}：请先读取模型结构。");
-            _models.Add(row.Path, new Model(scan, row.PostprocessJob.Clone()));
+            _models.Add(row.Path, new Model(scan, row.PostprocessJob.Clone(), row.OutputSelection));
         }
     }
 
@@ -130,7 +130,7 @@ public sealed class OdbPostprocessParameterComparison
             }
             var actualChanges = model.Edits.Keys.Where(key => ByKey[key].Read(candidate) != ByKey[key].Read(model.Original)).ToArray();
             if (actualChanges.Length == 0) continue;
-            problems.AddRange(ValidateDraft(path, model.Scan, candidate));
+            problems.AddRange(ValidateDraft(path, model.Scan, candidate, model.Selection));
             if (candidate.ReinforcementMode == "none")
                 foreach (var key in actualChanges.Where(k => k is nameof(OdbPostprocessJobDraft.RebarSet)
                     or nameof(OdbPostprocessJobDraft.LongitudinalMaterial) or nameof(OdbPostprocessJobDraft.RebarDiameterMm)))
@@ -142,7 +142,8 @@ public sealed class OdbPostprocessParameterComparison
         return problems.Count == 0;
     }
 
-    internal static List<OdbComparisonIssue> ValidateDraft(string path, OdbPostprocessScanItem scan, OdbPostprocessJobDraft d)
+    internal static List<OdbComparisonIssue> ValidateDraft(string path, OdbPostprocessScanItem scan,
+        OdbPostprocessJobDraft d, OdbOutputSelection? selection = null)
     {
         var issues = new List<OdbComparisonIssue>();
         void Add(string field, string message) => issues.Add(new(path, field, message));
@@ -158,9 +159,12 @@ public sealed class OdbPostprocessParameterComparison
         if (d.PileSteelSet.Length > 0 && !scan.AssemblyElementSets.Contains(d.PileSteelSet))
             Add(nameof(d.PileSteelSet), "请重新选择钢构件集合");
         if (d.ReinforcementMode is not ("required" or "none")) Add(nameof(d.ReinforcementMode), "请选择纵筋配置");
-        if (d.ReinforcementMode != "none" && !scan.AssemblyElementSets.Contains(d.RebarSet))
+        if (d.ReinforcementMode == "none" && selection?.RequestsRebar == true)
+            Add(nameof(d.ReinforcementMode), "已设置为无纵筋，请取消纵筋变量或检查配筋设置");
+        var useBars = d.ReinforcementMode != "none" && (selection?.NeedsRebarInputs ?? true);
+        if (useBars && !scan.AssemblyElementSets.Contains(d.RebarSet))
             Add(nameof(d.RebarSet), "请重新选择纵筋集合");
-        if (d.ReinforcementMode != "none" && string.IsNullOrWhiteSpace(d.LongitudinalMaterial))
+        if (useBars && string.IsNullOrWhiteSpace(d.LongitudinalMaterial))
             Add(nameof(d.LongitudinalMaterial), "请填写纵筋材料");
         if (d.FrameMode is not ("auto" or "all" or "manual")) Add(nameof(d.FrameMode), "请选择提取帧方式");
         else if (d.FrameMode == "manual" && string.IsNullOrWhiteSpace(d.ManualSequenceExpression))

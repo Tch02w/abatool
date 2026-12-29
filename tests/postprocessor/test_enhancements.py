@@ -10,7 +10,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -273,16 +273,16 @@ def test_embedded_page_propagates_programmatic_folder_changes(
 ) -> None:
     application()
     page = PostProcessorPage()
-    emitted_roots = []
-    page.resultRootChanged.connect(emitted_roots.append)
-
-    page.controller.folder_edit.setText(str(tmp_path))
-    QTest.qWait(page._folder_change_timer.interval() + 25)
-
-    assert emitted_roots[-1] == (
-        tmp_path / "AbaqusODBPostProcessor_Results"
-    ).resolve()
-    page.shutdown()
+    try:
+        changed = QSignalSpy(page.resultRootChanged)
+        page.controller.folder_edit.setText(str(tmp_path))
+        # Wait for the actual queued signal, including under a busy event loop.
+        assert changed.count() or changed.wait(2000), "No result root after changing the ODB folder"
+        assert changed.at(changed.count() - 1)[0] == (
+            tmp_path / "AbaqusODBPostProcessor_Results"
+        ).resolve()
+    finally:
+        page.shutdown()
 
 
 def test_embedded_page_source_route_emits_once_without_debounce_duplicate(

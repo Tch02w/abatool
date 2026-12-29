@@ -66,6 +66,15 @@ def channels_only(selection):
     )
 
 
+def needs_rebar_inputs(selection):
+    """Full/section workers consume reinforcement even without a separate bar table."""
+    return (
+        selection is None
+        or bool({"FULL", "AXIAL", "MOMENT", "REBAR"}.intersection(selection["data"]))
+        or any(k.startswith("REBAR_") for keys in selection.values() for k in keys)
+    )
+
+
 def check_model_selection(selection, job):
     requested = set().union(*selection.values())
     if job.reinforcement_mode == "none" and any(

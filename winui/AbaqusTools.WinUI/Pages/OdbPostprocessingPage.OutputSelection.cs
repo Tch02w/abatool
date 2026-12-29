@@ -19,6 +19,7 @@ public sealed partial class OdbPostprocessingPage
     private void SetOutputSelection(OdbOutputSelection? value)
     {
         _outputSelection = value;
+        foreach (var row in _odbItems) row.SetOutputSelection(value);
         OutputSelectionSummary.Text = OutputSummary(value);
     }
 

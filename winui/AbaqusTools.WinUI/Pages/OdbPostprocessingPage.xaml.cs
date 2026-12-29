@@ -859,7 +859,11 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         _lastGroupRemoval = null;
         var replacement = new ObservableCollection<OdbFileRow>(rows);
         _odbByPath.Clear();
-        foreach (var row in replacement) _odbByPath[PathKey(row.Path)] = row;
+        foreach (var row in replacement)
+        {
+            row.SetOutputSelection(_outputSelection);
+            _odbByPath[PathKey(row.Path)] = row;
+        }
         _odbItems = replacement;
         _modelFilter.Update(_odbItems, ModelFilterTextBox.Text);
         _modelFilter.RememberHidden([]);

@@ -1,5 +1,9 @@
 # 功能定位索引
 
+F021 PySide 兼容入口的目录变更信号见 `modules/postprocessor/postprocessor_page.py` 的 `_schedule_result_root_changed`、`_emit_result_root_changed`。回归见 `tests/postprocessor/test_enhancements.py` 的 `test_embedded_page_propagates_programmatic_folder_changes` 和 `test_embedded_page_source_route_emits_once_without_debounce_duplicate`。
+
+F017、F020、F022 [按所选输出核对配筋要求](POSTPROCESSING.md#按输出检查纵筋参数)由 `winui/AbaqusTools.WinUI/Services/OdbPostprocessContracts.cs` 的 `OdbOutputSelection`、`winui/AbaqusTools.WinUI/Models/OdbFileRow.cs` 和 `winui/AbaqusTools.WinUI/Services/OdbPostprocessParameterComparison.cs` 处理就绪状态和参数对照。`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.OutputSelection.cs` 的 `SetOutputSelection` 与 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs` 的 `ReplaceOdbRows` 覆盖两种先后顺序。后台见 `modules/postprocessor/output_selection.py` 的 `needs_rebar_inputs`、`modules/control_plane/postprocessing.py` 的 `_parse_job`、`modules/postprocessor/preflight.py` 的 `job_scan_issues` 及 `modules/postprocessor/postprocess_execution.py` 的调用。回归覆盖 `tests/winui_postprocess/Program.cs`、`tests/control_plane/test_postprocessing_api.py`、`tests/postprocessor/test_preflight.py`。
+
 F017、F020、F022 [自动选帧的判据和回执](POSTPROCESSING.md#损伤预扫描与选帧记录)见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `available_field`、`damaged_elements`、`ring_coverage` 和 `scan_open_odb`。控制面在 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 调用 `modules/postprocessor/frame_selection.py` 的 `describe_selection`。测试见 `tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_frame_selection.py` 和 `tests/postprocessor/test_parallel_prescan.py`。[真实工程核对](../06-testing/VALIDATION.md#工程模型的自动选帧与对照)
 
 F023 [Windows 控制面线程设置](../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)在 `modules/control_plane/__main__.py` 的 `_prepare_numeric_runtime`，启动服务前初始化数值库并恢复环境。检查见 `tests/control_plane/test_numeric_runtime.py`。

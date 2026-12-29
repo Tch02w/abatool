@@ -397,7 +397,7 @@ def execute_postprocess_plan(
     issues = []
     for path, job in plan.jobs.items():
         scan = by_path.get(path.resolve())
-        errors = ["未返回 ODB 结构，请重新读取"] if scan is None else job_scan_issues(job, scan)
+        errors = ["未返回 ODB 结构，请重新读取"] if scan is None else job_scan_issues(job, scan, plan.options.selection)
         issues.extend(f"{path.name}：{error}" for error in errors)
     if issues:
         raise ValueError("后处理预检查未通过：\n" + "\n".join(issues))

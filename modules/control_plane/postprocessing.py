@@ -18,6 +18,7 @@ from modules.postprocessor.cache import abaqus_cache_version
 from modules.postprocessor.config import load_defaults
 from modules.postprocessor.output_selection import (
     check_model_selection,
+    needs_rebar_inputs,
     normalize_selection,
 )
 from modules.postprocessor.parallel_activity import ParallelActivity
@@ -460,7 +461,7 @@ class PostprocessRunRequest:
             raise ApiProblem(400, "INVALID_POSTPROCESS_JOBS", "jobs 必须是非空数组")
         jobs: dict[Path, PostprocessJob] = {}
         for index, raw_job in enumerate(raw_jobs):
-            job = _parse_job(root, raw_job, index)
+            job = _parse_job(root, raw_job, index, selection)
             if selection is not None:
                 try:
                     check_model_selection(selection, job)
@@ -514,7 +515,7 @@ class PostprocessRunRequest:
         )
 
 
-def _parse_job(root: Path, raw: Any, index: int) -> PostprocessJob:
+def _parse_job(root: Path, raw: Any, index: int, selection: dict[str, list[str]] | None) -> PostprocessJob:
     if not isinstance(raw, Mapping):
         raise ApiProblem(
             400,
@@ -567,6 +568,7 @@ def _parse_job(root: Path, raw: Any, index: int) -> PostprocessJob:
     pile_type = _text(raw, "pileType").upper()
     if pile_type not in PILE_TYPES:
         raise ApiProblem(400, "INVALID_PILE_TYPE", "pileType 必须是 RC 或 CFST")
+    bars_optional = reinforcement_mode == "none" or not needs_rebar_inputs(selection)
     return PostprocessJob(
         path=_resolve_odb_path(root, _text(raw, "path"), index),
         start_step=_text(raw, "startStep"),
@@ -581,8 +583,8 @@ def _parse_job(root: Path, raw: Any, index: int) -> PostprocessJob:
         pile_steel_set=_text(raw, "pileSteelSet", allow_empty=True),
         soil_set=_text(raw, "soilSet"),
         reinforcement_mode=reinforcement_mode,
-        rebar_set=_text(raw, "rebarSet", allow_empty=reinforcement_mode == "none"),
-        longitudinal_material=_text(raw, "longitudinalMaterial", allow_empty=reinforcement_mode == "none"),
+        rebar_set=_text(raw, "rebarSet", allow_empty=bars_optional),
+        longitudinal_material=_text(raw, "longitudinalMaterial", allow_empty=bars_optional),
         rebar_diameter_mm=_number(
             raw, "rebarDiameterMm", minimum=1.0, maximum=100.0
         ),

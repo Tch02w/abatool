@@ -273,6 +273,18 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         return copy;
     }
 
+    internal OdbOutputSelection? OutputSelection { get; private set; }
+
+    internal void SetOutputSelection(OdbOutputSelection? selection)
+    {
+        var previous = OutputSelection;
+        OutputSelection = selection;
+        if (ScanDetails is not { Error: null or "" } || PostprocessJob is null) return;
+        if ((previous?.NeedsRebarInputs ?? true) != (selection?.NeedsRebarInputs ?? true)
+            || (previous?.RequestsRebar ?? false) != (selection?.RequestsRebar ?? false))
+            RefreshConfigurationState();
+    }
+
     private void RefreshConfigurationState()
     {
         HasPostprocessConfiguration = false;
@@ -283,7 +295,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             return;
         }
         if (PostprocessJob is not { } draft) return;
-        var issues = OdbPostprocessParameterComparison.ValidateDraft(Path, scan, draft);
+        var issues = OdbPostprocessParameterComparison.ValidateDraft(Path, scan, draft, OutputSelection);
         HasPostprocessConfiguration = issues.Count == 0;
         PostprocessStatusDisplay = HasPostprocessConfiguration ? (_hasEditedPostprocessJob ? "已配置" : "已就绪") : "待配置";
         PostprocessSummary = HasPostprocessConfiguration

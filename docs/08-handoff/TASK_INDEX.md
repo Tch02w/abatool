@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-30 [TASK-002 CSV 深页定位](ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)已验成品翻页、变更恢复和升级，自动点击期间的句柄变化待同条件复核。
+2026-12-30 [TASK-002 输出选择与长表对照](ACTIVE_TASKS/TASK-002-migration.md#输出选择与长表对照)已验原生控件和外部点击对照，待成品提取。
+
+2026-12-30 [TASK-002 CSV 深页定位](ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)已验成品翻页、变更恢复和升级，自动点击期间的句柄变化已补同构建对照，实体鼠标长期操作待验。
 
 2026-12-30 [TASK-002 轮询回归与接续点](ACTIVE_TASKS/TASK-002-migration.md#轮询回归与接续点)完成主套件、Windows 专项和失败用例复测。[分项记录](../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。
 

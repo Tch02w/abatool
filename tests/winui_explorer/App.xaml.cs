@@ -51,6 +51,7 @@ public sealed partial class TestApp : Application
             await CheckQueueUpdatesAsync();
             await CheckQueueTableAsync();
             await CheckParameterComparisonAsync();
+            await CheckOutputSelectionAsync();
             Write(new { status = "passed", checks = _checks });
         }
         catch (Exception error)

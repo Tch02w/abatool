@@ -1,5 +1,7 @@
 # 原生浏览侧栏选择回归
 
+`CheckOutputSelectionAsync` 在原生 `ContentDialog` 中测试生产 `OutputSelectionDialog`。包括深浅色、数量与按钮的边界、空选项、纯图、纯数据、保留历程与工程表、取消和保存失败后重试。工作区保存由回调替身记录，真实提取另验。`CheckFeedbackHostAsync` 在宿主收到 Loaded 事件后测量弹出前的坐标。
+
 `CheckResultCellsAsync` 使用生产 `ResultTableCells` 和 `ResultTablePreview` 执行 9 项检查。原生 Grid 中连续换页 100 次，比较控件实例、列宽、短页增减行、选区、工具提示、读屏行号、列组和关闭后的清理。完整工作台的 CSV 与 Excel 交互另见 [TASK-002](../../docs/08-handoff/ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)。
 
 `CheckSelectionsAsync` 新增 6 项带页面选区的回归。通过原生树验证初次绑定、同一快照内改选、连续 100 次刷新、过滤后清空、快速改选和普通上下文恢复。测试使用提供选区的适配器替身。真实计算资源页另见[多节点记录](../../docs/08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#资源节点定位与局部刷新)。

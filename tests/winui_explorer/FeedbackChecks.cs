@@ -19,8 +19,13 @@ public sealed partial class TestApp
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
         surface.Children.Add(page);
         surface.Children.Add(host);
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Loaded += (_, _) => loaded.TrySetResult();
         _root.Children.Add(surface);
+        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await DispatchAsync();
+        // The dispatcher may run before the first measure/arrange pass.
+        surface.UpdateLayout();
         var bar = (InfoBar)host.FindName("FeedbackBar");
         var pending = (TextBlock)host.FindName("PendingCount");
         var card = (Border)host.FindName("Card");
@@ -36,7 +41,9 @@ public sealed partial class TestApp
             Check(bar.IsOpen && bar.Severity == InfoBarSeverity.Error && card.ActualTheme == theme
                 && current == initial && Math.Abs(surface.ActualHeight - end.Y - 12) < 1
                 && Math.Abs(surface.ActualWidth - end.X - 12) < 1,
-                $"Shell feedback is bottom-right in {theme} with unchanged page bounds");
+                $"Shell feedback is bottom-right in {theme} with unchanged page bounds "
+                + $"({initial} to {current}, right {surface.ActualWidth - end.X}, bottom {surface.ActualHeight - end.Y}, "
+                + $"theme {card.ActualTheme}, open {bar.IsOpen}, severity {bar.Severity})");
             var bitmap = new RenderTargetBitmap();
             await bitmap.RenderAsync(card);
             using var pixels = DataReader.FromBuffer(await bitmap.GetPixelsAsync());

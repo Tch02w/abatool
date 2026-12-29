@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 输出选择与长表对照
+
+2026-12-30，F030。WinUI 输出选择框抽出 `OutputSelectionDialog`，实时统计当前草稿。只留数据不影响工程选项和历程。回调写入成功后才更新页面，取消或写入失败不覆盖原选择。`GPTWork/display-1230` 下 `app-compile.log` 构建通过，`posttests.log` 含 46 项范围请求与 48 项草稿检查。`check-01.json` 首次在深色弹窗的位置检查失败。测试改用布局完成后的同行坐标。`check-02.json`、`check-03.json` 在独立通知测试的首次显示时失败，后者记录右下留白均为 12。测试改为等待宿主 Loaded 再测基准。`check-04.json` 和 `check-05.json` 连续两次通过全部 194 项，包含新增的 21 项输出检查。`choices/result.xml` 的 183 项后处理、控制面、界面约定和文档测试通过。未修改通知实现。
+
+F021 的[同构建对照](../../06-testing/VALIDATION.md#长表翻页的句柄对照)见 `matched.json`。首次 `series.py direct query invoke observe peer` 的三个外部 UI 自动化场景在定位按钮前失败，另两个完成。核实三组窗口、控制器和后台退出后，改为按进程及 `WinUIDesktopWin32WindowClass` 查找，`again.py query invoke observe` 三组完成。五组共用 `probe/AbaqusTools.WinUI/Pages/PageProbe.cs`，所有通过的 `verified.json` 都核对了进程退出和描述清理。尚需现场物理输入的长时复验。
+
 ## CSV 深页定位
 
 2026-12-30，F021。原来从末页退过相邻三页后，每个未缓存页都要重新解析长 CSV 的前缀。现在按[逻辑记录保存文本位置](../../03-features/POSTPROCESSING.md#预览长表的首末页f021)，保留文件访问、版本复核和页面错误处理。测试由 `tests/control_plane/test_result_preview_cache.py` 覆盖读取字节量、多种编码、字段内换行、极深空页、重新选择和并发读取。
@@ -12,7 +18,7 @@
 
 b96d9ce 的 Release 构建无警告、无错误，`native-source/result.xml` 的 220 项和 `legacy/result.xml` 的 57 项通过。前者覆盖控制面、客户端、分页、WinUI 约定和导航，后者补测 PySide 浏览、结果索引及发布清单。通过[长表对照](../../06-testing/VALIDATION.md#b96d9ce-长表预览)和[独立标识安装升级](../../05-development/INSTALLATION.md#开发机候选包-b96d9ce)九项检查。原生目录包 `native-3125cc42` 和静置对照 `native-99f3ae2f` 的 `verified.json` 均通过，窗口、后台和运行描述已退出或清除。
 
-接续点。`native-3125cc42/samples.json` 中自动点击 96 次后前台句柄增加 158，静置 220 秒未复现。`probe/AbaqusTools.WinUI/Pages/PageProbe.cs` 是隔离源码副本中的测试入口，没有编入候选包。以项目解释器运行 `probe.py` 后，`native-666a0125/measure.csv` 记录了 113 次采样，无 UI 自动化客户端的 768 次完整翻页未复现持续增长，窗口、后台均已退出。十个过程脚本按摘要归档到 `GPTWork/Temp/csv-nav-1230-tools`，如需复跑，按其中 `test-tools.json` 核对并复制回原测试目录。下一项用相同构建和间隔对比人工翻页、自动点击及仅查询 UI 元素，观察停止操作后是否回落。另需继续[现场验收](../../06-testing/COMPLETION_AUDIT.md)。
+首次对照。`native-3125cc42/samples.json` 中自动点击 96 次后前台句柄增加 158，静置 220 秒未复现。`probe/AbaqusTools.WinUI/Pages/PageProbe.cs` 是隔离源码副本中的测试入口，没有编入候选包。以项目解释器运行 `probe.py` 后，`native-666a0125/measure.csv` 记录了 113 次采样，无 UI 自动化客户端的 768 次完整翻页未复现持续增长，窗口、后台均已退出。十个过程脚本按摘要归档到 `GPTWork/Temp/csv-nav-1230-tools`，如需复跑，按其中 `test-tools.json` 核对并复制回原测试目录。后续[同构建对照](#输出选择与长表对照)已完成。另需继续[现场验收](../../06-testing/COMPLETION_AUDIT.md)。
 
 ## 轮询回归与接续点
 

@@ -20,6 +20,7 @@ from .gif_playback import Playback, timing
 from .image_tasks import image_worker_limit, map_images, no_check, transparent_png
 from .render_integrity import (
     MANIFEST,
+    _file_record,
     check_gif,
     frame_digest,
     render_files,
@@ -66,11 +67,21 @@ def normalize_white_backgrounds(output_dir: Path) -> int:
 def build_transparent_backgrounds(
     output_dir: Path, *, include_frames: bool = True, workers: int = 1,
     check_cancelled: Callable[[], None] = no_check,
+    preparation=None,
 ) -> int:
     """Create transparent PNG copies while preserving every Abaqus source PNG."""
     def convert(pair):
         check_cancelled()
-        transparent_png(*pair)
+        source, target = pair
+        key = target.relative_to(output_dir).as_posix()
+        if preparation and key in preparation.hashes:
+            staged = preparation.stage / key
+            if staged.resolve(strict=True) != staged:
+                raise ValueError(f"透明图暂存路径不允许链接 {key}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staged.replace(target)
+        else:
+            transparent_png(source, target)
         return 1
 
     count = 0
@@ -231,8 +242,15 @@ def build_gifs(
             encoded = _elapsed_ms(start)
         check_cancelled()
         start = perf_counter()
-        check_gif(path, runs, size, check_cancelled=check_cancelled)
-        return folder.name, count, {"size": list(size), "runs": layout}, encoded, _elapsed_ms(start)
+        preparation = prepared.preparation if prepared else None
+        if preparation and folder.name in preparation.gif_ms:
+            if _file_record(path, decode=False)["sha256"] != preparation.hashes[f"animations/{path.name}"]:
+                raise ValueError(f"提前校验后 GIF 已更改 {folder.name}")
+            verified = preparation.gif_ms[folder.name] + _elapsed_ms(start)
+        else:
+            check_gif(path, runs, size, check_cancelled=check_cancelled)
+            verified = _elapsed_ms(start)
+        return folder.name, count, {"size": list(size), "runs": layout}, encoded, verified
 
     folders = sorted(path for path in frame_root.iterdir() if path.is_dir())
     counts = {}
@@ -973,6 +991,7 @@ def finalize_render_output(
     start = perf_counter()
     check_cancelled()
     encoded_sources = prepared.sources if prepared is not None else None
+    preparation = prepared.preparation if prepared else None
     originals = source_pngs(
         output_dir, render_config, discard_white=not keep_frames or not export_white_background_png,
         check_cancelled=check_cancelled,
@@ -985,6 +1004,7 @@ def finalize_render_output(
     transparent_png_count = (
         build_transparent_backgrounds(
             output_dir, include_frames=keep_frames, workers=workers, check_cancelled=check_cancelled,
+            preparation=preparation,
         )
         if export_transparent_background_png
         else 0
@@ -1005,6 +1025,12 @@ def finalize_render_output(
     if prepared is not None:
         costs["gifStreamFrames"] = len(prepared.sources)
         costs["gifDrain"] = prepared.drain_ms
+    if preparation:
+        costs["gifCheckedAhead"] = len(preparation.gif_ms)
+        costs["transparentAhead"] = (
+            len(preparation.hashes) - len(preparation.gif_ms)
+            if export_transparent_background_png and keep_frames else 0
+        )
     check_cancelled()
     start = perf_counter()
     if not keep_frames:
@@ -1034,7 +1060,8 @@ def finalize_render_output(
     if not keep_frames:
         manifest["outputSelection"] = selection
     manifest["files"] = render_files(
-        output_dir, originals, manifest, check_cancelled=check_cancelled, encoded_sources=encoded_sources,
+        output_dir, originals, manifest, check_cancelled=check_cancelled,
+        encoded_sources=(encoded_sources | preparation.hashes) if preparation else encoded_sources,
     )
     check_cancelled()
     costs["cleanupAndInventory"] = _elapsed_ms(start)

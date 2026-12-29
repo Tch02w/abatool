@@ -18,7 +18,10 @@ SECOND = "PILE_CON_S_MISES"
 
 @pytest.fixture(autouse=True)
 def allow_stream(monkeypatch):
+    monkeypatch.setattr(gif_stream.psutil, "cpu_percent", lambda interval: 10)
+    monkeypatch.setattr(gif_stream.os, "process_cpu_count", lambda: 8)
     monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(gif_stream, "_assist_slots", threading.BoundedSemaphore(1))
     monkeypatch.setattr(
         gif_stream.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 << 30)
     )
@@ -295,3 +298,200 @@ def test_memory_and_concurrency_limits_do_not_block_cae(tmp_path, monkeypatch):
         send(low)
         assert low.future is None and low.finish() is None
     assert finalize(tmp_path, cfg, None)["animations"] == {FIELD: 3}
+
+
+@pytest.fixture
+def checked_field(monkeypatch):
+    """Use the first GIF as a barrier. The final CAE notice has not arrived."""
+    checked = threading.Event()
+    original = gif_stream.ImagePreparation._verify
+
+    def observe(self, name, ready):
+        original(self, name, ready)
+        if name == FIELD:
+            checked.set()
+
+    monkeypatch.setattr(gif_stream.ImagePreparation, "_verify", observe)
+    return checked
+
+
+@pytest.mark.parametrize("mode", ["both", "transparent", "white", "selected"])
+def test_first_field_verified_while_waiting_for_next_field(tmp_path, checked_field, mode):
+    selected = mode == "selected"
+    cfg = inputs(tmp_path, (FIELD, SECOND)) if selected else full_inputs(tmp_path)
+    options = {
+        "export_white_background_png": mode != "transparent",
+        "export_transparent_background_png": mode != "white",
+    }
+    cfg["settings"].update(options)
+    with begin(cfg) as stream:
+        send(stream)
+        assert checked_field.wait(8) and not stream.future.done()
+        assert not (tmp_path / "animations").exists()
+        assert not (tmp_path / "frames_transparent").exists()
+        send(stream, field=SECOND)
+        pending = stream.finish()
+        assert FIELD in pending.preparation.gif_ms
+        got = finalize_render_output(tmp_path, 25, render_config=cfg, prepared=pending, **options)
+        costs = got["processing_ms"]
+        assert 1 <= costs["gifCheckedAhead"] <= 2
+        if selected or mode == "white":
+            assert costs["transparentAhead"] == 0
+        else:
+            assert 3 <= costs["transparentAhead"] <= 6
+    verify_render_manifest(tmp_path, selection=cfg.get("output_selection"))
+    assert not list(tmp_path.glob(".gif-work-*"))
+
+
+@pytest.mark.parametrize("what", ["temporary_png", "temporary_gif", "final_gif"])
+def test_tampering_after_early_verification_cannot_be_published(tmp_path, checked_field, monkeypatch, what):
+    from modules.postprocessor import postprocess_core
+
+    cfg = full_inputs(tmp_path)
+    with begin(cfg) as stream:
+        send(stream)
+        assert checked_field.wait(8)
+        send(stream, field=SECOND)
+        pending = stream.finish()
+        if what == "temporary_png":
+            folder = pending.preparation.stage / "frames_transparent" / FIELD
+            changed = next(folder.glob("*.png"))
+            before = changed.read_bytes()
+            Image.new("RGBA", (20, 10), "lime").save(changed)
+            assert changed.read_bytes() != before
+        elif what == "temporary_gif":
+            pending.fields[FIELD].path.write_bytes(b"GIF89a")
+        else:
+            original = postprocess_core.build_gifs
+
+            def corrupt(*args, **kwargs):
+                result = original(*args, **kwargs)
+                (tmp_path / "animations" / f"{FIELD}.gif").write_bytes(b"GIF89a")
+                return result
+
+            monkeypatch.setattr(postprocess_core, "build_gifs", corrupt)
+        with pytest.raises(ValueError, match="提前校验后"):
+            finalize(tmp_path, cfg, pending)
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+    assert not list(tmp_path.glob(".gif-work-*"))
+
+
+@pytest.mark.parametrize("limit", ["cpu", "memory"])
+def test_encoder_can_proceed_without_extra_worker(tmp_path, monkeypatch, limit):
+    cfg = full_inputs(tmp_path)
+    if limit == "cpu":
+        monkeypatch.setattr(gif_stream, "_assist_slots", threading.BoundedSemaphore(0))
+    else:
+        monkeypatch.setattr(gif_stream.psutil, "virtual_memory", lambda: SimpleNamespace(available=160 << 20))
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        ready = stream.finish()
+        assert ready.preparation is None
+        got = finalize(tmp_path, cfg, ready)
+    assert got["processing_ms"]["gifStreamFrames"] == 6
+    assert "gifCheckedAhead" not in got["processing_ms"]
+    assert got["transparent_png_count"] == 8
+    assert gif_stream._reserved == 0
+    verify_render_manifest(tmp_path)
+
+
+def test_cancel_during_preparation_releases_both_workers(tmp_path, monkeypatch):
+    cfg = full_inputs(tmp_path)
+    stopped = threading.Event()
+
+    def check():
+        if stopped.is_set():
+            raise ProcessCancelled("cancelled during verification")
+
+    def cancel(*_):
+        stopped.set()
+        check()
+
+    monkeypatch.setattr(gif_stream.ImagePreparation, "_verify", cancel)
+    with pytest.raises(ProcessCancelled), begin(cfg, check) as stream:
+        send(stream)
+        assert stopped.wait(8)
+        stream.finish()
+    assert stream.future.done() and gif_stream._reserved == 0
+    assert not list(tmp_path.glob(".gif-work-*"))
+    assert not (tmp_path / "animations").exists()
+    assert not (tmp_path / "frames_transparent").exists()
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
+@pytest.mark.parametrize("usage", [90, 100, "unavailable"])
+def test_busy_or_unknown_cpu_uses_only_original_encoder(tmp_path, monkeypatch, usage):
+    def observe(interval):
+        if usage == "unavailable":
+            raise OSError("no CPU sample")
+        return usage
+
+    monkeypatch.setattr(gif_stream.psutil, "cpu_percent", observe)
+    cfg = full_inputs(tmp_path)
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        ready = stream.finish()
+        assert not ready.preparation.hashes
+        got = finalize(tmp_path, cfg, ready)
+    assert got["processing_ms"]["gifCheckedAhead"] == got["processing_ms"]["transparentAhead"] == 0
+    assert got["transparent_png_count"] == 8
+    verify_render_manifest(tmp_path)
+
+
+def test_capacity_recovers_and_checks_spare_cores_without_sleeping(tmp_path, monkeypatch):
+    from modules.postprocessor import image_preparation
+
+    now, calls = [1.0], []
+    samples = iter([100, 80, 65, 95])
+
+    def observe(interval):
+        calls.append(interval)
+        return next(samples)
+
+    monkeypatch.setattr(image_preparation, "perf_counter", lambda: now[0])
+    monkeypatch.setattr(image_preparation.psutil, "cpu_percent", observe)
+    prep = image_preparation.ImagePreparation(tmp_path, lambda: None, transparent=True)
+    try:
+        for when, expected in [(1, False), (1.5, False), (2, False), (3, True), (4, False)]:
+            now[0] = when
+            assert prep._has_capacity() is expected
+        assert calls == [0.1, None, None, None]
+    finally:
+        prep.close()
+
+
+def test_pending_png_work_is_bounded_and_does_not_hold_large_frames(tmp_path, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+
+    def hold(*args):
+        started.set()
+        assert release.wait(8)
+
+    prep = gif_stream.ImagePreparation(tmp_path, lambda: None, transparent=True)
+    monkeypatch.setattr(prep, "_convert", hold)
+    try:
+        prep.frame("frames/A/large.png", bytes(512 * 1024 + 1))
+        assert not prep._jobs
+        for index in range(30):
+            prep.frame(f"frames/A/{index}.png", b"small")
+        assert started.wait(8)
+        assert len(prep._jobs) == 8
+    finally:
+        release.set()
+        prep.close()
+
+
+def test_extra_work_does_not_consume_memory_needed_by_other_encoders(monkeypatch):
+    from contextlib import ExitStack
+
+    monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(4))
+    size = (1500, 1000)
+    with ExitStack() as stack:
+        assert stack.enter_context(gif_stream._reserve(size))
+        assert not stack.enter_context(gif_stream._reserve(size, assist=True, parallelism=12))
+        for _ in range(3):
+            assert stack.enter_context(gif_stream._reserve(size))
+    assert gif_stream._reserved == 0

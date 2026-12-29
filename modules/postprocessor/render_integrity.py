@@ -203,6 +203,8 @@ def _checked_original(name, path, encoded_sources):
     expected = encoded_sources.get(name) if encoded_sources else None
     record = _file_record(path, decode=expected is None)
     if expected is not None and record["sha256"] != expected:
+        if not name.startswith("frames/"):
+            raise ValueError(f"提前校验后图像已更改 {name}")
         raise ValueError(f"GIF 编码后源帧已更改 {name}")
     return record
 

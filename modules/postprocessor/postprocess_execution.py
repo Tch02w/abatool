@@ -740,7 +740,9 @@ def _execute_group(
                        + " · 动画 " + ("、".join(chosen["animationFields"]) or "无"))
             else:
                 tagged(path, f"按对比组渲染所选图像，组={group.name}")
-            with stream_animations(request, check_cancelled, lambda text: tagged(path, text)) as stream:
+            with stream_animations(
+                request, check_cancelled, lambda text: tagged(path, text), parallelism=workers,
+            ) as stream:
                 with timed("renderWorker"):
                     render_group_contours(
                         plan.options.abaqus_command, request_path, stream.receive, controller,
@@ -784,6 +786,9 @@ def _execute_group(
                 if "gifStreamFrames" in costs:
                     wall = (f"同步编码 {costs['gifStreamFrames']} 帧 · 渲染后等候 {costs['gifDrain']} ms · "
                             f"GIF 收尾 {costs['gifWall']} ms · ")
+                if costs.get("gifCheckedAhead") or costs.get("transparentAhead"):
+                    wall += (f"提前校验 {costs['gifCheckedAhead']} 个 GIF · "
+                             f"提前制作 {costs['transparentAhead']} 张透明图 · ")
                 tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · {wall}"
                              f"GIF 编码累计 {costs['gifEncode']} ms · 动画校验累计 {costs['gifVerify']} ms · "
                              f"清单与清理 {costs['cleanupAndInventory']} ms")

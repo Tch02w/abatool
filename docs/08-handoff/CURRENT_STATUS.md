@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 绘制期间整理图像
+
+[提前核对动画和制作透明帧](ACTIVE_TASKS/TASK-002-migration.md#出图期间校验-gif-和制作透明帧)已完成原型绘制与四轮定时回放。等待含负载控制的目录包复核。
+
 ## 逐帧色标与纵筋表
 
 [绘图专项](ACTIVE_TASKS/TASK-002-migration.md#逐帧色标检查与纵筋标签)已完成无纵筋和有纵筋模型的图片摘要比对。[af52225 开发机实测](../06-testing/VALIDATION.md#af52225-目录包复验)覆盖两种图幅完整导出、WinUI 按变量混合输出和选区保持。原求解未完成的样例只导出已有帧。[组合回归](ACTIVE_TASKS/TASK-002-migration.md#af52225-准确续接点) 1,119 项通过，文档导航 52 项通过。仍需[现场与发布验收](../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。

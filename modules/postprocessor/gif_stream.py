@@ -17,6 +17,7 @@ from time import perf_counter
 import psutil
 
 from .gif_playback import Playback
+from .image_preparation import ImagePreparation
 from .postprocess_core import _write_gif
 from .render_integrity import FIELD_SETS, image_plan, verified_png
 
@@ -36,6 +37,7 @@ class PendingAnimations:
     fields: dict[str, EncodedField] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
     drain_ms: int = 0
+    preparation: ImagePreparation | None = None
 
 
 # One sequential encoder per admitted CAE process. Never block a renderer
@@ -43,18 +45,24 @@ class PendingAnimations:
 _lock = threading.Lock()
 _reserved = 0
 _slots = threading.BoundedSemaphore(min(4, (os.process_cpu_count() or 1) // 2))
+_assist_slots = threading.BoundedSemaphore(min(2, (os.process_cpu_count() or 1) // 4))
 
 
 @contextmanager
-def _reserve(size):
+def _reserve(size, *, assist=False, parallelism=1):
     global _reserved
+    slots = _assist_slots if assist else _slots
     needed = (16 << 20) + 32 * size[0] * size[1]
     try:
         budget = min(256 << 20, psutil.virtual_memory().available // 8)
     except (OSError, psutil.Error):
         budget = 0
+    if assist:
+        # Leave room for other encoders in this group, even before their
+        # individual CAE processes have started.
+        budget -= needed * (min(4, max(1, parallelism)) - 1)
     with _lock:
-        admitted = 0 < needed <= budget - _reserved and _slots.acquire(blocking=False)
+        admitted = 0 < needed <= budget - _reserved and slots.acquire(blocking=False)
         if admitted:
             _reserved += needed
     try:
@@ -63,7 +71,7 @@ def _reserve(size):
         if admitted:
             with _lock:
                 _reserved -= needed
-                _slots.release()
+                slots.release()
 
 
 class _Incomplete(Exception):
@@ -117,23 +125,37 @@ class FrameStream:
                 continue
         raise _Incomplete
 
-    def encode(self, stage, size):
+    def encode(self, stage, size, parallelism):
+        with _reserve(size, assist=True, parallelism=parallelism) as granted:
+            transparent = not self.config.get("output_selection") and self.config["settings"].get(
+                "export_transparent_background_png", True
+            )
+            helper = ImagePreparation(stage, self.check, transparent=transparent) if granted else None
+            try:
+                return self._encode_fields(stage, size, helper)
+            finally:
+                if helper:
+                    helper.close()
+
+    def _encode_fields(self, stage, size, helper):
         # Full exports may omit steel, rebar or an entire unavailable field.
         # Match exactly the same timeline and field plan used at publication.
         plan = image_plan(self.config, self.config["unavailable_fields"])
         animations = {name: paths for (role, name), paths in plan.items() if role == "animation"}
-        pending = PendingAnimations()
+        pending = PendingAnimations(preparation=helper)
         while (event := self._next()) is not None:
             name, first, total = event
             paths = animations.get(name)
             if not paths or name in pending.fields or first != 1 or total != len(paths):
                 raise _Incomplete
-            pending.fields[name] = self._encode_field(name, stage, size, paths, pending.sources)
+            pending.fields[name] = self._encode_field(name, stage, size, paths, pending)
+            if helper:
+                helper.animation(name, pending.fields[name])
         if not animations or pending.fields.keys() != animations.keys():
             raise _Incomplete
         return pending
 
-    def _encode_field(self, name, stage, size, paths, sources):
+    def _encode_field(self, name, stage, size, paths, pending):
         root = Path(self.config["output_dir"])
         settings = self.config["settings"]
         playback = Playback(
@@ -151,13 +173,19 @@ class FrameStream:
                     waiting += perf_counter() - start
                 yield root / path
 
+        @contextmanager
         def open_frame(path):
             # Derive paths from the frozen timeline, never from process output.
             if path.parent != root / "frames" / name or path.resolve(strict=True) != path:
                 raise _Incomplete
             raw = path.read_bytes()
-            sources[path.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
-            return verified_png(raw, path.name, expected_size=size)
+            key = path.relative_to(root).as_posix()
+            digest = hashlib.sha256(raw).hexdigest()
+            with verified_png(raw, path.name, expected_size=size) as image:
+                pending.sources[key] = digest
+                if pending.preparation:
+                    pending.preparation.frame(key, raw)
+                yield image
 
         start = perf_counter()
         target = stage / (name + ".gif")
@@ -189,7 +217,7 @@ class FrameStream:
 
 
 @contextmanager
-def stream_animations(config, check, log):
+def stream_animations(config, check, log, *, parallelism=1):
     stream = FrameStream(config, check, log)
     settings = config["settings"]
     if (
@@ -207,7 +235,7 @@ def stream_animations(config, check, log):
             TemporaryDirectory(dir=config["output_dir"], prefix=".gif-work-") as stage,
             ThreadPoolExecutor(1, thread_name_prefix="render-gif") as pool,
         ):
-            stream.future = pool.submit(stream.encode, Path(stage), size)
+            stream.future = pool.submit(stream.encode, Path(stage), size, parallelism)
             try:
                 yield stream
             finally:

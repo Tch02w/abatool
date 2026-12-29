@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 
 import psutil
@@ -49,7 +50,7 @@ def map_images[T, R](workers: int, action: Callable[[T], R], jobs: Iterable[T]) 
         yield from pool.map(action, jobs, buffersize=2 * workers)
 
 
-def transparent_png(source: Path, target: Path) -> None:
+def transparent_png(source: Path | BytesIO, target: Path) -> None:
     """Make a separate copy. A pixel is transparent iff min(R, G, B) >= 250."""
     target.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(source) as image, image.convert("RGB") as rgb:

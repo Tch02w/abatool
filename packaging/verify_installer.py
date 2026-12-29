@@ -109,10 +109,18 @@ def check_install_log(path, *, historical=False):
     return {"exceptions": errors, "suppressedDialogs": suppressed}
 
 
-def check_desktop_receipt(receipt, build):
+def check_desktop_receipt(receipt, build, entries):
     expected_pages = ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"]
     expected_checks = ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"]
-    if (receipt.get("schemaVersion") != 1 or receipt.get("scope") != "files-and-startup"
+    origins = receipt.get("runtimeOrigins")
+    extensions = sum(path.lower().startswith("control-plane/_internal/") and path.lower().endswith(".pyd")
+                     for path in entries)
+    if (type(receipt.get("schemaVersion")) is not int or receipt["schemaVersion"] != 1
+            or receipt.get("scope") != "files-and-startup" or receipt.get("is64Bit") is not True
+            or type(receipt.get("filesVerified")) is not int or receipt["filesVerified"] != len(entries)
+            or not isinstance(origins, dict)
+            or not all(origins.get(key) is True for key in ("coreClr", "winUI", "python"))
+            or type(origins.get("pythonExtensions")) is not int or not 0 < origins["pythonExtensions"] <= extensions
             or receipt.get("status") != "passed" or receipt.get("stage") != "complete"
             or receipt.get("sourceCommit") != build["bundleSourceCommit"]
             or receipt.get("manifestSha256") != build["bundleManifestSha256"]
@@ -263,7 +271,7 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
             if code != 0 or len(receipts) != 1:
                 raise RuntimeError(f"Installed desktop check failed, see {log}")
             evidence = json.loads(receipts[0].read_text(encoding="utf-8-sig"))
-            check_desktop_receipt(evidence, new)
+            check_desktop_receipt(evidence, new, new_entries)
             installed_hashes(target, new)
             report.update(nativeWindowOpened=True, desktopReceipt=str(receipts[0]))
             step("installed desktop, frozen dependencies, eight pages and shutdown verified")

@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 随包运行库来源
+
+2026-12-30。F026 旧自检清理了开发环境变量，但未检查进程实际加载的运行库。现按[发布自检约定](../../05-development/RELEASE.md#随包自检)核对两进程模块，安装后验收还会拒绝缺项、数量不符和布尔值冒充整数。通过同名外部模块、只有兼容库、缺失扩展等反例覆盖误判。
+
+使用项目 Python 在 `GPTWork/runtime-origin-1230` 运行 `tests/common` 下的 `test_workbench_check.py`、`test_installer_manifest.py`、`test_release_readme.py` 和 `test_documentation_navigation.py`。首次沙箱运行因 Windows PowerShell 禁止脚本导致 9 失败、78 通过，见 `first/test.log`。在当前用户权限下不改策略重跑，`native/result.xml` 为 87 项通过。开发期脚本仅将包根目录指向原 ac616eb，在原包没有变化的情况下打开八页并观察到 27 个 Python 扩展，见 `preview/workbench-check-9645476c5d4f4dbe85c1280a0101b7ee/report.json`。本次前后台退出、描述文件清理，未启动求解。
+
+接续点为从干净提交生成新包，再用随包脚本及独立测试标识的安装升级检查实际报告。独立无开发工具电脑仍待验。
+
 ## 远端长日志结束确认
 
 用项目隔离配置和真实 Windows PowerShell、SSH、SFTP 回环复现。MSG 中 `***ERROR` 后写 240 行，LOG 输出本作业完成。修复前返回 succeeded，见 `GPTWork/remote-evidence-1230/before/test.log`。现在返回 failed 和 ABAQUS_REMOTE_ERROR，记录 MSG 来源。仅测试启动脚本，未提交求解。[结束复核机制](../../03-features/REMOTE_JOBS.md#完成证据)。

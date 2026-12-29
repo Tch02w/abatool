@@ -71,6 +71,7 @@ def test_files_only_is_repeatable_and_does_not_enter_runtime(package, tmp_path):
         assert list(path.parent.iterdir()) == [path]
         assert str(tmp_path) not in json.dumps(report, ensure_ascii=False)
         assert "clientPid" not in report and "probePid" not in report
+        assert "runtimeOrigins" not in report
 
 
 @pytest.mark.parametrize("fault", ["dirty", "empty-page", "missing", "extra", "same-size", "traversal", "bad-hash"])
@@ -109,21 +110,75 @@ def test_report_directory_cannot_pollute_installation(package):
     assert not list(folder.rglob("workbench-check-*"))
 
 
+def test_runtime_origins_require_exact_verified_modules(tmp_path):
+    # Exercise the shipping PowerShell function without starting a process from the mock package.
+    source = (ROOT / "packaging/Check-Workbench.ps1").read_text(encoding="utf-8-sig")
+    start = source.index("function Test-RuntimeOrigins(")
+    helper = source[start:source.index("\nfunction ", start + 1)]
+    script = tmp_path / "origins.ps1"
+    script.write_text("$ErrorActionPreference = 'Stop'\n" + helper + r"""
+$base = Join-Path $PSScriptRoot '测试 [A+B]'
+$internal = 'control-plane/_internal'
+$inventory = @{}
+function New-ModuleRecord([string]$Relative, [string]$Root = $base) {
+    $path = [IO.Path]::GetFullPath((Join-Path $Root $Relative))
+    if ($Root -eq $base) { $inventory[$path] = $Relative }
+    return [pscustomobject]@{ ModuleName = [IO.Path]::GetFileName($path); FileName = $path }
+}
+$core = New-ModuleRecord 'coreclr.dll'
+$xaml = New-ModuleRecord 'Microsoft.UI.Xaml.dll'
+$stub = New-ModuleRecord "$internal/python3.dll"
+$python = New-ModuleRecord "$internal/python314.dll"
+$extension = New-ModuleRecord "$internal/PIL/_imaging.pyd"
+$system = New-ModuleRecord 'kernel32.dll' "$base-other"
+$client = @($core, $xaml, $system)
+$server = @($python, $stub, $extension, $system)
+$core.FileName = $core.FileName.ToUpperInvariant()
+$result = Test-RuntimeOrigins $client $server $inventory
+if (!$result.coreClr -or !$result.winUI -or !$result.python -or $result.pythonExtensions -ne 1) { throw 'invalid origins' }
+function Assert-Rejected($Front, $Back) {
+    try { $null = Test-RuntimeOrigins $Front $Back $inventory } catch { return }
+    throw 'Unexpected acceptance'
+}
+Assert-Rejected @($core) $server
+Assert-Rejected @($xaml) $server
+Assert-Rejected $client @($stub, $extension)
+Assert-Rejected $client @($python)
+Assert-Rejected $client @($python, (New-ModuleRecord 'unrelated/extra.pyd'))
+foreach ($name in 'coreclr.dll','hostfxr.dll','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll') {
+    Assert-Rejected ($client + (New-ModuleRecord $name "$base-other")) $server
+}
+foreach ($name in 'python3.dll','python313.dll','_imaging.pyd') {
+    Assert-Rejected $client ($server + (New-ModuleRecord $name "$base-other"))
+}
+""", encoding="utf-8-sig")
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-File", str(script)], cwd=tmp_path,
+                   timeout=30, check=True)
+
+
 def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "packaging"))
     from verify_installer import check_desktop_receipt
 
     build = {"bundleSourceCommit": "b" * 40, "bundleManifestSha256": "c" * 64}
+    entries = {"Check-Workbench.ps1": {}, "control-plane/_internal/pkg/module.pyd": {}}
+    origins = {"coreClr": True, "winUI": True, "python": True, "pythonExtensions": 1}
     receipt = {
         "schemaVersion": 1, "scope": "files-and-startup", "status": "passed", "stage": "complete",
+        "filesVerified": len(entries), "is64Bit": True, "runtimeOrigins": origins,
         "sourceCommit": build["bundleSourceCommit"], "manifestSha256": build["bundleManifestSha256"],
         "checks": ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"],
         "pages": ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"],
         "clientExited": True, "backendExited": True, "descriptorRemoved": True,
     }
-    check_desktop_receipt(receipt, build)
+    check_desktop_receipt(receipt, build, entries)
     for key, invalid in (("scope", "files"), ("status", "failed"), ("stage", "shutdown"), ("sourceCommit", "f" * 40),
+                         ("schemaVersion", True), ("is64Bit", 1), ("filesVerified", 1), ("runtimeOrigins", None),
+                         ("runtimeOrigins", dict(origins, coreClr=False)), ("runtimeOrigins", dict(origins, winUI=1)),
+                         ("runtimeOrigins", dict(origins, python=False)), ("runtimeOrigins", dict(origins, pythonExtensions=0)),
+                         ("runtimeOrigins", dict(origins, pythonExtensions=2)), ("runtimeOrigins", dict(origins, pythonExtensions=True)),
                          ("manifestSha256", "a" * 64), ("checks", receipt["checks"][1:]), ("pages", receipt["pages"][:-1]),
                          ("clientExited", False), ("backendExited", False), ("descriptorRemoved", False)):
         with pytest.raises(ValueError, match="Incomplete or mismatched"):
-            check_desktop_receipt(dict(receipt, **{key: invalid}), build)
+            check_desktop_receipt(dict(receipt, **{key: invalid}), build, entries)

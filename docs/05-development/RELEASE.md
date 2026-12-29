@@ -184,6 +184,10 @@
 
 两种模式均核对来源状态、架构、启动文件、八页 XBF 及清单全部内容。按程序实际目录逐项读取，发现链接、额外文件、缺项或摘要变化时在启动前失败。完整模式先运行冻结后台的 `--check-bundle`，然后从同一程序目录启动 WinUI。子进程的 PATH 限于系统目录，移除源码启动、Python 和 .NET 开发变量，配置及临时目录指向新工作目录。按本次进程号选择窗口，逐页检查选项卡、标题和两个控件，复查连接及退出后的进程和描述文件。
 
+在第八页检查连接后，`Test-RuntimeOrigins` 读取本次前台和后台的模块列表。前台必须加载根目录的 `coreclr.dll` 与 `Microsoft.UI.Xaml.dll`，发现 `hostfxr.dll`、`hostpolicy.dll` 或 `Microsoft.WindowsAppRuntime.dll` 时也核对。后台必须加载 `control-plane/_internal` 中带版本号的 Python 运行库及至少一个 `.pyd`，单独的 `python3.dll` 不能证明解释器版本。每个匹配模块都按完整路径与启动前已核验的文件比对，包含扩展和兼容库。无法读取、缺少必需项或出现包外同名组件都会在 `runtime-origins` 阶段失败，仍尝试正常关闭本次窗口。
+
+完整报告用 `runtimeOrigins` 记录 `coreClr`、`winUI`、`python` 三个布尔值和 `pythonExtensions` 数量，不写模块路径。`-FilesOnly` 跳过进程检查，不生成此字段。安装升级用 `--check-desktop` 时还要求 x64 自检、清单文件总数一致、扩展数量在当前包范围内。旧报告缺少来源记录时不能用于本项验收。此检查只覆盖采样时加载的上述组件。
+
 报告中只有 `status=passed` 且 `scope=files-and-startup` 才表示启动检查完成。超时或异常时保留报告和现场，不强制结束进程。中断后先核对本次进程状态。报告不收集主机名、配置内容或令牌，`cleanMachine=not-assessed` 表示需另行记录独立机器的环境。
 
 ## 开发机候选包 e6cc542

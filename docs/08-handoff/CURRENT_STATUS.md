@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 随包运行库来源
+
+[随包检查](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)已通过 87 项回归和开发期运行核对，待从新包复验。
+
 ## 远端结束复核
 
 ac616eb 已通过[回环 SSH、原生运行日志连续追加与错误确认](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和[独立标识安装升级](../05-development/INSTALLATION.md#开发机候选包-ac616eb)。[故障复现及待验范围](ACTIVE_TASKS/TASK-002-migration.md#远端长日志结束确认)。

@@ -35,6 +35,7 @@ $report = [ordered]@{
 }
 $front = 'AbaqusTools.WinUI.exe'
 $back = 'control-plane/AbaqusTools.ControlPlane.exe'
+$verifiedModules = @{}
 $cases = @(
     @('新建作业', 'NewJob', 'JobNameTextBox', 'InputPathTextBox'),
     @('作业队列', 'JobQueue', 'AddCandidateFilesButton', 'CandidateSummaryText'),
@@ -103,6 +104,7 @@ function Test-Package {
             if ($entry.bytes -ne $item.Length -or $entry.sha256 -ne (Get-PackageHash $item.FullName)) {
                 throw "文件校验失败 $name"
             }
+            if ($item.Extension -in '.dll', '.pyd') { $verifiedModules.Add($item.FullName, $name) }
             $expected.Remove($name)
             $report.filesVerified++
         }
@@ -164,6 +166,36 @@ function Get-Component([string]$Id) {
     return $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Test-RuntimeOrigins($ClientModules, $BackendModules, $Verified) {
+    # Match the actual full paths recorded during the inventory check, not just a
+    # filename or directory prefix. Ignore unrelated OS, driver and shell modules.
+    $origins = [ordered]@{ coreClr = $false; winUI = $false; python = $false; pythonExtensions = 0 }
+    foreach ($module in $ClientModules) {
+        $name = $module.ModuleName
+        if ($name -notin 'coreclr.dll','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll','hostfxr.dll','hostpolicy.dll') {
+            continue
+        }
+        if ($Verified[$module.FileName] -ne $name) { throw "前台未使用随包组件 $name" }
+        if ($name -eq 'coreclr.dll') { $origins.coreClr = $true }
+        if ($name -eq 'Microsoft.UI.Xaml.dll') { $origins.winUI = $true }
+    }
+    foreach ($module in $BackendModules) {
+        $name = $module.ModuleName
+        $extension = $name -like '*.pyd'
+        if (!$extension -and $name -notmatch '^python3\d*t?(_d)?\.dll$') { continue }
+        $relative = $Verified[$module.FileName]
+        if ($relative -notlike 'control-plane/_internal/*' -or [IO.Path]::GetFileName($relative) -ne $name) {
+            throw '后台加载了未通过随包校验的 Python 组件。'
+        }
+        if ($extension) { $origins.pythonExtensions++ }
+        elseif ($name -match '^python3\d+t?\.dll$') { $origins.python = $true }
+    }
+    if (!$origins.coreClr -or !$origins.winUI -or !$origins.python -or !$origins.pythonExtensions) {
+        throw '无法确认随包 .NET、WinUI、Python 及扩展的加载来源。'
+    }
+    return $origins
+}
+
 function Test-Desktop {
     $report.stage = 'window'
     Save-Report
@@ -214,6 +246,12 @@ function Test-Desktop {
         if ($server.HasExited -or (Get-Component ControlPlaneStatusText).Current.Name -notlike '*已连接*') {
             throw '检查页面时后台连接已丢失。'
         }
+        $report.stage = 'runtime-origins'
+        Save-Report
+        $client.Refresh()
+        $server.Refresh()
+        $report.runtimeOrigins = Test-RuntimeOrigins $client.Modules $server.Modules $verifiedModules
+        Write-Host "已确认随包 .NET、WinUI、Python 和 $($report.runtimeOrigins.pythonExtensions) 个 Python 扩展。"
         $report.stage = 'shutdown'
         Save-Report
     } finally {

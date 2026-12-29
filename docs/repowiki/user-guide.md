@@ -58,7 +58,8 @@ powershell.exe -NoProfile -STA -File .\Check-Workbench.ps1 -WorkDirectory "D:\�
 | 看到的内容 | 含义和处理 |
 |---|---|
 | `passed`，范围为 `files` | 清单与程序文件一致。需要检查启动时再运行第二条命令。 |
-| `passed`，范围为 `files-and-startup` | 随包后台通过七项检查，八页入口和退出已核对。实际求解、ODB 提取、服务器连接须另行验证。 |
+| `passed`，范围为 `files-and-startup` | 随包后台通过七项检查，八页入口和退出已核对。新版报告中的 `runtimeOrigins` 还说明正在使用随包 .NET、WinUI 和 Python，`pythonExtensions` 是当时已加载的扩展数量。实际求解、ODB 提取、服务器连接须另行验证。 |
+| `failed`，阶段为 `runtime-origins` | 无法核对前后台运行库来源，或发现程序加载了包外组件。保留报告和控制台提示，核对完整安装目录与当前账户的进程读取权限。不要从其他版本拷贝 DLL 补齐。 |
 | `failed`，阶段为 `manifest` 或 `files` | 查看控制台提示，核对软件来源和程序是否完整。保留已有版本，另选空目录重新解压可信程序包再试。 |
 | 其他失败或停留在 `running` | 查看 `stage`、`pages` 和控制台提示。先确认本次窗口及报告记录的进程是否退出，避免重复启动。 |
 

@@ -40,22 +40,28 @@ def scalar(value):
         return float(data[0])
 
 
-def concrete_damage_values(frame, variable, region):
-    if variable not in frame.fieldOutputs:
+def concrete_damage_field(outputs, variable, region):
+    if variable not in outputs:
         return None, "field_absent"
-    values = frame.fieldOutputs[variable].getSubset(
+    field = outputs[variable].getSubset(
         region=region, position=INTEGRATION_POINT, readOnly=True
-    ).values
-    if not len(values):
+    )
+    if not len(field.values):
         return None, "no_concrete_integration_points"
-    return values, "available"
+    return field, "available"
 
 
-def damage_metrics(frame, concrete_region, threshold):
-    tension_values, tension_status = concrete_damage_values(frame, "DAMAGET", concrete_region)
-    compression_values, compression_status = concrete_damage_values(frame, "DAMAGEC", concrete_region)
-    tension = None if tension_values is None else builtins.max(scalar(v) for v in tension_values)
-    compression = None if compression_values is None else builtins.max(scalar(v) for v in compression_values)
+def damage_metrics(frame, concrete_region, threshold, region_labels=None):
+    outputs = frame.fieldOutputs
+
+    def peak(variable):
+        field, status = concrete_damage_field(outputs, variable, concrete_region)
+        if field is None:
+            return None, status
+        return damage_peak(field, outputs[variable], region_labels, INTEGRATION_POINT), status
+
+    tension, tension_status = peak("DAMAGET")
+    compression, compression_status = peak("DAMAGEC")
     return {
         "MaxDAMAGET": tension, "MaxDAMAGEC": compression,
         "ThresholdCandidate": None if tension is None else tension >= threshold,
@@ -98,6 +104,13 @@ def record_stage(key):
 def safe_name(value):
     return "".join(character if character.isalnum() or character in "-_" else "_" for character in value)
 
+
+# Only the original compatibility aliases use a fixed damage scale.
+worker_entry = globals().get("worker_entry", "extract_job.py")
+legacy_scale = worker_entry in ("extract_job_compatibility.py", "extract_job_frame_compatibility.py")
+component_stress = worker_entry in ("extract_job_worker.py", "extract_job_visualization.py")
+if not legacy_scale:
+    session.defaultOdbDisplay.commonOptions.setValues(visibleEdges=FREE)
 
 arguments = sys.argv[1:]
 if "--" in arguments:
@@ -157,6 +170,7 @@ end_step_name = config["end_step"]
 load_set_name = config["load_set"]
 pile_display_set_name = config["pile_display_set"]
 concrete_set_name = config["pile_concrete_set"]
+pile_steel_set_name = str(config.get("pile_steel_set", "")).strip()
 soil_set_name = config["soil_set"]
 reinforcement_mode = config.get("reinforcement_mode", "required")
 if reinforcement_mode not in ("required", "none"):
@@ -284,65 +298,42 @@ step_names = list(steps.keys())
 start_step_index = step_names.index(start_step_name)
 end_step_index = step_names.index(end_step_name)
 
-time_offsets = {}
-running_time = 0.0
-step_frames = {}
-for step_index, step_name in enumerate(step_names[:end_step_index + 1]):
-    time_offsets[step_name] = running_time
-    frames = steps[step_name].frames
-    if step_index >= start_step_index:
-        step_frames[step_name] = frames
-    if frames:
-        running_time += float(frames[-1].frameValue)
-
-timeline = []
-sequence_index = 0
-for step_index in range(start_step_index, end_step_index + 1):
-    step_name = step_names[step_index]
-    for frame_index, frame in enumerate(step_frames[step_name]):
-        if step_index > start_step_index and frame_index == 0:
-            continue
-        timeline.append(
-            {
-                "SequenceIndex": sequence_index,
-                "StepIndex": step_index,
-                "StepName": step_name,
-                "FrameIndex": frame_index,
-                "IncrementNumber": int(frame.incrementNumber),
-                "StepTime": float(frame.frameValue),
-                "TotalTime": time_offsets[step_name] + float(frame.frameValue),
-                "frame": frame,
-            }
-        )
-        sequence_index += 1
-
-timeline_headers = [
-    "SequenceIndex",
-    "StepIndex",
-    "StepName",
-    "FrameIndex",
-    "IncrementNumber",
-    "StepTime",
-    "TotalTime",
-]
-write_csv(
-    os.path.join(data_dir, "timeline_alignment.csv"),
-    timeline_headers,
-    [{name: item[name] for name in timeline_headers} for item in timeline],
-)
-
-record_stage("timeline")
-# Both extraction paths must reject absent loading-point data instead of
-# silently replacing a missing displacement or reaction component with zero.
 sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
 try:
-    from selected_values import collect_history, loading_point_vectors
+    from damage_blocks import damage_peak
+    from extract_job_worker_base import processing_frames, section_targets
+    from selected_values import (
+        TIME,
+        collect_history,
+        iter_timed_frames,
+        loading_point_vectors,
+    )
 finally:
     sys.path.pop(0)
+
+full_timeline = []
+for row, frame in iter_timed_frames(steps, step_names, start_step_index, end_step_index):
+    row["frame"] = frame
+    full_timeline.append(row)
+frame_mode = str(config.get("frame_mode", "all"))
+timeline = processing_frames(full_timeline, config.get("selected_sequence_indices"))
+timeline_headers = list(TIME)
+for filename, rows in (
+    ("timeline_alignment.csv", full_timeline),
+    ("selected_timeline_alignment.csv", timeline),
+):
+    write_csv(
+        os.path.join(data_dir, filename),
+        timeline_headers,
+        ({name: item[name] for name in timeline_headers} for item in rows),
+    )
+
+record_stage("timeline")
+# Loading points and contact histories always use the complete time series.
 load_rows = []
 if need_load:
     load_region = assembly.nodeSets[load_set_name]
-    for item in timeline:
+    for item in full_timeline:
         frame = item["frame"]
         outputs = frame.fieldOutputs
         values = loading_point_vectors(item["SequenceIndex"], outputs, load_region, load_set_name)
@@ -378,11 +369,11 @@ record_stage("loadPoint")
 # lightweight variable reader. Keep the full worker's CSV and source inventory.
 history_columns, aligned_contacts, history_source_metadata = collect_history(
     steps, step_names[start_step_index:end_step_index + 1] if need_load else (),
-    timeline, {}, align=True,
+    full_timeline, {}, align=True,
 )
 if history_columns:
     contact_history_rows = []
-    for item, values in zip(timeline, aligned_contacts):
+    for item, values in zip(full_timeline, aligned_contacts):
         row = dict((name, item[name]) for name in timeline_headers)
         row.update(zip(history_columns, values))
         contact_history_rows.append(row)
@@ -657,13 +648,13 @@ def merge_rebar_node_coordinates(reference, coordinate_values, displacement_valu
     return resolved, source, counts
 
 
-def nodal_vector_values(frame, variable_name):
+def nodal_vector_values(outputs, variable_name):
     """Read one nodal vector field for the configured rebar region."""
 
-    if not reinforcement_enabled or variable_name not in frame.fieldOutputs:
+    if not reinforcement_enabled or variable_name not in outputs:
         return {}
     try:
-        subset = frame.fieldOutputs[variable_name].getSubset(
+        subset = outputs[variable_name].getSubset(
             region=rebar_region, position=NODAL
         )
         values = {}
@@ -677,15 +668,15 @@ def nodal_vector_values(frame, variable_name):
         return {}
 
 
-def current_rebar_node_coordinates(frame):
+def current_rebar_node_coordinates(outputs):
     """Read current nodes with an explicit, per-node fallback chain."""
 
-    coordinate_values = nodal_vector_values(frame, "COORD")
+    coordinate_values = nodal_vector_values(outputs, "COORD")
     needs_fallback = any(
         key not in coordinate_values for key in reference_rebar_nodes
     )
     displacement_values = (
-        nodal_vector_values(frame, "U") if needs_fallback else {}
+        nodal_vector_values(outputs, "U") if needs_fallback else {}
     )
     return merge_rebar_node_coordinates(
         reference_rebar_nodes, coordinate_values, displacement_values
@@ -797,14 +788,14 @@ with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
     writer = csv.DictWriter(stream, fieldnames=rebar_headers)
     writer.writeheader()
     for item in timeline if need_sections or reinforcement_enabled else ():
-        frame = item["frame"]
+        outputs = item["frame"].fieldOutputs if reinforcement_enabled else None
         element_stresses = {}
         if need_sections:
             current_nodes, coordinate_source, coordinate_source_counts = (
-                current_rebar_node_coordinates(frame)
+                current_rebar_node_coordinates(outputs)
             )
-        if reinforcement_enabled and "S" in frame.fieldOutputs:
-            subset = frame.fieldOutputs["S"].getSubset(region=rebar_region, position=INTEGRATION_POINT)
+        if reinforcement_enabled and "S" in outputs:
+            subset = outputs["S"].getSubset(region=rebar_region, position=INTEGRATION_POINT)
             for value in subset.values:
                 key = (value.instance.name, value.elementLabel)
                 if key in element_geometry:
@@ -945,9 +936,11 @@ ground_z = None
 if need_sections:
     concrete_region = assembly.elementSets[concrete_set_name]
     concrete_coordinates = []
+    concrete_labels = {}
     for instance_name, element in region_elements(concrete_region):
         if not instance_name:
             continue
+        concrete_labels.setdefault(instance_name, []).append(int(element.label))
         if instance_name not in node_maps:
             instance = assembly.instances[instance_name]
             node_maps[instance_name] = dict(
@@ -962,16 +955,8 @@ if need_sections:
 record_stage("concreteGeometry")
 
 targets = []
-if full_freebody:
-    targets = [("SEQ{0:04d}".format(item["SequenceIndex"]), item) for item in timeline]
-else:
-    targets.append(("LAST", timeline[-1]))
-    if 0 <= prefracture_index < len(timeline) and prefracture_index != timeline[-1]["SequenceIndex"]:
-        targets.append(("PRE_FRACTURE", timeline[prefracture_index]))
-
-if not need_sections:
-    targets = []
-else:
+if need_sections:
+    targets = section_targets(timeline, frame_mode, full_freebody, prefracture_index)
     sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
     try:
         from freebody_reports import write_section_report
@@ -1302,24 +1287,40 @@ if need_sections:
     for item in timeline:
         frame = item["frame"]
         row = dict((name, item[name]) for name in timeline_headers)
-        row.update(damage_metrics(frame, concrete_region, float(settings["damage_threshold"])))
+        row.update(damage_metrics(frame, concrete_region, float(settings["damage_threshold"]), concrete_labels))
         damage_rows.append(row)
     write_csv(os.path.join(data_dir, "damage_scan.csv"), list(damage_rows[0].keys()), damage_rows)
 record_stage("damage")
 
-session.pngOptions.setValues(imageSize=image_size_setting)
-viewport.viewportAnnotationOptions.setValues(
-    triad=ON, legend=ON, title=OFF, state=ON, annotations=OFF, compass=OFF
-)
+if render_outputs:
+    session.graphicsOptions.setValues(
+        backgroundStyle=SOLID,
+        backgroundColor="#FFFFFF",
+        backgroundBottomColor="#FFFFFF",
+    )
+    session.printOptions.setValues(rendition=COLOR, vpDecorations=OFF, vpBackground=ON, compass=OFF)
+    session.pngOptions.setValues(imageSize=image_size_setting)
+    viewport.viewportAnnotationOptions.setValues(
+        triad=ON if legacy_scale else OFF, legend=ON, title=OFF,
+        state=ON if legacy_scale else OFF, annotations=OFF, compass=OFF
+    )
+    damage_spectrum_name = "DAMAGE_FIXED_10" if legacy_scale else "DAMAGE_DYNAMIC_10"
+    damage_colors = (
+        "#F2F2F2", "#D9E8F5", "#B7D4EA", "#7BC8B8", "#2FBF71",
+        "#B7DD3B", "#F2D13D", "#E85B2A", "#CC1F2F", "#FF0000",
+    )
+    if damage_spectrum_name not in session.spectrums:
+        session.Spectrum(name=damage_spectrum_name, colors=damage_colors)
+legend_ranges = config.get("legend_ranges", {})
 
 
-def primary_variable(variable, refinement):
+def primary_variable(variable, refinement, output_position):
     if refinement is None:
-        viewport.odbDisplay.setPrimaryVariable(variableLabel=variable, outputPosition=INTEGRATION_POINT)
+        viewport.odbDisplay.setPrimaryVariable(variableLabel=variable, outputPosition=output_position)
     else:
         viewport.odbDisplay.setPrimaryVariable(
             variableLabel=variable,
-            outputPosition=INTEGRATION_POINT,
+            outputPosition=output_position,
             refinement=refinement,
         )
 
@@ -1328,14 +1329,7 @@ def set_animation_limits(spec):
     """Use one observed min/max range for this ODB's complete animation."""
 
     limits = animation_legend_ranges.get(spec["name"], {})
-    if spec["variable"] in ("DAMAGET", "DAMAGEC") and limits:
-        viewport.odbDisplay.contourOptions.setValues(
-            minAutoCompute=OFF,
-            minValue=float(limits["min"]),
-            maxAutoCompute=OFF,
-            maxValue=float(limits["max"]),
-        )
-    elif limits:
+    if limits:
         viewport.odbDisplay.contourOptions.setValues(
             minAutoCompute=OFF,
             minValue=float(limits["min"]),
@@ -1352,7 +1346,33 @@ def set_animation_limits(spec):
 def set_static_limits(spec):
     """Configure the separately rendered static comparison contour."""
 
-    viewport.odbDisplay.contourOptions.setValues(minAutoCompute=ON, maxAutoCompute=ON)
+    if spec["variable"] in ("DAMAGET", "DAMAGEC"):
+        damage_limits = legend_ranges.get(spec["name"], {})
+        damage_max = 0.886 if legacy_scale else builtins.max(float(damage_limits.get("max", 0.0)), 1.0e-12)
+        viewport.odbDisplay.contourOptions.setValues(
+            contourType=BANDED, contourStyle=DISCRETE, numIntervals=10,
+            intervalType=UNIFORM, spectrum=damage_spectrum_name,
+            minAutoCompute=OFF, minValue=0.0,
+            maxAutoCompute=OFF, maxValue=damage_max,
+            outsideLimitsMode=SPECIFY,
+            outsideLimitsBelowColor="#F2F2F2",
+            outsideLimitsAboveColor="#FF0000",
+        )
+    elif spec["name"] in legend_ranges:
+        limits = legend_ranges[spec["name"]]
+        viewport.odbDisplay.contourOptions.setValues(
+            contourType=BANDED, contourStyle=CONTINUOUS, numIntervals=12,
+            intervalType=UNIFORM, spectrum="Rainbow", contourEdges=OFF,
+            minAutoCompute=OFF, minValue=float(limits["min"]),
+            maxAutoCompute=OFF, maxValue=float(limits["max"]),
+            outsideLimitsMode=SPECTRUM,
+        )
+    else:
+        viewport.odbDisplay.contourOptions.setValues(
+            contourType=BANDED, contourStyle=CONTINUOUS, numIntervals=12,
+            intervalType=UNIFORM, spectrum="Rainbow", contourEdges=OFF,
+            minAutoCompute=ON, maxAutoCompute=ON, outsideLimitsMode=SPECTRUM,
+        )
 
 
 unavailable_fields = config.get("unavailable_fields", {})
@@ -1361,33 +1381,58 @@ unavailable_fields = config.get("unavailable_fields", {})
 def render(spec):
     if spec.get("longitudinal") and not reinforcement_enabled:
         return
+    # Disable the FreeBody cut before changing the displayed elements.
+    viewport.odbDisplay.setValues(viewCut=OFF)
     folder = os.path.join(frame_root, spec["name"])
     os.makedirs(folder, exist_ok=True)
     if spec.get("longitudinal"):
         grouped = {}
         for key in element_geometry:
-            grouped.setdefault(key[0], []).append(str(key[1]))
-        labels = tuple((name, tuple(values)) for name, values in sorted(grouped.items()))
-        viewport.odbDisplay.displayGroup.replace(leaf=dgo.LeafFromElementLabels(elementLabels=labels))
+            grouped.setdefault(key[0], []).append(int(key[1]))
+        first_leaf = True
+        for instance_name, values in sorted(grouped.items()):
+            leaf = dgo.LeafFromElementLabels(
+                partInstanceName=instance_name,
+                elementLabels=tuple(str(value) for value in sorted(values)),
+            )
+            if first_leaf:
+                viewport.odbDisplay.displayGroup.replace(leaf=leaf)
+                first_leaf = False
+            else:
+                viewport.odbDisplay.displayGroup.add(leaf=leaf)
     else:
         viewport.odbDisplay.displayGroup.replace(
             leaf=dgo.LeafFromElementSets(elementSets=(spec["set"],))
         )
+    viewport.odbDisplay.commonOptions.setValues(
+        renderStyle=SHADED, visibleEdges=FREE
+    )
     if spec.get("soil_section"):
-        view_cut_name = "SOIL_XZ_" + spec["name"]
-        soil_cut = viewport.odbDisplay.ViewCut(
-            name=view_cut_name,
-            shape=PLANE,
+        view_cut_name = "Y-Plane"
+        if view_cut_name in viewport.odbDisplay.viewCuts:
+            soil_cut = viewport.odbDisplay.viewCuts[view_cut_name]
+        else:
+            soil_cut = viewport.odbDisplay.ViewCut(
+                name=view_cut_name,
+                shape=PLANE,
+                origin=(0.0, float(settings["soil_section_coordinate"]), 0.5 * (pile_z_min + pile_z_max)),
+                normal=(0.0, 1.0, 0.0),
+                axis2=(0.0, 0.0, 1.0),
+                followDeformation=OFF,
+            )
+        soil_cut.setValues(
             origin=(0.0, float(settings["soil_section_coordinate"]), 0.5 * (pile_z_min + pile_z_max)),
-            normal=(0.0, 1.0, 0.0),
-            axis2=(0.0, 0.0, 1.0),
-            followDeformation=OFF,
+            normal=(0.0, 1.0, 0.0), axis2=(0.0, 0.0, 1.0), followDeformation=OFF,
+            showModelAboveCut=OFF, showModelBelowCut=ON, showModelOnCut=ON, showFreeBodyCut=OFF,
         )
-        soil_cut.setValues(showModelAboveCut=OFF, showModelBelowCut=OFF, showModelOnCut=ON, showFreeBodyCut=OFF)
         viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(view_cut_name,))
-        viewport.view.setViewpoint(viewVector=(0.0, -1.0, 0.0), cameraUpVector=(0.0, 0.0, 1.0))
+        viewport.view.setViewpoint(viewVector=(0.0, 1.0, 0.0), cameraUpVector=(0.0, 0.0, 1.0))
+        viewport.view.setProjection(projection=PARALLEL)
+        viewport.odbDisplay.commonOptions.setValues(renderStyle=SHADED, visibleEdges=FREE)
+        viewport.odbDisplay.viewCutOptions.setValues(
+            displaySlicing=OFF, useBelowOptions=OFF, useOnOptions=OFF, useAboveOptions=OFF
+        )
     else:
-        viewport.odbDisplay.setValues(viewCut=OFF)
         viewport.view.setViewpoint(
             viewVector=tuple(float(value) for value in settings["camera_view_vector"]),
             cameraUpVector=tuple(float(value) for value in settings["camera_up_vector"]),
@@ -1397,14 +1442,15 @@ def render(spec):
                   for index in indices)
     written = []
     target_written = False
-    for animation_index, item in enumerate(timeline):
+    for animation_index, item in enumerate(full_timeline):
         if item["SequenceIndex"] in missing:
             continue
         status = "available"
-        if spec["variable"] not in item["frame"].fieldOutputs:
+        outputs = item["frame"].fieldOutputs
+        if spec["variable"] not in outputs:
             status = "field_absent"
         elif "unavailable_fields" not in config and spec["variable"] in ("DAMAGET", "DAMAGEC"):
-            _, status = concrete_damage_values(item["frame"], spec["variable"], concrete_region)
+            _, status = concrete_damage_field(outputs, spec["variable"], concrete_region)
         if status != "available":
             if "unavailable_fields" in config:
                 raise RuntimeError("Field availability changed since prescan: {0}, sequence {1}".format(spec["name"], item["SequenceIndex"]))
@@ -1412,7 +1458,7 @@ def render(spec):
             continue
         viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
         if not written:
-            primary_variable(spec["variable"], spec.get("refinement"))
+            primary_variable(spec["variable"], spec.get("refinement"), spec.get("position", INTEGRATION_POINT))
             viewport.odbDisplay.display.setValues(plotState=state)
             viewport.view.fitView()
         set_animation_limits(spec)
@@ -1447,9 +1493,19 @@ def render(spec):
     log("RENDER {0}: {1} frames".format(spec["name"], len(written)))
 
 
+if component_stress:
+    stress_specs = [
+        {"name": "PILE_CON_S_MISES", "set": concrete_set_name, "variable": "S", "refinement": (INVARIANT, "Mises")},
+        {"name": "PILE_STEEL_S_MISES", "set": pile_steel_set_name, "variable": "S", "refinement": (INVARIANT, "Mises")},
+    ]
+else:
+    stress_specs = [
+        {"name": "PILE_S_MISES", "set": pile_display_set_name, "variable": "S", "refinement": (INVARIANT, "Mises")},
+    ]
+
 specs = [
-    {"name": "PILE_U_MAG", "set": pile_display_set_name, "variable": "U", "refinement": (INVARIANT, "Magnitude")},
-    {"name": "PILE_S_MISES", "set": pile_display_set_name, "variable": "S", "refinement": (INVARIANT, "Mises")},
+    {"name": "PILE_U_MAG", "set": pile_display_set_name, "variable": "U", "refinement": (INVARIANT, "Magnitude"), "position": NODAL},
+    *stress_specs,
     {"name": "PILE_CON_DAMAGET", "set": concrete_set_name, "variable": "DAMAGET", "refinement": None},
     {"name": "PILE_CON_DAMAGEC", "set": concrete_set_name, "variable": "DAMAGEC", "refinement": None},
     {"name": "SOIL_PEEQ_XZ", "set": soil_set_name, "variable": "PEEQ", "refinement": None, "soil_section": True},
@@ -1470,6 +1526,10 @@ metadata = {
     "start_step": start_step_name,
     "end_step": end_step_name,
     "timeline_points": len(timeline),
+    "canonical_timeline_points": len(full_timeline),
+    "selected_processing_points": len(timeline),
+    "frame_mode": frame_mode,
+    "selected_sequence_indices": [item["SequenceIndex"] for item in timeline],
     "alignment_key": ["SequenceIndex", "StepName", "FrameIndex", "TotalTime"],
     "load_set": load_set_name,
     "load_direction": str(config.get("load_direction", "")),
@@ -1527,7 +1587,20 @@ metadata = {
     "animation_legend_mode": "comparison_group_full_timeline_fixed",
     "animation_legend_ranges": animation_legend_ranges,
     "static_contour_legend_mode": "comparison_group_fixed_selected_frames",
+    "soil_view_preset": "Explicit XZ",
+    "soil_view_vector": [0.0, 1.0, 0.0],
+    "soil_camera_up_vector": [0.0, 0.0, 1.0],
+    "soil_view_cut": "Y-Plane",
+    "soil_view_cut_manager": {
+        "above": False,
+        "on": True,
+        "below": True,
+        "free_body": False,
+    },
+    "soil_display_slicing": False,
 }
+if need_load:
+    metadata["load_timehistory_points"] = len(load_rows)
 with open(os.path.join(output_dir, "metadata.json"), "w", encoding="utf-8") as stream:
     json.dump(metadata, stream, ensure_ascii=False, indent=2)
 log(json.dumps(metadata, ensure_ascii=False))

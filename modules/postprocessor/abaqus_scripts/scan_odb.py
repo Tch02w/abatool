@@ -3,10 +3,10 @@
 from __future__ import print_function
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
-
 
 script_candidates = [
     value
@@ -17,10 +17,9 @@ if not script_candidates:
     raise RuntimeError("Cannot locate scan_odb.py in argv: {0}".format(repr(sys.argv)))
 script_path = os.path.abspath(script_candidates[-1])
 base_path = os.path.join(os.path.dirname(script_path), "scan_odb_core.py")
-namespace = {"__name__": "scan_odb_core_module"}
-with open(base_path, "r", encoding="utf-8") as stream:
-    base_source = stream.read()
-exec(compile(base_source, base_path, "exec"), namespace, namespace)
+spec = importlib.util.spec_from_file_location("scan_odb_core", base_path)
+core = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(core)
 
 arguments = sys.argv[1:]
 if "--" in arguments:
@@ -70,7 +69,7 @@ def serve(directory):
             raise ValueError("Invalid scan ticket")
         job = os.path.join(directory, ticket)
         path, = selected_paths(os.path.join(job, "scan_selection.json"))
-        item = namespace["inspect_odb"](path, parameters_only=True, counts_only=True)
+        item = core.inspect_odb(path, parameters_only=True, counts_only=True)
         # inspect_odb closes the handle before returning, even on a model error.
         result = os.path.join(job, "scan_report.json")
         with open(result + ".tmp", "x", encoding="utf-8") as stream:
@@ -125,7 +124,7 @@ publish("SCAN_DISCOVERED|{0}".format(len(paths)))
 save_partial()
 for index, path in enumerate(paths, 1):
     publish("SCAN_START|{0}|{1}|{2}".format(index, len(paths), os.path.basename(path)))
-    report["odbs"].append(namespace["inspect_odb"](
+    report["odbs"].append(core.inspect_odb(
         path, parameters_only=args.parameters_only, counts_only=args.frame_counts
     ))
     report["completed_count"] = index

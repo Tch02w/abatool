@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 完整提取与损伤峰值
+
+正式提取和旧别名直接执行同一份计算脚本。结构扫描与绘图通过相邻模块运行。预扫描和完整提取共用时间轴和损伤块检查。分组绘图若已取得请求编号后中止，保留该请求的失败状态。发布脚本核查新增依赖。见[实现定位](../../03-features/FUNCTION_INDEX.md)和[真实工程及样例](../../06-testing/VALIDATION.md#完整提取与损伤分块对照)。
+
+本轮过程材料在 `GPTWork/frame-cost-1230`。`access.json` 记录两种步布局逐帧读取，`bulk.json` 记录积分点访问开销。`old1` 至 `old3` 与 `next1` 至 `next3` 为选帧对照，`wideOld` 和 `wideNew` 为全帧对照，`bars1`、`bars2` 和 `singleRebar` 为工程表检查。初版 `draw1` 的桩身投影有差异，已改正。`drawold` 与 `draw2` 对照通过。摘要在 `comparison.json`。真实合成样例脚本使用 `--abaqus D:\SIMULIA\Commands\abaqus.bat`，见 `GPTWork/damage-ring-gghqg7dy`。早期未改绘图入口时另有 `GPTWork/damage-ring-7gcpt_8s`。
+
+`loader-tests` 的 191 项针对性检查和 `final-regression` 的 1,211 项组合回归通过，`docs-pack` 的 76 项导航与打包检查通过。65 份文档的 1,947 处章节链接已核对。对照 `a12ff56` 检查 19 份 Python 变动，Ruff 提示从 132 条减至 93 条，无新增规则或消息。真实读取、样例和测试进程均已结束。
+
+准确续接点为从干净提交生成目录包，核对包内 23 份 Abaqus 脚本，再做自选纵筋工程表、加载点、原始历程、静图和完整 GIF 的联合复验。
+
 ## 同组数据预扫描进程复用
 
 2026-12-30。F017、F020、F022、F030。按上轮续接点将加载点、接触历程和启动分开计时。[实测分段与六份副本对照](../../06-testing/VALIDATION.md#同组数据预扫描进程复用)发现逐帧访问和启动占主要时间。保留逐帧读取，用同组的空闲进程接续读取所选数据。与 CAE 共用并发上限、回执和取消逻辑，按读取类型单独计数。界面提示、日志含义和适用范围见[Wiki](../../repowiki/postprocessor.md#为什么读取的模型比-cae-启动次数多)。

@@ -223,7 +223,8 @@ def test_worker_output_contract_blocks_pseudo_complete_missing_stress_result() -
     assert "odb.sections[section_name]" in source
     assert '"legacy_method": REBAR_INTERPOLATION_METHOD' in source
     assert '"element_cut_rule": REBAR_SECTION_RULE' in source
-    assert "collect_element_section_data()" in compatibility
+    assert "collect_element_section_data()" in source
+    assert "from extract_job_worker_base import run" in compatibility
     assert 'source.replace(\n    \'rebar_set_name = config["rebar_set"]' not in compatibility
 
 

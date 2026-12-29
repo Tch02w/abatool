@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from modules.postprocessor.abaqus_scripts import selected_values
+from modules.postprocessor.abaqus_scripts import damage_blocks, selected_values
 from modules.postprocessor.cache import (
     numeric_config_snapshot,
     prescan_config_snapshot,
@@ -39,7 +39,7 @@ def functions(file, names, **scope):
 
 def _damage_reader():
     return functions(
-        "scan_legend_limits.py", {"_bulk_damage", "damaged_elements"},
+        "scan_legend_limits.py", {"damaged_elements"}, damage_blocks=damage_blocks,
         math=math, INTEGRATION_POINT="IP",
     )["damaged_elements"]
 
@@ -66,6 +66,7 @@ def test_matching_source_skips_subset_bulk_including_when_no_points_qualify():
     read = _damage_reader()
     assert read(Subset(), 0.9, source, region) == {("A", 1), ("B", 1)}
     assert read(Subset(), 0.95, source, region) == set()
+    assert damage_blocks.damage_peak(Subset(), source, region, "IP") == float(np.float32(0.93))
 
 
 @pytest.mark.parametrize("fault", [
@@ -95,6 +96,20 @@ def test_unverified_source_discards_every_block_and_uses_only_subset(fault):
         second.elementLabels = [3, 3]
     subset = SimpleNamespace(values=[None, None], bulkDataBlocks=[_block("A", [1, 2], [0, 1])])
     assert _damage_reader()(subset, 0.9, source, region) == {("A", 2)}
+
+
+def test_damage_peak_does_not_publish_a_partial_or_foreign_maximum():
+    bad = _block("B", [8], [1])
+    good = _block("A", [8], [0.25])
+    source = SimpleNamespace(values=[None, None], bulkDataBlocks=[bad, good])
+    fallback = SimpleNamespace(values=[None, None], bulkDataBlocks=[good, good])
+    assert damage_blocks.damage_peak(fallback, source, {"A": [8]}, "IP") == 0.25
+    # A late count mismatch discards a high peak even when its labels matched.
+    source.bulkDataBlocks = [bad]
+    assert damage_blocks.damage_peak(fallback, source, {"B": [8]}, "IP") == 0.25
+    bad_values = SimpleNamespace(values=[SimpleNamespace(data=math.inf)])
+    with pytest.raises(ValueError, match="Non-finite"):
+        damage_blocks.damage_peak(bad_values, None, None, "IP")
 
 
 def test_empty_or_invalid_subset_cannot_be_hidden_by_a_source_block():
@@ -138,6 +153,7 @@ def test_damage_fallback_restarts_from_all_field_values(fault):
         SimpleNamespace(instance=owner, elementLabel=2, precision="DOUBLE_PRECISION", dataDouble=0.9),
     ])
     assert _damage_reader()(field, 0.9) == {("pile", 2)}
+    assert damage_blocks.damage_peak(field, None, None, "IP") == 0.9
 
 
 def test_missing_or_nonfinite_damage_cannot_fill_a_sector():
@@ -194,7 +210,7 @@ def test_prescan_needs_every_exact_variable_in_the_requested_frame(current, name
 def test_numeric_csv_separates_absence_empty_region_and_measured_zero():
     scope = functions(
         "extract_job.py",
-        {"damage_metrics", "concrete_damage_values", "scalar"},
+        {"damage_metrics", "concrete_damage_field"}, damage_peak=damage_blocks.damage_peak,
         builtins=builtins,
         INTEGRATION_POINT="IP",
     )
@@ -426,6 +442,7 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     config = {"unavailable_fields": reasons} if use_prescan else {}
     owner = SimpleNamespace(elementSets={"concrete": "concrete"})
     no_op = lambda *a, **k: None
+    projections = []
     prints = []
     view = SimpleNamespace(
         odbDisplay=SimpleNamespace(
@@ -433,8 +450,11 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
             setFrame=no_op,
             displayGroup=SimpleNamespace(replace=no_op),
             display=SimpleNamespace(setValues=no_op),
+            commonOptions=SimpleNamespace(setValues=no_op),
         ),
-        view=SimpleNamespace(setViewpoint=no_op, fitView=no_op),
+        view=SimpleNamespace(
+            setViewpoint=no_op, fitView=no_op, setProjection=lambda **kw: projections.append(kw)
+        ),
     )
     common = {
         "os": os,
@@ -488,12 +508,16 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     else:
         scope = functions(
             "extract_job.py",
-            {"render", "concrete_damage_values"},
+            {"render", "concrete_damage_field"},
+            SHADED="shaded", FREE="free", PARALLEL="parallel",
             **common,
             safe_name=str,
         )
     scope["render"](spec)
     assert prints == ["0001_step_F0001"]
+    if not group_renderer:
+        # Only a soil XZ cut should override the original pile projection.
+        assert not projections
     if group_renderer:
         assert scope["render_seconds"] == {
             "fieldLookup": 1.0, "frameSwitch": 0.25, "limits": 0.25, "frames": 0.25, "still": 0.0,

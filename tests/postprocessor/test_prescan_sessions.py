@@ -21,7 +21,7 @@ def prescans(tmp_path, monkeypatch):
         pytest.skip("需要非 C 盘测试目录")
     scripts = tmp_path / "worker"
     scripts.mkdir()
-    for name in ("scan_legend_worker.py", "scan_legend_limits.py", "selected_values.py"):
+    for name in ("scan_legend_worker.py", "scan_legend_limits.py", "selected_values.py", "damage_blocks.py"):
         shutil.copyfile(scan_sessions.abaqus_script(name), scripts / name)
     (scripts / "abaqus.py").write_text(
         """

@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 完整提取与损伤峰值](ACTIVE_TASKS/TASK-002-migration.md#完整提取与损伤峰值)已完成[两种分析步布局和实际图像对照](../06-testing/VALIDATION.md#完整提取与损伤分块对照)。开发机已验证工程数值、损伤样例和旧图对照，外部环境见[交付核对](../06-testing/COMPLETION_AUDIT.md)。
+
 2026-12-30 [TASK-002 同组数据预扫描](ACTIVE_TASKS/TASK-002-migration.md#同组数据预扫描进程复用)已完成[首次读取分段计时与四对对照](../06-testing/VALIDATION.md#同组数据预扫描进程复用)。 1,198 项回归和[两种读取方式的轮换及复用](../06-testing/VALIDATION.md#进程轮换与再次读取)通过。 1ff5b11 的[原生五批切换](../06-testing/VALIDATION.md#1ff5b11-五批原生输出切换)和[独立标识安装验证](../05-development/INSTALLATION.md#开发机候选包-1ff5b11)通过。
 
 2026-12-30 [TASK-002 荷载分担全程曲线](ACTIVE_TASKS/TASK-002-migration.md#荷载分担全程曲线)完成可选全程输出、临时同步优化、[18 批计时比对](../06-testing/VALIDATION.md#全程曲线与临时文件同步对照)和原生控件检查。后处理等 1,190 项回归通过。 bc8c4e8 已通过[原生四批切换](../06-testing/VALIDATION.md#bc8c4e8-全程曲线原生切换)及[开发机升级](../05-development/INSTALLATION.md#开发机候选包-bc8c4e8)。

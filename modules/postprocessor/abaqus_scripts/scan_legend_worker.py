@@ -19,7 +19,12 @@ if not candidates:
 directory = os.path.dirname(os.path.abspath(candidates[-1]))
 reader = load_local(directory, "selected_values")
 try:
-    load_local(directory, "scan_legend_limits").main(reader)
+    sys.path.insert(0, directory)
+    try:
+        scanner = load_local(directory, "scan_legend_limits")
+    finally:
+        sys.path.pop(0)
+    scanner.main(reader)
 except Exception as error:
     reader.report_error(error)
     raise

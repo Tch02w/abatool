@@ -72,7 +72,13 @@ def main() -> None:
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_limits.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/selected_values.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/damage_blocks.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job_worker.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job_worker_base.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/freebody_reports.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/render_group_contours.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/render_group_contours_core.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/validate_odb_merge.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/restore_odb_history.py"]
     for relative in required:

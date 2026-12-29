@@ -16,6 +16,8 @@ import time
 import visualization  # noqa: F401 - registers CAE viewport and ODB display services
 import displayGroupOdbToolset as dgo
 
+import damage_blocks
+
 
 VIEWPORT = "Legend Limit Scanner"
 
@@ -98,65 +100,8 @@ def primary(viewport, variable, refinement, position):
         viewport.odbDisplay.setPrimaryVariable(variableLabel=variable, outputPosition=position, refinement=refinement)
 
 
-def _bulk_damage(field, threshold, expected, region_labels=None):
-    """Read one complete set of IPs or return None, never a partial match."""
-    import numpy as np
-
-    matched = set()
-    count = 0
-    try:
-        # A region/position filter only removes points from an IP-only field.
-        # Materializing its bulk blocks can be much slower than reading the
-        # native blocks. Keep the subset count authoritative on every frame.
-        if region_labels is not None and len(field.values) != expected:
-            return None
-        for block in field.bulkDataBlocks:
-            owner = block.instance.name
-            if region_labels is not None:
-                if block.position != INTEGRATION_POINT or owner not in region_labels:
-                    return None
-            # Compare the stored single-precision values as Python floats. In
-            # particular float32(0.9) is slightly below a threshold of 0.9.
-            data = np.asarray(block.data, dtype=np.float64).reshape(-1)
-            labels = np.asarray(block.elementLabels)
-            if labels.shape != data.shape or not np.isfinite(data).all():
-                return None
-            if region_labels is not None and not np.isin(labels, region_labels[owner]).all():
-                return None
-            count += len(data)
-            matched.update((owner, int(label)) for label in np.unique(labels[data >= threshold]))
-    except Exception:  # noqa: BLE001 - some ODBs reject bulk or double-precision access.
-        return None
-    return matched if count == expected else None
-
-
 def damaged_elements(field, threshold, source=None, region_labels=None):
-    """Return each element with at least one qualifying IP, keeping instance identity."""
-    values = field.values
-    expected = len(values)
-    if not expected:
-        raise ValueError("No concrete DAMAGET integration points for angular coverage")
-    if source is not None and region_labels and source is not field:
-        matched = _bulk_damage(source, threshold, expected, region_labels)
-        if matched is not None:
-            return matched
-    matched = _bulk_damage(field, threshold, expected)
-    if matched is not None:
-        return matched
-
-    # Never mix a partial block read with FieldValue data.
-    matched = set()
-    for value in values:
-        raw = value.dataDouble if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION" else value.data
-        try:
-            damage = float(raw)
-        except (TypeError, ValueError):
-            damage = float(raw[0])
-        if not math.isfinite(damage):
-            raise ValueError("Non-finite DAMAGET at concrete integration point")
-        if damage >= threshold:
-            matched.add((value.instance.name, int(value.elementLabel)))
-    return matched
+    return damage_blocks.damaged_elements(field, threshold, source, region_labels, INTEGRATION_POINT)
 
 
 def ring_coverage(keys, centroids, z_min, z_max, z_bins=100, angle_bins=36):

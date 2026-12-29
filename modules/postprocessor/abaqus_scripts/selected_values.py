@@ -174,6 +174,41 @@ def _verified_timeline(steps, names, start, end, verified, observe):
     return rows
 
 
+def iter_timed_frames(steps, names, start, end):
+    """Yield one timestamp row and live ODB frame per canonical sequence.
+
+    Callers decide which frames to retain. A start inside the analysis still
+    includes time from earlier steps, even when their frames are not emitted.
+    """
+    sequence = 0
+    offset = 0.0
+    for step_index, name in enumerate(names[: end + 1]):
+        frames = steps[name].frames
+        count = len(frames)
+        last_time = None
+        if step_index >= start:
+            # Avoid materializing the duplicate frame at a step boundary.
+            for index in range(1 if step_index > start else 0, count):
+                frame = frames[index]
+                time = float(frame.frameValue)
+                last_time = time
+                row = {
+                    "SequenceIndex": sequence,
+                    "StepIndex": step_index,
+                    "StepName": name,
+                    "FrameIndex": index,
+                    "IncrementNumber": int(frame.incrementNumber),
+                    "StepTime": time,
+                    "TotalTime": offset + time,
+                }
+                yield row, frame
+                sequence += 1
+        if step_index < end and count:
+            # Only preceding steps and a one-frame continuation have no
+            # retained timestamp. In that case the actual tail is required.
+            offset += last_time if last_time is not None else float(frames[count - 1].frameValue)
+
+
 def timeline(odb, config, observe=None, *, verified=None, siblings=None):
     """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
@@ -202,37 +237,14 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None):
     elif verified is not None:
         return _verified_timeline(steps, names, start, end, verified, observe)
     catalog = []
-    offset = 0.0
-    for step_index, name in enumerate(names[: end + 1]):
-        frames = steps[name].frames
-        count = len(frames)
-        last_time = None
-        if step_index >= start:
-            # Avoid materializing the duplicate frame at a step boundary.
-            for index in range(1 if step_index > start else 0, count):
-                frame = frames[index]
-                time = float(frame.frameValue)
-                last_time = time
-                row = {
-                    "SequenceIndex": len(catalog),
-                    "StepIndex": step_index,
-                    "StepName": name,
-                    "FrameIndex": index,
-                    "IncrementNumber": int(frame.incrementNumber),
-                    "StepTime": time,
-                    "TotalTime": offset + time,
-                    "ranges": {},
-                }
-                outputs = frame.fieldOutputs if vectors else None
-                if observe is not None:
-                    observe(row, frame, outputs)
-                if vectors:
-                    _load_components(row, outputs, vectors, region, config["load_set"], siblings)
-                catalog.append(row)
-        if step_index < end and count:
-            # Only preceding steps and a one-frame continuation have no
-            # retained timestamp. In that case the actual tail is required.
-            offset += last_time if last_time is not None else float(frames[count - 1].frameValue)
+    for row, frame in iter_timed_frames(steps, names, start, end):
+        row["ranges"] = {}
+        outputs = frame.fieldOutputs if vectors else None
+        if observe is not None:
+            observe(row, frame, outputs)
+        if vectors:
+            _load_components(row, outputs, vectors, region, config["load_set"], siblings)
+        catalog.append(row)
     if not catalog:
         raise ValueError("No frames in requested steps")
     return catalog

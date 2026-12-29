@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 完整工程提取
+
+[完整提取与损伤计算](../03-features/POSTPROCESSING.md#完整提取的时间轴与损伤峰值)已经移除运行时源码替换。两种分析步布局的时间轴、选帧、损伤、截面与加载点结果已和旧版核对，9 张静图与 63 张动画源帧像素一致。[真实对照](../06-testing/VALIDATION.md#完整提取与损伤分块对照) · [接续点](ACTIVE_TASKS/TASK-002-migration.md#完整提取与损伤峰值)。
+
 ## 同组数据预扫描
 
 仅取数据时可[连续读取同组 ODB](../03-features/POSTPROCESSING.md#同组范围预扫描进程复用)。[四对实际试验](../06-testing/VALIDATION.md#六份副本交替对照)中六份输入的预扫描只启动 2 次 Abaqus Python，整批中位数下降 8.7%，该阶段进程树采样峰值工作集的中位数多约 33 MiB。见[任务记录](ACTIVE_TASKS/TASK-002-migration.md#同组数据预扫描进程复用)。

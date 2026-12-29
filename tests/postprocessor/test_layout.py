@@ -28,6 +28,9 @@ def test_runtime_scripts_are_single_current_entries() -> None:
         "scan_legend_worker.py",
         "scan_legend_limits.py",
         "selected_values.py",
+        "damage_blocks.py",
+        "extract_job.py",
+        "extract_job_worker_base.py",
         "extract_job_worker.py",
         "freebody_reports.py",
         "render_group_contours.py",
@@ -97,55 +100,20 @@ def test_contours_use_configurable_large_viewport() -> None:
         assert "imageSize=(1600, 1200)" not in source
     assert "imageSize=(800, 600)" not in source
 
-    pipeline = (
-        script_root / "abaqus_scripts" / "extract_job_pipeline.py"
-    ).read_text(encoding="utf-8")
-    compatibility = (
-        script_root / "abaqus_scripts" / "extract_job_compatibility.py"
-    ).read_text(encoding="utf-8")
-    assert "imageSize=(1600, 1200)" not in pipeline
-    assert "imageSize=image_size_setting" in pipeline
-    assert "imageSize=image_size_setting" in compatibility
-
 
 def test_frame_selection_preserves_history_and_full_gif_timeline() -> None:
-    script_root = Path(__file__).parents[2] / "modules" / "postprocessor"
-    frame_compatibility = (
-        script_root / "abaqus_scripts" / "extract_job_frame_compatibility.py"
-    ).read_text(encoding="utf-8")
-    group_renderer = (
-        script_root / "abaqus_scripts" / "render_group_contours_core.py"
-    ).read_text(encoding="utf-8")
-
-    assert "full_timeline = list(timeline)" in frame_compatibility
-    assert "selected_timeline_alignment.csv" in frame_compatibility
-    assert "timeline = selected_timeline" in frame_compatibility
-    assert "render_timeline = full_timeline" in frame_compatibility
-    assert '"load_timehistory_points": len(full_timeline)' in frame_compatibility
-    assert "selected_timeline_path" in group_renderer
-    assert "render_timeline = full_timeline" in group_renderer
-
-    start_marker = "injection = r'''"
-    start = frame_compatibility.index(start_marker) + len(start_marker)
-    end = frame_compatibility.index(
-        "'''\nloader = loader.replace", start
-    )
-    injection = frame_compatibility[start:end]
-    generated = {
-        "source": (
-            script_root / "abaqus_scripts" / "extract_job.py"
-        ).read_text(encoding="utf-8")
-    }
-    exec(injection, generated, generated)
-    patched = generated["source"]
-    load = patched.index("if need_load:")
-    select = patched.index("timeline = selected_timeline")
-    assert load < patched.index("for item in timeline:", load) < patched.index(
-        'os.path.join(data_dir, "load_point_raw.csv")'
-    ) < select
-    assert patched.index('"contact_history_raw.csv"') < select < patched.index("rebar_level_rows = []")
-    assert 'os.path.join(data_dir, "selected_timeline_alignment.csv")' in patched
-    assert "render_timeline = full_timeline" in patched
+    root = Path(__file__).parents[2] / "modules" / "postprocessor" / "abaqus_scripts"
+    worker = (root / "extract_job.py").read_text(encoding="utf-8")
+    renderer = (root / "render_group_contours_core.py").read_text(encoding="utf-8")
+    assert "selected_timeline_path" in renderer
+    assert "render_timeline = full_timeline" in renderer
+    assert '("selected_timeline_alignment.csv", timeline)' in worker
+    assert '("timeline_alignment.csv", full_timeline)' in worker
+    assert "for item in full_timeline:" in worker[worker.index("if need_load:"):worker.index('"load_point_raw.csv"')]
+    assert "zip(full_timeline, aligned_contacts)" in worker
+    assert "for animation_index, item in enumerate(full_timeline):" in worker
+    assert 'if need_load:\n    metadata["load_timehistory_points"] = len(load_rows)' in worker
+    assert "targets = section_targets(timeline," in worker
 
 
 def test_animation_and_static_contours_use_fixed_scoped_legends() -> None:
@@ -208,7 +176,7 @@ def test_worker_extracts_root_key_and_pile_contact_histories() -> None:
         / "scan_odb_core.py"
     ).read_text(encoding="utf-8")
 
-    assert "from selected_values import collect_history" in worker
+    assert "from selected_values import (" in worker and "collect_history(" in worker
     for name in ("CFN1", "CFN2", "CFN3", "CFNM"):
         assert contact_history_column(name + " KEY-2 3") == f"KEY_2_3_{name}_N"
     for name in ("CFS1", "CFS2", "CFS3", "CFSM"):

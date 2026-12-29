@@ -111,11 +111,15 @@ def render_group_contours(
     job_config_path: Path,
     log: LogCallback | None = None,
     controller: MultiProcessController | None = None,
+    *,
+    notify_frames: bool = False,
 ) -> None:
     config = json.loads(job_config_path.read_text(encoding="utf-8"))
     request_id = config.get("render_request_id")
     command = [abaqus_command, "cae", f"noGUI={abaqus_script('render_group_contours.py')}",
                "--", str(job_config_path)]
+    if notify_frames:
+        command.append("--notify-frames")
     process_error = None
     try:
         run_process(command, job_config_path.parent, log, controller)

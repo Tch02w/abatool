@@ -259,7 +259,7 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
         extractions.append(config)
         write_valid_numeric_payload(config.parent)
 
-    def render(command, config, *args):
+    def render(command, config, *args, notify_frames=False):
         payload = json.loads(config.read_bytes())
         root = config.parent
         metadata = {

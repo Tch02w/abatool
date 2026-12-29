@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 完整模式的 GIF 处理
+
+[完整与自选动画](../03-features/POSTPROCESSING.md#绘制期间编码-gif)共享边绘制边编码的流程。完成首次绘图方案对照和旧包基准，新目录包待验证。[验收过程](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)
+
 ## 结构读取耗时与等待
 
 [结构读取进度与报告复用](../03-features/POSTPROCESSING.md#结构读取进度与报告复用)已通过 [111950a 开发机验收](../06-testing/VALIDATION.md#111950a-结构读取和缓存等待)，1,085 项关联回归通过。三模型五轮结果保持一致，三种文件锁等待都可取消。原生窗口核对发布前 99% 提示、按变量导出、计算资源表头与刷新选区。见[准确续接点](ACTIVE_TASKS/TASK-002-migration.md#111950a-准确续接点)及[完整迁移待验项](../06-testing/COMPLETION_AUDIT.md)。

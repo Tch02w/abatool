@@ -43,7 +43,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(execution, "scan_field_ranges", lambda *args: {
         "frame_catalog": [{"SequenceIndex": 0, "ranges": {"PILE_U_MAG": {"min": 0, "max": 1}}}],
     })
-    monkeypatch.setattr(execution, "render_group_contours", lambda *args: None)
+    monkeypatch.setattr(execution, "render_group_contours", lambda *args, notify_frames=False: None)
     monkeypatch.setattr(execution, "finalize_render_output", lambda *args, **kwargs: None)
     monkeypatch.setattr(execution, "finalize_numeric_output", build_xlsx)
     calls = []
@@ -202,8 +202,8 @@ def test_changed_source_blocks_publication(tmp_path, pipeline, monkeypatch, stag
     name = {"prescan": "scan_field_ranges", "extract": "run_job", "render": "render_group_contours"}[stage]
     worker = getattr(execution, name)
 
-    def change(*args):
-        result = worker(*args)
+    def change(*args, **kwargs):
+        result = worker(*args, **kwargs)
         source.write_bytes(b"changed")
         return result
 

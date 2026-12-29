@@ -744,6 +744,7 @@ def _execute_group(
                 with timed("renderWorker"):
                     render_group_contours(
                         plan.options.abaqus_command, request_path, stream.receive, controller,
+                        notify_frames=stream.future is not None,
                     )
                 check_cancelled()
                 require_odb_identity(Path(path), source)

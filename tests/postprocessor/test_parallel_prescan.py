@@ -44,7 +44,7 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
     monkeypatch.setattr(execution, "prepare_numeric_asset", prepare)
     second_done = threading.Event()
 
-    def render(command, config_path, *args):
+    def render(command, config_path, *args, notify_frames=False):
         payload = json.loads(config_path.read_text(encoding="utf-8"))
         output = Path(payload["output_dir"])
         frames = output / "frames" / "PILE_U_MAG"

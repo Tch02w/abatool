@@ -972,10 +972,11 @@ def finalize_render_output(
         raise ValueError("At least one PNG background output must be enabled")
     start = perf_counter()
     check_cancelled()
+    encoded_sources = prepared.sources if prepared is not None else None
     originals = source_pngs(
         output_dir, render_config, discard_white=not keep_frames or not export_white_background_png,
         check_cancelled=check_cancelled,
-        encoded_sources=prepared.sources if prepared is not None else None,
+        encoded_sources=encoded_sources,
     )
     workers = image_worker_limit(output_dir, originals, check_cancelled)
     if log:
@@ -1032,7 +1033,9 @@ def finalize_render_output(
         "animation_timing": playback, "gif_layouts": layouts, "processing_ms": costs}
     if not keep_frames:
         manifest["outputSelection"] = selection
-    manifest["files"] = render_files(output_dir, originals, manifest, check_cancelled=check_cancelled)
+    manifest["files"] = render_files(
+        output_dir, originals, manifest, check_cancelled=check_cancelled, encoded_sources=encoded_sources,
+    )
     check_cancelled()
     costs["cleanupAndInventory"] = _elapsed_ms(start)
     save_json(output_dir / MANIFEST, manifest)

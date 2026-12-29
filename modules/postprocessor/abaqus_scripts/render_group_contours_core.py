@@ -453,7 +453,7 @@ def print_png(base, kind):
 
 def notify_frame(field, number, total):
     """Advisory only. The host can still encode from the completed PNG set."""
-    if selection and config.get("render_request_id"):
+    if config.get("render_request_id") and (selection or "--notify-frames" in sys.argv):
         line = "GIF_READY|{}|{}|{}|{}\n".format(config["render_request_id"], field, number, total)
         try:
             os.write(1, line.encode("ascii"))

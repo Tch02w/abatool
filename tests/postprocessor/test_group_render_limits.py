@@ -100,6 +100,22 @@ def test_cae_zero_exit_requires_current_receipt(tmp_path, monkeypatch, receipt, 
         runner_parallel.render_group_contours("abaqus", path)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_frame_notifications_are_opt_in_for_full_rendering(tmp_path, monkeypatch, enabled):
+    path = tmp_path / "job_config.json"
+    path.write_text(json.dumps({
+        "output_dir": str(tmp_path), "odb_path": "a.odb", "render_request_id": "current",
+    }), encoding="utf-8")
+    commands = []
+    monkeypatch.setattr(runner_parallel, "run_process", lambda command, *args: commands.append(command))
+    (tmp_path / "metadata.json").write_text(json.dumps({
+        "group_render_receipt": {"request_id": "current", "status": "succeeded"},
+    }), encoding="utf-8")
+    runner_parallel.render_group_contours("abaqus", path, notify_frames=enabled)
+    args = commands[0]
+    assert args[args.index("--") + 1:] == [str(path)] + (["--notify-frames"] if enabled else [])
+
+
 @pytest.mark.parametrize("extended", [True, False])
 def test_render_log_accepts_both_timing_formats(tmp_path, monkeypatch, extended):
     path = tmp_path / "job_config.json"

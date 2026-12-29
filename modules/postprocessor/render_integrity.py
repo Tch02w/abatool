@@ -7,6 +7,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path
 
@@ -139,9 +140,7 @@ def source_pngs(
         # Validate the worker files before conversion when we cannot do it later.
         for name in names:
             check_cancelled()
-            record = _file_record(images[name], decode=True)
-            if encoded_sources and name in encoded_sources and record["sha256"] != encoded_sources[name]:
-                raise ValueError(f"GIF 编码后源帧已更改 {name}")
+            _checked_original(name, images[name], encoded_sources)
     return names
 
 
@@ -180,21 +179,39 @@ def check_gif(
         raise ValueError(f"GIF 无法完整解码 {path.name}") from exc
 
 
+@contextmanager
+def verified_png(raw: bytes, name: str, *, expected_size=None):
+    """Check CRCs, the terminal chunk and pixels on the exact bytes we hash."""
+    if not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
+        raise ValueError(f"PNG 空白或被截断 {name}")
+    with ExitStack() as stack:
+        try:
+            with Image.open(BytesIO(raw), formats=["PNG"]) as probe:
+                if expected_size is not None and probe.size != expected_size:
+                    raise ValueError(f"PNG 尺寸与请求不符 {name}")
+                probe.verify()
+            image = stack.enter_context(Image.open(BytesIO(raw), formats=["PNG"]))
+            image.load()
+        except (OSError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
+            raise ValueError(f"PNG 无法完整解码 {name}") from exc
+        yield image
+
+
+def _checked_original(name, path, encoded_sources):
+    # Completed encoders already decoded their PNGs. Recheck the exact bytes,
+    # including when a full export preserves the original frames.
+    expected = encoded_sources.get(name) if encoded_sources else None
+    record = _file_record(path, decode=expected is None)
+    if expected is not None and record["sha256"] != expected:
+        raise ValueError(f"GIF 编码后源帧已更改 {name}")
+    return record
+
+
 def _file_record(path: Path, *, decode: bool) -> dict:
     if decode and path.suffix.lower() == ".png":
-        # Decode and hash the same bytes. verify() checks chunk CRCs but does
-        # not fully decode pixels or require all bytes of the terminal chunk.
         raw = path.read_bytes()
-        if not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"):
-            raise ValueError(f"PNG 空白或被截断 {path.name}")
-        try:
-            with Image.open(BytesIO(raw), formats=["PNG"]) as image:
-                image.verify()
-            with Image.open(BytesIO(raw), formats=["PNG"]) as image:
-                image.load()
-        except (OSError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
-            raise ValueError(f"PNG 无法完整解码 {path.name}") from exc
-        return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+        with verified_png(raw, path.name):
+            return {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
     with path.open("rb") as stream:
         return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
@@ -202,6 +219,7 @@ def _file_record(path: Path, *, decode: bool) -> dict:
 def render_files(
     root: Path, originals: set[str], manifest: dict, *,
     check_cancelled: Callable[[], None] = no_check,
+    encoded_sources: dict[str, str] | None = None,
 ) -> dict[str, dict]:
     frames = Counter(Path(name).parent.name for name in originals if name.startswith("frames/"))
     if frames != manifest["animations"]:
@@ -217,7 +235,7 @@ def render_files(
     records = {}
     for name, path in sorted(files.items()):
         check_cancelled()
-        records[name] = _file_record(path, decode=True)
+        records[name] = _checked_original(name, path, encoded_sources)
     return records
 
 

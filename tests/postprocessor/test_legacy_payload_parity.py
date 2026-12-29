@@ -86,7 +86,9 @@ def test_native_worker_payload_matches_legacy(tmp_path, monkeypatch, pile_type, 
             def extract(command, config_path, *args, record=record):
                 write_valid_numeric_extraction(record("extract", config_path))
 
-            def render(command, config_path, *args, record=record, label=label):
+            def render(command, config_path, *args, record=record, label=label, notify_frames=False):
+                if label == "legacy":
+                    assert not notify_frames
                 render_outputs[label] = record("render", config_path)
                 if label == "native" and render_outcome == "cancel":
                     args[-1].cancel()

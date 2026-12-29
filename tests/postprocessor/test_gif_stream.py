@@ -71,6 +71,123 @@ def finalize(root, cfg, ready):
     )
 
 
+def full_inputs(root):
+    cfg = inputs(root, (FIELD, SECOND))
+    del cfg["output_selection"]
+    # The concrete has stresses but no damage outputs anywhere on this timeline.
+    meta = json.loads((root / "metadata.json").read_bytes())
+    for field in ("PILE_CON_DAMAGET", "PILE_CON_DAMAGEC"):
+        cfg["unavailable_fields"][field] = {"field_absent": [0, 1, 2, 3]}
+    meta["unavailable_fields"] = cfg["unavailable_fields"]
+    for field in (FIELD, SECOND):
+        target = root / "contours" / (field + "_LAST.png")
+        target.parent.mkdir(exist_ok=True)
+        Image.new("RGB", (20, 10), "cyan").save(target)
+        meta["applied_legend_ranges"]["static"][field] = {"mode": "auto"}
+    (root / "metadata.json").write_text(json.dumps(meta))
+    return cfg
+
+
+@pytest.mark.parametrize("white,transparent", [(True, False), (True, True), (False, True)])
+def test_full_export_streams_only_available_fields_and_keeps_pngs(tmp_path, white, transparent):
+    actual, baseline = tmp_path / "actual", tmp_path / "baseline"
+    cfg, ref = full_inputs(actual), full_inputs(baseline)
+    options = {"export_white_background_png": white, "export_transparent_background_png": transparent}
+    expected = finalize_render_output(baseline, 25, render_config=ref, **options)
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        ready = stream.finish()
+        assert set(ready.fields) == {FIELD, SECOND}
+        got = finalize_render_output(actual, 25, render_config=cfg, prepared=ready, **options)
+    assert got.pop("processing_ms")["gifStreamFrames"] == 6
+    expected.pop("processing_ms")
+    assert got == expected
+    assert "outputSelection" not in got and len(got["files"]) == 2 + 8 * (white + transparent)
+    assert len(list((actual / "frames").rglob("*.png"))) == 6 * white
+    assert len(list((actual / "frames_transparent").rglob("*.png"))) == 6 * transparent
+    verify_render_manifest(actual)
+
+
+@pytest.mark.parametrize("fault", ["incomplete", "wrong_total", "wrong_field"])
+def test_full_export_uses_authoritative_files_when_notifications_are_wrong(tmp_path, fault):
+    cfg = full_inputs(tmp_path)
+    with begin(cfg) as stream:
+        send(stream)
+        if fault == "wrong_total":
+            stream.receive(f"GIF_READY|test|{SECOND}|1|4")
+            send(stream, (2, 3), SECOND)
+        elif fault == "wrong_field":
+            send(stream, field="PILE_CON_DAMAGET")
+            send(stream, field=SECOND)
+        assert stream.finish() is None
+    got = finalize(tmp_path, cfg, None)
+    assert got["animations"] == {FIELD: 3, SECOND: 3}
+    verify_render_manifest(tmp_path)
+
+
+def test_full_export_in_mm_uses_normal_encoder(tmp_path):
+    cfg = full_inputs(tmp_path)
+    cfg["settings"]["image_size_unit"] = "mm"
+    with begin(cfg) as stream:
+        assert stream.future is None and stream.finish() is None
+    assert finalize(tmp_path, cfg, None)["animations"] == {FIELD: 3, SECOND: 3}
+    verify_render_manifest(tmp_path)
+
+
+def test_cancel_full_export_between_fields_does_not_publish_or_consume_slot(tmp_path):
+    cfg = full_inputs(tmp_path)
+    stopped = threading.Event()
+
+    def check():
+        if stopped.is_set():
+            raise ProcessCancelled("stopped")
+
+    with pytest.raises(ProcessCancelled), begin(cfg, check) as stream:
+        send(stream)
+        stopped.set()
+        stream.finish()
+    assert stream.future.done() and gif_stream._reserved == 0
+    assert not list(tmp_path.rglob("*.gif"))
+    assert not list(tmp_path.glob(".gif-work-*"))
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
+def test_full_export_rechecks_preserved_source_after_gif_verify(tmp_path, monkeypatch):
+    from modules.postprocessor import postprocess_core
+
+    cfg = full_inputs(tmp_path)
+    original = postprocess_core.build_gifs
+
+    def change_frame(*args, **kwargs):
+        counts = original(*args, **kwargs)
+        Image.new("RGB", (20, 10), "black").save(tmp_path / "frames" / FIELD / "0000_A_F0000.png")
+        return counts
+
+    monkeypatch.setattr(postprocess_core, "build_gifs", change_frame)
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        prepared = stream.finish()
+        assert prepared is not None
+        with pytest.raises(ValueError, match="GIF 编码后源帧已更改"):
+            finalize(tmp_path, cfg, prepared)
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
+def test_truncated_frame_cannot_pass_early_or_final_verification(tmp_path):
+    cfg = full_inputs(tmp_path)
+    png = tmp_path / "frames" / FIELD / "0000_A_F0000.png"
+    png.write_bytes(png.read_bytes()[:-2])
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        assert stream.finish() is None
+    with pytest.raises(ValueError, match="被截断"):
+        finalize_render_output(tmp_path, 25, render_config=cfg, export_white_background_png=False)
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
 @pytest.mark.parametrize("duration", [None, 1.25])
 def test_real_overlap_and_byte_equivalence(tmp_path, monkeypatch, duration):
     baseline, actual = tmp_path / "baseline", tmp_path / "stream"

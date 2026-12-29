@@ -1,8 +1,7 @@
-"""Encode custom animations while CAE writes PNGs. Publication stays with the finalizer."""
+"""Encode animations while CAE writes PNGs. Publication stays with the finalizer."""
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import os
 import queue
@@ -11,17 +10,15 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import psutil
-from PIL import Image
 
 from .gif_playback import Playback
 from .postprocess_core import _write_gif
-from .render_integrity import FIELD_SETS, animation_paths
+from .render_integrity import FIELD_SETS, image_plan, verified_png
 
 
 @dataclass
@@ -78,7 +75,8 @@ class FrameStream:
         self.config = config
         self.check = check
         self.log = log
-        self.fields = set((config.get("output_selection") or {}).get("animationFields", ()))
+        selection = config.get("output_selection")
+        self.fields = set(selection["animationFields"] if selection else FIELD_SETS)
         self.prefix = f"GIF_READY|{config['render_request_id']}|"
         self.events = queue.Queue(maxsize=256)
         self.aborted = threading.Event()
@@ -101,7 +99,7 @@ class FrameStream:
             return
         if self.future is not None and not self.future.done():
             try:
-                self.events.put_nowait((name, int(count)))
+                self.events.put_nowait((name, int(count), int(total)))
             except queue.Full:
                 self.aborted.set()
         if count == total or perf_counter() - self.last_update >= 5:
@@ -120,25 +118,24 @@ class FrameStream:
         raise _Incomplete
 
     def encode(self, stage, size):
-        data = Path(self.config["source_output_dir"]) / "data" / "timeline_alignment.csv"
-        with data.open(encoding="utf-8-sig", newline="") as source:
-            timeline = list(csv.DictReader(source))
+        # Full exports may omit steel, rebar or an entire unavailable field.
+        # Match exactly the same timeline and field plan used at publication.
+        plan = image_plan(self.config, self.config["unavailable_fields"])
+        animations = {name: paths for (role, name), paths in plan.items() if role == "animation"}
         pending = PendingAnimations()
         while (event := self._next()) is not None:
-            name, first = event
-            if name in pending.fields or first != 1:
+            name, first, total = event
+            paths = animations.get(name)
+            if not paths or name in pending.fields or first != 1 or total != len(paths):
                 raise _Incomplete
-            pending.fields[name] = self._encode_field(name, stage, size, timeline, pending.sources)
-        if pending.fields.keys() != self.fields:
+            pending.fields[name] = self._encode_field(name, stage, size, paths, pending.sources)
+        if not animations or pending.fields.keys() != animations.keys():
             raise _Incomplete
         return pending
 
-    def _encode_field(self, name, stage, size, timeline, sources):
+    def _encode_field(self, name, stage, size, paths, sources):
         root = Path(self.config["output_dir"])
         settings = self.config["settings"]
-        absent = self.config["unavailable_fields"].get(name, {})
-        skipped = {int(i) for missing in absent.values() for i in missing}
-        paths = list(animation_paths(timeline, name, skipped))
         playback = Playback(
             len(paths), int(settings.get("animation_fps", 5)), settings.get("animation_duration_seconds")
         )
@@ -149,7 +146,7 @@ class FrameStream:
             for i, path in enumerate(paths, 1):
                 if i > 1:
                     start = perf_counter()
-                    if self._next() != (name, i):
+                    if self._next() != (name, i, len(paths)):
                         raise _Incomplete
                     waiting += perf_counter() - start
                 yield root / path
@@ -160,11 +157,7 @@ class FrameStream:
                 raise _Incomplete
             raw = path.read_bytes()
             sources[path.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
-            image = Image.open(BytesIO(raw), formats=["PNG"])
-            if image.size != size:
-                image.close()
-                raise _Incomplete
-            return image
+            return verified_png(raw, path.name, expected_size=size)
 
         start = perf_counter()
         target = stage / (name + ".gif")

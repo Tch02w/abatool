@@ -11,6 +11,12 @@ internal sealed class RuntimeLogUpdateState(string initialText)
     // Incremental producers must append to the newest snapshot, even while the view is frozen.
     public string LatestText => _pendingText ?? _displayedText;
 
+    // A metadata-only poll for this job must not erase the last text or a
+    // pending update. On a switch, retire the previous job's text immediately.
+    public RuntimeLogTextUpdate? BeginRead(string jobKey) =>
+        string.Equals(_jobKey, jobKey, StringComparison.Ordinal)
+            ? null : SetSnapshot(jobKey, "正在读取运行日志…", interacting: false);
+
     public RuntimeLogTextUpdate? SetSnapshot(string? jobKey, string text, bool interacting)
     {
         var changedJob = !string.Equals(_jobKey, jobKey, StringComparison.Ordinal);

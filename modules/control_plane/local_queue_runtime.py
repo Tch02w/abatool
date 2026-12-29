@@ -92,7 +92,7 @@ class _RuntimeRecord:
     def active(self) -> bool:
         return not self.finished_at
 
-    def as_payload(self) -> dict[str, Any]:
+    def as_payload(self, *, include_logs: bool = True) -> dict[str, Any]:
         return {
             "itemId": self.item_id,
             "attemptId": self.attempt_id,
@@ -108,7 +108,8 @@ class _RuntimeRecord:
             "paused": self.paused,
             "archiveOnly": self.archive_only,
             "archiveOperationId": self.archive_operation_id,
-            "logs": list(self.logs),
+            "logs": list(self.logs) if include_logs else [],
+            **({"logsOmitted": True} if self.logs and not include_logs else {}),
         }
 
 
@@ -156,11 +157,13 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         )
         self._dispatcher.start()
 
-    def snapshot(self, *, wait: bool = True, after_revision: str | None = None) -> dict[str, Any] | None:
+    def snapshot(
+        self, *, wait: bool = True, after_revision: str | None = None, log_for: str | None = None,
+    ) -> dict[str, Any] | None:
         if not self._lock.acquire(blocking=wait):
             return None
         try:
-            queue = (self.queue_service.snapshot(wait=wait) if after_revision is None
+            queue = (self.queue_service.snapshot(wait=wait) if after_revision is None and log_for is None
                      else self.queue_service.poll_snapshot(wait=wait))
             if queue is None:
                 return None
@@ -180,10 +183,21 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
             }
             if after_revision is not None:
                 return self._poll_changes.observe(runtime, after_revision)
-            runtime["operations"] = [
-                record.as_payload()
-                for record in sorted(self._runs.values(), key=lambda entry: entry.started_at, reverse=True)[:100]
-            ]
+            if log_for is None:
+                # A long-running job must stay controllable after many shorter jobs end.
+                recent = sorted(self._runs.values(), key=lambda entry: entry.started_at, reverse=True)
+                runtime["operations"] = [
+                    record.as_payload() for index, record in enumerate(recent) if index < 100 or record.active
+                ]
+            else:
+                # The overview needs no prior attempts or removed jobs. Join by ID
+                # before copying log lines, including older completed selections.
+                runtime["operations"] = [
+                    record.as_payload(include_logs=bool(log_for) and record.item_id == log_for)
+                    for row in queue["queueItems"]
+                    if (record := self._runs.get(row["itemId"])) is not None
+                    and record.attempt_id == row["attemptId"]
+                ]
             return runtime
         finally:
             self._lock.release()

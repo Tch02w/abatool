@@ -276,7 +276,8 @@ public sealed class JobMonitorExplorerAdapter : WorkbenchExplorerAdapterBase
 {
     private readonly ControlPlaneHost _controlPlane;
     private readonly Action<ExplorerItem> _select;
-    private IReadOnlyList<ExplorerItem> _items = [];
+    private MonitorRow[] _rows = [];
+    private (bool Local, bool Remote)? _available;
 
     public override string ContextKey => "job-monitor";
 
@@ -293,16 +294,22 @@ public sealed class JobMonitorExplorerAdapter : WorkbenchExplorerAdapterBase
         JobQueueSnapshot? localQueue,
         IReadOnlyList<RemoteJobOperationSnapshot>? remoteJobs)
     {
-        _items = (localQueue?.QueueItems ?? []).Select(LocalJobItem)
+        var rows = (localQueue?.QueueItems ?? []).Select(LocalJobItem)
             .Concat((remoteJobs ?? []).Select(RemoteJobItem))
             .ToArray();
-        Publish(BuildSnapshot(localQueue is not null, remoteJobs is not null));
+        var available = (Local: localQueue is not null, Remote: remoteJobs is not null);
+        // New log lines alone need no tree rebuild. Distinguish a pending
+        // initial request from an empty but fully loaded job list.
+        if (_available == available && rows.AsSpan().SequenceEqual(_rows)) return;
+        _available = available;
+        _rows = rows;
+        Publish(BuildSnapshot(available.Local, available.Remote));
     }
 
     public override async Task RefreshAsync(CancellationToken cancellationToken)
     {
-        var localTask = _controlPlane.GetLocalQueueRuntimeAsync(cancellationToken);
-        var remoteTask = _controlPlane.ListRemoteJobsAsync(cancellationToken: cancellationToken);
+        var localTask = _controlPlane.GetLocalQueueRuntimeAsync(cancellationToken, logFor: "");
+        var remoteTask = _controlPlane.ListRemoteJobsAsync(cancellationToken: cancellationToken, logFor: "");
         await Task.WhenAll(localTask, remoteTask);
         cancellationToken.ThrowIfCancellationRequested();
         Update((await localTask).Queue, (await remoteTask).Operations);
@@ -321,15 +328,16 @@ public sealed class JobMonitorExplorerAdapter : WorkbenchExplorerAdapterBase
 
     private WorkbenchExplorerSnapshot BuildSnapshot(bool hasLocalQueue, bool hasRemoteJobs)
     {
-        var active = _items.Where(item => IsActive(item.Status)).ToArray();
-        var waiting = _items.Where(item => IsWaiting(item.Status)).ToArray();
-        var abnormal = _items.Where(item => IsAbnormal(item.Status)).ToArray();
-        var completed = _items.Except(active).Except(waiting).Except(abnormal).ToArray();
+        var items = _rows.Select(row => row.ToItem()).ToArray();
+        var active = items.Where(item => IsActive(item.Status)).ToArray();
+        var waiting = items.Where(item => IsWaiting(item.Status)).ToArray();
+        var abnormal = items.Where(item => IsAbnormal(item.Status)).ToArray();
+        var completed = items.Except(active).Except(waiting).Except(abnormal).ToArray();
         var (summary, emptyMessage) = (hasLocalQueue, hasRemoteJobs) switch
         {
             (true, true) => ($"运行 {active.Length} · 等待 {waiting.Length} · 异常 {abnormal.Length}", "本机正式队列和远端会话中尚无作业"),
-            (true, false) => ($"本机作业 {_items.Count} · 正在读取远端作业…", "正在读取远端作业…"),
-            (false, true) => ($"正在读取本机队列… · 远端作业 {_items.Count}", "正在读取本机队列…"),
+            (true, false) => ($"本机作业 {items.Length} · 正在读取远端作业…", "正在读取远端作业…"),
+            (false, true) => ($"正在读取本机队列… · 远端作业 {items.Length}", "正在读取本机队列…"),
             _ => ("正在读取作业…", "正在读取作业…")
         };
         return new WorkbenchExplorerSnapshot
@@ -348,31 +356,27 @@ public sealed class JobMonitorExplorerAdapter : WorkbenchExplorerAdapterBase
         };
     }
 
-    private static ExplorerItem LocalJobItem(JobQueueItem item) => new()
+    private readonly record struct MonitorRow(
+        bool Local, string Id, string Title, string Subtitle, string Path, string Status, string Badge)
     {
-        StableId = $"local:{item.ItemId}",
-        Kind = ExplorerItemKind.LocalJob,
-        Title = item.JobName,
-        Subtitle = string.IsNullOrWhiteSpace(item.Elapsed) ? "本机" : $"本机 · {item.Elapsed}",
-        Path = item.InpPath,
-        EntityId = item.ItemId,
-        Status = item.Status,
-        Badge = item.Status,
-        IconGlyph = "\uE9D5",
-    };
+        public ExplorerItem ToItem() => new()
+        {
+            StableId = Local ? $"local:{Id}" : $"remote:{Id}",
+            Kind = Local ? ExplorerItemKind.LocalJob : ExplorerItemKind.RemoteJob,
+            Title = Title, Subtitle = Subtitle, Path = Path, EntityId = Id, Status = Status, Badge = Badge,
+            IconGlyph = Local ? "\uE9D5" : "\uE968",
+        };
+    }
 
-    private static ExplorerItem RemoteJobItem(RemoteJobOperationSnapshot operation) => new()
-    {
-        StableId = $"remote:{operation.OperationId}",
-        Kind = ExplorerItemKind.RemoteJob,
-        Title = operation.Request.JobName,
-        Subtitle = string.IsNullOrWhiteSpace(operation.WorkDirectory) ? "远端" : operation.WorkDirectory,
-        Path = operation.Request.InputPath,
-        EntityId = operation.OperationId,
-        Status = operation.Status,
-        Badge = $"{operation.Percent}%",
-        IconGlyph = "\uE968",
-    };
+    private static MonitorRow LocalJobItem(JobQueueItem item) => new(
+        true, item.ItemId, item.JobName,
+        string.IsNullOrWhiteSpace(item.Elapsed) ? "本机" : $"本机 · {item.Elapsed}",
+        item.InpPath, item.Status, item.Status);
+
+    private static MonitorRow RemoteJobItem(RemoteJobOperationSnapshot operation) => new(
+        false, operation.OperationId, operation.Request.JobName,
+        string.IsNullOrWhiteSpace(operation.WorkDirectory) ? "远端" : operation.WorkDirectory,
+        operation.Request.InputPath, operation.Status, $"{operation.Percent}%");
 
     private static bool IsActive(string status) => status is "运行中" or "正在启动" or "starting" or "running" or "cancelling";
 

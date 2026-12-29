@@ -21,7 +21,9 @@ try
     NewAttemptDiscardsPendingHistory();
     PostprocessAppendsAndGroupChangesRespectSelection();
     ExplicitJumpFlushesLatestGroup();
-    Console.WriteLine("14 runtime-log interaction behavior checks passed");
+    MetadataOnlyPreservesReading();
+    ChangingScopeRetiresPreviousLog();
+    Console.WriteLine("16 runtime-log interaction behavior checks passed");
     StaIncrementChecks.Run();
 }
 catch (Exception exception)
@@ -33,6 +35,28 @@ catch (Exception exception)
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static void MetadataOnlyPreservesReading()
+{
+    var state = new RuntimeLogUpdateState("");
+    state.SetSnapshot("local:A\n1", "old", false);
+    state.SetSnapshot("local:A\n1", "new", true);
+    Check(state.BeginRead("local:A\n1") is null && state.HasPendingText
+        && state.Flush(false)?.Text == "new", "Metadata must not discard the selected job's pending update.");
+}
+
+static void ChangingScopeRetiresPreviousLog()
+{
+    var state = new RuntimeLogUpdateState("");
+    state.SetSnapshot("local:A\n1", "local attempt 1", false);
+    state.SetSnapshot("local:A\n1", "pending from 1", true);
+    Check(state.BeginRead("local:A\n2") is { ResetView: true } && !state.HasPendingText,
+        "A new attempt must clear the previous attempt even while a selection is active.");
+    state.SetSnapshot("local:A\n2", "local attempt 2", false);
+    Check(state.BeginRead("remote:A") is { ResetView: true } && !state.LatestText.Contains("local")
+        && state.SetSnapshot("remote:A", "remote", false)?.Text == "remote",
+        "Changing source must not display a previous local job's log as remote output.");
 }
 
 static void UnchangedSnapshotsDoNotWrite()

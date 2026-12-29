@@ -259,4 +259,7 @@ public sealed class LocalJobRuntimeOperation
 
     [JsonPropertyName("logs")]
     public IReadOnlyList<string> Logs { get; init; } = [];
+
+    [JsonPropertyName("logsOmitted")]
+    public bool LogsOmitted { get; init; }
 }

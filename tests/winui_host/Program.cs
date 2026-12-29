@@ -184,14 +184,36 @@ try
         await ArchivePresentationChecks.RunApi(host, args[2]);
         return 0;
     }
-    if (args.Length == 3 && args[0] is "--queue-directories-api" or "--queue-poll-api" or "--remote-poll-api")
+    if (args.Length == 3 && args[0] is "--queue-directories-api" or "--queue-poll-api" or "--remote-poll-api" or "--overview-log-api")
     {
         var descriptor = JsonSerializer.Deserialize<ControlPlaneDescriptor>(await File.ReadAllTextAsync(args[1]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         await using var host = new ControlPlaneHost();
         SetField(host, "_descriptor", descriptor);
         SetField(host, "_descriptorPath", args[1]);
-        if (args[0] == "--remote-poll-api")
+        if (args[0] == "--overview-log-api")
+        {
+            try
+            {
+                var local = await host.GetLocalQueueRuntimeAsync(logFor: args[2]);
+                var remote = await host.ListRemoteJobsAsync(logFor: "");
+                if (local.Operations.Count != 2 || local.Operations.Single(x => x.ItemId == args[2]).Logs.Single() != "local-1"
+                    || !local.Operations.Single(x => x.ItemId != args[2]).LogsOmitted
+                    || remote.Operations.Count != 2 || remote.Operations.Any(x => !x.LogsOmitted || x.Logs.Count != 0))
+                    throw new Exception("Overview local selection leaked unrelated logs or lost the selected text.");
+                var chosen = remote.Operations.Single(x => x.Request.JobName == "remote1");
+                var next = await host.ListRemoteJobsAsync(logFor: chosen.OperationId);
+                var summary = await host.GetLocalQueueRuntimeAsync(logFor: "");
+                if (next.Operations.Single(x => !x.LogsOmitted).Logs.Single() != "remote-1"
+                    || summary.Operations.Any(x => !x.LogsOmitted || x.Logs.Count != 0))
+                    throw new Exception("Overview remote selection failed.");
+                if ((await host.GetLocalQueueRuntimeAsync()).Operations.Any(x => x.Logs.Count != 1)
+                    || (await host.ListRemoteJobsAsync()).Operations.Any(x => x.Logs.Count != 1))
+                    throw new Exception("Missing scope must still return full logs.");
+            }
+            finally { await host.DetachForCloseAsync(); }
+        }
+        else if (args[0] == "--remote-poll-api")
         {
             try
             {

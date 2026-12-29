@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         var revision = commands.QueueRevision;
         try
         {
-            var snapshot = await _controlPlane.GetLocalQueueRuntimeAsync(deferIfBusy: true);
+            var snapshot = await _controlPlane.GetLocalQueueRuntimeAsync(deferIfBusy: true, logFor: "");
             if (!snapshot.RefreshPending && !_windowClosed && commands.QueueObservationIsCurrent(revision))
                 commands.ApplyQueue(snapshot);
         }

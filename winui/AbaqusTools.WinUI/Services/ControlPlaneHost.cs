@@ -858,7 +858,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     public async Task<RemoteJobListResponse> ListRemoteJobsAsync(
         bool activeOnly = false,
         CancellationToken cancellationToken = default,
-        bool deferIfBusy = false)
+        bool deferIfBusy = false,
+        string? logFor = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -873,7 +874,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "远端作业列表",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy);
+            preferNoWait: deferIfBusy, logFor: logFor);
         if (response.SchemaVersion != 1 || (response.RefreshPending && !deferIfBusy))
         {
             throw new ControlPlaneException("控制面返回了无效的远端作业列表。");
@@ -1650,8 +1651,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     }
 
     public Task<LocalQueueRuntimeSnapshot> GetLocalQueueRuntimeAsync(
-        CancellationToken cancellationToken = default, bool deferIfBusy = false) =>
-        ReadLocalQueueAsync(null, [], [], cancellationToken, deferIfBusy);
+        CancellationToken cancellationToken = default, bool deferIfBusy = false, string? logFor = null) =>
+        ReadLocalQueueAsync(null, [], [], cancellationToken, deferIfBusy, logFor);
 
     internal async Task<LocalQueueRuntimeSnapshot> GetLocalQueueUpdateAsync(string revision,
         IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal)
@@ -1669,7 +1670,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
     private async Task<LocalQueueRuntimeSnapshot> ReadLocalQueueAsync(string? revision,
         IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal,
-        CancellationToken cancellationToken, bool deferIfBusy)
+        CancellationToken cancellationToken, bool deferIfBusy, string? logFor = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -1683,7 +1684,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "本机队列运行状态",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy);
+            preferNoWait: deferIfBusy, logFor: logFor);
         if (deferIfBusy && response.SchemaVersion == 1 && response.RefreshPending)
             return response;
         if (revision is not null)
@@ -2249,7 +2250,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         object? requestBody,
         string responseLabel,
         CancellationToken cancellationToken,
-        bool preferNoWait = false)
+        bool preferNoWait = false,
+        string? logFor = null)
     {
         if (requestBody is LocalJobDraftPreviewRequest or RemoteJobRequest
             || requestBody is JobQueueCommandRequest command && (command.Draft is not null
@@ -2267,6 +2269,9 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             request.Headers.Connection.Add("keep-alive");
         if (preferNoWait)
             request.Headers.Add("Prefer", "wait=0");
+        // Optional read preference. Older backends ignore it and return full snapshots.
+        if (logFor is not null)
+            request.Headers.Add("X-Abaqus-Log-For", logFor.Length == 0 ? "none" : "id=" + Uri.EscapeDataString(logFor));
         if (requestBody is not null)
         {
             request.Content = new ByteArrayContent(

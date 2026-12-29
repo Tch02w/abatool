@@ -1,5 +1,19 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 作业概览日志范围
+
+`GET /api/v1/local-queue-runtime` 和 `GET /api/v1/remote-jobs` 支持可选请求头 `X-Abaqus-Log-For`。沿用原鉴权。日志范围只控制返回字段，不改作业存储、远端详情接口或控制命令。
+
+|请求头值|响应|
+|---|---|
+|未发送|默认包含日志。本机按开始时间返回最近 100 条运行记录，另保留更早的活动记录。|
+|`none`|保留摘要，不传任何日志正文。|
+|`id=<标识>`|只给匹配项传日志。本机用 itemId，远端用 operationId。无匹配时只返回摘要。|
+
+指定范围时本机按队列顺序匹配 itemId 和 attemptId，已移除和上次运行的记录不参与。远端可同时指定 `activeOnly=true`。只有非空日志被省略时才返回 `"logsOmitted":true` 和 `"logs":[]`。客户端缺省按 false 处理，可读旧后台的响应。
+
+标识按 UTF-8 百分号编码，仅字母数字与 `_.~-` 可直接传输。重复头、空标识、非法编码、ASCII 控制字符或超过 4096 字符的值返回 HTTP 400 `INVALID_LOG_SCOPE`。本机不能同时指定 `afterRevision` 和日志范围，混用返回 400 `INVALID_QUERY`。支持 `Prefer: wait=0`，收到 `refreshPending` 时保留已有快照。
+
 ## 结构读取阶段
 
 `odb.postprocess.scan` 的运行中快照可附带 `progress.scanDetail`。它描述来源检查、缓存处理或最终发布等瞬时工作，可能随轮询变化，不能代替行游标、状态或完成数。字段缺失时使用现有的每行进度或 `progress.phase`。后台保留原始带时间戳的日志及 `SCAN_*` 事件，WinUI 在展示时翻译识别的行。

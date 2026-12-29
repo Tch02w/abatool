@@ -22,6 +22,8 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
     private LocalQueueRuntimeSnapshot? _runtime;
     private RemoteJobListResponse? _remoteJobs;
     private bool _loading;
+    private string? _requestedLogKey;
+    private bool _logRefreshPending;
     private bool _updatingJobSelector;
     private bool _applyingLogText;
     private bool _logPointerDown;
@@ -112,6 +114,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
     private void OnPageUnloaded(object sender, RoutedEventArgs e)
     {
         _refreshTimer.Stop();
+        _logRefreshPending = false;
         _snapshotRequest++;
         _jobViewRevision++;
         _logPointerDown = false;
@@ -135,10 +138,13 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
 
         _loading = true;
         var request = ++_snapshotRequest;
+        _requestedLogKey = _currentEntry?.Key;
         try
         {
-            var localTask = App.Current.ControlPlane.GetLocalQueueRuntimeAsync(deferIfBusy: deferIfBusy);
-            var remoteTask = App.Current.ControlPlane.ListRemoteJobsAsync(deferIfBusy: deferIfBusy);
+            var localTask = App.Current.ControlPlane.GetLocalQueueRuntimeAsync(
+                deferIfBusy: deferIfBusy, logFor: _currentEntry?.LocalItem?.ItemId ?? "");
+            var remoteTask = App.Current.ControlPlane.ListRemoteJobsAsync(
+                deferIfBusy: deferIfBusy, logFor: _currentEntry?.RemoteOperation?.OperationId ?? "");
             await Task.WhenAll(localTask, remoteTask);
             if (!IsLoaded || request != _snapshotRequest)
             {
@@ -188,7 +194,33 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         finally
         {
             _loading = false;
+            if (_logRefreshPending && _requestedLogKey != _currentEntry?.Key)
+                QueueSelectedLogRefresh();
+            _logRefreshPending = false;
         }
+    }
+
+    private void ReadSelectedLog(string jobKey)
+    {
+        ApplyRuntimeLogUpdate(_runtimeLog.BeginRead(jobKey));
+        if (_loading)
+        {
+            _logRefreshPending = true;
+            return;
+        }
+        QueueSelectedLogRefresh();
+    }
+
+    private void QueueSelectedLogRefresh()
+    {
+        var revision = _jobViewRevision;
+        var request = _snapshotRequest;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsLoaded && request == _snapshotRequest && revision == _jobViewRevision && _currentEntry is not null
+                && !App.Current.Session.IsClosing && !_loading)
+                _ = RefreshAsync(deferIfBusy: true);
+        });
     }
 
     private JobOverviewEntry? EntryForChoice() => JobSelector.SelectedItem is JobOverviewChoice choice
@@ -262,6 +294,10 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
 
     private void SelectExplorerItem(ExplorerItem item) => SelectJob(item.StableId);
 
+    private LocalJobRuntimeOperation? CurrentRun(JobQueueItem? item) =>
+        item is null ? null : _runtime?.Operations.FirstOrDefault(
+            run => run.ItemId == item.ItemId && run.AttemptId == item.AttemptId);
+
     private void ApplyJob(JobOverviewEntry? entry)
     {
         if (!string.Equals(_currentEntry?.Key, entry?.Key, StringComparison.Ordinal))
@@ -274,10 +310,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         if (item is null) StaIncrementsButton.IsChecked = false;
         UpdateStaView();
         var remote = entry?.RemoteOperation;
-        var operation = item is null
-            ? null
-            : _runtime?.Operations.FirstOrDefault(
-                entry => string.Equals(entry.ItemId, item.ItemId, StringComparison.Ordinal));
+        var operation = CurrentRun(item);
         if (entry is null)
         {
             CurrentJobTitleText.Text = "Job: 未选择";
@@ -334,7 +367,10 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         RestartDependencyText.Text = string.IsNullOrWhiteSpace(item.OldjobName)
             ? "无"
             : item.OldjobName;
-        UpdateRuntimeLog($"{entry.Key}\n{item.AttemptId}", BuildRuntimeLog(item, operation));
+        if (operation?.LogsOmitted == true)
+            ReadSelectedLog($"{entry.Key}\n{item.AttemptId}");
+        else
+            UpdateRuntimeLog($"{entry.Key}\n{item.AttemptId}", BuildRuntimeLog(item, operation));
         PauseResumeButton.Content = operation?.Paused is true ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation?.Active is true && !operation.IsArchiving;
         TerminateButton.Content = operation?.IsArchiving is true ? "取消归档" : "终止";
@@ -378,9 +414,12 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         RestartDependencyText.Text = operation.Request.InputMode == "upload"
             ? "本机文件上传"
             : "服务器现有文件";
-        UpdateRuntimeLog($"remote:{operation.OperationId}", operation.Logs.Count == 0
-            ? $"阶段：{operation.Phase}\r\n状态：{operation.Status}"
-            : string.Join("\r\n", operation.Logs));
+        if (operation.LogsOmitted)
+            ReadSelectedLog($"remote:{operation.OperationId}");
+        else
+            UpdateRuntimeLog($"remote:{operation.OperationId}", operation.Logs.Count == 0
+                ? $"阶段：{operation.Phase}\r\n状态：{operation.Status}"
+                : string.Join("\r\n", operation.Logs));
         PauseResumeButton.Content = operation.Paused ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation.CanPauseResume;
         TerminateButton.IsEnabled = operation.CanTerminate;
@@ -643,8 +682,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         {
             return;
         }
-        var operation = _runtime?.Operations.FirstOrDefault(
-            entry => string.Equals(entry.ItemId, currentJob.ItemId, StringComparison.Ordinal));
+        var operation = CurrentRun(currentJob);
         if (operation?.Active is not true)
         {
             return;
@@ -712,7 +750,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             return;
         }
         var jobName = remote?.Request.JobName ?? currentJob?.JobName ?? "作业";
-        var localOperation = remote is null ? _runtime?.Operations.FirstOrDefault(x => x.ItemId == currentJob?.ItemId) : null;
+        var localOperation = CurrentRun(currentJob);
         var archiving = localOperation?.IsArchiving is true;
         if (remote is { CanTerminate: false }) return;
         if (archiving && (_cancellingArchive is not null || localOperation!.Phase != "archiving")) return;

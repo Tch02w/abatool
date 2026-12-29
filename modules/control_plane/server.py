@@ -17,7 +17,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .compatibility import (
@@ -328,7 +328,10 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             if target.path == "/api/v1/local-queue-runtime":
                 wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
                 after = None
+                log_for = self._log_scope()
                 if target.query:
+                    if log_for is not None:
+                        raise ApiProblem(400, "INVALID_QUERY", "队列增量请求不包含运行日志")
                     query = parse_qs(target.query, keep_blank_values=True)
                     values = query.get("afterRevision", [])
                     if (set(query) != {"afterRevision"} or len(values) != 1
@@ -336,8 +339,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                         raise ApiProblem(400, "INVALID_QUERY", "作业队列修订号无效")
                     after = values[0]
                 manager = self.context.local_queue_runtime
-                snapshot = (manager.snapshot(wait=wait) if after is None
-                            else manager.snapshot(wait=wait, after_revision=after))
+                snapshot = manager.snapshot(wait=wait, after_revision=after, log_for=log_for)
                 self._send_json(
                     HTTPStatus.OK,
                     snapshot if snapshot is not None else {"schemaVersion": SCHEMA_VERSION, "refreshPending": True},
@@ -377,7 +379,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 active_only = self._parse_active_only(target.query, "远端作业列表")
                 wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
                 operations = self.context.remote_job_manager.list_snapshots(
-                    active_only=active_only, wait=wait
+                    active_only=active_only, wait=wait, log_for=self._log_scope()
                 )
                 if operations is None:
                     result = {"schemaVersion": SCHEMA_VERSION, "refreshPending": True}
@@ -1103,6 +1105,24 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             },
             trace_id,
         )
+
+    def _log_scope(self) -> str | None:
+        """Missing header preserves full history for older clients. Empty means metadata only."""
+        values = self.headers.get_all("X-Abaqus-Log-For", [])
+        if not values:
+            return None
+        if values == ["none"]:
+            return ""
+        if len(values) == 1 and len(values[0]) <= 4096:
+            match = re.fullmatch(r"id=((?:[a-zA-Z0-9_.~-]|%[0-9a-fA-F]{2})+)", values[0])
+            if match:
+                try:
+                    key = unquote(match[1], errors="strict")
+                except UnicodeDecodeError:
+                    key = ""
+                if key and not any(ord(c) < 32 or ord(c) == 127 for c in key):
+                    return key
+        raise ApiProblem(400, "INVALID_LOG_SCOPE", "运行日志选择标识无效")
 
     @staticmethod
     def _parse_active_only(raw_query: str, label: str) -> bool:

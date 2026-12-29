@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 概览按作业读取日志
+
+[回归和测量](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览日志接续点)已完成，待干净包验证选区、切换和安装升级。
+
 ## 资源节点定位与局部刷新
 
 [资源页](ACTIVE_TASKS/TASK-004-ui-interaction.md#多节点接续点)在 14da635 通过 108 项回归、164 项原生控件检查、[40 个隔离配置的三屏定位与刷新](../06-testing/VALIDATION.md#14da635-多节点定位与三屏刷新)及[独立标识安装升级](../05-development/INSTALLATION.md#开发机候选包-14da635)。仅一个回环 SSH 连接。三屏均为 96 DPI，混合 DPI 和物理网络中断待验。

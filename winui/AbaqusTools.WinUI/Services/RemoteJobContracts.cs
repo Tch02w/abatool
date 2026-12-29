@@ -111,6 +111,9 @@ public sealed class RemoteJobOperationSnapshot
     [JsonPropertyName("logs")]
     public IReadOnlyList<string> Logs { get; init; } = [];
 
+    [JsonPropertyName("logsOmitted")]
+    public bool LogsOmitted { get; init; }
+
     [JsonPropertyName("files")]
     public IReadOnlyDictionary<string, string> Files { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);

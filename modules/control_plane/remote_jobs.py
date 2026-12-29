@@ -402,14 +402,14 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             return dict(operation.server_identity)
 
     def list_snapshots(
-        self, *, active_only: bool = False, wait: bool = True
+        self, *, active_only: bool = False, wait: bool = True, log_for: str | None = None,
     ) -> list[dict[str, Any]] | None:
         if not self._lock.acquire(blocking=wait):
             return None
         try:
             self._check_history()
             return [
-                self._snapshot_locked(operation)
+                self._snapshot_locked(operation, include_logs=log_for is None or log_for == operation.operation_id)
                 for operation in reversed(tuple(self._operations.values()))
                 if operation.tracking_state != "withdrawn" and (not active_only or operation.status not in TERMINAL_STATUSES)
             ]
@@ -858,7 +858,7 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         operation.log_tails[source] = tail
 
     @staticmethod
-    def _snapshot_locked(operation: RemoteJobOperation) -> dict[str, Any]:
+    def _snapshot_locked(operation: RemoteJobOperation, *, include_logs: bool = True) -> dict[str, Any]:
         return {
             "schemaVersion": SCHEMA_VERSION,
             "operationId": operation.operation_id,
@@ -885,7 +885,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             "workDirectory": operation.work_directory,
             "processId": operation.process_id,
             "paused": operation.paused,
-            "logs": list(operation.logs),
+            "logs": list(operation.logs) if include_logs else [],
+            **({"logsOmitted": True} if operation.logs and not include_logs else {}),
             "files": dict(operation.files),
             "error": operation.error,
             "eventCursor": operation.event_cursor,

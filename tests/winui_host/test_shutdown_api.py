@@ -24,6 +24,36 @@ from tests.control_plane.test_remote_servers_api import command, profile_payload
 from tests.control_plane.test_remote_transfers_api import FakeRemoteManager, _connect
 
 
+def test_overview_log_scope_through_native_client(tmp_path, close_client):
+    from modules.control_plane.local_queue_runtime import LocalJobProcessController, _RuntimeRecord
+    from modules.control_plane.remote_jobs import RemoteJobOperation, RemoteJobRequest
+    from modules.submitter.queue_store import save_joblist_state
+    from tests.control_plane.test_restart_dependency_edits import job
+
+    items = [job(tmp_path, f"local{i}") for i in range(2)]
+    items[1].item_id = "历史 1/+%"
+    save_joblist_state([], items, tmp_path / "joblist.json")
+    with running_control_plane(tmp_path) as runtime:
+        local, remote = runtime.local_queue_runtime, runtime.remote_job_manager
+        for i, item in enumerate(items):
+            with local._lock:
+                local._runs[item.item_id] = _RuntimeRecord(
+                    item.item_id, item.job_name, LocalJobProcessController(),
+                    finished_at="2026-12-02T00:00:00Z", logs=[f"local-{i}"],
+                )
+            op = RemoteJobOperation(
+                RemoteJobRequest(str(i), f"remote{i}", "upload", "case.inp", "", "", 1, "90%", False),
+                status="succeeded", tracking_state="finished", logs=[f"remote-{i}"],
+            )
+            with remote._lock:
+                remote._operations[op.operation_id] = op
+        run = subprocess.run(
+            ["dotnet", str(close_client), "--overview-log-api", str(runtime.descriptor_path), items[1].item_id],
+            capture_output=True, timeout=35, check=False,
+        )
+        assert run.returncode == 0, (run.stdout, run.stderr)
+
+
 def test_native_client_downloads_history_output_from_its_own_server(tmp_path, close_client):
     remote = OutputServers()
     with running_control_plane(tmp_path, remote_manager=remote, server_profiles_path=tmp_path / "profiles.json") as runtime:

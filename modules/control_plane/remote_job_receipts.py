@@ -47,6 +47,13 @@ def start_identity(receipt: dict, operation_id: str) -> tuple[int, str]:
     return pid, ticks
 
 
+def valid_history(receipt: dict, signature: str) -> bool:
+    history = receipt.get("history")
+    return (receipt.get("history_signature") == signature and isinstance(history, dict)
+            and all(key in ("error", "terminated", "completed") and source in ("sta", "log", "dat", "msg")
+                    for key, source in history.items()))
+
+
 def valid_status(receipt: dict) -> bool:
     return (all(type(receipt.get(key)) is bool for key in ("probe_complete", "process_active", "lock_exists"))
             and isinstance(receipt.get("output_signature"), str) and bool(receipt["output_signature"].strip())

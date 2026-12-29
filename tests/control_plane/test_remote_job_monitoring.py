@@ -134,7 +134,7 @@ def test_monitor_keeps_guard_active_and_only_appends_new_remote_log_lines():
     live = sample()
     live.update(process_active=True, sta_tail="1\n2\nTHE ANALYSIS HAS COMPLETED SUCCESSFULLY")
     done = dict(live, process_active=False)
-    sequence = iter([live, live, done, done, done])
+    sequence = iter([live, live, done, done, {"history_signature": "sta:1", "history": {}}, done])
     calls = []
 
     class NoWait:

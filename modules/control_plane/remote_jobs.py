@@ -723,6 +723,20 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         while True:
             if self._stop_event.is_set():
                 return
+            # Request a server-side check only on the third inactive probe.
+            # A short run can write a fatal diagnostic and push it past all
+            # four rolling tails before the first monitor poll.
+            history_receipt = None
+            if operation.completion.stable_inactive_polls == 2:
+                history_receipt = self._run_json_script(
+                    _history_probe(),
+                    {"work_directory": operation.work_directory, "job_name": operation.request.job_name},
+                    expected_profile=operation.server_identity or None,
+                )
+                if self._stop_event.is_set():
+                    return
+            # Check the original process, lock and all output signatures again
+            # after the history read. Never use a marker for a different snapshot.
             snapshot = self._run_json_script(
                 _job_status_script(),
                 {
@@ -734,9 +748,17 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                 },
                 expected_profile=operation.server_identity or None,
             )
+            history = {}
             if not receipts.valid_status(snapshot):
                 # Incomplete probes cannot authorize a control or count as completion evidence.
                 snapshot = {"probe_complete": False}
+            elif (history_receipt is not None and snapshot["probe_complete"]
+                  and not snapshot["process_active"] and not snapshot["lock_exists"]
+                  and snapshot["output_signature"] == operation.completion.signature):
+                if receipts.valid_history(history_receipt, operation.completion.signature):
+                    history = history_receipt["history"]
+                else:
+                    snapshot = {"probe_complete": False}
             # A lost terminate acknowledgement must not make us resend control
             # forever after the original job has already ended.
             if (operation.cancel_event.is_set() and not terminate_sent and snapshot.get("probe_complete") is True
@@ -753,13 +775,21 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                     self._merge_log_tail_locked(operation, str(snapshot.get(source + "_tail") or ""), source)
                 status, phase, error = operation.completion.observe(snapshot,
                     job_name=operation.request.job_name, datacheck=operation.request.datacheck,
-                    cancelling=operation.cancel_event.is_set(), paused=operation.paused)
+                    cancelling=operation.cancel_event.is_set(), paused=operation.paused, history=history)
                 operation.status = CANCELLING if operation.cancel_event.is_set() and status == RUNNING else status
                 operation.phase = (self._cancel_phase(operation)
                                    if operation.status == CANCELLING and tracking_state == "unverified" else phase)
                 operation.updated_at = utc_now_text()
                 operation.version += 1
                 if status in TERMINAL_STATUSES:
+                    if status == SUCCEEDED:
+                        marker, label = "completed", "完成"
+                    elif operation.completion.error_seen:
+                        marker, label = "error", "错误"
+                    else:
+                        marker, label = "terminated", "终止"
+                    if marker in history:
+                        self._append_log_locked(operation, f"远端输出复核 · {history[marker].upper()} 检出{label}标记")
                     operation.tracking_state = "finished"
                     operation.percent = 100 if status == SUCCEEDED else min(operation.percent, 99)
                     operation.error = {"code": error, "message": phase} if error else None
@@ -978,11 +1008,25 @@ $existing|ConvertTo-Json -Compress
 """
 
 
+# Windows PowerShell may return no item *and* no exception for a missing
+# literal path below a directory containing brackets. Only file-not-found
+# means absent. A missing parent, denied access and a race are inconclusive.
+_JOB_FILE = r"""
+function Get-JobFile($path) {
+    try { $null=[IO.File]::GetAttributes($path) }
+    catch [IO.FileNotFoundException] { return $null }
+    $file=[IO.FileInfo]::new($path)
+    if (!$file.Exists) { throw 'Unreadable job output' }
+    return $file
+}
+"""
+
+
 def _job_status_script() -> str:
-    return r"""
+    return _JOB_FILE + r"""
 $job=[string]$config.job_name
 $work=[string]$config.work_directory
-$complete=$true
+$complete=[IO.Directory]::Exists($work)
 if ([string]$config.operation_id) {
     try {
         $receipt=Get-Content -LiteralPath (Join-Path $work '.abaqus-tools-launch.json') -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -1004,10 +1048,8 @@ else {
         if ($_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId*') { $complete=$false }
     }
 }
-try { $directory=Get-Item -LiteralPath $work -ErrorAction Stop; if (-not $directory.PSIsContainer) { $complete=$false } }
+try { $locked=$null -ne (Get-JobFile (Join-Path $work ($job+'.lck'))) }
 catch { $complete=$false }
-try { $null=Get-Item -LiteralPath (Join-Path $work ($job+'.lck')) -ErrorAction Stop; $locked=$true }
-catch { if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { $complete=$false } }
 $tails=@{}
 $signatures=@()
 foreach ($extension in @('sta','log','dat','msg')) {
@@ -1015,22 +1057,54 @@ foreach ($extension in @('sta','log','dat','msg')) {
     $tail=''
     $signature=$extension+':missing'
     try {
-        $before=Get-Item -LiteralPath $path -ErrorAction Stop
-        $tail=(Get-Content -LiteralPath $path -Tail 80 -ErrorAction Stop) -join "`n"
-        $after=Get-Item -LiteralPath $path -ErrorAction Stop
-        $signature=$extension+':'+$after.Length+':'+$after.LastWriteTimeUtc.Ticks
-        if ($before.Length -ne $after.Length -or $before.LastWriteTimeUtc.Ticks -ne $after.LastWriteTimeUtc.Ticks) { $complete=$false }
-    } catch {
-        if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { $complete=$false }
-        elseif ($null -ne $before) { $complete=$false }
-    }
-    $before=$null
+        $before=Get-JobFile $path
+        if ($before) {
+            $tail=(Get-Content -LiteralPath $path -Tail 80 -ErrorAction Stop) -join "`n"
+            $after=Get-JobFile $path
+            $signature=$extension+':'+$after.Length+':'+$after.LastWriteTimeUtc.Ticks
+            if (!$after -or $before.Length -ne $after.Length -or $before.LastWriteTimeUtc.Ticks -ne $after.LastWriteTimeUtc.Ticks) { $complete=$false }
+        }
+    } catch { $complete=$false }
     $tails[$extension]=$tail
     $signatures+=$signature
 }
 [ordered]@{ process_active=$active; lock_exists=$locked; probe_complete=$complete;
     output_signature=($signatures -join '|'); sta_tail=$tails.sta; log_tail=$tails.log;
     dat_tail=$tails.dat; msg_tail=$tails.msg } | ConvertTo-Json -Compress
+"""
+
+
+def _history_probe() -> str:
+    # Separate command to stay within Windows command length limits. Stream
+    # locally on the server, returning at most one source per marker.
+    return _JOB_FILE + r"""
+$job=[string]$config.job_name
+$name=[regex]::Escape($job)
+$markers="^\s*(?:(?<error>\*\*\*ERROR\b|(?:ABAQUS )?ERROR:|ABAQUS/\w+ EXITED WITH ERRORS?\b|THE ANALYSIS HAS NOT BEEN COMPLETED\b)|(?<terminated>THE ANALYSIS HAS BEEN TERMINATED\b|ABAQUS JOB $name TERMINATED\s*$)|(?<completed>THE ANALYSIS HAS (?:BEEN )?COMPLETED SUCCESSFULLY\.?\s*$|ABAQUS JOB $name COMPLETED\s*$))"
+$signatures=@()
+$history=@{}
+foreach ($extension in 'sta','log','dat','msg') {
+    $path=Join-Path $config.work_directory ($job+'.'+$extension)
+    try {
+        $file=Get-JobFile $path
+        if (!$file) {
+            $signatures+=$extension+':missing'
+            continue
+        }
+        $signatures+=$extension+':'+$file.Length+':'+$file.LastWriteTimeUtc.Ticks
+        Select-String -LiteralPath $path -Pattern $markers -ErrorAction Stop | ForEach-Object {
+            foreach ($kind in 'error','terminated','completed') {
+                if ($_.Matches[0].Groups[$kind].Success -and !$history.ContainsKey($kind)) {
+                    $history[$kind]=$extension
+                }
+            }
+        }
+    } catch {
+        $history=$null
+        break
+    }
+}
+[ordered]@{ history_signature=($signatures -join '|'); history=$history } | ConvertTo-Json -Compress
 """
 
 

@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 远端长日志结束确认
+
+用项目隔离配置和真实 Windows PowerShell、SSH、SFTP 回环复现。MSG 中 `***ERROR` 后写 240 行，LOG 输出本作业完成。修复前返回 succeeded，见 `GPTWork/remote-evidence-1230/before/test.log`。现在返回 failed 和 ABAQUS_REMOTE_ERROR，记录 MSG 来源。仅测试启动脚本，未提交求解。[结束复核机制](../../03-features/REMOTE_JOBS.md#完成证据)。
+
+第一版将复核并入第三次状态脚本，长路径下命令过长，断线测试的轮询计数也被改变（`first/test.log`）。改为两条独立命令，最终仍验证启动身份、锁和全部输出签名。补测发现 PowerShell 在含方括号目录下查询缺失文件可能返回空值（`history/test.log`），改用文件属性明确区分缺失与读取失败。
+
+过程目录 `GPTWork/remote-evidence-1230`。综合回归 267 项通过（`regression/result.xml`）。文件存在判断调整后再次执行远端证据、状态探测、回环及断线专项，40 项全部通过（`end-check/result.xml`）。64 MiB 模拟 MSG 含开头错误及 524,288 行后续输出，LOG 完成行后另有 180 行。Windows PowerShell 本地单次补查 1.03 秒，响应 153 字节。前后两次普通探测分别为 0.535、0.386 秒，响应均为 11,185 字节，见 `cleanBench/measured.json`。该项含进程启动时间，未计入远端网络。
+
+下一步用干净目录包验证长日志冲突在原生窗口中的显示和退出，真实服务器物理断网及远端求解器仍待现场验证。
+
 ## 远端终止记录与重连
 
 [功能与状态](../../03-features/REMOTE_JOBS.md#远端终止请求与重连) · [用户操作](../../repowiki/user-guide.md#断线后怎样终止远端作业)

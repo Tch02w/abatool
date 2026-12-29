@@ -40,6 +40,8 @@ class RecoverableRemote(FakeRemoteManager):
                 self.lose_ack = False
                 raise RemoteConnectionError("start acknowledgement lost")
             return result
+        if "history_signature=" in script:
+            return json.dumps({"history_signature": "stable", "history": {}})
         if "process_active=$active" in script:
             self.probes += 1
             if self.fail_probe:

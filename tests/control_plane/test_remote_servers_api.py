@@ -94,6 +94,8 @@ class FakeRemoteManager:
             return json.dumps(result)
         if "$existing|ConvertTo-Json -Compress" in script:
             return json.dumps(self.receipts.get(config["work_directory"], {"state": "unknown"}))
+        if "history_signature=" in script:
+            return json.dumps({"history_signature": "sta:stable", "history": {}})
         if "process_active=$active" in script:
             return json.dumps(
                 {

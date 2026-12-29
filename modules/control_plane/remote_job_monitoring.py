@@ -29,15 +29,16 @@ class RemoteCompletionState:
     error_seen: bool = False
     termination_seen: bool = False
 
-    def observe(self, snapshot, *, job_name, datacheck=False, cancelling=False, paused=False):
+    def observe(self, snapshot, *, job_name, datacheck=False, cancelling=False, paused=False, history=None):
         text = "\n".join(str(snapshot.get(key) or "") for key in
                          ("sta_tail", "log_tail", "dat_tail", "msg_tail")).upper()
-        self.error_seen |= any(marker in text for marker in FATAL_MARKERS)
-        self.termination_seen |= any(marker in text for marker in JOB_TERMINATION_MARKERS) or any(
+        history = history or {}
+        self.error_seen |= "error" in history or any(marker in text for marker in FATAL_MARKERS)
+        self.termination_seen |= "terminated" in history or any(marker in text for marker in JOB_TERMINATION_MARKERS) or any(
             line.strip() == f"ABAQUS JOB {job_name.upper()} TERMINATED" for line in text.splitlines())
         # A datacheck normally has no successful-analysis STA. Its job-specific
         # completion line is accepted; merely exiting or finishing pre.exe is not.
-        complete = any(marker in text for marker in COMPLETE_MARKERS) or any(
+        complete = "completed" in history or any(marker in text for marker in COMPLETE_MARKERS) or any(
             line.strip() == f"ABAQUS JOB {job_name.upper()} COMPLETED" for line in text.splitlines())
         signature = snapshot.get("output_signature")
         readable = (snapshot.get("probe_complete") is True and isinstance(signature, str) and bool(signature)

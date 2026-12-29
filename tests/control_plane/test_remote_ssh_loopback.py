@@ -166,6 +166,7 @@ class _OneJob(paramiko.ServerInterface):
                     jobs._control_job_script(), abaqus_command=str(self.launcher), work_directory=work,
                     job_name="case", action="terminate", operation_id=self.oid,
                 )
+            known["confirm"] = _command_for(jobs._history_probe(), work_directory=work, job_name="case")
             known["status"] = _command_for(
                 jobs._job_status_script(), work_directory=work, job_name="case",
                 process_id=receipt["process_id"], process_start_ticks=receipt["process_start_ticks"],
@@ -247,6 +248,32 @@ def _endpoint(root, drop_ack):
                 raise server.failure
 
 
+def test_remote_completion_rejects_fatal_before_rolling_tail(tmp_path):
+    root = tmp_path.resolve()
+    if root.drive.upper() == "C:" or not root.is_relative_to(Path(__file__).resolve().parents[2] / "GPTWork"):
+        pytest.skip("Requires a non-C: project GPTWork basetemp")
+    with _endpoint(root, False) as server, running_control_plane(root, remote_manager=RemoteConnectionManager()) as runtime:
+        server.launcher.write_text(
+            '@echo off\necho ***ERROR: input rejected>case.msg\n'
+            'for /L %%n in (1,1,240) do @echo detail %%n>>case.msg\n'
+            'echo Abaqus JOB case COMPLETED>case.log\n', encoding="ascii",
+        )
+        reply = api_request(runtime, "/api/v1/remote-server-commands", method="POST", timeout=25,
+                            payload=command("connect", profile=server.profile,
+                                            credentials={"password": server.password}, saveProfile=False))
+        assert reply[0] == 200
+        oid = create(runtime, request_for(server.source))
+        server.set_job(oid)
+        wait_for(lambda: view(runtime, oid)["status"] in {"succeeded", "failed"}, seconds=35)
+        result = view(runtime, oid)
+        assert result["status"] == "failed"
+        assert result["error"]["code"] == "ABAQUS_REMOTE_ERROR"
+        assert any("MSG" in line and "错误" in line for line in result["logs"])
+        assert "detail 240" in result["logs"] and "detail 1" not in result["logs"]
+        assert server.events.count("confirm") == 1
+        assert server.events.count("launch") == 1
+
+
 @pytest.mark.parametrize("drop_ack", [False, True], ids=["normal", "lost-launch-ack"])
 def test_remote_receipts_over_pinned_ssh_and_sftp(tmp_path, drop_ack):
     root = tmp_path.resolve()
@@ -299,6 +326,7 @@ def test_remote_receipts_over_pinned_ssh_and_sftp(tmp_path, drop_ack):
         assert server.events.count("recover") == int(drop_ack)
         assert server.events.count("snapshot") == 1 + int(drop_ack)
         assert server.events.count("status") >= 2
+        assert server.events.count("confirm") == 1
         proof = {
             "status": result["status"], "operationId": oid, "processId": result["processId"], "dropAck": drop_ack,
             "events": server.events, "sameInput": True, "pinned": True, "launchCount": 1, "safeToStop": True,
@@ -361,6 +389,7 @@ def test_monitor_disconnect_offline_cancel_restart_and_lost_control_ack(tmp_path
             assert runtime.remote_job_manager.prepare_shutdown(reserve=False)["safeToStop"]
             assert server.receipt.read_bytes() == receipt
             assert server.events.count("status") >= 5
+            assert server.events.count("confirm") == 1
             assert server.events.count("snapshot") == 3 and "recover" not in server.events
             for event in ("workspace", "upload", "launch", "terminate"):
                 assert server.events.count(event) == 1

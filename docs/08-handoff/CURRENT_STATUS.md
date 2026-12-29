@@ -2,7 +2,7 @@
 
 ## 自选工程表按帧读取
 
-开发机[两种模型与三种选帧](../06-testing/VALIDATION.md#自选工程表按帧对照)完成。仅自选截面、纵筋工程表时，数值任务按需回读原始帧，预扫描、原始历程和动画的时间范围不变。后续见[原生验收与交接](ACTIVE_TASKS/TASK-002-migration.md#自选工程表按帧计算)。
+开发机[两种模型与三种选帧](../06-testing/VALIDATION.md#自选工程表按帧对照)完成。仅自选截面、纵筋工程表时，数值任务按需回读原始帧，预扫描、原始历程和动画的时间范围不变。组合回归 1,244 项通过。[a50e9ce 原生窗口](../06-testing/VALIDATION.md#a50e9ce-自选工程表原生复验)和[开发机安装升级](../05-development/INSTALLATION.md#开发机候选包-a50e9ce)已验证。见[交接](ACTIVE_TASKS/TASK-002-migration.md#自选工程表按帧计算)。
 
 ## 100 截面数值提取
 

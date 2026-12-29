@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 a50e9ce
+
+2026-12-30，源码 `a50e9ce438c230534e6556cba31749f32ce01a87`，构建时工作树干净。目录 `GPTWork/release-win-x64-204959ba2052/AbaqusTools`，清单 SHA-256 为 `b72beee2ea2a204a63656f65855b736b7dd188cdaccbcd9d69d18cffc07a3c96`。已复查 1,706 个文件、24 个 Abaqus 脚本和随附后处理 Wiki。回执为 `GPTWork/mixed-scan-1230/bundle-final-verification.json`。见[原生窗口实测](../06-testing/VALIDATION.md#a50e9ce-自选工程表原生复验)和[安装检查](INSTALLATION.md#开发机候选包-a50e9ce)。
+
 ## 开发机候选包 86f78a0
 
 2026-12-30，干净提交 `86f78a0c745ccccdc847cf6addd7342d8fc285ac` 生成 `GPTWork/release-win-x64-994c2dd70357/AbaqusTools`。清单 SHA-256 为 `57deecbcb73236d82e2a0924cd5376ebef614e22975ac164861f806dbd7df08d`。已核对 1,706 个文件、24 份 Abaqus 脚本和随包后处理 Wiki。回执为 `GPTWork/cut-viewport-1230/bundle-final-verification.json`。已验证[原生输出](../06-testing/VALIDATION.md#86f78a0-原生出图与截面复验)及[独立标识升级](INSTALLATION.md#开发机候选包-86f78a0)。

@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+[a50e9ce 自选工程表](VALIDATION.md#a50e9ce-自选工程表原生复验)已核对八页入口、本机行稳定性、两批导出、上版图表和 100 个截面。见[真实模型分项对照](VALIDATION.md#自选工程表按帧对照)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-a50e9ce)。验收范围限开发机。
+
 Abaqus 2025 [全程截面提取](VALIDATION.md#全程截面报告与后台刷新)已核对两个模型的 13,800 行报告。其他版本和其他截面数继续照常刷新。[86f78a0 两批原生导出](VALIDATION.md#86f78a0-原生出图与截面复验)与[独立测试标识升级](../05-development/INSTALLATION.md#开发机候选包-86f78a0)通过。
 
 [fecf3eb 原生有筋模型](VALIDATION.md#fecf3eb-原生纵筋导出)已在开发机完成六项数据、纵筋静图、位移动画和仅数据切换。[独立标识安装检查](../05-development/INSTALLATION.md#开发机候选包-fecf3eb)通过，未替代净机验证。

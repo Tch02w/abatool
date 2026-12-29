@@ -8,7 +8,9 @@
 
 ### 本次准确续接点
 
-三批正式入口检查通过，`modes/verified.json` 记录单独纵筋、轴力和分担、缓存复用。后处理、并发、控制面、原生界面契约等组合回归 `ms-regression/test.log` 1,244 项通过，`ms-docs/test.log` 文档导航与构建契约 76 项通过。七个 Python 文件与 8b07f84 逐文件比较没有新增 Ruff 报告，原有 67 项保留，见 `lint-check.json`。下一步核对目录包源码版本。独立桌面用六项数据、纵筋静图和位移动画，后续仅提取数据，对照 86f78a0 的数值和图像。
+三批正式入口检查通过，`modes/verified.json` 记录单独纵筋、轴力和分担、缓存复用。后处理、并发、控制面、原生界面契约等组合回归 `ms-regression/test.log` 1,244 项通过，`ms-docs/test.log` 文档导航与构建契约 76 项通过。七个 Python 文件与 8b07f84 逐文件比较没有新增 Ruff 报告，原有 67 项保留，见 `lint-check.json`。已用干净提交 a50e9ce 构建[自包含包](../../05-development/RELEASE.md#开发机候选包-a50e9ce)。[两批原生导出和截面复核](../../06-testing/VALIDATION.md#a50e9ce-自选工程表原生复验)与[九项隔离安装检查](../../05-development/INSTALLATION.md#开发机候选包-a50e9ce)通过。原生输出在 `GPTWork/mixed-scan-1230/native-new-89dbf25b`，本轮进程均已退出。257 个过程脚本及测试副本按摘要迁至 `GPTWork/Temp/mixed-scan-1230-tools`，清单为 `test-tools.json`。未移动 ODB。未部署正式版。
+
+继续优化时，先在同一批隔离副本上测量首次预扫描中帧和场目录读取，以及多模型 CAE 进程复用的成本。维持初扫的原始场检查。当前验收仅覆盖开发机，独立净机、签名、混合 DPI、物理断网和实际 GPU/MPI 任务仍单列。
 
 ## 截面报告期间的视口刷新
 

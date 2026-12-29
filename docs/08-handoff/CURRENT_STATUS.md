@@ -2,7 +2,7 @@
 
 ## 荷载分担与历程补读
 
-[单项工程表与接触历程](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与历程补读)完成源码对照和两份真实测试副本验证。待复验候选包及页面启动。保留 PySide 对照与回滚入口。
+[荷载分担与历程补读](ACTIVE_TASKS/TASK-002-migration.md#9801c0e-准确续接点)完成[五组两版对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)、[八页交互与带图导出](../06-testing/VALIDATION.md#9801c0e-原生自选与缺失变量)和 1,087 项相关测试。额外的现场检查见[迁移核对](../06-testing/COMPLETION_AUDIT.md)。保留 PySide 对照与回滚入口。
 
 ## 单模型并行绘图
 

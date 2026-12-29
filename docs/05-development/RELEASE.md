@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 9801c0e
+
+2026-12-29。项目解释器执行 `packaging/build_release.py --no-restore`，从干净提交 `9801c0ebd6a522d24841c550aa459be902d221c0` 生成 `GPTWork/release-win-x64-3fbe68c81f36/AbaqusTools`。清单 SHA-256 为 `3a062f107a14a29826173382b9539bbea2c70d8f64933634be13180578fc8122`，列出 1,704 份文件。四个 Abaqus 脚本与源码、清单逐一核对，见[五组输出对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)。本轮为开发机免安装候选包，未替换日常安装，未发布安装程序。
+
 ## 开发机候选包 31a2001
 
 2026-12-29。项目解释器执行 `packaging/build_release.py --no-restore`，由干净提交 `31a20019eac669ea12f893113ee6739d9a48fece` 生成 `GPTWork/release-win-x64-a75a5184c826/AbaqusTools`。清单 SHA-256 为 `c922a4a5900c97b6f4146fdc0b8e1fea6a629a11cfe5458faeb5b26b23511453`。随包绘图脚本与仓库摘要一致。自检在 `GPTWork/viewport-pages-1229/pages/run-ee0dc97/workbench-check-e2bd4f176c3b45cd9ca43ae4d6f9ec72/report.json`，核对 1,704 个文件、依赖、八页启动、前后台退出和连接描述移除。见[变量导出复验](../06-testing/VALIDATION.md#31a2001-并行绘图视口复验)和[安装回执](INSTALLATION.md#开发机候选包-31a2001)。本地开发机候选包，未对外分发。

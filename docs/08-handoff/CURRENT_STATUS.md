@@ -2,7 +2,7 @@
 
 ## 结构读取耗时与等待
 
-[结构读取进度与报告复用](../03-features/POSTPROCESSING.md#结构读取进度与报告复用)已实现，120 项专项回归通过。正在核对原生界面与三模型读取。见[验收进度](ACTIVE_TASKS/TASK-002-migration.md#结构读取耗时和缓存等待)。
+[结构读取进度与报告复用](../03-features/POSTPROCESSING.md#结构读取进度与报告复用)已通过 [111950a 开发机验收](../06-testing/VALIDATION.md#111950a-结构读取和缓存等待)，1,085 项关联回归通过。三模型五轮结果保持一致，三种文件锁等待都可取消。原生窗口核对发布前 99% 提示、按变量导出、计算资源表头与刷新选区。见[准确续接点](ACTIVE_TASKS/TASK-002-migration.md#111950a-准确续接点)及[完整迁移待验项](../06-testing/COMPLETION_AUDIT.md)。
 
 ## 分变量重绘
 

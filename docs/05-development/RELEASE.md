@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 111950a
+
+2026-12-29。项目解释器从干净提交 `111950a10f5e0139832814be4947568b8c22b379` 构建，命令为 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-9063f162117e/AbaqusTools`，清单 SHA-256 为 `78992afb8ea65b8896e8b1b9e57739fd8f7985b5632258644aff6726c50dceab`。随包检查在 `GPTWork/scan-pages-1229/pages/run-3bcef55` 核对 1,704 份文件、七组后台依赖与功能检查和八页启动。前后台均已退出，临时连接信息已移除。另见[原生读取及输出实测](../06-testing/VALIDATION.md#111950a-结构读取和缓存等待)。仅在开发机隔离目录验收，未覆盖现用程序或安装到独立机器。
+
 ## 开发机候选包 11d0a46
 
 2026-12-29。使用项目解释器从干净提交 `11d0a463978eed5d912d2d27299acd87119cf383` 执行 `packaging/build_release.py --no-restore`，目录为 `GPTWork/release-win-x64-ba7c068a03f1/AbaqusTools`。清单 SHA-256 为 `72b704fc4bb98682b02428c642cc8ef36690f9f8d0588760bb7748659810634d`。随包检查在 `GPTWork/transfer-1229/pages/run-5998bbc` 核对了 1,704 份文件、后台依赖和八个业务页。客户端与后台均退出，临时连接信息已移除。仅构建隔离验收目录，未替换现用程序。

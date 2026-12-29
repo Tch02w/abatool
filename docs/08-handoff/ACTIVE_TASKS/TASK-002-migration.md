@@ -4,7 +4,15 @@
 
 上轮参数扫描超时时，操作已经记录 `SCAN_START`，进度仍为「等待执行」。这次从开始核对来源起就报告正在进行的工作。结构扫描单独记录 worker、核验、缓存与报告发布耗时。重复扫描时比较报告内容，继续验证来源。等待文件锁支持取消。
 
-过程目录 `GPTWork/scan-timing-1229`。首次测试收集发现新增 import 与上一行相连，已修复。新增专项 `steps2` 4 项通过，`scan` 120 项通过，包括 3 个单模型缓存等待取消用例。上轮超时用例本轮 1.75 秒。原生服务测试日志 `dotnet.log` 通过增量结构进度和日志时间戳检查。另在 `prior` 使用上一目录包 11d0a46 做同一组三个 GJB 隔离副本的基准，已正常退出并复核源文件。下一步验证新目录包和原生界面。
+过程目录 `GPTWork/scan-timing-1229`。首次测试收集发现新增 import 与上一行相连，已修复。新增专项 `steps2` 4 项通过，`scan` 120 项通过，包括 3 个单模型缓存等待取消用例。上轮超时用例本轮 1.75 秒。原生服务测试日志 `dotnet.log` 通过增量结构进度和日志时间戳检查。另在 `prior` 使用上一目录包 11d0a46 做同一组三个 GJB 隔离副本的基准，已正常退出并复核源文件。
+
+### 111950a 准确续接点
+
+开发机[结构读取和缓存等待](../../06-testing/VALIDATION.md#111950a-结构读取和缓存等待)与[八页检查](../../05-development/RELEASE.md#开发机候选包-111950a)通过。在 `GPTWork/scan-timing-1229` 对照 `prior` 与 `current` 的 `rounds.json`、`final-0.json` 及 `closed.json`。新版另有 `current/interruptions.json` 和三组等待及取消回执。原生证据在 `GPTWork/native-scan-1229` 的 `scan-proof.json`、`native-proof.json` 和 `native-ui-2199df16`，含 `pending-report.json`、`quick-log.txt`、`fast.json`、`resource-rows.json`、`log-proof.json` 与 `verified.json`。八页报告在 `GPTWork/scan-pages-1229/pages/run-3bcef55` 下。两个比较后台、八页检查和原生测试窗口及其后台均已正常退出。全程在 G 盘测试副本内进行，未移动原模型或启动求解。
+
+本轮合并回归 1,085 项全部通过，用时 319.71 秒。上轮超时的参数扫描用例保留原 5 秒等待上限，本轮用时 1.358 秒。该用例模拟 worker，实际 Abaqus 时长以三模型记录为准。采用项目解释器，以 G 盘独立临时目录运行 `-m pytest`，覆盖后处理、WinUI、原生客户端、共享基础组件，以及结构扫描、队列、取消、恢复、通知和接口相关的控制面测试。合并日志及逐项耗时见 `GPTWork/scan-timing-1229/suite` 的 `test.log` 和 `result.xml`，测试进程已退出。可单独运行 `-m pytest tests/control_plane/test_postprocess_scan_changes.py -q` 复测。文档导航 52 项通过。10 份一次性测试脚本已移入 `GPTWork/Temp/scan-timing-1229-tools`，逐份核对 SHA-256，清单为 `test-tools.json`。
+
+后续若再次出现等待，先核对 `progress.scanDetail`、`activeTasks` 和每阶段 `taskMs`，将工作进程、缓存写入和报告发布分别计时。若只是查询变慢，记录本机 HTTP 往返和阶段时间，勿重复启动任务。高磁盘负载、独立无 SDK 机器和异 DPI 跨屏等见[完整核对](../../06-testing/COMPLETION_AUDIT.md)。保留旧版回滚入口。
 
 ## 11d0a46 准确续接点
 

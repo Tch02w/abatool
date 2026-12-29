@@ -509,8 +509,9 @@ def render(spec):
     selection = config.get("output_selection")
     animate = not selection or spec["name"] in selection["animationFields"]
     still = not selection or spec["name"] in selection["staticFields"]
-    anchor = config.get("viewport_anchor", {})
-    position_only = anchor.get("field") == spec["name"]
+    anchor = next((entry for entry in config.get("viewport_anchors", ())
+                   if entry["field"] == spec["name"]), None)
+    position_only = anchor is not None and not animate and not still
     if not animate and not still and not position_only:
         return
     if spec.get("longitudinal") and config.get("reinforcement_mode", "required") == "none":
@@ -551,8 +552,8 @@ def render(spec):
             viewport.view.fitView()
             fitted = True
             if position_only:
-                # Match the serial camera's first fit and final frame. This
-                # field is written by the other process, with its own limits.
+                # Reproduce the serial fit and final frame without writing
+                # the already available field or the other worker's field.
                 last = (selected_timeline[-1],) if anchor["static"] else reversed(full_timeline)
                 if not any(display_frame(spec, row) for row in last):
                     raise RuntimeError("No final frame for viewport anchor " + spec["name"])
@@ -581,6 +582,12 @@ def render(spec):
             ))
             raise
     if not still:
+        if animate and anchor and anchor["static"]:
+            # The still was restored separately. Its selected frame is the
+            # last state before fitting the next field, even for a partial run.
+            if not display_frame(spec, selected_timeline[-1]):
+                raise RuntimeError("No final selected frame for " + spec["name"])
+            return anchor
         return
     static_item = selected_timeline[-1]
     if display_frame(spec, static_item):
@@ -610,9 +617,11 @@ steps = odb.steps
 step_names = tuple(steps.keys())
 frames_by_step = {}
 field_names_by_frame = {}
-applied_anchor = None
+applied_anchors = []
 for spec in specs:
-    applied_anchor = render(spec) or applied_anchor
+    applied = render(spec)
+    if applied:
+        applied_anchors.append(applied)
 
 render_seconds["fields"] = time.perf_counter() - render_start
 render_ms = {key: round(1000 * seconds) for key, seconds in render_seconds.items()}
@@ -650,8 +659,8 @@ odb.close()
 metadata["applied_legend_ranges"] = applied_legends
 if config.get("render_request_id"):
     metadata["group_render_receipt"] = {"request_id": config["render_request_id"], "status": "succeeded"}
-    if applied_anchor:
-        metadata["group_render_receipt"]["viewport_anchor"] = applied_anchor
+    if applied_anchors:
+        metadata["group_render_receipt"]["viewport_anchors"] = applied_anchors
 with open(metadata_path, "w", encoding="utf-8") as stream:
     json.dump(metadata, stream, ensure_ascii=False, indent=2)
 log("GROUP RENDER COMPLETE")

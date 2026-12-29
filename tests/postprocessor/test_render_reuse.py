@@ -61,18 +61,21 @@ def noop():
     pass
 
 
-def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False, peer=False):
+def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False,
+          peer=False, standalone=False):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     source = capture_odb_identity(odb)
-    root = result_root_for_odb(odb) if peer else tmp_path
-    out = root / "group/batch_001/model"
+    root = result_root_for_odb(odb) if peer or standalone else tmp_path
+    group = "model" if standalone else "group"
+    folder = "未分组" if standalone else "group"
+    out = root / folder / "batch_001/model"
     config = render_case(out)
     config.update(
         odb_path=str(odb),
         output_dir=str(out),
         settings={"animation_fps": 25, "image_width": 900},
-        comparison_group="group",
+        comparison_group=group,
         legend_ranges={FIELD: {"min": 0, "max": 1}},
     )
     asset = Path(config["source_output_dir"])
@@ -106,12 +109,14 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
         for rule in meta["applied_legend_ranges"].values():
             rule[FIELD]["mode"] = "fixed"
         (out / "metadata.json").write_text(json.dumps(meta))
-    if peer:
-        config["require_fixed_legends"] = True
+    if peer or standalone:
+        if standalone:
+            config["pile_concrete_set"] = "C"
+        config["require_fixed_legends"] = not standalone
         meta = json.loads((out / "metadata.json").read_bytes())
         meta["comparison_group"] = config["comparison_group"]
         for key, kind, high in (("legend_ranges", "static", 1), ("animation_legend_ranges", "animation", 12)):
-            config[key] = meta[key] = {FIELD: dict(min=0, max=high, comparison_group="group")}
+            config[key] = meta[key] = {FIELD: dict(min=0, max=high, comparison_group=group)}
             meta["applied_legend_ranges"][kind][FIELD] = dict(mode="fixed", min=0, max=high)
         (out / "metadata.json").write_text(json.dumps(meta))
         (out / "job_config.json").write_text(json.dumps(config))
@@ -121,13 +126,13 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
     write_group_member_manifest(
         out,
         asset_dir=asset,
-        comparison_group="group",
+        comparison_group=group,
         odb_path=odb,
         content_fingerprint=source.fingerprint,
         numeric_config_hash="data",
     )
     producer.remember()
-    target = root / ("对比组乙" if peer else "group") / "batch_002/model"
+    target = root / ("对比组乙" if peer else folder) / "batch_002/model"
     target.mkdir(parents=True)
     config.update(output_dir=str(target), render_request_id="next")
     if peer:

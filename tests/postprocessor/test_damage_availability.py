@@ -523,7 +523,7 @@ def test_parallel_viewport_fits_first_valid_frame_without_publishing(tmp_path, s
 
     scope = functions(
         "render_group_contours_core.py", {"render"},
-        config={"viewport_anchor": anchor, "output_selection": {
+        config={"viewport_anchors": [anchor], "output_selection": {
             "staticFields": [], "animationFields": ["PILE_CON_S_MISES"],
         }},
         viewport=SimpleNamespace(

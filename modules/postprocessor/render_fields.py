@@ -1,4 +1,4 @@
-"""Assemble a named group's images from verified original fields and a single partial CAE run."""
+"""Assemble verified original fields and one partial CAE run for the current model."""
 
 from __future__ import annotations
 
@@ -13,8 +13,9 @@ from .config import save_json, write_worker_request
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import file_digest
-from .render_integrity import MANIFEST, image_plan, verify_render_manifest
-from .render_reuse import _INVALID, _input_hash, _with_group_name
+from .render_integrity import FIELD_SETS, MANIFEST, image_plan, verify_render_manifest
+from .render_reuse import _INVALID, _check_fixed_limits, _input_hash, _with_group_name
+from .render_subset import view_prefixes
 
 _ROLES = {
     "static": ("staticFields", "legend_ranges", "static_contour_legend_mode"),
@@ -45,8 +46,27 @@ def _restrict(config, slots):
     return result
 
 
-def _worker_config(config, slots, check):
+def _worker_config(config, slots, check, *, plan=None):
     job = _restrict(config, slots)
+    if plan:
+        # fitView depends on all preceding fits, including views skipped by
+        # an outer partial render before dividing the remaining work in two.
+        prior = {v["field"]: v["static"] for v in config.get("viewport_anchors", ())}
+        for _, field in plan:
+            prior.setdefault(field, ("static", field) in plan)
+        active = {field for _, field in slots}
+        anchors = []
+        for field in FIELD_SETS:
+            if not active:
+                break
+            if field in prior and (field not in active or (
+                prior[field] and ("static", field) not in slots and len(active) > 1
+            )):
+                anchors.append({"field": field, "static": prior[field]})
+            active.discard(field)
+        job.pop("viewport_anchors", None)
+        if anchors:
+            job["viewport_anchors"] = anchors
     if not config.get("output_selection"):
         # The CAE script reads the rebar table only for an unrestricted job.
         # Supply the exact same labels when requesting fewer full-export fields.
@@ -75,6 +95,7 @@ def _signature(config, slot):
 
 def _matching(cache, plan, check, include_peers):
     config = cache.config
+    views = view_prefixes(plan, config["unavailable_fields"])
     current = {slot: _signature(config, slot) for slot in plan}
     candidates = []
     for src, manifest, meta, old in cache.field_sources(
@@ -82,11 +103,18 @@ def _matching(cache, plan, check, include_peers):
     ):
         drawn = meta["group_render_receipt"].get("drawn")
         projected = _with_group_name(old, config["comparison_group"])
+        prior = view_prefixes({
+            (kind, name)
+            for kind, values in meta["applied_legend_ranges"].items()
+            for name in values
+        }, old["unavailable_fields"])
         fields = set()
         for slot, signature in current.items():
             role, field = slot
             key, ranges, _ = _ROLES[role]
             if drawn is not None and field not in drawn[key]:
+                continue
+            if prior.get(field) != views[field]:
                 continue
             if field in projected[ranges] and _signature(projected, slot) == signature:
                 fields.add(slot)
@@ -215,10 +243,12 @@ def _publish_images(out, stage, files, check):
         (stage / relative).rename(target)
 
 
-def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, check):
+def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, check, anchors=None):
     files, animations, layouts, applied, origins = staged
     if fresh is not None:
         meta = json.loads((out / "metadata.json").read_bytes())
+        if meta["group_render_receipt"].get("viewport_anchors") != anchors:
+            raise ValueError("补画视口定位与原始绘图计划不一致")
         for kind in _ROLES:
             applied[kind].update(meta["applied_legend_ranges"][kind])
         animations.update(fresh["animations"])
@@ -234,6 +264,9 @@ def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, c
     for kind, (_, ranges, mode) in _ROLES.items():
         if set(applied[kind]) != {field for role, field in plan if role == kind}:
             raise ValueError("实际绘制的变量不完整")
+        if config.get("require_fixed_legends") is False:
+            for field, actual in applied[kind].items():
+                _check_fixed_limits(actual, config[ranges][field])
         meta[ranges] = config[ranges]
         if not applied[kind]:
             meta[mode] = "not_rendered"
@@ -297,7 +330,10 @@ def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, c
 def render_by_field(cache, draw, check, timed, *, include_peers):
     """Return None only before starting CAE or publishing files to the member."""
     config = cache.config
-    if not cache.key or not config.get("require_fixed_legends"):
+    standalone = config.get("require_fixed_legends") is False
+    if not cache.key or (not standalone and config.get("require_fixed_legends") is not True):
+        return None
+    if standalone and cache.out.parent.parent.name != "未分组":
         return None
     with TemporaryDirectory(dir=cache.out, prefix=".reuse-") as raw:
         stage = Path(raw)
@@ -307,12 +343,18 @@ def render_by_field(cache, draw, check, timed, *, include_peers):
                 plan = image_plan(config, config["unavailable_fields"])
                 if not plan:
                     return None
-                sources, drawn = _matching(cache, plan, check, include_peers)
+                # Independent jobs can fall back to automatic CAE limits.
+                # Never describe those as a merged, fixed-legend output.
+                if standalone and any(
+                    not config[_ROLES[kind][1]].get(field) for kind, field in plan
+                ):
+                    return None
+                sources, drawn = _matching(cache, plan, check, include_peers and not standalone)
                 if not sources:
                     return None
                 staged = _stage_images(stage, config, plan, sources, check)
                 if drawn:
-                    job = _worker_config(config, drawn, check)
+                    job = _worker_config(config, drawn, check, plan=plan)
                     write_worker_request(stage / "job_config.json", job)
             except _INVALID as exc:
                 cache.log(f"分变量复用条件未通过，重新绘图：{exc}")
@@ -320,13 +362,14 @@ def render_by_field(cache, draw, check, timed, *, include_peers):
             elapsed = round((perf_counter() - start) * 1000)
         check()
         for origin in staged[-1]:
+            source_label = "本模型" if standalone else "对比组 " + origin["group"]
             cache.log(
                 "分变量复用 · 静图 "
                 + ("、".join(origin["staticFields"]) or "无")
                 + " · 动画 "
                 + ("、".join(origin["animationFields"]) or "无")
                 + "，"
-                f"来源对比组 {origin['group']}，来源批次 {origin['batch']}"
+                f"来源{source_label}，来源批次 {origin['batch']}"
             )
         fresh = None
         if drawn:
@@ -344,5 +387,6 @@ def render_by_field(cache, draw, check, timed, *, include_peers):
                 staged,
                 elapsed,
                 check,
+                anchors=job.get("viewport_anchors") if drawn else None,
             )
         return manifest, _selection(drawn) if drawn else None

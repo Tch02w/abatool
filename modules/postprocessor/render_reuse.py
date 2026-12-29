@@ -150,8 +150,21 @@ def _original_config(src):
     return json.loads(job.read_bytes())
 
 
+def _check_fixed_limits(actual, requested):
+    # The CAE viewport can round bounds to single precision on application.
+    if actual["mode"] != "fixed" or not all(
+        math.isclose(actual[bound], requested[bound], rel_tol=1e-6)
+        for bound in ("min", "max")
+    ):
+        raise ValueError("实际使用的色标与请求不匹配")
+
+
 def _verify_group_origin(src, receipt, meta, config, source, *, original=None):
     name = src.parent.parent.name
+    if name == "未分组" and config.get("require_fixed_legends") is False:
+        # The standalone folder is shared. Receipts and legend rules instead
+        # identify the individual model by its logical name.
+        name = config["comparison_group"]
     if original is None:
         original = _original_config(src)
     expected = _with_group_name(config, name)
@@ -171,13 +184,7 @@ def _verify_group_origin(src, receipt, meta, config, source, *, original=None):
         if meta[key] != rules or set(applied) != set(rules):
             raise ValueError("原组色标记录不完整")
         for field, actual in applied.items():
-            # Requests must match exactly. The viewport may round a bound to
-            # single precision, just as in render_group_contours_core.apply_limits.
-            if actual["mode"] != "fixed" or not all(
-                math.isclose(actual[bound], rules[field][bound], rel_tol=1e-6)
-                for bound in ("min", "max")
-            ):
-                raise ValueError("原组实际使用的色标不匹配")
+            _check_fixed_limits(actual, rules[field])
 
 
 def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False, group_dir=None, source=None):
@@ -342,12 +349,15 @@ class RenderCache:
         group = self.out.parent.parent
         root = group.parent
         reserved = {"未分组", "_批次记录", SHARED_DATA_ROOT_NAME}
-        if (
-            self.config.get("require_fixed_legends") is not True
-            or self.config["comparison_group"] != group.name or group.name in reserved
-            or root != self.source.path.parent / f"{APP_NAME}_Results"
-            or self.out.resolve(strict=True) != self.out
-        ):
+        if (root != self.source.path.parent / f"{APP_NAME}_Results"
+                or self.out.resolve(strict=True) != self.out):
+            return
+        if self.config.get("require_fixed_legends") is False:
+            if group.name == "未分组":
+                yield group
+            return  # standalone models never borrow named groups, even by opt-in
+        if (self.config.get("require_fixed_legends") is not True
+                or self.config["comparison_group"] != group.name or group.name in reserved):
             return
         yield group
         if not include_peers:
@@ -393,6 +403,11 @@ class RenderCache:
                 try:
                     src, manifest, meta, receipt = _original(self.out, ref, group_dir=group, allow_partial=True)
                     old = _original_config(src)
+                    if group.name == "未分组" and (
+                        old.get("require_fixed_legends") is not False
+                        or old.get("comparison_group") != self.config["comparison_group"]
+                    ):
+                        continue
                     if old.get("output_selection") != manifest.get("outputSelection"):
                         continue
                     selective = self.snapshot["render_pipeline_version"] == 2

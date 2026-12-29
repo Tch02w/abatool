@@ -54,17 +54,7 @@ def field_batches(config):
 
 
 def _worker_jobs(config, plan, groups, check):
-    jobs = [_worker_config(config, slots, check) for slots in groups]
-    # CAE's fitView depends on prior camera state. Reproduce the serial
-    # first fit in the other viewport without exporting that field twice.
-    _, field = next(iter(plan))
-    for slots, job in zip(groups, jobs, strict=True):
-        if slots[0][1] != field:
-            job["viewport_anchor"] = {
-                "field": field,
-                "static": ("static", field) in plan,
-            }
-    return jobs
+    return [_worker_config(config, slots, check, plan=plan) for slots in groups]
 
 
 def _collect(config, plan, jobs, check):
@@ -80,8 +70,8 @@ def _collect(config, plan, jobs, check):
         # timeline, selection and exact PNG inventory, including linked paths.
         names = source_pngs(folder, job, discard_white=False, check_cancelled=check)
         meta = json.loads((folder / "metadata.json").read_bytes())
-        anchor = meta["group_render_receipt"].get("viewport_anchor")
-        if anchor != job.get("viewport_anchor"):
+        anchors = meta["group_render_receipt"].get("viewport_anchors")
+        if anchors != job.get("viewport_anchors"):
             raise ValueError("并行绘图的视口定位与任务不一致")
         if files.keys() & names:
             raise ValueError("并行绘图返回了重复图像")
@@ -132,7 +122,8 @@ def _collect(config, plan, jobs, check):
                 "requestId": job["render_request_id"],
                 "fields": meta["contour_sequences"],
                 "caeMs": meta["cae_render_ms"],
-                "viewportAnchor": anchor,
+                "viewportAnchor": anchors[0] if anchors else None,
+                "viewportAnchors": anchors or [],
             }
         )
     if files.keys() != {name for paths in plan.values() for name in paths}:
@@ -162,6 +153,8 @@ def _collect(config, plan, jobs, check):
             "parts": parts,
         },
     )
+    if "viewport_anchors" in config:
+        meta["group_render_receipt"]["viewport_anchors"] = config["viewport_anchors"]
     check()
     save_json(out / "metadata.json", meta)
 

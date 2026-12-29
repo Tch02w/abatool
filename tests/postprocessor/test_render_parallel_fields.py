@@ -76,6 +76,23 @@ def test_live_gate_respects_sole_member_and_worker_budget():
     a.finish()
 
 
+def test_parallel_patch_preserves_original_view_in_both_workers(request_data):
+    anchor = {"field": U, "static": True}
+    request_data["viewport_anchors"] = [anchor]
+    # Original displacement is already available. The two new animations
+    # would normally initialize on stress and damage respectively.
+    damage = "PILE_CON_DAMAGET"
+    request_data["output_selection"].update(staticFields=[], animationFields=[S, damage])
+    request_data["animation_legend_ranges"][damage] = {"min": -1, "max": 2}
+    with begin(request_data):
+        folder = Path(request_data["output_dir"])
+        receipt = json.loads((folder / "metadata.json").read_bytes())["group_render_receipt"]
+        assert receipt["viewport_anchors"] == [anchor]
+        assert [p["viewportAnchors"] for p in receipt["parts"]] == [
+            [anchor], [anchor, {"field": S, "static": False}]
+        ]
+
+
 def test_plan_preserves_static_and_all_animation_frames_and_gaps(request_data):
     plan, [left, right] = field_batches(request_data)
     assert set(left) == {("animation", S), ("animation", SOIL)}
@@ -93,11 +110,13 @@ def test_second_view_repeats_first_fit_without_requesting_extra_output(
         request_data["output_selection"]["staticFields"] = []
     plan, groups = field_batches(request_data)
     stress, displacement = _worker_jobs(request_data, plan, groups, lambda: None)
-    assert stress["viewport_anchor"] == {"field": U, "static": still}
+    assert stress["viewport_anchors"] == [{"field": U, "static": still}]
     assert U not in stress["output_selection"]["animationFields"]
     assert U not in stress["output_selection"]["staticFields"]
-    assert "viewport_anchor" not in displacement
-    assert "viewport_anchor" not in request_data
+    assert displacement["viewport_anchors"] == [
+        {"field": S, "static": False}, {"field": SOIL, "static": False}
+    ]
+    assert "viewport_anchors" not in request_data
 
 
 def test_no_displacement_starts_both_views_on_stress(request_data):
@@ -106,8 +125,8 @@ def test_no_displacement_starts_both_views_on_stress(request_data):
     request_data["output_selection"].update(staticFields=[], animationFields=[field, S])
     plan, groups = field_batches(request_data)
     stress, damage = _worker_jobs(request_data, plan, groups, lambda: None)
-    assert damage["viewport_anchor"] == {"field": S, "static": False}
-    assert "viewport_anchor" not in stress
+    assert damage["viewport_anchors"] == [{"field": S, "static": False}]
+    assert "viewport_anchors" not in stress
 
 
 @pytest.mark.parametrize(
@@ -177,8 +196,8 @@ def worker(path, stream, error):
             "status": "succeeded",
         },
     }
-    if "viewport_anchor" in job and error != "anchor":
-        meta["group_render_receipt"]["viewport_anchor"] = job["viewport_anchor"]
+    if "viewport_anchors" in job and error != "anchor":
+        meta["group_render_receipt"]["viewport_anchors"] = job["viewport_anchors"]
     if S in actual["animation"]:
         if error == "missing":
             (root / plan["animation", S][0]).unlink()
@@ -254,9 +273,9 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     merged = json.loads((out / "metadata.json").read_bytes())
     assert merged["group_render_receipt"]["request_id"] == "parent"
     assert len({p["requestId"] for p in merged["group_render_receipt"]["parts"]}) == 2
-    assert [p["viewportAnchor"] for p in merged["group_render_receipt"]["parts"]] == [
-        {"field": U, "static": True},
-        None,
+    assert [p["viewportAnchors"] for p in merged["group_render_receipt"]["parts"]] == [
+        [{"field": U, "static": True}],
+        [{"field": S, "static": mode == "full"}, {"field": SOIL, "static": mode == "full"}],
     ]
     assert not list(out.glob(".draw-*"))
 

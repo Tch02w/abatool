@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 独立模型补画与视角核对
+
+2026-12-30，F020、F022、F030。[按变量补画](../../03-features/POSTPROCESSING.md#独立模型按变量补画)覆盖未分组的独立模型。限定实际文件、源指纹、逻辑模型、绘图版本、帧与已应用色标相符，只复用有原始绘制记录的项。部分补画、并行绘图与缩减输出共用视角顺序约束，保留完整重画路径。界面说明、Wiki、接口说明和功能索引同步更新。
+
+本轮在 `GPTWork\render-more-1230` 验收。基线源码为 `7efc854`。先跑 `compare.py paired` 的双进程与单进程对照，`images.py` 在 `d4-d1.json`、`f6-b4.json`、`n1-n0.json` 检出损伤帧不同。用 `positions.py` 的 `serial`、`firstfit`、`replay` 目录保留视口日志和编码前差异，确认重复首个取景仍有误差。修复后执行 `check-final.log` 和 `new-subset.log`，复核 `b0:r0 b1:r1 b2:r2 d4:r3 n1:r4 n1:r5 f6:r6 d5:r7 d4:m0 n1:m1 n1:m2`，每组证据为连字符连接的两批标识加 `.json`。详见[实际差异与耗时](../../06-testing/VALIDATION.md#独立模型补画与视角核对)。
+
+项目虚拟环境运行 `pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py tests/winui/test_shell_contract.py`，1,052 项通过，证据在 `all-current\result.xml`。
+
 ## 混凝土损伤积分点读取
 
 2026-12-30，F017、F020、F022。实测 CAE 的耗时集中在生成已筛选子集的数据块。改为逐帧核对子集点数、原场点数、块位置与单元归属，合格才复用原场块。形状异常、数据不完整或读取失败全部回退。保持 CAE 活动显示组峰值、每帧的损伤阈值、自动选帧和缓存判据。实现见[功能说明](../../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录)。

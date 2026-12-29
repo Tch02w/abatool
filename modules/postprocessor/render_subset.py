@@ -2,6 +2,25 @@
 
 from __future__ import annotations
 
+from .render_integrity import FIELD_SETS
+
+
+def view_prefixes(slots, missing):
+    """The preceding camera fits, final frame choices and gaps affect CAE pixels."""
+    prior, result = [], {}
+    for field in FIELD_SETS:
+        still = ("static", field) in slots
+        if still or ("animation", field) in slots:
+            result[field] = tuple(prior)
+            prior.append((field, still, missing.get(field)))
+    return result
+
+
+def _selection_views(selection):
+    slots = {("static", name) for name in selection["staticFields"]}
+    slots.update(("animation", name) for name in selection["animationFields"])
+    return view_prefixes(slots, {})
+
 
 def projected_config(original, selection):
     """Retain all ordinary inputs, including group and camera, for identity checks."""
@@ -17,6 +36,11 @@ def projected_config(original, selection):
     if still == set(previous["staticFields"]) and animated == set(
         previous["animationFields"]
     ):
+        return None
+    # A strict subset can still change the camera of later fields. Leave
+    # individually compatible images to the per-field reuse pass.
+    prior = _selection_views(previous)
+    if any(prior.get(k) != v for k, v in _selection_views(selection).items()):
         return None
     result = dict(original, output_selection=selection)
     for key, fields in (

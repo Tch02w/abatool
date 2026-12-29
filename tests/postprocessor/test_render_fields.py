@@ -13,6 +13,7 @@ from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.render_fields import _worker_config, render_by_field
 from modules.postprocessor.render_integrity import image_plan, verify_render_manifest
 from modules.postprocessor.render_reuse import RenderCache
+from modules.postprocessor.render_subset import projected_config, view_prefixes
 from modules.postprocessor.result_assets import (
     INCOMPLETE_OUTPUT_MARKER,
     write_group_member_manifest,
@@ -51,6 +52,7 @@ def draw_fields(config, request, job):
             "group_render_receipt": {
                 "request_id": job["render_request_id"],
                 "status": "succeeded",
+                "viewport_anchors": job.get("viewport_anchors"),
             },
         },
     )
@@ -60,6 +62,123 @@ def draw_fields(config, request, job):
         render_config=job,
         keep_animation_frames=not config.get("output_selection"),
     )
+
+
+def add_standalone_still(config):
+    field = "PILE_CON_DAMAGET"
+    config["output_selection"]["staticFields"].append(field)
+    config["legend_ranges"][field] = dict(min=0, max=1, comparison_group=config["comparison_group"])
+    return field
+
+
+def test_removed_middle_field_invalidates_only_later_camera_fits():
+    stress, damage = "PILE_CON_S_MISES", "PILE_CON_DAMAGET"
+    original = {"output_selection": {"staticFields": [FIELD], "animationFields": [stress, damage]}}
+    new = {"staticFields": [FIELD], "animationFields": [damage]}
+    assert projected_config(original, new) is None
+    old_plan = {("static", FIELD), ("animation", stress), ("animation", damage)}
+    before = view_prefixes(old_plan, {})
+    missing = view_prefixes(old_plan, {stress: {"field_absent": [0]}})
+    after = view_prefixes(old_plan - {("animation", stress)}, {})
+    assert before[FIELD] == after[FIELD] == missing[FIELD]
+    assert before[damage] != after[damage]
+    assert before[damage] != missing[damage]
+
+
+def test_replaying_selected_end_after_drawing_only_the_animation():
+    stress = "PILE_CON_S_MISES"
+    slots = {("animation", FIELD), ("animation", stress)}
+    plan = slots | {("static", FIELD)}
+    cfg = {
+        "output_selection": {"data": [], "staticFields": [FIELD], "animationFields": [FIELD, stress]},
+        "legend_ranges": {FIELD: {}},
+        "animation_legend_ranges": {FIELD: {}, stress: {}},
+    }
+    job = _worker_config(cfg, slots, noop, plan=plan)
+    assert job["viewport_anchors"] == [{"field": FIELD, "static": True}]
+    assert job["output_selection"]["staticFields"] == []
+
+
+@pytest.mark.parametrize("include_peers", [False, True])
+def test_standalone_add_still_keeps_original_camera_and_animation(tmp_path, include_peers):
+    _, old, out, config, prior, _ = setup(tmp_path, standalone=True)
+    field = add_standalone_still(config)
+    cache = cache_for(tmp_path, config)
+    assert cache.restore(noop, reuse_matching_groups=include_peers) is None
+    calls = []
+
+    def draw(path, job):
+        assert job["viewport_anchors"] == [{"field": FIELD, "static": True}]
+        calls.append(job["output_selection"])
+        return draw_fields(config, path, job)
+
+    manifest, drawn = render_by_field(cache, draw, noop, nullcontext, include_peers=include_peers)
+    assert drawn == {"staticFields": [field], "animationFields": []}
+    assert calls == [dict(drawn, data=[])]
+    for name, info in prior["files"].items():
+        assert manifest["files"][name] == info and not (out / name).samefile(old / name)
+    meta = json.loads((out / "metadata.json").read_bytes())
+    assert meta["comparison_group"] == "model"
+    assert meta["group_render_receipt"]["sources"][0]["group"] == "未分组"
+    assert "viewport_anchors" not in config
+    verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize("defect", ["missing_range", "camera", "name", "corrupt", "mode", "folder"])
+def test_standalone_incompatible_original_requires_redraw(tmp_path, defect):
+    _, old, out, config, _, _ = setup(tmp_path, standalone=True)
+    field = add_standalone_still(config)
+    if defect == "missing_range":
+        config["legend_ranges"].pop(field)
+    elif defect == "camera":
+        config["settings"]["camera_view_vector"] = [1, 1, 1]
+    elif defect == "name":
+        config["comparison_group"] = "other"
+    elif defect == "corrupt":
+        (old / GIF).write_bytes(b"bad image")
+    elif defect == "mode":
+        config["require_fixed_legends"] = True
+    elif defect == "folder":
+        out = out.parent.parent.parent / "Named" / "batch_003" / "model"
+        out.mkdir(parents=True)
+        config["output_dir"] = str(out)
+    cache = cache_for(tmp_path, config)
+    assert render_by_field(cache, pytest.fail, noop, nullcontext, include_peers=True) is None
+    assert not list(out.iterdir())
+
+
+@pytest.mark.parametrize("defect", ["anchor", "auto", "wrong_max"])
+def test_standalone_rejects_inconsistent_worker_receipt(tmp_path, defect):
+    _, _, out, config, _, _ = setup(tmp_path, standalone=True)
+    field = add_standalone_still(config)
+
+    def draw(path, job):
+        fresh = draw_fields(config, path, job)
+        meta = json.loads((out / "metadata.json").read_bytes())
+        if defect == "anchor":
+            del meta["group_render_receipt"]["viewport_anchors"]
+        elif defect == "auto":
+            meta["applied_legend_ranges"]["static"][field] = {"mode": "auto"}
+        else:
+            meta["applied_legend_ranges"]["static"][field]["max"] = 5
+        save_json(out / "metadata.json", meta)
+        return fresh
+
+    with pytest.raises(ValueError, match="视口定位" if defect == "anchor" else "色标"):
+        render_by_field(cache_for(tmp_path, config), draw, noop, nullcontext, include_peers=False)
+    assert not (out / GIF).exists()
+
+
+def test_standalone_changing_still_limits_does_not_repaint_animation(tmp_path):
+    _, old, out, config, prior, _ = setup(tmp_path, standalone=True)
+    config["legend_ranges"][FIELD]["max"] = 2
+    manifest, drawn = render_by_field(
+        cache_for(tmp_path, config), lambda path, job: draw_fields(config, path, job),
+        noop, nullcontext, include_peers=False,
+    )
+    assert drawn == {"staticFields": [FIELD], "animationFields": []}
+    assert manifest["files"][GIF] == prior["files"][GIF]
+    assert (old / GIF).read_bytes() == (out / GIF).read_bytes()
 
 
 @pytest.mark.parametrize("full", [False, True])

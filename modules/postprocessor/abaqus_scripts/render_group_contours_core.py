@@ -451,6 +451,16 @@ def print_png(base, kind):
     render_seconds[kind] += time.perf_counter() - start
 
 
+def notify_frame(field, number, total):
+    """Advisory only. The host can still encode from the completed PNG set."""
+    if selection and config.get("render_request_id"):
+        line = "GIF_READY|{}|{}|{}|{}\n".format(config["render_request_id"], field, number, total)
+        try:
+            os.write(1, line.encode("ascii"))
+        except OSError:
+            pass
+
+
 def render(spec):
     selection = config.get("output_selection")
     animate = not selection or spec["name"] in selection["animationFields"]
@@ -485,6 +495,7 @@ def render(spec):
     # request as for a full animation. Do not re-fit on a deformed end frame.
     fitted = False
     render_timeline = full_timeline
+    frame_count = len(render_timeline) - len(unavailable_sequences.get(spec["name"], ()))
     for animation_index, item in enumerate(render_timeline):
         if not display_frame(spec, item):
             continue
@@ -510,6 +521,7 @@ def render(spec):
             if config.get("render_request_id") and not os.path.getsize(base + ".png"):
                 raise IOError("Empty frame image")
             written.append(base + ".png")
+            notify_frame(spec["name"], len(written), frame_count)
         except Exception:
             log("RENDER FAILED {0} {1}\n{2}".format(
                 spec["name"], animation_index, traceback.format_exc()

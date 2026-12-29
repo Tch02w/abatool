@@ -139,8 +139,9 @@ def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> int:
 
 
 def _write_gif(
-    stream: BinaryIO, paths: list[Path], delays: Iterable[int],
+    stream: BinaryIO, paths: Iterable[Path], delays: Iterable[int],
     check_cancelled: Callable[[], None] = no_check,
+    *, open_frame=Image.open,
 ) -> tuple[list[tuple[int, bytes]], tuple[int, int], list]:
     pending = None
     pending_ms = 0
@@ -157,7 +158,7 @@ def _write_gif(
     try:
         for path, delay in zip(paths, delays, strict=True):
             check_cancelled()
-            with Image.open(path) as source, source.convert("P", palette=Image.Palette.ADAPTIVE) as frame:
+            with open_frame(path) as source, source.convert("P", palette=Image.Palette.ADAPTIVE) as frame:
                 if pending is not None:
                     if pending.size != frame.size:
                         raise ValueError(f"GIF 源帧尺寸不一致：{path.name} 为 {frame.size}，预期 {pending.size}")
@@ -194,6 +195,7 @@ def build_gifs(
     layouts: dict | None = None, costs: dict | None = None, workers: int = 1,
     check_cancelled: Callable[[], None] = no_check,
     log: Callable[[str], None] | None = None,
+    prepared=None,
 ) -> dict[str, int]:
     frame_root = output_dir / "frames"
     animation_dir = output_dir / "animations"
@@ -216,9 +218,17 @@ def build_gifs(
             raise ValueError(f"{folder.name}：{error}") from error
         path = stage / f"{folder.name}.gif"
         start = perf_counter()
-        with path.open("xb") as stream:
-            runs, size, layout = _write_gif(stream, paths, delays, check_cancelled)
-        encoded = _elapsed_ms(start)
+        if prepared is not None:
+            ready = prepared.fields[folder.name]
+            if ready.playback != Playback(count, fps, duration_seconds):
+                raise ValueError(f"{folder.name} 动画帧数或播放参数已更改")
+            ready.path.replace(path)
+            runs, size, layout = ready.runs, ready.size, ready.layout
+            encoded = ready.encode_ms
+        else:
+            with path.open("xb") as stream:
+                runs, size, layout = _write_gif(stream, paths, delays, check_cancelled)
+            encoded = _elapsed_ms(start)
         check_cancelled()
         start = perf_counter()
         check_gif(path, runs, size, check_cancelled=check_cancelled)
@@ -949,6 +959,7 @@ def finalize_render_output(
     render_config: dict | None = None,
     check_cancelled: Callable[[], None] = no_check,
     log: Callable[[str], None] | None = None,
+    prepared=None,
 ) -> dict:
     selection = (render_config or {}).get("output_selection")
     keep_frames = selection is None
@@ -961,6 +972,7 @@ def finalize_render_output(
     originals = source_pngs(
         output_dir, render_config, discard_white=not keep_frames or not export_white_background_png,
         check_cancelled=check_cancelled,
+        encoded_sources=prepared.sources if prepared is not None else None,
     )
     workers = image_worker_limit(output_dir, originals, check_cancelled)
     if log:
@@ -983,8 +995,12 @@ def finalize_render_output(
     animations = build_gifs(
         output_dir, fps, duration_seconds=duration_seconds, layouts=layouts, costs=costs,
         workers=workers, check_cancelled=check_cancelled, log=log,
+        prepared=prepared,
     )
     costs["gifWall"] = _elapsed_ms(start)
+    if prepared is not None:
+        costs["gifStreamFrames"] = len(prepared.sources)
+        costs["gifDrain"] = prepared.drain_ms
     check_cancelled()
     start = perf_counter()
     if not keep_frames:

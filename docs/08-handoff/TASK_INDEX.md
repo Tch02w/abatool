@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 TASK-002 [渲染与 GIF 编码并行](ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)已完成开发，等待免安装包验收。
+
 2026-12-29 TASK-002 [预扫描场目录与首次工程表](ACTIVE_TASKS/TASK-002-migration.md#预扫描场目录与首次工程表)通过 [9 批双模型、工程表首次提取与复用、跨步应力缺场](../06-testing/VALIDATION.md#预扫描场目录与工程表首次提取)、两次原生窗口操作与候选包自检。
 
 2026-12-29 TASK-002 [首次绘图的当前帧检查](ACTIVE_TASKS/TASK-002-migration.md#在当前视口校验绘图变量)已通过[九批双模型核对](../06-testing/VALIDATION.md#当前视口核对与原始帧核对的性能比较)、原生 1500 × 1000 绘图和免安装包自检。

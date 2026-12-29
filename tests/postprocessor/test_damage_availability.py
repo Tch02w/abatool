@@ -341,8 +341,9 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
     if group_renderer:
         scope = functions(
             "render_group_contours_core.py",
-            {"field_available", "display_frame", "render", "print_png"},
+            {"field_available", "display_frame", "render", "print_png", "notify_frame"},
             **common,
+            selection=None,
             steps=common["odb"].steps,
             step_names=("step",),
             frames_by_step={},

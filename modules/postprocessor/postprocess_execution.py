@@ -29,6 +29,7 @@ from .cache import (
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
 from .gif_playback import validate_duration
+from .gif_stream import stream_animations
 from .legends import (
     aggregate_group_animation_ranges,
     aggregate_group_ranges,
@@ -709,21 +710,23 @@ def _execute_group(
         fresh_render = render_requested and manifest is None
         if fresh_render:
             tagged(path, f"按对比组渲染所选图像，组={group.name}")
-            with timed("renderWorker"):
-                render_group_contours(
-                    plan.options.abaqus_command, config_path,
-                    (lambda line: log(f"[{path.name}] {line}")) if log else None, controller,
-                )
-            check_cancelled()
-            require_odb_identity(Path(path), source)
-            with finalizer_lock, timed("renderFinalize"):
-                manifest = finalize_render_output(
-                    output_dir, int(settings.get("animation_fps", 5)), render_config=payload,
-                    check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
-                    duration_seconds=settings.get("animation_duration_seconds"),
-                    export_white_background_png=bool(settings.get("export_white_background_png", True)),
-                    export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
-                )
+            with stream_animations(payload, check_cancelled, lambda text: tagged(path, text)) as stream:
+                with timed("renderWorker"):
+                    render_group_contours(
+                        plan.options.abaqus_command, config_path, stream.receive, controller,
+                    )
+                check_cancelled()
+                require_odb_identity(Path(path), source)
+                prepared_gifs = stream.finish()
+                with finalizer_lock, timed("renderFinalize"):
+                    manifest = finalize_render_output(
+                        output_dir, int(settings.get("animation_fps", 5)), render_config=payload,
+                        check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
+                        duration_seconds=settings.get("animation_duration_seconds"),
+                        export_white_background_png=bool(settings.get("export_white_background_png", True)),
+                        export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
+                        prepared=prepared_gifs,
+                    )
         elif not render_requested:
             tagged(path, "只输出数据，跳过图像渲染和 GIF 编码")
             save_json(output_dir / "render_postprocess_manifest.json",
@@ -732,6 +735,9 @@ def _execute_group(
             costs = manifest.get("processing_ms", {})
             if "gifEncode" in costs:
                 wall = f"GIF 实际用时 {costs['gifWall']} ms · " if "gifWall" in costs else ""
+                if "gifStreamFrames" in costs:
+                    wall = (f"同步编码 {costs['gifStreamFrames']} 帧 · 渲染后等候 {costs['gifDrain']} ms · "
+                            f"GIF 收尾 {costs['gifWall']} ms · ")
                 tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · {wall}"
                              f"GIF 编码累计 {costs['gifEncode']} ms · 动画校验累计 {costs['gifVerify']} ms · "
                              f"清单与清理 {costs['cleanupAndInventory']} ms")

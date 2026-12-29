@@ -35,6 +35,13 @@ FIELD_SETS = {
 }
 
 
+def animation_paths(timeline, field, skipped):
+    """Keep the CAE sequence number even when earlier frames lack this field."""
+    for n, row in enumerate(timeline):
+        if int(row["SequenceIndex"]) not in skipped:
+            yield f"frames/{field}/{n:04d}_{row['StepName']}_F{int(row['FrameIndex']):04d}.png"
+
+
 def _expected_pngs(root: Path, config: dict) -> set[str]:
     metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
     receipt = metadata["group_render_receipt"]
@@ -67,10 +74,10 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
         if not enabled:
             continue
         skipped = {int(i) for missing in absent.get(field, {}).values() for i in missing}
-        for n, row in enumerate(timeline):
-            if indices[n] not in skipped and (not selection or field in selection["animationFields"]):
+        if not selection or field in selection["animationFields"]:
+            for name in animation_paths(timeline, field, skipped):
                 frames.add(field)
-                result.add(f"frames/{field}/{n:04d}_{row['StepName']}_F{int(row['FrameIndex']):04d}.png")
+                result.add(name)
         if selected[-1] not in skipped and (not selection or field in selection["staticFields"]):
             static.add(field)
             result.add(f"contours/{field}_LAST.png")
@@ -110,6 +117,7 @@ def _check_paths(actual: set[str], expected: set[str]) -> None:
 def source_pngs(
     root: Path, config: dict | None, *, discard_white: bool,
     check_cancelled: Callable[[], None] = no_check,
+    encoded_sources: dict[str, str] | None = None,
 ) -> set[str]:
     images = _images(root, (*WHITE, *TRANSPARENT, "animations"), check_cancelled)
     names = {name for name in images if name.partition("/")[0] in WHITE}
@@ -120,12 +128,16 @@ def source_pngs(
             _check_paths(names, _expected_pngs(root, config))
         except (KeyError, AttributeError, TypeError) as exc:
             raise ValueError("渲染回执或帧记录格式无效") from exc
-    if discard_white:
+    if encoded_sources:
+        _check_paths({name for name in names if name.startswith("frames/")}, set(encoded_sources))
+    if discard_white or encoded_sources:
         # Transparency conversion can silently repair a truncated PNG trailer.
         # Validate the worker files before conversion when we cannot do it later.
         for name in names:
             check_cancelled()
-            _file_record(images[name], decode=True)
+            record = _file_record(images[name], decode=True)
+            if encoded_sources and name in encoded_sources and record["sha256"] != encoded_sources[name]:
+                raise ValueError(f"GIF 编码后源帧已更改 {name}")
     return names
 
 

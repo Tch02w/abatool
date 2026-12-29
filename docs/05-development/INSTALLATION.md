@@ -1,5 +1,11 @@
 # Windows 安装、升级与卸载（F026）
 
+## 开发机候选包 97ab4a5
+
+2026-12-29。由[目录包](RELEASE.md#开发机候选包-97ab4a5)生成未签名的 `GPTWork/installer-win-x64-23e455797bc4/AbaqusTools-0.1.0-win-x64-setup.exe`，127,361,503 字节，SHA-256 为 `95fd8f4aecff44dcdc2d8b4f0588a0d5151de7f0dfd3dc28f0868040b893478f`。正式标识安装器未安装、未公开发布。
+
+独立测试标识由 df23a63 升级至 97ab4a5。将 `GPTWork/installer-win-x64-3e686bf3036b` 与 `GPTWork/installer-win-x64-8d5ce4bcd78e` 下的构建报告传给 `packaging/verify_installer.py`，启用 `--check-desktop`。见 `GPTWork/installer-lifecycle-45b8d8f087eb/verification.json`。非所属目录、联接点、首次安装、运行保护、保留旧版升级、后台和八页启停、卸载及文件保留共九项通过。升级前 2 份、卸载前 15 份隔离用户文件摘要不变，无强制清理或测试进程残留。
+
 ## 开发机候选包 df23a63
 
 2026-12-29。由[同一干净提交](RELEASE.md#开发机候选包-df23a63)生成未签名的 `GPTWork/installer-win-x64-c02168db3518/AbaqusTools-0.1.0-win-x64-setup.exe`。文件 127,357,158 字节，SHA-256 为 `036ad6c9cc5034e57fec620462183889025aeb152fbb94e241492482e90ecfca`。未将正式标识包安装到用户环境或公开发布。

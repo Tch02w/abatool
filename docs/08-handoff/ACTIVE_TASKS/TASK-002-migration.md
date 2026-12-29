@@ -10,7 +10,11 @@
 
 ### 远端终止接续点
 
-下一步核对扩大回归、目录版作业概览和实际断线提示。保持既有用户连接与计算目录不变。
+代码提交 `97ab4a5`。项目解释器在 `remote-all` 运行 `pytest tests/control_plane/test_remote_*.py tests/winui/test_overview_selector.py tests/winui/test_shell_contract.py tests/winui_host/test_remote_submission_api.py tests/common/test_documentation_navigation.py`，224 项通过。另在 `outputs-resources` 运行 `tests/postprocessor/test_output_selection.py` 与 `tests/control_plane/test_resources_api.py`，43 项通过。每次分别以 G 盘的独立目录作为临时目录和 pytest 根目录，回执为各目录的 `test.log` 与 `result.xml`。
+
+`app1` 中 Windows PowerShell 读取无 BOM 的 UTF-8 验收脚本时发生 5 处解析错误，未启动窗口和作业。补齐编码标识后解析错误清零。`app2` 通过[两次实际断线及原生确认](../../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)。前后台正常退出，目录包 1,704 项校验通过。三份一次性脚本与摘要存入 `GPTWork/Temp/remote-resume-1229-tools`。另以独立标识验证[安装升级卸载](../../05-development/INSTALLATION.md#开发机候选包-97ab4a5)，无残留测试进程。
+
+接续工作需独立的现场条件。真实节点仍需核对断网恢复及 MPI 子进程，干净机和混合 DPI 也待复验。不要为验收在用户计算节点提交或终止生产作业。
 
 ## 接触力方向与荷载分担
 

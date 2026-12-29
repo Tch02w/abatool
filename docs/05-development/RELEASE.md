@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 97ab4a5
+
+2026-12-29。项目解释器运行 `packaging/build_release.py --no-restore`，从干净的 `97ab4a5b41cab23e9d17f5e5e5570719ab5c6a29` 生成 `GPTWork/release-win-x64-ed255820674f/AbaqusTools`。清单 SHA-256 为 `02dd05488d26a960455293e8e7dd8735ad23f40c4633838323eea12126609408`。对照清单核验 1,704 个文件的名称、大小、摘要，另核对四个 Abaqus 入口与源码一致，见 `GPTWork/remote-resume-1229/files.json`。前台及随包控制面完成[八页与远端终止](../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)和[测试标识升级](INSTALLATION.md#开发机候选包-97ab4a5)。
+
 ## 开发机候选包 df23a63
 
 2026-12-29。使用项目解释器执行 `packaging/build_release.py --no-restore`，干净提交 `df23a631be2ec402d5c3b320c0629e19bfabc439` 生成 `GPTWork/release-win-x64-7c98ba416567/AbaqusTools`。清单 SHA-256 为 `7b29a88585336edfa985ce7528f645e2247be3d89f2befebd0b61cda8a5959ac`，随包的 selected_values、extract_job、scan_legend_limits 与 extract_job_worker 逐项对照源码和清单。开发机复验 `GPTWork/axes-pages-1229/pages/run-d503243/workbench-check-28ff05781b9e4159acc5589955b7dab8/report.json` 通过 1,704 文件、八页启动、前后台退出及连接描述移除检查。另见[自选数据和云图实测](../06-testing/VALIDATION.md#df23a63-接触力方向与队列提示)与[安装记录](INSTALLATION.md#开发机候选包-df23a63)。

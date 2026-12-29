@@ -2,7 +2,7 @@
 
 ## 远端作业的终止请求
 
-[重连与取消记录](ACTIVE_TASKS/TASK-002-migration.md#远端终止接续点)已通过本地故障注入和两次回环 SSH 断线检查。正在核对原生页面和扩大回归。
+[重连与取消记录](ACTIVE_TASKS/TASK-002-migration.md#远端终止接续点)在 97ab4a5 通过 224 项远端等回归、43 项输出选择与资源检查、[原生终止和两次回环 SSH 断线](../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)及[独立标识安装升级](../05-development/INSTALLATION.md#开发机候选包-97ab4a5)。未在用户服务器上发起作业，物理网络和远端 MPI 仍待验证。
 
 ## 荷载分担方向修复
 

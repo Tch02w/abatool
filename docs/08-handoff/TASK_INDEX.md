@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 多模型图像整理与批次耗时](ACTIVE_TASKS/TASK-002-migration.md#多模型图像整理与批次耗时)通过交替对照、两模型 4K 混合请求和 1,125 项回归。目录包与安装验证另记。
+2026-12-30 [TASK-002 多模型图像整理与批次耗时](ACTIVE_TASKS/TASK-002-migration.md#多模型图像整理与批次耗时)通过交替对照、两模型 4K 混合请求和 1,125 项回归。[原生双模型整理](../06-testing/VALIDATION.md#de1e218-原生双模型整理)和[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-de1e218)通过。
 
 2026-12-30 [TASK-002 大图编码和整理进度](ACTIVE_TASKS/TASK-002-migration.md#大图编码和整理进度)完成 12 次实绘、双副本并发、1,117 项回归和 76 项文档及打包检查。[原生自选输出](../06-testing/VALIDATION.md#dfe95fe-高分辨率自选输出)和[测试标识升级](../05-development/INSTALLATION.md#开发机候选包-dfe95fe)通过。
 

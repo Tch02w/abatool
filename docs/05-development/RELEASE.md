@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 de1e218
+
+2026-12-30。从无未提交改动的 `de1e2181f28c797adaf75a91404c27febebbffaf` 用项目解释器运行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-83bd267c2480/AbaqusTools`。清单 SHA-256 为 `15a15c83803634e1bbf3b4923a9f14117c7fb003dfbdad4485c30ddcb6b6a8c3`。逐项验证 1,704 个文件和摘要，另核对 22 个 Abaqus 脚本与仓库一致以及随包 Wiki 耗时说明。见 `GPTWork/parallel-finish-1230/bundle-verification.json`。[双模型窗口验收](../06-testing/VALIDATION.md#de1e218-原生双模型整理) · [测试标识升级](INSTALLATION.md#开发机候选包-de1e218)。
+
 ## 开发机候选包 dfe95fe
 
 2026-12-30。在干净提交 `dfe95fecabadeba11b2e7567daa31c5d559df415` 使用项目虚拟环境执行 `packaging/build_release.py --no-restore`。生成 `GPTWork/release-win-x64-bc35cf9989e7/AbaqusTools`，清单 SHA-256 为 `e98de6dc4704eedfa1b03cedb9796d2eda8cada34ac1b42b134b23c9542a8d37`。逐项核对了 1,704 个文件和摘要，22 个 Abaqus 脚本与仓库一致，随包 Wiki 含共享编码的操作说明。记录在 `GPTWork/large-gif-1230/bundle-verification.json`。[原生窗口](../06-testing/VALIDATION.md#dfe95fe-高分辨率自选输出) · [安装验收](INSTALLATION.md#开发机候选包-dfe95fe)。

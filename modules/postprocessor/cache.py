@@ -260,6 +260,25 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
     if metadata and "selected_data" in metadata:
         error = validate_numeric_tables(payload_root, metadata)
         return [error] if error else []
+    errors = section_payload_errors(payload_root)
+    if metadata is None:
+        errors.append(f"缺少或无法读取：{payload_root / 'metadata.json'}")
+    summary_path = payload_root / "summary.xlsx"
+    try:
+        summary_ready = summary_path.is_file() and summary_path.stat().st_size > 0
+    except OSError:
+        summary_ready = False
+    if not summary_ready:
+        errors.append(f"缺少或为空：{summary_path}")
+    if not errors and metadata is not None:
+        error = validate_numeric_tables(payload_root, metadata)
+        if error:
+            errors.append(error)
+    return errors
+
+
+def section_payload_errors(payload_root: Path) -> list[str]:
+    """Shared CSV and metadata contracts for full and private section runs."""
     errors: list[str] = []
     rebar_metadata = _load_json_mapping(payload_root / "rebar" / "rebar_metadata.json")
     unreinforced = bool(rebar_metadata and rebar_metadata.get("reinforcement_mode") == "none"
@@ -277,13 +296,7 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
             if diagnostic_error:
                 errors.append(diagnostic_error)
 
-    metadata_path = payload_root / "metadata.json"
-    metadata = _load_json_mapping(metadata_path)
-    if metadata is None:
-        errors.append(f"缺少或无法读取：{metadata_path}")
-
     rebar_metadata_path = payload_root / "rebar" / "rebar_metadata.json"
-    rebar_metadata = _load_json_mapping(rebar_metadata_path)
     if rebar_metadata is None:
         errors.append(f"缺少或无法读取：{rebar_metadata_path}")
     else:
@@ -297,17 +310,6 @@ def numeric_payload_validation_errors(root: Path | str) -> list[str]:
                 f"{rebar_metadata_path} 缺少字段：{', '.join(missing)}"
             )
 
-    summary_path = payload_root / "summary.xlsx"
-    try:
-        summary_ready = summary_path.is_file() and summary_path.stat().st_size > 0
-    except OSError:
-        summary_ready = False
-    if not summary_ready:
-        errors.append(f"缺少或为空：{summary_path}")
-    if not errors and metadata is not None:
-        error = validate_numeric_tables(payload_root, metadata)
-        if error:
-            errors.append(error)
     return errors
 
 

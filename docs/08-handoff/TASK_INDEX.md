@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 自选工程表按帧计算](ACTIVE_TASKS/TASK-002-migration.md#自选工程表按帧计算)完成[自动、手动和全帧时间轴对照](../06-testing/VALIDATION.md#自选工程表按帧对照)。
+
 2026-12-30 [TASK-002 截面报告期间的视口刷新](ACTIVE_TASKS/TASK-002-migration.md#截面报告期间的视口刷新)完成[有筋和无筋两种真实模型对照](../06-testing/VALIDATION.md#全程截面报告与后台刷新)。[原生两批输出](../06-testing/VALIDATION.md#86f78a0-原生出图与截面复验)和[开发机升级](../05-development/INSTALLATION.md#开发机候选包-86f78a0)均已通过。
 
 2026-12-30 [TASK-002 纵筋读取和截面方向](ACTIVE_TASKS/TASK-002-migration.md#纵筋逐帧读取与截面方向)完成[分块读取、按节点核对方向与弯矩整理](../06-testing/VALIDATION.md#纵筋全程截面复算)。[原生有筋混合输出](../06-testing/VALIDATION.md#fecf3eb-原生纵筋导出)和[开发机升级](../05-development/INSTALLATION.md#开发机候选包-fecf3eb)通过。

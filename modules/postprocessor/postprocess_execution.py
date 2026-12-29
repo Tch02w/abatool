@@ -50,6 +50,7 @@ from .output_selection import (
     finalize_engineering_tables,
     finalize_selected,
     normalize_selection,
+    prepare_section_request,
     sharing_only,
     write_selected,
 )
@@ -734,8 +735,8 @@ def _execute_group(
                     extracted = False
                     tagged(path, "从已校验的完整数值结果提取所选工程表，跳过截面力重算")
                     return metadata
-            # Only the temporary numeric job may skip FreeBody. Image requests
-            # remain independent and still use their original group legends.
+            # Only the temporary job may share the pre-scan clock. Requesting
+            # load sharing together with sections still needs full raw inputs.
             with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
                 work = Path(raw)
                 if sharing_only(selection):
@@ -746,19 +747,23 @@ def _execute_group(
                     return write_selected(config.parent, payload, scan, work, defer_metadata=True)
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
-                if skip_sections:
+                if "LOAD_SHARING" not in tables:
+                    prepare_section_request(job, scan)
+                    tagged(path, "复用预扫描时间轴，按工程表所需帧读取原始场")
+                elif skip_sections:
                     job["engineering_tables_only"] = sorted(tables)
+                if skip_sections:
                     tagged(path, "所选工程表无需轴力或弯矩，跳过截面力计算")
                 write_worker_request(work / "job_config.json", job)
                 run_numeric(work / "job_config.json")
                 check_cancelled()
                 with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("derive"):
-                    if skip_sections:
+                    if "engineering_tables_only" in job:
                         finalize_engineering_tables(work, job, scan)
                     else:
                         finalize_numeric_output(work)
-                if not skip_sections and (problems := numeric_payload_validation_errors(work)):
-                    raise ValueError("工程数据依赖不完整：" + "；".join(problems))
+                        if problems := numeric_payload_validation_errors(work):
+                            raise ValueError("工程数据依赖不完整：" + "；".join(problems))
                 check_cancelled()
                 return write_selected(config.parent, payload, scan, work, defer_metadata=True)
 

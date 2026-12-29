@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[自选工程表按帧读取](POSTPROCESSING.md#自选工程表按帧读取)从 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 进入 `output_selection.py` 的 `prepare_section_request`。Abaqus 端见 `abaqus_scripts/extract_job.py` 的 `requested_tables` 和 `abaqus_scripts/selected_values.py` 的 `attach_engineering_frames`。合成与校验见 `output_selection.py` 的 `finalize_engineering_tables`、`cache.py` 的 `section_payload_errors`、`numeric_integrity.py` 的 `check_section_tables`。针对性回归见 `tests/postprocessor/test_engineering_selection.py`。
+
 F020、F022、F030 的[桩身截面报告](POSTPROCESSING.md#桩身截面报告)通过 `modules/postprocessor/abaqus_scripts/freebody_reports.py` 的 `report_viewport` 在 `extract_job.py` 的目标帧循环期间暂停专用视口重绘。适用范围、恢复和回退见 `tests/postprocessor/test_freebody_reports.py`。
 
 F017、F020、F022、F030 的[纵筋应力和节点方向](POSTPROCESSING.md#纵筋应力和节点方向)在 `modules/postprocessor/abaqus_scripts/rebar_fields.py` 的 `longitudinal_stresses`、`nodal_vectors`，由同目录 `extract_job.py` 的逐帧循环和 `current_rebar_node_coordinates` 调用。`modules/postprocessor/postprocess.py` 的 `_bar_components` 汇总弯矩。`modules/postprocessor/cache.py` 的 `numeric_config_snapshot` 区分新旧截面结果。覆盖见 `tests/postprocessor/test_rebar_fields.py`、`tests/postprocessor/test_rebar_worker.py`、`tests/postprocessor/test_moment.py` 和[逐帧复算](../06-testing/VALIDATION.md#纵筋全程截面复算)。

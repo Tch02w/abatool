@@ -71,13 +71,15 @@ def vector_sum(values, width=3):
 
 
 def requested_tables(config):
-    """Only the control plane's temporary, table-only job can omit section cuts."""
+    """Allow only the exact engineering tables of a private, non-rendering job."""
     requested = config.get("engineering_tables_only")
     if requested is None:
         return set()
     data = set(config["output_selection"]["data"])
     tables = set(requested)
-    if (not tables or not tables <= {"LOAD_SHARING", "REBAR"}
+    sections = bool(tables & {"AXIAL", "MOMENT"})
+    if (not tables or not tables <= {"LOAD_SHARING", "REBAR", "AXIAL", "MOMENT"}
+            or (sections and ("LOAD_SHARING" in tables or not config.get("verified_timeline")))
             or tables != data & {"LOAD_SHARING", "REBAR", "AXIAL", "MOMENT", "FULL"}
             or config.get("render_outputs", True)):
         raise ValueError("Invalid temporary engineering table request")
@@ -168,8 +170,8 @@ reinforcement_mode = config.get("reinforcement_mode", "required")
 if reinforcement_mode not in ("required", "none"):
     raise RuntimeError("Unsupported reinforcement_mode: {0}".format(reinforcement_mode))
 table_request = requested_tables(config)
-need_sections = not table_request
-need_load = need_sections or "LOAD_SHARING" in table_request
+need_sections = not table_request or bool(table_request & {"AXIAL", "MOMENT"})
+need_load = not table_request or "LOAD_SHARING" in table_request
 reinforcement_enabled = reinforcement_mode == "required" and (need_sections or "REBAR" in table_request)
 rebar_set_name = config.get("rebar_set", "")
 longitudinal_material_name = str(
@@ -298,6 +300,8 @@ try:
     from extract_job_worker_base import processing_frames, section_targets
     from selected_values import (
         TIME,
+        _verified_timeline,
+        attach_engineering_frames,
         collect_history,
         iter_timed_frames,
         loading_point_vectors,
@@ -305,12 +309,25 @@ try:
 finally:
     sys.path.pop(0)
 
-full_timeline = []
-for row, frame in iter_timed_frames(steps, step_names, start_step_index, end_step_index):
-    row["frame"] = frame
-    full_timeline.append(row)
+verified = config.get("verified_timeline") if table_request and not need_load else None
+if verified is not None:
+    full_timeline = _verified_timeline(steps, step_names, start_step_index, end_step_index, verified, None)
+else:
+    full_timeline = []
+    for row, frame in iter_timed_frames(steps, step_names, start_step_index, end_step_index):
+        row["frame"] = frame
+        full_timeline.append(row)
 frame_mode = str(config.get("frame_mode", "all"))
 timeline = processing_frames(full_timeline, config.get("selected_sequence_indices"))
+targets = section_targets(timeline, frame_mode, full_freebody, prefracture_index) if need_sections else []
+section_sequences = {item["SequenceIndex"] for _, item in targets}
+engineering_rows = timeline
+if verified is not None:
+    # LAST/PRE_FRACTURE alone need no intermediate S11. A separate rebar
+    # depth table still covers every selected sequence in physical order.
+    if "REBAR" not in table_request:
+        engineering_rows = [row for row in timeline if row["SequenceIndex"] in section_sequences]
+    attach_engineering_frames(steps, step_names, engineering_rows)
 timeline_headers = list(TIME)
 for filename, rows in (
     ("timeline_alignment.csv", full_timeline),
@@ -754,8 +771,6 @@ rebar_level_headers = timeline_headers + [
     "SteelForce_TensionPositive_N",
     "SteelForce_CompressionPositive_N",
 ]
-targets = section_targets(timeline, frame_mode, full_freebody, prefracture_index) if need_sections else []
-section_sequences = {item["SequenceIndex"] for _, item in targets}
 # The detail CSV repeats identical geometry for each selected frame. Format
 # only these invariant cells once, leaving quoting and escaping to csv.writer.
 detail_geometry = {}
@@ -773,7 +788,7 @@ rebar_section_by_sequence = {}
 with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
     writer = csv.writer(stream)
     writer.writerow(rebar_headers)
-    for item in timeline if need_sections or reinforcement_enabled else ():
+    for item in engineering_rows if need_sections or reinforcement_enabled else ():
         outputs = item["frame"].fieldOutputs if reinforcement_enabled else None
         sequence = item["SequenceIndex"]
         for_section = sequence in section_sequences
@@ -1242,7 +1257,7 @@ if need_sections:
     )
 record_stage("sectionForces")
 
-if need_sections:
+if not table_request:
     damage_rows = []
     for item in timeline:
         frame = item["frame"]

@@ -263,14 +263,36 @@ def derive_sharing(work: Path, job, scan):
     )
 
 
+def prepare_section_request(job, scan):
+    """Pass timestamps only to the temporary CAE job, never to published settings."""
+    tables = ENGINEERING.keys() & set(job["output_selection"]["data"])
+    if not tables or "LOAD_SHARING" in tables or job.get("render_outputs", True):
+        raise ValueError("自选截面计算请求不适用")
+    job["engineering_tables_only"] = sorted(tables)
+    job["verified_timeline"] = [[row[key] for key in TIME] for row in scan["frame_catalog"]]
+
+
+def _section_targets(job, frames):
+    from .abaqus_scripts.extract_job_worker_base import (
+        processing_frames,
+        section_targets,
+    )
+
+    selected = processing_frames(frames, job["selected_sequence_indices"])
+    return section_targets(
+        selected, job["frame_mode"], job["full_timehistory_freebody"], job["prefracture_sequence_index"]
+    )
+
+
 def finalize_engineering_tables(work: Path, job, scan):
     """Check the reduced worker receipt before deriving any temporary table."""
     receipt = json.loads((work / "metadata.json").read_bytes())
     tables = job["engineering_tables_only"]
     frames = scan["frame_catalog"]
+    targets = _section_targets(job, frames) if {"AXIAL", "MOMENT"}.intersection(tables) else []
     if (
         receipt.get("engineering_tables_only") != tables
-        or receipt.get("freebody_targets") != []
+        or receipt.get("freebody_targets") != [name for name, _ in targets]
         or receipt.get("render_outputs") is not False
         or Path(receipt.get("odb_path", "")) != Path(job["odb_path"])
         or receipt.get("selected_sequence_indices") != job["selected_sequence_indices"]
@@ -279,6 +301,20 @@ def finalize_engineering_tables(work: Path, job, scan):
         raise ValueError("工程表提取记录与模型、选帧或请求不符")
     if "REBAR" in tables and receipt.get("rebar_element_count", 0) <= 0:
         raise ValueError("没有有效的纵筋单元")
+    if targets:
+        from .cache import section_payload_errors
+        from .numeric_integrity import check_section_tables
+        from .postprocess import build_pile_force_moment
+
+        moment, _ = build_pile_force_moment(work)
+        if moment is None:
+            raise ValueError("缺少截面力或纵筋结果，无法合成轴力和弯矩")
+        if problems := section_payload_errors(work):
+            raise ValueError("工程数据依赖不完整：" + "；".join(problems))
+        check_section_tables(
+            work, receipt, {row["SequenceIndex"] for _, row in targets},
+            int(job["settings"]["axial_cut_count"]),
+        )
     if "LOAD_SHARING" in tables:
         _build_sharing(
             work,

@@ -68,7 +68,7 @@ def _frame(row):
     return step, row["StepName"], frame, time
 
 
-def _check_tables(root: Path, metadata: dict[str, Any]) -> dict[str, int]:
+def _check_tables(root: Path, metadata: dict[str, Any], *, expected_cuts=None) -> dict[str, int]:
     frames = {}
     seen = set()
     for row in _rows(root / TIMELINE):
@@ -152,6 +152,13 @@ def _check_tables(root: Path, metadata: dict[str, Any]) -> dict[str, int]:
             sections = keys
         elif name == DIAGNOSTICS and keys != sections:
             raise ValueError("截面诊断与桩身轴力的分析帧或截面不匹配")
+    if expected_cuts is not None:
+        sequences, count = expected_cuts
+        if count <= 0 or len(sections) != count * len(sequences) or any(
+            (index, str(cut)) not in sections
+            for index in sequences for cut in range(1, count + 1)
+        ):
+            raise ValueError("截面结果未覆盖全部目标帧和切面")
     targets = metadata.get("freebody_targets")
     if targets:
         if all(str(label).startswith("SEQ") for label in targets):
@@ -160,6 +167,13 @@ def _check_tables(root: Path, metadata: dict[str, Any]) -> dict[str, int]:
         elif "LAST" in targets and selected[-1] not in {key[0] for key in sections}:
             raise ValueError("截面结果缺少选定的末帧")
     return counts
+
+
+def check_section_tables(root: Path, metadata: dict[str, Any], sequences, cut_count: int) -> None:
+    """Verify temporary dependencies before the selected workbook is built."""
+    if "selected_data" in metadata or not sequences:
+        raise ValueError("缺少工程表截面计算记录")
+    _check_tables(root, metadata, expected_cuts=(sequences, cut_count))
 
 
 def validate_numeric_tables(root: Path, metadata: dict[str, Any]) -> str | None:

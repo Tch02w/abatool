@@ -1,13 +1,20 @@
 """Regression checks for selective engineering tables and reuse of full editions."""
 
+import csv
 import json
+from types import SimpleNamespace
 
 import pytest
 
+from modules.postprocessor.abaqus_scripts.selected_values import (
+    _verified_timeline,
+    attach_engineering_frames,
+)
 from modules.postprocessor.cache import (
     numeric_payload_validation_errors,
     stable_config_hash,
 )
+from modules.postprocessor.numeric_integrity import AXIAL, DIAGNOSTICS, REBAR
 from modules.postprocessor.numeric_publication import full_numeric_source
 from modules.postprocessor.output_selection import (
     ENGINEERING,
@@ -15,6 +22,7 @@ from modules.postprocessor.output_selection import (
     _write,
     finalize_engineering_tables,
     finalize_selected,
+    prepare_section_request,
     write_selected,
 )
 from modules.postprocessor.process_runner import ProcessCancelled
@@ -167,6 +175,7 @@ def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):
     source = capture_odb_identity(path)
     snapshot = {"selected_sequence_indices": [0], "settings": {"axial_cut_count": 100}}
     from modules.postprocessor.load_sharing import SHARING_VERSION
+
     digest = stable_config_hash(dict(snapshot, load_sharing_version=SHARING_VERSION))
     asset = numeric_asset_dir(tmp_path, path, source.fingerprint, digest, "2025")
     asset = asset.with_name(asset.name + "-r0123456789ab")
@@ -206,3 +215,159 @@ def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):
     scan = {"frame_catalog": [dict(zip(TIME, (0, 1, "Load", 0, 0, 0, 0), strict=True))]}
     with pytest.raises(ValueError, match="发生变化"):
         write_selected(tmp_path / "pending", payload, scan, asset, manifest=manifest)
+
+
+@pytest.mark.parametrize(
+    "tables", [["AXIAL"], ["MOMENT"], ["AXIAL", "MOMENT", "REBAR"], ["REBAR"]]
+)
+def test_temporary_section_request_contains_only_timestamps(tables):
+    parse = _worker_functions("requested_tables")["requested_tables"]
+    job = {"output_selection": {"data": [*tables, "RF3"]}, "render_outputs": False}
+    row = (0, 1, "Load", 0, 4, 0.0, 5.0)
+    scan = {"frame_catalog": [dict(zip(TIME, row, strict=True), load={"RF3": 100})]}
+    prepare_section_request(job, scan)
+    assert job["verified_timeline"] == [list(row)]
+    assert parse(job) == set(tables)
+    if "REBAR" not in tables:
+        assert parse(dict(job, reinforcement_mode="none")) == set(tables)
+    if "AXIAL" in tables or "MOMENT" in tables:
+        with pytest.raises(ValueError):
+            parse(dict(job, verified_timeline=None))
+    with pytest.raises(ValueError):
+        parse(dict(job, render_outputs=True))
+    with pytest.raises(ValueError):
+        prepare_section_request(
+            dict(job, output_selection={"data": [*tables, "LOAD_SHARING"]}), scan
+        )
+
+
+def test_sparse_engineering_frames_verify_prior_tail_and_skip_interior_frames():
+    reads = []
+
+    class Frames(list):
+        def __getitem__(self, index):
+            frame = super().__getitem__(index)
+            reads.append((frame.label, index))
+            return frame
+
+    def step(label, times):
+        return SimpleNamespace(
+            frames=Frames(
+                SimpleNamespace(label=label, incrementNumber=i, frameValue=t)
+                for i, t in enumerate(times)
+            )
+        )
+
+    steps = {
+        "Initial": step("Initial", [0, 1, 2]),
+        "Load": step("Load", [0, 2, 5]),
+        "Empty": step("Empty", []),
+        "Hold": step("Hold", [3]),
+        "Unload": step("Unload", [0, 4, 6]),
+    }
+    names = list(steps)
+    verified = [
+        [0, 1, "Load", 0, 0, 0, 2],
+        [1, 1, "Load", 1, 1, 2, 4],
+        [2, 1, "Load", 2, 2, 5, 7],
+        [3, 4, "Unload", 1, 1, 4, 14],
+        [4, 4, "Unload", 2, 2, 6, 16],
+    ]
+    rows = _verified_timeline(steps, names, 1, 4, verified, None)
+    attach_engineering_frames(steps, names, [rows[0], rows[3], rows[4]])
+    assert reads == [
+        ("Initial", 2),
+        ("Load", 0),
+        ("Load", 2),
+        ("Hold", 0),
+        ("Unload", 1),
+        ("Unload", 2),
+    ]
+    assert ["frame" in row for row in rows] == [True, False, False, True, True]
+    for field in ("StepTime", "IncrementNumber", "TotalTime"):
+        with pytest.raises(ValueError, match="原始帧"):
+            attach_engineering_frames(steps, names, [{**rows[4], field: 77}])
+    with pytest.raises(ValueError, match="帧号"):
+        _verified_timeline(steps, names, 1, 4, verified[:-1], None)
+    steps["Initial"].frames[-1].frameValue = 3
+    with pytest.raises(ValueError, match="原始帧"):
+        attach_engineering_frames(steps, names, [rows[4]])
+
+
+@pytest.mark.parametrize(
+    "failure", ["", "label", "cut", "invalid", "missing", "wrong-frame"]
+)
+def test_section_contract_without_private_workbook(tmp_path, failure):
+    write_valid_numeric_payload(tmp_path)
+    (tmp_path / "summary.xlsx").unlink()
+    for name in (AXIAL, DIAGNOSTICS):
+        path = tmp_path / name
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            row = next(csv.DictReader(stream))
+        row.update(
+            CutIndex="2" if failure == "cut" else "1",
+            Fz_N="1",
+            Mx_Nmm="1",
+            My_Nmm="1",
+            DepthFromGround_mm="0",
+            FrameIndex="1" if failure == "wrong-frame" else "0",
+            StepIndex="0",
+            StepName="Load",
+            TotalTime="0",
+        )
+        if failure == "invalid":
+            row["RebarSectionForceValid"] = "False"
+        _write(tmp_path, name, list(row), [list(row.values())])
+    # Provide one longitudinal bar exactly at the cut elevation.
+    rebar = tmp_path / "rebar/rebar_metadata.json"
+    data = json.loads(rebar.read_bytes())
+    data["rebar_z_extent_mm"] = [0.0, 0.0]
+    rebar.write_text(json.dumps(data), encoding="utf-8")
+    _write(
+        tmp_path,
+        REBAR,
+        [
+            "SequenceIndex",
+            "InstanceName",
+            "ElementLabel",
+            "CentroidX_mm",
+            "CentroidY_mm",
+            "CentroidZ_mm",
+            "ElementAxialForce_TensionPositive_N",
+            "ElementAxialForce_CompressionPositive_N",
+        ],
+        [[0, "MR", 1, 0, 0, 0, 10, -10]],
+    )
+    job = {
+        "odb_path": str(tmp_path / "input.odb"),
+        "frame_mode": "auto",
+        "full_timehistory_freebody": False,
+        "prefracture_sequence_index": -1,
+        "engineering_tables_only": ["MOMENT"],
+        "render_outputs": False,
+        "selected_sequence_indices": [0],
+        "settings": {"axial_cut_count": 2 if failure == "missing" else 1},
+    }
+    receipt = dict(
+        job,
+        canonical_timeline_points=1,
+        freebody_targets=["LAST" if failure == "label" else "SEQ0000"],
+    )
+    (tmp_path / "metadata.json").write_text(json.dumps(receipt), encoding="utf-8")
+    scan = {"frame_catalog": [{"SequenceIndex": 0}]}
+    if failure:
+        reason = {
+            "label": "工程表提取记录",
+            "wrong-frame": "时间轴不符",
+            "cut": "全部目标帧和切面",
+            "missing": "全部目标帧和切面",
+            "invalid": "钢筋截面力无效",
+        }
+        with pytest.raises(ValueError, match=reason[failure]):
+            finalize_engineering_tables(tmp_path, job, scan)
+    else:
+        finalize_engineering_tables(tmp_path, job, scan)
+        assert (tmp_path / ENGINEERING["MOMENT"][1]).is_file()
+        assert numeric_payload_validation_errors(
+            tmp_path
+        )  # Cannot publish the private job directly.

@@ -174,6 +174,36 @@ def _verified_timeline(steps, names, start, end, verified, observe):
     return rows
 
 
+def attach_engineering_frames(steps, names, rows):
+    """Reopen only the target frames and the step tails needed for total time.
+
+    The caller has checked the complete step layout with _verified_timeline.
+    Never use cached values to compute a cut or a reinforcement stress.
+    """
+    offset = 0.0
+    current = 0
+    frames = steps[names[current]].frames
+    for row in rows:
+        step = row["StepIndex"]
+        if step < current:
+            raise ValueError("工程表选帧未按分析步排序")
+        while current < step:
+            count = len(frames)
+            if count:
+                offset += float(frames[count - 1].frameValue)
+            current += 1
+            frames = steps[names[current]].frames
+        frame = frames[row["FrameIndex"]]
+        time = float(frame.frameValue)
+        if (
+            time != row["StepTime"]
+            or int(frame.incrementNumber) != row["IncrementNumber"]
+            or offset + time != row["TotalTime"]
+        ):
+            raise ValueError("工程表原始帧与预扫描时间轴不一致，请勾选“本次强制重扫”重新读取")
+        row["frame"] = frame
+
+
 def iter_timed_frames(steps, names, start, end):
     """Yield one timestamp row and live ODB frame per canonical sequence.
 

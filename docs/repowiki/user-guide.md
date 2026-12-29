@@ -1,6 +1,6 @@
 # Abaqus Tools 使用手册
 
-更新于 2026-12-29。本手册随 WinUI 3 源码维护并随程序一起提供。核对手中版本时，请查看程序目录的 `release-manifest.json` 中的 `sourceCommit`。开发与验收历史见[发布说明](../05-development/RELEASE.md)和[当前状态](../08-handoff/CURRENT_STATUS.md)。
+更新于 2026-12-30。本手册随 WinUI 3 源码维护并随程序一起提供。核对手中版本时，请查看程序目录的 `release-manifest.json` 中的 `sourceCommit`。开发与验收历史见[发布说明](../05-development/RELEASE.md)和[当前状态](../08-handoff/CURRENT_STATUS.md)。
 
 ## 按页面查找
 
@@ -12,7 +12,7 @@
 | 查看本机 CPU、连接服务器、上传或下载 | [计算资源](#计算资源和服务器) |
 | 确认重启动依赖与分支 | [重启动链](#重启动链) |
 | 合并原始与后继 ODB 或生成分支完整结果 | [ODB 合并](#odb-合并) |
-| 选择分析步与集合、按组统一色标、导出 GIF | [ODB 后处理](#odb-后处理) |
+| 选择分析步与集合、按组统一色标、导出 GIF | [ODB 后处理](#odb-后处理) · [按变量选择数据、静图和 GIF](postprocessor.md#按变量选择数据静图和动画) |
 | 查找文件、切换 Excel 工作表、预览或导出 | [结果浏览](#结果浏览) |
 
 ## 启动和环境

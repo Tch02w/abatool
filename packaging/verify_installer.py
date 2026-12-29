@@ -109,7 +109,10 @@ def check_install_log(path, *, historical=False):
     return {"exceptions": errors, "suppressedDialogs": suppressed}
 
 
-def check_desktop_receipt(receipt, build, entries):
+def check_desktop_receipt(receipt, build, manifest):
+    # The installer also ships release-manifest.json. The desktop checker
+    # hashes it separately and counts only the files listed inside it.
+    entries = manifest["files"]
     expected_pages = ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"]
     expected_checks = ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"]
     origins = receipt.get("runtimeOrigins")
@@ -137,8 +140,8 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
     # Old test installers predate the XAML publishing fix. Only their exact
     # historical inventory may be accepted; new payloads always use the full gate.
     verified_bundle(Path(old["bundle"]), require_ui_resources=not legacy_old)
-    _, new_entries = verified_bundle(Path(new["bundle"]))
-    if check_desktop and "Check-Workbench.ps1" not in new_entries:
+    new_manifest, _ = verified_bundle(Path(new["bundle"]))
+    if check_desktop and "Check-Workbench.ps1" not in new_manifest["files"]:
         raise ValueError("New payload does not include the desktop check")
     for report in reports:
         assert report["testOnly"] and report["status"] == "compiled"
@@ -271,7 +274,7 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
             if code != 0 or len(receipts) != 1:
                 raise RuntimeError(f"Installed desktop check failed, see {log}")
             evidence = json.loads(receipts[0].read_text(encoding="utf-8-sig"))
-            check_desktop_receipt(evidence, new, new_entries)
+            check_desktop_receipt(evidence, new, new_manifest)
             installed_hashes(target, new)
             report.update(nativeWindowOpened=True, desktopReceipt=str(receipts[0]))
             step("installed desktop, frozen dependencies, eight pages and shutdown verified")

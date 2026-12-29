@@ -6,7 +6,7 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 | 你拿到的文件 | Windows x64 上的操作 |
 |---|---|
-| 安装程序 `AbaqusTools-…-win-x64-setup.exe` | 运行安装向导，随后从 Windows 开始菜单打开工作台。[安装与升级](docs/05-development/INSTALLATION.md) |
+| 安装程序 `AbaqusTools-…-win-x64-setup.exe` | 运行安装向导，随后从 Windows 开始菜单打开工作台。[安装与升级](docs/05-development/INSTALLATION.md#使用) |
 | 含 `AbaqusTools.WinUI.exe` 的完整程序目录 | 整体解压后双击该程序。保留同目录的 `control-plane`、运行库和文档。随包 `README.md` 记录这份程序对应的源码提交。 |
 | GitHub 源码或「Code → Download ZIP」 | 源码包内可见 `pyproject.toml`、`winui` 和 `docs`。按下方步骤从源码启动。交接记录中的 `GPTWork/` 路径指向开发机上的构建或验收产物。 |
 

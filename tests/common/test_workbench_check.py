@@ -157,28 +157,38 @@ foreach ($name in 'python3.dll','python313.dll','_imaging.pyd') {
                    timeout=30, check=True)
 
 
-def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch):
+def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch, package):
     monkeypatch.syspath_prepend(str(ROOT / "packaging"))
-    from verify_installer import check_desktop_receipt
+    from verify_installer import check_desktop_receipt, digest, verified_bundle
 
-    build = {"bundleSourceCommit": "b" * 40, "bundleManifestSha256": "c" * 64}
-    entries = {"Check-Workbench.ps1": {}, "control-plane/_internal/pkg/module.pyd": {}}
+    folder, payload = package
+    name = "control-plane/_internal/pkg/module.pyd"
+    extension = folder / name
+    extension.parent.mkdir(parents=True)
+    extension.write_bytes(b"inert")
+    payload["files"][name] = {"bytes": extension.stat().st_size, "sha256": digest(extension)}
+    path = folder / "release-manifest.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    manifest, installed = verified_bundle(folder, require_ui_resources=False)
+    assert set(installed) == set(manifest["files"]) | {"release-manifest.json"}
+    build = {"bundleSourceCommit": payload["sourceCommit"], "bundleManifestSha256": digest(path)}
     origins = {"coreClr": True, "winUI": True, "python": True, "pythonExtensions": 1}
     receipt = {
         "schemaVersion": 1, "scope": "files-and-startup", "status": "passed", "stage": "complete",
-        "filesVerified": len(entries), "is64Bit": True, "runtimeOrigins": origins,
+        "filesVerified": len(payload["files"]), "is64Bit": True, "runtimeOrigins": origins,
         "sourceCommit": build["bundleSourceCommit"], "manifestSha256": build["bundleManifestSha256"],
         "checks": ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"],
         "pages": ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"],
         "clientExited": True, "backendExited": True, "descriptorRemoved": True,
     }
-    check_desktop_receipt(receipt, build, entries)
+    check_desktop_receipt(receipt, build, manifest)
     for key, invalid in (("scope", "files"), ("status", "failed"), ("stage", "shutdown"), ("sourceCommit", "f" * 40),
-                         ("schemaVersion", True), ("is64Bit", 1), ("filesVerified", 1), ("runtimeOrigins", None),
+                         ("schemaVersion", True), ("is64Bit", 1), ("filesVerified", 1), ("filesVerified", len(installed)),
+                         ("runtimeOrigins", None),
                          ("runtimeOrigins", dict(origins, coreClr=False)), ("runtimeOrigins", dict(origins, winUI=1)),
                          ("runtimeOrigins", dict(origins, python=False)), ("runtimeOrigins", dict(origins, pythonExtensions=0)),
                          ("runtimeOrigins", dict(origins, pythonExtensions=2)), ("runtimeOrigins", dict(origins, pythonExtensions=True)),
                          ("manifestSha256", "a" * 64), ("checks", receipt["checks"][1:]), ("pages", receipt["pages"][:-1]),
                          ("clientExited", False), ("backendExited", False), ("descriptorRemoved", False)):
         with pytest.raises(ValueError, match="Incomplete or mismatched"):
-            check_desktop_receipt(dict(receipt, **{key: invalid}), build, entries)
+            check_desktop_receipt(dict(receipt, **{key: invalid}), build, manifest)

@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 随包运行库来源](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)已完成开发和反例测试，待新包和升级复验。
+2026-12-30 [TASK-002 随包运行库来源](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)已核对目录包，安装验收器计数修正后待升级复验。
 
 2026-12-30 [TASK-002 远端长日志结束确认](ACTIVE_TASKS/TASK-002-migration.md#远端长日志结束确认)在 ac616eb 通过[WinUI 与回环 SSH 连续写入、错误复核](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和独立标识安装升级，现场远端长时运行待验。
 

@@ -1,5 +1,7 @@
 # Windows 安装、升级与卸载（F026）
 
+[安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
+
 ## 开发机候选包 ac616eb
 
 从[目录版](RELEASE.md#开发机候选包-ac616eb)生成未签名候选安装包 `GPTWork/installer-win-x64-e95ab7cff065/AbaqusTools-0.1.0-win-x64-setup.exe`，127,377,606 字节，SHA-256 为 `200cf44d5cfd743e881d246a0efa930a03d4073992e4583fbe66537aa5de9051`。正式标识未安装、未发布。
@@ -363,6 +365,8 @@ Windows x64 安装程序为 `GPTWork/installer-queue-index-20261128/source/GPTWo
 ```
 
 验证器只接受测试标识、事先不存在的注册/快捷方式以及不同负载。在GPTWork新建中文空格目录，检查陌生目录拒绝、首次安装/全摘要、活动自有后台阻止升级/卸载、正常退出后升级、开始菜单指向、正式主机启动/API/退出、卸载保留用户文件并移除测试注册与入口。移除前核实绝对目标和归属；失败保留回执，只收回捕获的自有进程，不清理历史数据。
+
+在可用的交互桌面上，为上述命令追加 `--check-desktop`，可在升级后、卸载前运行[完整自检](RELEASE.md#随包自检)。验收器使用新包清单的 `files` 计算文件数，并单独比较清单摘要。若报告缺少 `runtimeOrigins` 或统计不符，先保存本次 `verification.json` 和自检报告，确认测试注册和正在运行的进程后再处理。
 
 检查器应构建到普通GPTWork目录，如 `dotnet build tests/winui_host/ControlPlaneHost.Tests.csproj --no-restore -o GPTWork/installer-lifecycle-host`，避免不同Windows执行账户无法访问pytest创建的私有目录。验证器在任何安装前执行检查器纯状态检查；工具不可运行则直接停止，不留下新安装。后台正常退出后记录data/post-data/installed-host内实际数据库及旁文件，升级和卸载分别核对完整文件清单与SHA256；这些数据必须完整保留。该项不等于验证所有历史配置的数据库格式迁移。
 

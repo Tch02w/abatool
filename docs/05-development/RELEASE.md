@@ -1,5 +1,7 @@
 # Windows 发布构建（F026）
 
+[开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
+
 ## 开发机候选包 ac616eb
 
 2026-12-30。使用项目解释器从干净提交 `ac616ebcee8a43aaddef57048fe4dacbf87e7214` 执行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-26162c33fe7c/AbaqusTools`。清单 SHA-256 为 `ab18c69bdf3cafb5cc86663a63d2fd81b51a2247b8b1543b5a15b05a5a058996`。逐项核对 1,704 个文件的名称、大小和 SHA-256，另核对 4 个提取脚本与源码一致。回执为 `GPTWork/remote-evidence-1230/ev-files.json`。见[原生远端日志复核](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和[安装检查](INSTALLATION.md#开发机候选包-ac616eb)。
@@ -186,7 +188,7 @@
 
 在第八页检查连接后，`Test-RuntimeOrigins` 读取本次前台和后台的模块列表。前台必须加载根目录的 `coreclr.dll` 与 `Microsoft.UI.Xaml.dll`，发现 `hostfxr.dll`、`hostpolicy.dll` 或 `Microsoft.WindowsAppRuntime.dll` 时也核对。后台必须加载 `control-plane/_internal` 中带版本号的 Python 运行库及至少一个 `.pyd`，单独的 `python3.dll` 不能证明解释器版本。每个匹配模块都按完整路径与启动前已核验的文件比对，包含扩展和兼容库。无法读取、缺少必需项或出现包外同名组件都会在 `runtime-origins` 阶段失败，仍尝试正常关闭本次窗口。
 
-完整报告用 `runtimeOrigins` 记录 `coreClr`、`winUI`、`python` 三个布尔值和 `pythonExtensions` 数量，不写模块路径。`-FilesOnly` 跳过进程检查，不生成此字段。安装升级用 `--check-desktop` 时还要求 x64 自检、清单文件总数一致、扩展数量在当前包范围内。旧报告缺少来源记录时不能用于本项验收。此检查只覆盖采样时加载的上述组件。
+完整报告用 `runtimeOrigins` 记录 `coreClr`、`winUI`、`python` 三个布尔值和 `pythonExtensions` 数量，不写模块路径。`-FilesOnly` 跳过进程检查，不生成此字段。安装升级用 `--check-desktop` 时还要求 x64 自检、清单内文件总数一致（`filesVerified` 不含清单自身，`manifestSha256` 单独核对清单）、扩展数量在当前包范围内。旧报告缺少来源记录时不能用于本项验收。此检查只覆盖采样时加载的上述组件。
 
 报告中只有 `status=passed` 且 `scope=files-and-startup` 才表示启动检查完成。超时或异常时保留报告和现场，不强制结束进程。中断后先核对本次进程状态。报告不收集主机名、配置内容或令牌，`cleanMachine=not-assessed` 表示需另行记录独立机器的环境。
 

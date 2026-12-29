@@ -6,7 +6,9 @@
 
 使用项目 Python 在 `GPTWork/runtime-origin-1230` 运行 `tests/common` 下的 `test_workbench_check.py`、`test_installer_manifest.py`、`test_release_readme.py` 和 `test_documentation_navigation.py`。首次沙箱运行因 Windows PowerShell 禁止脚本导致 9 失败、78 通过，见 `first/test.log`。在当前用户权限下不改策略重跑，`native/result.xml` 为 87 项通过。开发期脚本仅将包根目录指向原 ac616eb，在原包没有变化的情况下打开八页并观察到 27 个 Python 扩展，见 `preview/workbench-check-9645476c5d4f4dbe85c1280a0101b7ee/report.json`。本次前后台退出、描述文件清理，未启动求解。
 
-接续点为从干净提交生成新包，再用随包脚本及独立测试标识的安装升级检查实际报告。独立无开发工具电脑仍待验。
+目录包 cc4e485 在中文和方括号路径完成两种自检。首轮升级的八页检查也通过，安装验收器随后误判失败。复现入口为 `packaging/verify_installer.py` 的 `--check-desktop`。安装器返回的文件表有 1,705 个文件，含清单本身。启动报告单独记录清单摘要，仅对表内 1,704 个文件计数。现在直接按 `verified_bundle` 的原始清单比较。新增回归使用真实清单解析器，要求错误的 1,705 口径被拒绝。
+
+首轮完整现场保留在 `GPTWork/installer-lifecycle-9215c2eac50c/verification.json`。核对实际路径、标识、注册、摘要并使用修订的验收器复核报告后，仅卸载该轮独立测试标识，保留 15 份用户数据和额外文件，见同目录 `owned-uninstall.json`。更新后的 Windows 专项 12 项通过，见 `GPTWork/runtime-origin-1230/fixed-extra/result.xml`。下一步复用未改动的两份测试包重跑完整升级及卸载，独立无开发工具电脑仍待验。
 
 ## 远端长日志结束确认
 

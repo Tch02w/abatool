@@ -2,7 +2,9 @@
 
 ## 连续十六组验收
 
-2026-12-29，F022、F030。使用 01dc295 免安装版和 G 盘两份现有测试副本，连续提交十六组静图与动画，第三组动态调节并发，第五组取消。记录在 `GPTWork/sustained-1229/Long1229a-current`。续接时先核对 `started.json` 的进程及 `closed.json`，检查 `samples.jsonl` 和分组发布回执，不能根据轮询超时重提任务。
+2026-12-29，F022、F030。已使用 01dc295 免安装版和 G 盘两份测试副本完成[连续十六组任务核验](../../06-testing/VALIDATION.md#连续十六组任务的发布与资源占用)，15 组正式发布、1 组按计划取消。无求解，没有搬移或修改工程原件。后台进程 157604 已退出，1,074 份采样和核对结果在 `GPTWork/sustained-1229`。
+
+F023 在独立进程中复现导入 openpyxl 时 NumPy 加载的线程池带来的私有提交量增高。对照记录见 `import-cost.json` 和 `preload.json`。仅在 Windows 控制面启动阶段设置默认值，导入后恢复调用者环境。[线程设置](../../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)的入口、异常、显式配置和子进程测试及相关回归 49 项通过，见 `numeric/test.log`。待复测新包。
 
 ## 渲染与 GIF 编码并行
 

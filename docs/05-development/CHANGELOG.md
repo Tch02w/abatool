@@ -1,5 +1,7 @@
 # 候选版本变更
 
+Windows 工作台后台在未显式指定线程数时限制自身 OpenBLAS 线程池，减少首次检查 Excel 工作簿时的私有内存提交。Abaqus 进程数及作业 CPU 设置保持原值。[控制面数值库](../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)
+
 「ODB 后处理」在选中文字或向上翻阅运行日志期间保留阅读位置，进度继续更新。标题旁的「查看最新」可直接回到实时日志。[阅读说明](../03-features/UI_INTERACTION.md#后处理日志阅读)
 
 「ODB 后处理」的自选动画支持在 CAE 写帧期间编码 GIF。运行日志增加按变量的帧数进度，渲染结束后继续核对原图和完整动画。资源不足时自动采用原流程。[查看动画进度和耗时](../repowiki/postprocessor.md#怎样看首次绘图的耗时)

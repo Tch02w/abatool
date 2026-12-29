@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import logging
 import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -65,12 +67,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _prepare_numeric_runtime() -> None:
+    """Initialize bundled OpenBLAS before starting the server or any worker.
+
+    Workbook checks can load NumPy even for a read-only preview. The control
+    plane parallelizes by model and image, and needs no extra BLAS pool.
+    Restore the process environment before serving requests so that external
+    Abaqus and solver processes inherit the caller's original settings.
+    """
+    if "numpy" in sys.modules or any(
+        key in os.environ for key in (
+            "OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS"
+        )
+    ):
+        return
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    try:
+        importlib.import_module("numpy")
+    except (ImportError, OSError):
+        # Keep unrelated operations available. Normal consumers still report
+        # a missing/broken numeric dependency when it is actually required.
+        logging.getLogger(__name__).warning("无法预加载 NumPy，后续数值操作将按需加载。", exc_info=True)
+    finally:
+        os.environ.pop("OPENBLAS_NUM_THREADS", None)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if sys.platform == "win32":
+        _prepare_numeric_runtime()
     runtime = ControlPlaneRuntime(
         descriptor_path=args.descriptor,
         port=args.port,

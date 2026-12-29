@@ -1,5 +1,11 @@
 # 系统架构与模块定位
 
+## 控制面数值库
+
+工作簿检查会间接加载 NumPy。Windows 控制面没有显式线程设置且尚未加载 NumPy 时，在启动本地服务前仅在导入 NumPy 期间设置 `OPENBLAS_NUM_THREADS=1`。按模型和图片的并行规则不变。导入结束立即还原环境，后续子进程按原环境启动。仅控制面入口启用，Abaqus 自带解释器、独立脚本和 PySide 回滚入口保持原样。
+
+已有 `OPENBLAS_NUM_THREADS`、`OPENBLAS_DEFAULT_NUM_THREADS`、`GOTO_NUM_THREADS`、`OMP_NUM_THREADS` 的任一配置时，程序保留用户设置。预载依赖失败时记录警告，不阻断其他功能，实际使用时仍按原规则处理缺失依赖。
+
 基础设计沿用 [整体架构](../architecture.md) 和 [WinUI 控制面 ADR](../submitter/adr/0002-native-winui-control-plane.md)。本页补充接手时需要的入口和数据流，不重复维护所有 API 字段。
 
 ## 三个运行环境

@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F023 [Windows 控制面线程设置](../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)在 `modules/control_plane/__main__.py` 的 `_prepare_numeric_runtime`，启动服务前初始化数值库并恢复环境。检查见 `tests/control_plane/test_numeric_runtime.py`。
+
 F022/F030 [后处理日志阅读](UI_INTERACTION.md#后处理日志阅读)使用 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.Log.cs` 的 `SetPostprocessLog` 与 `OnShowLatestPostprocessLog`。结构读取、对象提取与队列入口见同目录 `OdbPostprocessingPage.xaml.cs`、`OdbPostprocessingPage.StructureBrowser.cs`、`OdbPostprocessingPage.GroupQueue.cs`，增量文字取自 `winui/AbaqusTools.WinUI/Services/RuntimeLogUpdateState.cs` 的 `LatestText`。检查见 `tests/winui_logs/Program.cs` 和 `tests/winui/test_odb_postprocess_toolbar.py`。
 
 F020、F022、F030 [绘制期间编码 GIF](POSTPROCESSING.md#绘制期间编码-gif)由 `modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 的 `notify_frame` 报告进度，`modules/postprocessor/postprocess_execution.py` 在 `_execute_group` 中接入 `modules/postprocessor/gif_stream.py` 的 `stream_animations`。帧名与源图核对见 `modules/postprocessor/render_integrity.py` 的 `animation_paths` 和 `source_pngs`。最终验证由 `modules/postprocessor/postprocess_core.py` 的 `build_gifs`、`finalize_render_output` 完成。回归见 `tests/postprocessor/test_gif_stream.py`、`tests/postprocessor/test_image_tasks.py` 和 `tests/postprocessor/test_damage_availability.py`。

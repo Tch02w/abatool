@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from modules.postprocessor import cache as cache_store
 from modules.postprocessor.cache import (
     cache_entry_dir,
     prescan_config_snapshot,
@@ -146,6 +147,33 @@ def cache(tmp_path):
         )
 
     return seed, invoke, calls, logs, source
+
+
+def test_forced_prescan_reads_again_and_publishes_only_changed_values(cache, monkeypatch):
+    _, invoke, calls, _, _ = cache
+    request = job(["U3", "RF3"], [U, D])
+    first, hit = invoke(request)
+    assert not hit
+    writes = []
+    save = cache_store.save_json
+
+    def record(path, value):
+        writes.append(path.name)
+        save(path, value)
+
+    def changed(payload):
+        result = sample(payload)
+        result["frame_catalog"][1]["load"]["RF3"] = -4.25
+        return result
+
+    monkeypatch.setattr(cache_store, "save_json", record)
+    assert invoke(request, force=True) == (first, False)
+    assert writes == [] and len(calls) == 2
+    refreshed, hit = invoke(request, force=True, worker=changed)
+    assert not hit and refreshed != first
+    assert writes == ["payload.json", "cache_metadata.json"]
+    assert invoke(request) == (refreshed, True)
+    assert len(calls) == 3
 
 
 def test_merges_two_verified_entries_and_removes_unused_fields(cache):

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -355,6 +356,55 @@ def test_final_verified_result_and_terminal_checkpoint(tmp_path, monkeypatch, ca
     ) as (batch, _):
         restored = batch.create(payload)
         assert restored["status"] == status and restored["results"] == done["results"]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_batch_readers_during_final_commit(tmp_path, monkeypatch, fail):
+    service = graph(tmp_path)
+    payload = request()
+    payload["source"]["targetNodeIds"] = ["common"]
+    saving, release = threading.Event(), threading.Event()
+    with managers(tmp_path, service) as (batch, _):
+        save = batch._journal.save
+
+        def delayed(record):
+            if record["snapshot"]["status"] == "succeeded":
+                saving.set()
+                assert release.wait(20)
+                if fail:
+                    raise OSError()
+            save(record)
+
+        monkeypatch.setattr(batch._journal, "save", delayed)
+        identifier = batch.create(payload)["operationId"]
+        assert saving.wait(30)
+        with ThreadPoolExecutor(max_workers=1) as readers:
+            try:
+                current = readers.submit(batch.get, identifier).result(timeout=2)
+                assert current["status"] == "running"
+                assert current["completedSteps"] == 0 and current["results"] == []
+                assert current["stages"][0]["result"] is None
+                current["stages"].clear()
+                active = readers.submit(batch.list_snapshots, active_only=True).result(timeout=2)
+                assert active[0]["version"] == current["version"]
+                assert len(active[0]["stages"]) == 1
+            finally:
+                release.set()
+        # The writer serializes shutdown with the final storage decision.
+        batch._executor.submit(lambda: None).result(timeout=30)
+        if fail:
+            for read in (lambda: batch.get(identifier), batch.list_snapshots, batch.prepare_shutdown):
+                with pytest.raises(ApiProblem) as failure:
+                    read()
+                assert failure.value.code == "ODB_BATCH_HISTORY_UNAVAILABLE"
+            return
+        done = batch.get(identifier)
+        assert done["status"] == "succeeded" and done["completedSteps"] == 1
+        assert done["version"] == current["version"] + 1
+        assert batch.list_snapshots(active_only=True) == []
+    with managers(tmp_path, service) as (batch, _):
+        assert batch.get(identifier)["results"] == done["results"]
+        assert batch.list_snapshots()[0]["version"] == done["version"]
 
 
 def test_interrupted_child_is_never_relaunched(tmp_path):

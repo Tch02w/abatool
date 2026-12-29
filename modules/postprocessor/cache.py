@@ -448,6 +448,34 @@ def load_json_cache(
         return None
 
 
+def _scan_cache_unchanged(
+    entry: Path, payload: dict[str, Any], metadata: dict[str, Any],
+) -> bool:
+    """Compare both published files, including their exact serialized content."""
+    info = entry / "cache_metadata.json"
+    data = entry / "payload.json"
+    if not info.is_file() or not data.is_file():
+        return False
+    # Match save_json_mapping, including the final newline. A format change
+    # simply takes the normal rewrite path. Do not copy a whole frame catalog.
+    digest = hashlib.sha256()
+    for part in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload):
+        digest.update(part.encode("utf-8"))
+    digest.update(b"\n")
+    checksum = digest.hexdigest()
+    expected = {**metadata, "payload_sha256": checksum}
+    encoded = (json.dumps(expected, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    with json_file_lock(info):
+        try:
+            with info.open("rb") as stream:
+                if stream.read(len(encoded) + 1) != encoded:
+                    return False
+            with data.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest() == checksum
+        except FileNotFoundError:
+            return False
+
+
 def save_json_cache(
     cache_root: Path,
     kind: str,
@@ -463,18 +491,22 @@ def save_json_cache(
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     entry.mkdir(parents=True, exist_ok=True)
     metadata_path = entry / "cache_metadata.json"
+    if source_identity is not None and source_identity.fingerprint != content_fingerprint:
+        raise OdbSourceChangedError(f"ODB 文件与缓存指纹不一致：{odb_path}")
+    metadata = cache_metadata(
+        kind=kind,
+        odb_path=odb_path,
+        content_fingerprint=content_fingerprint,
+        abaqus_version=abaqus_version,
+        config_hash=config_hash,
+        config_snapshot=config_snapshot,
+        source_identity=source_identity,
+    )
+    if (source_identity is not None and kind in ("initial", "prescan")
+            and _scan_cache_unchanged(entry, payload, metadata)):
+        require_odb_identity(odb_path, source_identity)
+        return entry
     with tempfile.TemporaryDirectory(dir=entry, prefix=".new-") as staging:
-        if source_identity is not None and source_identity.fingerprint != content_fingerprint:
-            raise OdbSourceChangedError(f"ODB 文件与缓存指纹不一致：{odb_path}")
-        metadata = cache_metadata(
-            kind=kind,
-            odb_path=odb_path,
-            content_fingerprint=content_fingerprint,
-            abaqus_version=abaqus_version,
-            config_hash=config_hash,
-            config_snapshot=config_snapshot,
-            source_identity=source_identity,
-        )
         staged_payload = Path(staging) / "payload.json"
         staged_metadata = Path(staging) / "cache_metadata.json"
         save_json(staged_payload, payload)

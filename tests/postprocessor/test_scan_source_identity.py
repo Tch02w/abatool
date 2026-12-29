@@ -9,7 +9,7 @@ from threading import Event
 
 import pytest
 
-from modules.postprocessor import cache, runner
+from modules.postprocessor import cache, config, runner
 from modules.postprocessor.source_identity import capture_odb_identity
 
 
@@ -29,6 +29,100 @@ def _worker_paths(arguments):
 def _reply(arguments, *_):
     source, report = _worker_paths(arguments)
     runner.save_json(report, {"odbs": [{"path": str(source), "marker": source.read_text()}]})
+
+
+def test_private_scan_requests_do_not_force_a_disk_sync(tmp_path, monkeypatch):
+    source = tmp_path / "模型甲.odb"
+    source.write_bytes(b"original")
+    syncs, starts = [], []
+    sync = os.fsync
+
+    def record(fd):
+        syncs.append(fd)
+        sync(fd)
+
+    def worker(args, *_):
+        selected, report = _worker_paths(args)
+        assert selected == source
+        starts.append(len(syncs))
+        report.write_text(json.dumps({"odbs": [{"path": str(source)}]}), encoding="utf-8")
+
+    monkeypatch.setattr(os, "fsync", record)
+    monkeypatch.setattr(runner, "run_process", worker)
+    assert _scan(source)["cache_hits"] == 0
+    # The two persistent cache files and the final scan report remain durable.
+    assert starts == [0] and len(syncs) == 3
+    assert _scan(source, force_rescan=True)["cache_hits"] == 0
+    assert starts == [0, 3] and len(syncs) == 4
+    assert _scan(source)["cache_hits"] == 1
+    assert starts == [0, 3] and len(syncs) == 5
+
+
+def test_worker_request_failure_keeps_previous_input_and_never_launches(tmp_path, monkeypatch):
+    target = tmp_path / "work" / "job_config.json"
+    config.write_worker_request(target, {"label": "初值"})
+    with pytest.raises(TypeError):
+        config.write_worker_request(target, {"new": object()})
+    assert json.loads(target.read_bytes()) == {"label": "初值"}
+    assert list(target.parent.iterdir()) == [target]
+    config.write_worker_request(target, {"label": "新值"})
+    assert json.loads(target.read_bytes()) == {"label": "新值"}
+
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    replace = Path.replace
+
+    def denied(path, destination):
+        if destination.name == "scan_selection.json":
+            raise PermissionError("blocked input")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", denied)
+    monkeypatch.setattr(runner, "run_process", lambda *_: pytest.fail("input was not ready"))
+    with pytest.raises(PermissionError, match="blocked input"):
+        _scan(source)
+    assert not list(tmp_path.rglob(".request-*"))
+    assert not (tmp_path / "cache" / "scan_report.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["initial", "prescan"])
+def test_identical_scan_cache_still_checks_source_and_both_files(tmp_path, monkeypatch, kind):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    pin = capture_odb_identity(source)
+    args = (tmp_path / "cache", kind, source, pin.fingerprint)
+    sample = {"name": "加载点", "values": [0, 1.5]}
+    writes = []
+    original = cache.save_json
+
+    def record(path, data):
+        writes.append(path.name)
+        original(path, data)
+
+    monkeypatch.setattr(cache, "save_json", record)
+
+    def save(payload=sample, version="A"):
+        return cache.save_json_cache(*args, version, payload, source_identity=pin)
+
+    entry = save()
+    assert save() == entry and len(writes) == 2
+    data, meta = entry / "payload.json", entry / "cache_metadata.json"
+    first = data.read_bytes(), meta.read_bytes()
+    # Valid JSON with stale bytes must not be accepted on metadata alone.
+    data.write_bytes(first[0].replace(b"1.5", b"1.6"))
+    save()
+    assert (data.read_bytes(), meta.read_bytes()) == first and len(writes) == 4
+    meta.write_bytes(b"{")
+    save()
+    assert (data.read_bytes(), meta.read_bytes()) == first and len(writes) == 6
+    save(version="B")
+    assert len(writes) == 8 and json.loads(meta.read_bytes())["abaqus_version"] == "B"
+    save({"values": [1.5, 0]}, version="B")
+    assert len(writes) == 10 and json.loads(data.read_bytes())["values"] == [1.5, 0]
+    source.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="case.odb"):
+        save({"values": [1.5, 0]}, version="B")
+    assert len(writes) == 10
 
 
 def test_parameter_scan_isolated_with_full_fallback_and_source_recheck(tmp_path, monkeypatch):

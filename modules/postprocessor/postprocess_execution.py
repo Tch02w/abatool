@@ -26,7 +26,7 @@ from .cache import (
     numeric_payload_validation_errors,
     stable_config_hash,
 )
-from .config import save_json
+from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .frame_selection import describe_selection
 from .gif_playback import validate_duration
@@ -495,7 +495,7 @@ def _execute_group(
         def worker(request):
             scan_dir = scratch_root / "prescan" / prescan_names[path]
             config_path = scan_dir / "job_config.json"
-            save_json(config_path, dict(request, output_dir=str(scan_dir), comparison_group="范围预扫描"))
+            write_worker_request(config_path, dict(request, output_dir=str(scan_dir), comparison_group="范围预扫描"))
             tagged(path, "读取所选数据与时间轴" if request.get("scan_fields") == [] else "预扫描所需场值、帧目录与损伤")
             return scan_field_ranges(
                 plan.options.abaqus_command,
@@ -661,7 +661,7 @@ def _execute_group(
                 if skip_sections:
                     job["engineering_tables_only"] = sorted(tables)
                     tagged(path, "所选工程表无需轴力或弯矩，跳过截面力计算")
-                save_json(work / "job_config.json", job)
+                write_worker_request(work / "job_config.json", job)
                 run_numeric(work / "job_config.json")
                 check_cancelled()
                 with finalizer_lock, timed("derive"):

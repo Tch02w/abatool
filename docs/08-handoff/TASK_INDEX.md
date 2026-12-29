@@ -1,5 +1,9 @@
 # 任务索引
 
+2026-12-29 [TASK-002 批量合并状态查询](ACTIVE_TASKS/TASK-002-migration.md#批量合并状态查询)覆盖保存中的查询、失败保护及重启。
+
+2026-12-29 [TASK-002 结构重扫](ACTIVE_TASKS/TASK-002-migration.md#结构重扫的写盘开销)覆盖临时请求、缓存完整性和六模型实测。
+
 2026-12-29 [TASK-002 78cc970 验收](ACTIVE_TASKS/TASK-002-migration.md#78cc970-验收)记录开发机目录版、升级卸载及新旧两版 97 组核对。关联回归 962 项通过，7 项失败后独立复跑均通过，整套稳定性待复核。N04 表头、选区和三次刷新位置复核见 [TASK-004](ACTIVE_TASKS/TASK-004-ui-interaction.md)。
 
 2026-12-29 [TASK-002 分组队列轮询与写入](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)对应 F017、F022。已验证写入期间可查上版状态，实测见[同一时段的查询统计](../06-testing/VALIDATION.md#同时运行期间的状态查询)。

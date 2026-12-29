@@ -22,7 +22,7 @@ from .cache import (
     stable_config_hash,
 )
 from .compatibility_results import ordered_compatibility_rows
-from .config import abaqus_script, save_json
+from .config import abaqus_script, save_json, write_worker_request
 from .parallel_activity import dispatch
 from .process_runner import (
     LogCallback,
@@ -374,7 +374,7 @@ def _scan_selected_paths_parallel(
         job_dir.mkdir()
         selection_path = job_dir / "scan_selection.json"
         result_path = job_dir / "scan_report.json"
-        save_json(selection_path, {"folder": str(odb_folder), "paths": [str(path)]})
+        write_worker_request(selection_path, {"folder": str(odb_folder), "paths": [str(path)]})
         if log:
             log(f"SCAN_START|{cached_count + index}|{total}|{path.name}")
 

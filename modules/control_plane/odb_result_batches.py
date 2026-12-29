@@ -286,6 +286,10 @@ class OdbResultBatchManager:
         self._graph = graph_service
         self._joblist_path = joblist_path
         self._lock = threading.RLock()
+        # Writers mutate their working records in place. Pollers may only see
+        # independent snapshots of successful journal commits.
+        self._publication = threading.Lock()
+        self._published = {}
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="odb-result-batch"
         )
@@ -310,8 +314,15 @@ class OdbResultBatchManager:
                         "后台已重启；可检查已完成结果并继续，状态不明的阶段不会重跑"
                     )
                     self._save(record)
+                else:
+                    self._publish(item)
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
-            self._storage_error = str(error)
+            self._storage_error = str(error) or type(error).__name__
+
+    def _publish(self, item):
+        committed = deepcopy(item)
+        with self._publication:
+            self._published[item["operationId"]] = committed
 
     def _require_storage(self):
         if self._storage_error:
@@ -329,10 +340,12 @@ class OdbResultBatchManager:
         try:
             self._journal.save(record)
         except (OSError, ValueError, TypeError, sqlite3.Error) as error:
-            self._storage_error = str(error)
+            with self._publication:
+                self._storage_error = str(error) or type(error).__name__
             for stopped in self._stops.values():
                 stopped.set()
             self._require_storage()
+        self._publish(item)
 
     def create(self, payload):
         try:
@@ -349,7 +362,7 @@ class OdbResultBatchManager:
                         raise ApiProblem(
                             409, "IDEMPOTENCY_CONFLICT", "该请求标识已用于另一批量任务"
                         )
-                    return self._snapshot(record)
+                    return self._snapshot(record["snapshot"])
             source = payload["source"]
             if source["kind"] == "graph":
                 batch = self._graph.plans(
@@ -422,7 +435,7 @@ class OdbResultBatchManager:
             self._records[operation_id] = record
             self._stops[operation_id] = threading.Event()
             self._submit(record)
-            return self._snapshot(record)
+            return self._snapshot(item)
 
     def _submit(self, record):
         try:
@@ -439,17 +452,22 @@ class OdbResultBatchManager:
         return self._records[operation_id]
 
     def get(self, operation_id):
-        with self._lock:
-            return self._snapshot(self._record(operation_id))
+        with self._publication:
+            self._require_storage()
+            if operation_id not in self._published:
+                raise ApiProblem(404, "ODB_BATCH_NOT_FOUND", "找不到批量任务")
+            item = self._published[operation_id]
+        return self._snapshot(item)
 
     def list_snapshots(self, *, active_only=False):
-        with self._lock:
+        with self._publication:
             self._require_storage()
-            return [
-                self._snapshot(r)
-                for r in reversed(list(self._records.values()))
-                if not active_only or r["snapshot"]["status"] in ACTIVE
-            ]
+            items = tuple(self._published.values())
+        return [
+            self._snapshot(item)
+            for item in reversed(items)
+            if not active_only or item["status"] in ACTIVE
+        ]
 
     def resume(self, operation_id):
         with self._lock:
@@ -458,7 +476,7 @@ class OdbResultBatchManager:
             if self._closed:
                 raise ApiProblem(503, "CONTROL_PLANE_SHUTTING_DOWN", "后台正在关闭")
             if item["status"] in ACTIVE:  # Idempotent repeated resume.
-                return self._snapshot(record)
+                return self._snapshot(item)
             if item["status"] != "suspended":
                 raise ApiProblem(
                     409, "ODB_BATCH_NOT_RESUMABLE", "只有后台重启后暂停的任务可以继续"
@@ -467,7 +485,7 @@ class OdbResultBatchManager:
             self._stops[operation_id].clear()
             self._save(record)
             self._submit(record)
-            return self._snapshot(record)
+            return self._snapshot(item)
 
     def cancel(self, operation_id):
         with self._lock:
@@ -482,7 +500,7 @@ class OdbResultBatchManager:
                     phase="已请求停止；保留已发布结果",
                 )
                 self._save(record)
-            return self._snapshot(record)
+            return self._snapshot(item)
 
     def _run(self, record):
         item = record["snapshot"]
@@ -623,8 +641,8 @@ class OdbResultBatchManager:
             if _source_identity(path) != expected:
                 raise ValueError(f"源文件发生变化，已停止后续合并：{path}")
 
-    def _snapshot(self, record):
-        item = deepcopy(record["snapshot"])
+    def _snapshot(self, snapshot):
+        item = deepcopy(snapshot)
         item["totalSteps"] = len(item["stages"])
         item["completedSteps"] = sum(s["result"] is not None for s in item["stages"])
         item["results"] = [

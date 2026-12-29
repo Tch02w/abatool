@@ -8,7 +8,7 @@ import queue
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -216,27 +216,45 @@ class FrameStream:
         return pending
 
 
-@contextmanager
-def stream_animations(config, check, log, *, parallelism=1):
-    stream = FrameStream(config, check, log)
+def _stream_size(stream):
+    config = stream.config
     settings = config["settings"]
     if (
         not stream.fields or not stream.fields.issubset(FIELD_SETS)
         or "unavailable_fields" not in config or settings.get("image_size_unit", "px") != "px"
     ):
-        yield stream
-        return
-    size = int(settings.get("image_width", 1500)), int(settings.get("image_height", 1000))
-    with _reserve(size) as granted:
-        if not granted:
-            yield stream
-            return
-        with (
-            TemporaryDirectory(dir=config["output_dir"], prefix=".gif-work-") as stage,
-            ThreadPoolExecutor(1, thread_name_prefix="render-gif") as pool,
-        ):
-            stream.future = pool.submit(stream.encode, Path(stage), size, parallelism)
-            try:
-                yield stream
-            finally:
-                stream.aborted.set()
+        return None
+    return int(settings.get("image_width", 1500)), int(settings.get("image_height", 1000))
+
+
+@contextmanager
+def stream_animation_batch(requests, check, *, parallelism):
+    """Reserve all encoders of one model before admitting optional GIF checks."""
+    streams = [FrameStream(config, check, log) for config, log in requests]
+    sizes = [_stream_size(stream) for stream in streams]
+    with ExitStack() as stack:
+        # The finalizer can only consume a complete set. If one half cannot
+        # stream, free any earlier reservations before the renderer starts.
+        for size in sizes:
+            if size is None or not stack.enter_context(_reserve(size)):
+                stack.close()
+                yield streams
+                return
+
+        # Each assistant already sees every reserved encoder in _reserved.
+        # Protect capacity only for other processes still to be admitted.
+        pending = max(0, parallelism - len(streams))
+        for stream, size in zip(streams, sizes, strict=True):
+            stage = stack.enter_context(
+                TemporaryDirectory(dir=stream.config["output_dir"], prefix=".gif-work-")
+            )
+            pool = stack.enter_context(ThreadPoolExecutor(1, thread_name_prefix="render-gif"))
+            stream.future = pool.submit(stream.encode, Path(stage), size, pending + 1)
+            stack.callback(stream.aborted.set)
+        yield streams
+
+
+@contextmanager
+def stream_animations(config, check, log, *, parallelism=1):
+    with stream_animation_batch([(config, log)], check, parallelism=parallelism) as streams:
+        yield streams[0]

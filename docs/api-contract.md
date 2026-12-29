@@ -96,6 +96,8 @@ Content-Type: application/json
 
 运行和分组队列接受可选布尔值 `parallelFieldRendering`，默认关闭。旧工作区和关闭状态不发送该字段，非布尔值返回 400。启用时运行摘要携带 `true`。它仅影响派发，计入请求幂等性，不参与提取或图像指纹。单成员组按绘图阶段的实时 `parallelWorkers` 上限决定是否使用两路。`parallelism.active` 仍是模型数，`processes` 为在途进程数。双进程完成后成员 `metadata.json` 的 `group_render_receipt.parts` 保存两路 `requestId`、动画 `fields` 和 `caeMs`。两路时间可以重叠，壁钟时间以 `renderWorker` 为准。
 
+`group_render_receipt.parts[].animationFrames` 为这一路实际生成的动画源 PNG 总数。按所绘变量的时间轴扣除预扫缺失帧，排除静图和仅用于定位的帧。它与 GIF 编码合并相同画面后的实际帧数可能不同。旧回执可以没有此字段。 部分补画仅保留本次实际绘制的两路记录。完全复用时不沿用旧进程的 `parts`。
+
 ## 图像复用和分段计时
 
 沿用已有的分组请求和动画参数。运行后处理时，`forceRescan=true` 同时跳过图像复用，公共数值资产仍按自身规则核查。提取阶段的 `taskMs.renderLookup` 包含索引核对、图像复制、改速与复核。新绘图才会有 `renderWorker` 和 `renderFinalize`。这些分项按成员累加，不能相加作为墙钟时间。最后阶段的 `cacheHits` 仅统计公共数值资产。

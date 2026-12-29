@@ -495,3 +495,53 @@ def test_extra_work_does_not_consume_memory_needed_by_other_encoders(monkeypatch
         for _ in range(3):
             assert stack.enter_context(gif_stream._reserve(size))
     assert gif_stream._reserved == 0
+
+
+@pytest.mark.parametrize(("limit", "helpers"), [(256, 2), (200, 1), (140, 0)])
+def test_pair_accounts_for_reserved_encoders_once(
+    tmp_path, monkeypatch, limit, helpers
+):
+    monkeypatch.setattr(gif_stream, "_assist_slots", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(
+        gif_stream.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=limit << 23),
+    )
+    started = threading.Barrier(3, timeout=5)
+    release = threading.Event()
+
+    def hold(self, stage, size, helper):
+        started.wait()
+        assert release.wait(5)
+        return helper is not None
+
+    monkeypatch.setattr(gif_stream.FrameStream, "_encode_fields", hold)
+    configs = [inputs(tmp_path / str(n)) for n in range(2)]
+    for cfg in configs:
+        cfg["settings"].update(image_width=1500, image_height=1000)
+    with gif_stream.stream_animation_batch(
+        [(cfg, print) for cfg in configs], lambda: None, parallelism=2
+    ) as pair:
+        try:
+            started.wait()
+            assert gif_stream._reserved == (2 + helpers) * (
+                (16 << 20) + 32 * 1500 * 1000
+            )
+            assert gif_stream._reserved <= limit << 20
+        finally:
+            release.set()
+        assert sum(s.future.result() for s in pair) == helpers
+    assert gif_stream._reserved == 0
+
+
+def test_second_encoder_declined_frees_first_slot_before_render(tmp_path, monkeypatch):
+    monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(1))
+    configs = [inputs(tmp_path / str(n)) for n in range(2)]
+    with gif_stream.stream_animation_batch(
+        [(cfg, print) for cfg in configs], lambda: None, parallelism=2
+    ) as pair:
+        assert all(s.future is None for s in pair)
+        assert gif_stream._reserved == 0
+        with gif_stream._reserve((20, 10)) as granted:
+            assert granted
+    assert not list(tmp_path.rglob(".gif-work-*"))

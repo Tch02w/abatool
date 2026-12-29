@@ -245,10 +245,15 @@ def _publish_images(out, stage, files, check):
 
 def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, check, anchors=None):
     files, animations, layouts, applied, origins = staged
+    details = {}
     if fresh is not None:
         meta = json.loads((out / "metadata.json").read_bytes())
-        if meta["group_render_receipt"].get("viewport_anchors") != anchors:
+        receipt = meta["group_render_receipt"]
+        if receipt.get("viewport_anchors") != anchors:
             raise ValueError("补画视口定位与原始绘图计划不一致")
+        # Preserve only this invocation's validated worker records. An
+        # assembled result should never claim that a previous worker ran again.
+        details = {k: receipt[k] for k in ("viewport_anchors", "parts") if receipt.get(k)}
         for kind in _ROLES:
             applied[kind].update(meta["applied_legend_ranges"][kind])
         animations.update(fresh["animations"])
@@ -281,6 +286,7 @@ def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, c
         unavailable_fields=config["unavailable_fields"],
         contour_sequences=[field for kind, field in plan if kind == "animation"],
         group_render_receipt={
+            **details,
             "request_id": config["render_request_id"],
             "status": "succeeded",
             "method": "partial" if drawn else "assembled",

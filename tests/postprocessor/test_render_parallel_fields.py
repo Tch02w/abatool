@@ -23,6 +23,8 @@ from modules.postprocessor.render_parallel_fields import (
 
 U = "PILE_U_MAG"
 S = "PILE_CON_S_MISES"
+T = "PILE_CON_DAMAGET"
+C = "PILE_CON_DAMAGEC"
 SOIL = "SOIL_PEEQ_XZ"
 SOIL_S = "SOIL_S33_XZ"
 
@@ -100,6 +102,74 @@ def test_plan_preserves_static_and_all_animation_frames_and_gaps(request_data):
     assert len(plan["animation", S]) == 12
     assert len(plan["animation", U]) == 13
     assert plan["animation", S][1].endswith("0002_Step_F0002.png")
+
+
+@pytest.mark.parametrize("fields", [[U, T], [T, C], [U, S, T, C]])
+def test_balance_previously_one_sided_fields_and_keep_stills(request_data, fields):
+    job = request_data
+    # Deliberately reverse the user selection. The renderer has its own order.
+    job["output_selection"].update(staticFields=fields[::-1], animationFields=fields)
+    job["legend_ranges"] = job["animation_legend_ranges"] = {
+        field: {"min": -1, "max": 2} for field in fields
+    }
+    with begin(job):
+        root = Path(job["output_dir"])
+        meta = json.loads((root / "metadata.json").read_bytes())
+        parts = meta["group_render_receipt"]["parts"]
+        assert sorted(part["animationFrames"] for part in parts) == (
+            [13, 13] if len(fields) == 2 else [25, 26]
+        )
+        assert sorted(f for p in parts for f in p["fields"]) == sorted(fields)
+        assert meta["contour_sequences"] == fields
+        assert set(meta["applied_legend_ranges"]["static"]) == set(fields)
+        for part in parts:
+            last = fields.index(part["fields"][-1])
+            assert part["viewportAnchors"] == [
+                {"field": f, "static": True}
+                for f in fields[:last]
+                if f not in part["fields"]
+            ]
+
+
+def test_gaps_balance_by_actual_frames_and_whole_fields(request_data):
+    job = request_data
+    job["output_selection"]["animationFields"] = [U, S, T, C]
+    job["animation_legend_ranges"].update({f: {"min": 0, "max": 1} for f in (T, C)})
+    job["unavailable_fields"].update(
+        {
+            T: {"field_absent": list(range(5))},
+            C: {"field_absent": list(range(8))},
+        }
+    )
+    plan, groups = field_batches(job)
+    # 13+5 and 12+8 is closer than 13+8 and 12+5 or the old 26 and 12.
+    assert sorted(
+        sum(len(plan[k]) for k in g if k[0] == "animation") for g in groups
+    ) == [18, 20]
+    assert any(("static", U) in g and ("animation", U) in g for g in groups)
+    assert {tuple(k for k in g if k[0] == "animation") for g in groups} == {
+        (("animation", U), ("animation", C)),
+        (("animation", S), ("animation", T)),
+    }
+
+
+def test_do_not_split_longitudinal_labels_between_workers(request_data):
+    job = request_data
+    bars = ["REBAR_LONG_S_MISES_UNDEFORMED", "REBAR_LONG_S11_UNDEFORMED"]
+    job["reinforcement_mode"] = "required"
+    job["output_selection"]["animationFields"] = [U, S, *bars]
+    job["animation_legend_ranges"].update({f: {"min": 0, "max": 1} for f in bars})
+    _, groups = field_batches(job)
+    assert any(all(("animation", f) in g for f in bars) for g in groups)
+
+
+def test_missing_second_pile_or_too_few_frames_never_starts_a_soil_view(request_data):
+    job = request_data
+    job["unavailable_fields"][S]["field_absent"] = list(range(13))
+    assert field_batches(job) is None
+    job["output_selection"]["animationFields"] = [U, S]
+    job["unavailable_fields"][S]["field_absent"] = [0, 1]
+    assert field_batches(job) is None
 
 
 @pytest.mark.parametrize("still", [True, False])
@@ -207,6 +277,8 @@ def worker(path, stream, error):
             meta["render_viewport_mm"] = [42, 54]
         elif error == "legend":
             actual["animation"][S]["max"] = 99
+        elif error == "duplicate":
+            meta["contour_sequences"].append(S)
         elif error == "sequences":
             meta["contour_sequences"] = []
         elif error == "cancel":
@@ -289,6 +361,7 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
         "legend",
         "receipt",
         "sequences",
+        "duplicate",
         "cancel",
         "crash",
     ],

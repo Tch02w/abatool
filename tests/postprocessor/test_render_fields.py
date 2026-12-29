@@ -67,7 +67,11 @@ def draw_fields(config, request, job):
 def add_standalone_still(config):
     field = "PILE_CON_DAMAGET"
     config["output_selection"]["staticFields"].append(field)
-    config["legend_ranges"][field] = dict(min=0, max=1, comparison_group=config["comparison_group"])
+    config["legend_ranges"][field] = {
+        "min": 0,
+        "max": 1,
+        "comparison_group": config["comparison_group"],
+    }
     return field
 
 
@@ -120,8 +124,37 @@ def test_standalone_add_still_keeps_original_camera_and_animation(tmp_path, incl
     meta = json.loads((out / "metadata.json").read_bytes())
     assert meta["comparison_group"] == "model"
     assert meta["group_render_receipt"]["sources"][0]["group"] == "未分组"
+    assert meta["group_render_receipt"]["viewport_anchors"] == [{"field": FIELD, "static": True}]
     assert "viewport_anchors" not in config
     verify_render_manifest(out, selection=config["output_selection"])
+
+
+def test_partial_keeps_only_new_worker_parts(tmp_path):
+    _, _, out, config, _, _ = setup(tmp_path, standalone=True)
+    additions = ["PILE_CON_DAMAGET", "PILE_CON_DAMAGEC"]
+    parts = [{"fields": [name], "animationFrames": 2} for name in additions]
+    for field in additions:
+        config["output_selection"]["animationFields"].append(field)
+        config["animation_legend_ranges"][field] = {
+            "min": 0,
+            "max": 1,
+            "comparison_group": config["comparison_group"],
+        }
+
+    def draw(request, job):
+        manifest = draw_fields(config, request, job)
+        path = out / "metadata.json"
+        meta = json.loads(path.read_bytes())
+        meta["group_render_receipt"]["parts"] = parts
+        save_json(path, meta)
+        return manifest
+
+    _, drawn = render_by_field(
+        cache_for(tmp_path, config), draw, noop, nullcontext, include_peers=False
+    )
+    assert drawn == {"staticFields": [], "animationFields": sorted(additions)}
+    meta = json.loads((out / "metadata.json").read_bytes())
+    assert meta["group_render_receipt"]["parts"] == parts
 
 
 @pytest.mark.parametrize("defect", ["missing_range", "camera", "name", "corrupt", "mode", "folder"])
@@ -246,6 +279,7 @@ def test_merge_and_repeat_only_from_original_fields(tmp_path, full, redraw):
     assert drawn is None and identical["files"] == manifest["files"]
     receipt = json.loads((again / "metadata.json").read_bytes())["group_render_receipt"]
     assert receipt["method"] == "assembled"
+    assert "parts" not in receipt and "viewport_anchors" not in receipt
     assert {s["batch"] for s in receipt["sources"]} == {"batch_001", "batch_002"}
     # Disabling cross-group lookup must not allow the copied image in batch 2
     # to become an original. Only the other slot may be borrowed.

@@ -305,7 +305,7 @@
                             <CheckBox x:Name="ReuseMatchingGroupImagesCheckBox" Content="跨组复用相同云图"
                                       ToolTipService.ToolTip="勾选后，命名组还可使用同一 ODB 在其他组的原图。独立模型始终只用自己的原图。程序逐项核对视角和色标，强制重扫时全部重绘。" />
                             <CheckBox x:Name="ParallelFieldRenderingCheckBox" Content="单模型并行绘图"
-                                      ToolTipService.ToolTip="组内只有一个模型、并行上限至少为 2 且动画适合分开绘制时，同时启动两个只读 CAE 进程。会额外占用内存和许可。多模型仍按模型并行。" />
+                                      ToolTipService.ToolTip="处理单个模型时，可将多段动画按有效帧数分给两个只读 CAE 进程。并行上限需至少为 2，每路需从桩身开始且至少有 12 帧。运行日志会显示分配结果。会额外占用内存和许可。" />
                         </StackPanel>
                     </Expander>
 

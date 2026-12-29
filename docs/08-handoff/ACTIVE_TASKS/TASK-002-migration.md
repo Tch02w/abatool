@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 单模型按帧数分配绘图
+
+2026-12-30，F017、F020、F022、F030。旧版即使勾选并行，位移、拉伸损伤与压缩损伤也都分在同一路。现在按实际动画帧数寻找满足桩身起画、纵筋同路、静图同路、每路至少 12 帧和固定范围的分法。双路编码改为先预留两路编码器，再申请辅助校验线程，第二路不可用时渲染前释放首路名额。保持全局 256 MiB 上限和可用内存八分之一的更小值。补画合并时保留本次两路绘图回执，不继承来源批次的进程记录。参见[分配和校验规则](../../03-features/POSTPROCESSING.md#单模型并行绘图)。
+
+测试目录为 `GPTWork\balance-1230`。项目解释器运行 `study.py long oldut:utgif:dualforce oldtc:tc:dualforce oldfour:four:dualforce ref4:four:force` 取得基线，见 `prior-long.log`。以 `b56c0fd` 为参照。首次调整分配后的 `abba.log` 显示两路已经均分，仍有一段动画需收尾时串行校验。确认原因是独立申请辅助线程时重复预留另一路已经取得的编码器名额。修正后 `replay.py` 用固定的两版调度和编码实现运行 `fut`、`ftc`、`ffour` 各四次，编号 0、3 为旧版，1、2 为新版。计时在 `final-abba.log`，逐项校验在 `ab-proof.json`。对照 9 个变量的完整输出用 `study.py full fs:u:force fp:u:dualforce`，见 `full-batch.log`、`fs-fp.json`。两处输入均来自已有 G 盘隔离样本，核对源文件完整摘要，未启动求解。[结果与计时边界](../../06-testing/VALIDATION.md#单模型并行绘图的帧数分配)。
+
+`all-code/result.xml` 记录项目解释器执行 `pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/winui/test_shell_contract.py`，1,101 项通过。先前的 113 项专项包含于其中。六个 Python 文件的 Ruff 检查通过，文档、安装清单与 README 76 项见 `doc-prep/result.xml`。
+
 ## 独立模型补画与视角核对
 
 2026-12-30，F020、F022、F030。[按变量补画](../../03-features/POSTPROCESSING.md#独立模型按变量补画)覆盖未分组的独立模型。限定实际文件、源指纹、逻辑模型、绘图版本、帧与已应用色标相符，只复用有原始绘制记录的项。部分补画、并行绘图与缩减输出共用视角顺序约束，保留完整重画路径。界面说明、Wiki、接口说明和功能索引同步更新。

@@ -315,7 +315,8 @@ def scan_open_odb(odb, config, reader, log):
     verified = config.get("verified_timeline") if use_view else None
     if verified is not None:
         log(f"复用时间轴 · 逐帧核对 {len(verified)} 帧的场输出")
-    catalog = reader.timeline(odb, config, observe, verified=verified)
+    siblings = {}
+    catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings)
     total = len(catalog)
     log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
         total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))
@@ -413,6 +414,8 @@ def scan_open_odb(odb, config, reader, log):
             needed = selected if remaining is None else selected.intersection(remaining)
             scan_spec(ordinal, definition, needed)
     if "output_selection" in config:
+        if siblings:
+            result["load_siblings_v1"] = siblings
         reader.add_history(odb, config, result)
         result["longitudinal_labels"] = rebar_labels
     return result

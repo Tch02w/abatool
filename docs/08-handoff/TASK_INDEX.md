@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 [TASK-002 改选加载点方向](ACTIVE_TASKS/TASK-002-migration.md#改选加载点方向)已完成开发和定向检查，目录包与组合回归待验。
+
 2026-12-29 [TASK-002 补读普通场复用时间轴](ACTIVE_TASKS/TASK-002-migration.md#补读普通场复用时间轴)已完成[同版本交替计时](../06-testing/VALIDATION.md#同一版本交替核对时间轴)与[两版输出对照](../06-testing/VALIDATION.md#f8e7881-同一模型的两版出图对照)。[组合回归与续接](ACTIVE_TASKS/TASK-002-migration.md#f8e7881-准确续接点)
 
 2026-12-29 [TASK-002 按静图实际帧复用范围](ACTIVE_TASKS/TASK-002-migration.md#按静图实际帧复用范围)已通过[五组预扫描、前后两版出图及原生自选导出](../06-testing/VALIDATION.md#c4a914a-改选静图和动画)。[组合回归与续接](ACTIVE_TASKS/TASK-002-migration.md#c4a914a-准确续接点)

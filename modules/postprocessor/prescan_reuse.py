@@ -31,6 +31,32 @@ _INVALID_CACHE = (
 )
 
 
+def _restore_siblings(scan, requested, loads):
+    """Promote only complete numeric columns from the verified private payload."""
+    columns = scan.get("load_siblings_v1")
+    rows = scan.get("frame_catalog")
+    restored = set()
+    if not isinstance(columns, dict) or not isinstance(rows, list) or not rows:
+        return restored
+    for key in requested:
+        values = columns.get(key)
+        if not isinstance(values, list) or len(values) != len(rows):
+            continue
+        try:
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in values):
+                continue
+            if not any(k[:-1] == key[:-1] and _valid(scan, k) for k in loads) or any(
+                key in row["load"] for row in rows
+            ):
+                continue
+        except _INVALID_CACHE:
+            continue
+        for row, value in zip(rows, values, strict=True):
+            row["load"][key] = value
+        restored.add(key)
+    return restored
+
+
 def _candidates(root, source, version, target, exact_key, wanted, check_cancelled):
     """Look at small metadata files first. Read payloads only for useful matches."""
     directory = cache_entry_dir(root, "prescan", source.fingerprint)
@@ -77,9 +103,19 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 available.difference_update(set(partial["fields"]) - allowed)
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
+            siblings = set()
             if snapshot.get("load_set") == target["load_set"]:
-                available.update(values & COMPONENTS.keys())
-            useful = available & wanted
+                loads = values & COMPONENTS.keys()
+                available.update(loads)
+                vectors = {name[:-1] for name in loads}
+                hints = meta.get("load_siblings_v1")
+                if isinstance(hints, list):
+                    siblings = {
+                        key
+                        for key in (wanted & COMPONENTS.keys()) - loads
+                        if key[:-1] in vectors and key in hints
+                    }
+            useful = (available & wanted) | siblings
             # Even a different output selection can provide a time axis,
             # but never take that shortcut across renamed or copied files.
             same_path = meta["odb_path"] == str(source.path)
@@ -93,11 +129,15 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                         useful,
                         partial,
                         same_path,
+                        siblings,
+                        values & COMPONENTS.keys(),
                     )
                 )
         except (OSError, *_INVALID_CACHE):
             continue
-    for _, _, _, key, useful, partial, same_path in sorted(candidates, reverse=True):
+    for _, _, _, key, useful, partial, same_path, siblings, loads in sorted(
+        candidates, reverse=True
+    ):
         check_cancelled()
         if not useful or useful & wanted:
             scan = load_json_cache(
@@ -111,6 +151,12 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             )
             if scan is not None:
                 same_file = same_path and scan.get("odb_path") == str(source.path)
+                if siblings:
+                    useful -= siblings
+                    if same_file:
+                        useful.update(_restore_siblings(scan, siblings & wanted, loads))
+                    if not useful & wanted:
+                        continue
                 if useful or same_file:
                     yield scan, useful & wanted, partial, same_file
 
@@ -337,6 +383,13 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     ) or any(not _valid(extra, name, indices) for name, indices in gaps.items()):
         raise ValueError("预扫描补读结果不完整，请检查所选变量及可用帧")
     _merge(result, extra, missing, continuing=gaps)
+    if "load_siblings_v1" in extra:
+        # A supplement may also observe directions already supplied by a hit.
+        siblings = {
+            k: v for k, v in extra["load_siblings_v1"].items() if k not in wanted
+        }
+        if siblings:
+            result["load_siblings_v1"] = siblings
     return result, False
 
 
@@ -416,6 +469,7 @@ def prepare_prescan(
                 scan = None
         if scan is not None:
             log(f"命中预扫描缓存：{source.fingerprint[:12]}/{key[:12]}")
+            scan.pop("load_siblings_v1", None)
             return scan, True
         if "scan_fields" in payload:
             scan, hit = _reuse(
@@ -440,5 +494,7 @@ def prepare_prescan(
         config_hash=key,
         config_snapshot=snapshot,
         source_identity=source,
+        check_wait=check_cancelled,
     )
+    scan.pop("load_siblings_v1", None)
     return scan, False

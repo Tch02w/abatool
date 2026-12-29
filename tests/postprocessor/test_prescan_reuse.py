@@ -226,6 +226,107 @@ def test_raw_channels_cannot_cross_load_set_but_history_and_contours_can(cache):
     assert result["frame_catalog"][0]["load"] == {"U3": 100}
 
 
+def test_cached_vector_directions_are_private_even_on_exact_hit(cache):
+    _, invoke, calls, _, source = cache
+    first = job(["U1", "RF1"], [S])
+
+    def read(request):
+        return dict(
+            sample(request),
+            odb_path=str(source.path),
+            load_siblings_v1={"U3": [0, -1, 2.5], "RF2": [2, 3, 4]},
+        )
+
+    initial, hit = invoke(first, worker=read)
+    assert not hit and "load_siblings_v1" not in initial
+    assert invoke(first) == (initial, True)
+    result, hit = invoke(job(["U3", "RF2"], [S]))
+    assert hit and len(calls) == 1 and "load_siblings_v1" not in result
+    assert [row["load"] for row in result["frame_catalog"]] == [
+        {"U3": x, "RF2": y} for x, y in [(0, 2), (-1, 3), (2.5, 4)]
+    ]
+    assert invoke(job(["U3"], [S]), force=True)[1] is False
+
+
+def test_vector_supplement_only_reads_missing_field_and_saves_its_directions(cache):
+    seed, invoke, calls, _, source = cache
+    a = job(["U1"])
+    seed(
+        a,
+        dict(sample(a), odb_path=str(source.path), load_siblings_v1={"U2": [0, 1, 2]}),
+    )
+
+    def read(request):
+        return dict(
+            sample(request),
+            odb_path=str(source.path),
+            load_siblings_v1={"RF2": [0, 1, 2], "RF3": [-1, -2, -3]},
+        )
+
+    request = job(["U2", "RF1"])
+    combined, hit = invoke(request, worker=read)
+    assert not hit and calls[0]["output_selection"]["data"] == ["RF1"]
+    assert combined["frame_catalog"] == sample(request)["frame_catalog"]
+    assert "load_siblings_v1" not in combined
+    third, hit = invoke(job(["U1", "RF3"]))
+    assert hit and len(calls) == 1
+    assert third["frame_catalog"][2]["load"] == {"U1": 2, "RF3": -3}
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "set",
+        "field",
+        "path",
+        "digest",
+        "hint",
+        "legacy",
+        "parent",
+        "steps",
+        "short",
+        "long",
+        "bool",
+        "text",
+        "nan",
+        "duplicate",
+        "mapping",
+    ],
+)
+def test_invalid_or_unrelated_vector_cache_falls_back_to_real_read(cache, defect):
+    seed, invoke, calls, _, source = cache
+    a = job(["RF1" if defect == "field" else "U1"])
+    options = {"set": {"load_set": "OTHER"}, "steps": {"end_step": "Other"}}
+    request = job(["U3"], **options.get(defect, {}))
+    bad = {
+        "short": [1, 2],
+        "long": [1, 2, 3, 4],
+        "bool": [1, True, 3],
+        "text": [1, "2", 3],
+        "nan": [1, float("nan"), 3],
+        "mapping": {"1": 42},
+    }
+    scan = dict(sample(a), odb_path=str(source.path))
+    if defect not in {"hint", "legacy"}:
+        scan["load_siblings_v1"] = {"U3": bad.get(defect, [40, 41, 42])}
+    if defect == "path":
+        scan["odb_path"] = "other.odb"
+    if defect == "parent":
+        scan["frame_catalog"][0]["load"].clear()
+    if defect == "duplicate":
+        scan["frame_catalog"][0]["load"]["U3"] = 99
+    folder = seed(a, scan)
+    if defect == "hint":
+        path = folder / "cache_metadata.json"
+        path.write_text(
+            json.dumps(dict(json.loads(path.read_bytes()), load_siblings_v1=["U3"]))
+        )
+    if defect == "digest":
+        (folder / "payload.json").write_text(json.dumps(scan) + " ")
+    result, hit = invoke(request)
+    assert not hit and calls == [request] and result == sample(request)
+
+
 def test_original_catalog_can_supply_ranges_but_not_rebar_labels(cache):
     seed, invoke, calls, _, _ = cache
     seed(job())

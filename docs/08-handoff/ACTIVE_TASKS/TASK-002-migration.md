@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 改选加载点方向
+
+F017、F020、F022。在 Abaqus Python 和 CAE 预扫描中，保留同一加载点向量的其他完整分量，修改方向时只补读缺少的向量。[功能约定](../../03-features/POSTPROCESSING.md#改选加载点方向) · [操作说明](../../repowiki/postprocessor.md#改选加载点方向还要重读吗)
+
+### 加载点方向开发验证
+
+`GPTWork/vector-scan-1229/focus` 中 257 项通过。覆盖节点集求和、单双精度、四种向量、跨步帧去重、缺分量、非数、有限性、完整性、换集合、强制重扫及补读。前置对照在 `GPTWork/first-read-1229/Run1*`。第一次视口探测未注册 visualization，在绑定 ODB 时报类型错误。仅修正测试程序的模块导入，在 `GPTWork/vector-scan-1229/RechecksessionView` 重测通过，四种路径 41 帧一致。旧版五组出图在 `VectorOld-prior`，后台已正常退出。
+
 ## 补读普通场复用时间轴
 
 F017、F020、F022。控制面只对同路径、同源身份的有效预扫描提供时间轴。工作进程核对步和序号，逐帧查视口，未确认的帧回查原始仓库。时间轴列由 `selected_values.py` 统一定义。详见[功能边界](../../03-features/POSTPROCESSING.md#补读普通场时复用时间轴)和[分段实测](../../06-testing/VALIDATION.md#分离时间轴和场输出的开销)。

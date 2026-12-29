@@ -506,6 +506,9 @@ def save_json_cache(
         config_snapshot=config_snapshot,
         source_identity=source_identity,
     )
+    if kind == "prescan" and payload.get("load_siblings_v1"):
+        # A lookup hint only. Consumers verify the payload and its columns.
+        metadata["load_siblings_v1"] = sorted(payload["load_siblings_v1"])
     if (source_identity is not None and kind in ("initial", "prescan")
             and _scan_cache_unchanged(entry, payload, metadata, check_wait)):
         require_odb_identity(odb_path, source_identity)

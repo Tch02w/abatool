@@ -1,4 +1,4 @@
-"""Read only requested loading point components and original history samples.
+"""Read requested loading point vectors and original history samples.
 
 Used by Abaqus Python and the CAE pre-scan. No GUI or host dependencies.
 """
@@ -82,7 +82,7 @@ def static_sequences(scan, plan):
     ))
 
 
-def _load_components(row, outputs, vectors, region, load_set):
+def _load_components(row, outputs, vectors, region, load_set, siblings):
     components = {}
     for field, names in vectors.items():
         if field not in outputs:
@@ -96,23 +96,43 @@ def _load_components(row, outputs, vectors, region, load_set):
                     field, load_set, row["SequenceIndex"]
                 )
             )
+        # One subset returns the entire vector. Retain another direction only
+        # if it exists at every node and every frame, without opening more fields.
         sums = dict.fromkeys(names, 0.0)
+        for i in (1, 2, 3):
+            key = field + str(i)
+            if key in siblings:
+                sums[key] = 0.0
         for value in values:
             data = (
                 value.dataDouble
                 if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION"
                 else value.data
             )
-            for name in names:
+            for name in tuple(sums):
                 index = int(name[-1]) - 1
-                if index >= len(data) or not math.isfinite(float(data[index])):
+                try:
+                    component = data[index]
+                    if isinstance(component, bool):
+                        raise TypeError
+                    total = sums[name] + float(component)
+                    if not math.isfinite(total):
+                        raise ValueError
+                except (IndexError, ValueError, TypeError, OverflowError):
+                    if name in siblings:
+                        del siblings[name], sums[name]
+                        continue
                     raise ValueError(
                         "Invalid {} at sequence {}".format(
                             name, row["SequenceIndex"]
                         )
-                    )
-                sums[name] += float(data[index])
-        components.update(sums)
+                    ) from None
+                sums[name] = total
+        for name, total in sums.items():
+            if name in siblings:
+                siblings[name].append(total)
+            else:
+                components[name] = total
     row["load"] = components
 
 
@@ -143,7 +163,7 @@ def _verified_timeline(steps, names, start, end, verified, observe):
     return rows
 
 
-def timeline(odb, config, observe=None, *, verified=None):
+def timeline(odb, config, observe=None, *, verified=None, siblings=None):
     """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
     names = list(steps.keys())
@@ -157,6 +177,15 @@ def timeline(odb, config, observe=None, *, verified=None):
     for key in config.get("output_selection", {}).get("data", ()):
         if key[:-1] in ("U", "UR", "RF", "RM") and key[-1:] in ("1", "2", "3"):
             vectors.setdefault(key[:-1], []).append(key)
+    if siblings is None:
+        siblings = {}
+    else:
+        siblings.clear()
+        for field, requested in vectors.items():
+            for i in (1, 2, 3):
+                key = field + str(i)
+                if key not in requested:
+                    siblings[key] = []
     if vectors:
         region = odb.rootAssembly.nodeSets[config["load_set"]]
     elif verified is not None and observe is not None:
@@ -187,7 +216,7 @@ def timeline(odb, config, observe=None, *, verified=None):
                 if observe is not None:
                     observe(row, frame, outputs)
                 if vectors:
-                    _load_components(row, outputs, vectors, region, config["load_set"])
+                    _load_components(row, outputs, vectors, region, config["load_set"], siblings)
                 catalog.append(row)
         if step_index < end and count:
             # Only preceding steps and a one-frame continuation have no
@@ -232,12 +261,15 @@ def main():
         config = json.load(stream)
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
+        siblings = {}
         result = {
             "odb_path": config["odb_path"],
-            "frame_catalog": timeline(odb, config),
+            "frame_catalog": timeline(odb, config, siblings=siblings),
             "unavailable_fields": {},
             "auto_detection": {},
         }
+        if siblings:
+            result["load_siblings_v1"] = siblings
         add_history(odb, config, result)
         with open(sys.argv[2], "w", encoding="utf-8") as stream:
             json.dump(result, stream, allow_nan=False)

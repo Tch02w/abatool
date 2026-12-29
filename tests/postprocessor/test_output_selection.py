@@ -201,6 +201,90 @@ def test_read_all_load_components_with_one_frame_repository_access():
     assert reads == [1] and set(row["load"]) == set(COMPONENTS)
 
 
+@pytest.mark.parametrize("field", ["U", "UR", "RF", "RM"])
+def test_other_directions_share_one_subset_and_preserve_only_complete_sums(field):
+    calls = []
+
+    def frame(t, last):
+        def subset(region):
+            calls.append((region, t))
+            return Obj(
+                values=[
+                    Obj(data=(1, 2, 3)),
+                    Obj(precision="DOUBLE_PRECISION", dataDouble=last),
+                ]
+            )
+
+        return Obj(
+            frameValue=t,
+            incrementNumber=t * 2,
+            fieldOutputs={field: Obj(getSubset=subset)},
+        )
+
+    odb = Obj(
+        steps={
+            "A": Obj(frames=[frame(0, (4, 5, 6)), frame(1, (-4, -5, -6))]),
+            "B": Obj(frames=[frame(0, ()), frame(2, (0.25, 0.5, 1.5))]),
+        },
+        rootAssembly=Obj(nodeSets={"N": "loading"}),
+    )
+    cfg = {
+        "load_set": "N",
+        "start_step": "A",
+        "end_step": "B",
+        "output_selection": plan([field + "1"]),
+    }
+    siblings = {}
+    rows = timeline(odb, cfg, siblings=siblings)
+    assert calls == [("loading", i) for i in (0, 1, 2)]
+    assert [r["load"] for r in rows] == [{field + "1": v} for v in (5, -3, 1.25)]
+    assert siblings == {field + "2": [7, -3, 2.5], field + "3": [9, -3, 4.5]}
+
+
+@pytest.mark.parametrize(
+    "missing", [(), (float("nan"),), (float("inf"),), (None,), (True,)]
+)
+def test_bad_optional_component_disables_the_whole_column_only(missing):
+    def frame(t, data):
+        return Obj(
+            frameValue=t,
+            incrementNumber=t,
+            fieldOutputs={
+                "U": Obj(
+                    getSubset=lambda region: Obj(
+                        values=[Obj(data=data), Obj(data=(1, 2, 3))]
+                    )
+                )
+            },
+        )
+
+    odb = Obj(
+        steps={
+            "A": Obj(
+                frames=[
+                    frame(0, (0, 0, 0)),
+                    frame(1, (1, 2, *missing)),
+                    frame(2, (2, 4, 6)),
+                ]
+            )
+        },
+        rootAssembly=Obj(nodeSets={"N": "loading"}),
+    )
+    cfg = {
+        "load_set": "N",
+        "start_step": "A",
+        "end_step": "A",
+        "output_selection": plan(["U1"]),
+    }
+    siblings = {}
+    rows = timeline(odb, cfg, siblings=siblings)
+    assert siblings == {"U2": [2, 4, 6]}
+    assert [r["load"] for r in rows] == [{"U1": i} for i in (1, 2, 3)]
+    cfg["output_selection"] = plan(["U3"])
+    with pytest.raises(ValueError, match="Invalid U3 at sequence 1"):
+        timeline(odb, cfg, siblings={})
+
+
 def test_verified_timeline_observes_every_kept_frame_without_opening_raw_frames():
     class Frames:
         def __init__(self, count):

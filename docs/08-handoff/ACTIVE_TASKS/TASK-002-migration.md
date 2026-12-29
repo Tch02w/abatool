@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 3302437 原生与分组验收
+
+2026-12-29，F017、F020、F022、F026、F030。[候选包 3302437](../../05-development/RELEASE.md#开发机候选包-3302437)已通过[原生操作和三次分组运行](../../06-testing/VALIDATION.md#3302437-原生操作和三次分组运行)。前两组的配置只改变对比组和强制重扫设置，第三组重启后使用首组名称普通运行。已确认原组的独立批次和逐文件校验。
+
+### 准确续接点
+
+- `GPTWork/ranges-1229/pages/run-b4444c0` 为随包自检。原生窗口验收在 `GPTWork/native-ranges-1229/native-ui-f98afc9a`，同级 `native-proof.json` 为核验摘要，进程均已退出。
+- `GPTWork/kernels-1229/Check-current` 保存前两组的回执、轮询记录和输入摘要。组内绘图方式和工作表核对见 `GPTWork/ranges-1229` 的 `frozen-check.json` 和 `tables-verified.json`。回到首组的命令首次因过程脚本缩进错误在启动前退出，确认未生成批次后修正。最终 `GPTWork/kernels-1229/Repeat-current/checked.json` 记录六份复用及原批文件核对，两个后台均正常关闭，描述文件已移除。
+- 21 个一次性脚本已按哈希核对迁入 `GPTWork/Temp/ranges-1229-tools`，原位置和摘要见其中的 `test-tools.json`。下一项优先结合 `Check-current/samples.jsonl` 定位首组准备及结构校验时的轮询长等待。不得默认解除原组图像目录约束。仍需按实际环境补齐净机、多 DPI、断网和加速设备的验收。
+
 ## 同组范围预扫描进程复用
 
 2026-12-29，F017、F020、F022、F030。确认既有逻辑已经能够按变量补读和跨组复用。针对仍需要打开 ODB 的任务，新增本组内的 CAE 进程复用，调整「并行 Abaqus 进程」帮助说明和运行日志。见[原理和异常处理](../../03-features/POSTPROCESSING.md#同组范围预扫描进程复用)、[实测耗时和内存](../../06-testing/VALIDATION.md#同组预扫描双向对照)。

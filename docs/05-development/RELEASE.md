@@ -1,5 +1,11 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 3302437
+
+2026-12-29。干净提交 `33024378b540dcfa05b17e2d3e15d2fd4ba2f887`，项目解释器执行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-43e989981e86/AbaqusTools`，清单列出 1704 个文件，清单 SHA-256 为 `c4ddbbce063fd9ca8b8212586468828e6403c6cd046a76532b4f10a1300a039b`。随包自检已通过八页启动和退出。另行核对了[原生界面与分组复用](../06-testing/VALIDATION.md#3302437-原生操作和三次分组运行)。
+
+本轮生成 Windows x64 开发机候选目录，未更新正式安装程序。独立净机、混合 DPI、真实断线、GPU/MPI 和签名仍按[交付清单](../06-testing/COMPLETION_AUDIT.md)跟踪。
+
 ## 开发机候选包 27b66ea
 
 2026-12-29。从干净提交 `27b66eaa2e7cd454b619b4762439635ad93fd618` 执行项目的 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-b64c0a5e1e97/AbaqusTools`，清单列出 1704 个文件，清单 SHA-256 为 `bc0049c350f57753d582160e021651967d6c256ec0fd9b98d7d71732a5f60ad7`。开发机完整目录包自检已逐页启动八页并关闭。本轮未签名、未发布安装程序。

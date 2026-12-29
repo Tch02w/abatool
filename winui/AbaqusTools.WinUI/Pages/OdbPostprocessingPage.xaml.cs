@@ -1775,7 +1775,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         {
             scan.Apply(snapshot.ScanChanges);
             if (snapshot.Status == "running")
-                PostprocessPhaseText.Text = scan.DisplayPhase(PostprocessPhaseText.Text);
+                PostprocessPhaseText.Text = scan.DisplayPhase(PostprocessPhaseText.Text, snapshot.Progress.ScanDetail);
         }
         App.Current.MainWindow.ReportPageStatus($"ODB 后处理 · {snapshot.Progress.Percent}% · {PostprocessStatusDisplay(snapshot.Status)}");
         RefreshInteractionState();

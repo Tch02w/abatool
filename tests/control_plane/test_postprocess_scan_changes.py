@@ -47,6 +47,69 @@ def reply(path, report, error=""):
     runner.save_json(report, {"odbs": [{"path": str(path), "steps": [path.parent.name], "error": error}]})
 
 
+def test_scan_details_distinguish_abaqus_cache_and_final_report(tmp_path, monkeypatch):
+    paths = sources(tmp_path, 2)
+    reading, saving, publishing = Event(), Event(), Event()
+    release_jobs, release_report = Event(), Event()
+    cache_write, report_write = runner.save_json_cache, runner.save_json
+
+    def worker(args, *_):
+        path, report = paths_for(args)
+        if path == paths[1]:
+            reading.set()
+            assert release_jobs.wait(30)
+        reply(path, report)
+
+    def save_cache(*args, **kwargs):
+        saving.set()
+        assert release_jobs.wait(30)
+        return cache_write(*args, **kwargs)
+
+    def save_report(path, data):
+        if "completed_count" in data:
+            publishing.set()
+            assert release_report.wait(30)
+        return report_write(path, data)
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    monkeypatch.setattr(runner, "save_json_cache", save_cache)
+    monkeypatch.setattr(runner, "save_json", save_report)
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        oid = start(runtime, tmp_path, paths, workers=2)
+        try:
+            assert reading.wait(30) and saving.wait(30)
+            live = json_response(api_request(runtime, f"{OPERATIONS}/{oid}"))
+            assert live["progress"]["phase"] != "等待执行"
+            assert live["progress"]["scanDetail"] == "正在读取 1 项 · 正在核验或保存缓存 1 项"
+            assert live["parallelism"]["stages"][0]["activeTasks"] == {"scanWorker": 1, "scanCacheWrite": 1}
+            assert live["parallelism"]["completed"] == 0
+            assert [x["status"] for x in live["scanChanges"]] == ["running", "running"]
+            release_jobs.set()
+            assert publishing.wait(30)
+            finalizing = json_response(api_request(runtime, f"{OPERATIONS}/{oid}"))
+            assert finalizing["status"] == "running" and finalizing["progress"]["percent"] == 99
+            assert "发布结构报告" in finalizing["progress"]["scanDetail"]
+            assert finalizing["parallelism"]["stages"][0]["activeTasks"] == {"scanPublish": 1}
+        finally:
+            release_jobs.set()
+            release_report.set()
+        done = _wait(runtime, oid)
+        assert done["status"] == "succeeded" and "scanDetail" not in done["progress"]
+        stage, = done["parallelism"]["stages"]
+        assert not stage["activeTasks"]
+        assert stage["taskMs"].keys() == {
+            "scanIdentity", "scanLookup", "scanWorker", "scanValidate", "scanCacheWrite", "scanPublish",
+        }
+        assert stage["queueWaitMs"] >= 0
+        assert any("结构读取用时" in line and "Abaqus 读取" in line for line in done["logs"])
+        for n in (1, 2):
+            warm = _wait(runtime, start(runtime, tmp_path, paths, f"warm-{n}"))
+            stage, = warm["parallelism"]["stages"]
+            assert warm["status"] == "succeeded" and stage["cacheHits"] == 2
+            assert "scanWorker" not in stage["taskMs"] and "scanCacheWrite" not in stage["taskMs"]
+            assert any("保留原文件" in line for line in warm["logs"]) == (n == 2)
+
+
 @pytest.mark.parametrize(("data", "still", "gif", "quick"), [
     (["RF3", "U3"], [], [], True),
     (["H_CFN3"], [], [], True),

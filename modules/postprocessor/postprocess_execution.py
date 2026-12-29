@@ -250,6 +250,8 @@ def analyze_postprocess_inputs(
 ) -> dict[str, Any]:
     """Read steps, sets, outputs and filename-derived defaults for selected ODBs."""
 
+    if progress:
+        progress(0, "正在核对 ODB 来源和结构缓存")
     selected = tuple(Path(path).resolve() for path in paths)
     total = len(selected)
 
@@ -264,6 +266,8 @@ def analyze_postprocess_inputs(
             items[path] = item
         if scan_event:
             scan_event(path, status, message, item)
+        if progress and status == "running" and not items:
+            progress(0, "正在读取 ODB 结构")
         if progress and item is not None:
             # Only the final verified batch report can reach 100%.
             progress(

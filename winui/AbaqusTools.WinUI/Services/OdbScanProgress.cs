@@ -17,15 +17,16 @@ internal sealed class OdbScanProgress
     public int Completed => _latest.Values.Count(change => change.Status is "cached" or "succeeded");
     public int Count => _rows.Count;
 
-    public string DisplayPhase(string fallback)
+    public string DisplayPhase(string fallback, string? scanDetail = null)
     {
         // Older backends return only a batch phase and no per-file events.
-        if (_latest.Count == 0) return fallback;
-        var reading = _latest.Where(pair => pair.Value.Status == "running")
-            .Select(pair => Path.GetFileName(pair.Key.Path)).ToArray();
+        if (_latest.Count == 0 && string.IsNullOrWhiteSpace(scanDetail)) return fallback;
         var phase = $"已读取 {Completed} / {Count}";
         var errors = _latest.Values.Count(change => change.Status == "failed");
         if (errors > 0) phase += $" · 失败 {errors}";
+        if (!string.IsNullOrWhiteSpace(scanDetail)) return $"{phase} · {scanDetail}";
+        var reading = _latest.Where(pair => pair.Value.Status == "running")
+            .Select(pair => Path.GetFileName(pair.Key.Path)).ToArray();
         return reading.Length switch
         {
             0 => phase,

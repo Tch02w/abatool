@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 结构读取耗时与等待
+
+[结构读取进度与报告复用](../03-features/POSTPROCESSING.md#结构读取进度与报告复用)已实现，120 项专项回归通过。正在核对原生界面与三模型读取。见[验收进度](ACTIVE_TASKS/TASK-002-migration.md#结构读取耗时和缓存等待)。
+
 ## 分变量重绘
 
 [分变量重绘](../03-features/POSTPROCESSING.md#跨组复用相同云图)已通过开发机[六模型四组自选输出和原生操作](../06-testing/VALIDATION.md#c222e9a-六模型分变量重绘实测)。[11d0a46 目录包](../05-development/RELEASE.md#开发机候选包-11d0a46)通过八页启动和退出。[完整输出复验](../06-testing/VALIDATION.md#11d0a46-完整输出复验)中只重画位移图，复用其余 344 份文件。两组图像逐一相同。参见[准确续接点](ACTIVE_TASKS/TASK-002-migration.md#11d0a46-准确续接点)和[待验范围](../06-testing/COMPLETION_AUDIT.md)。 关联回归 1,078/1,079，参数扫描等待超时，保留原阈值复测该文件 16/16。

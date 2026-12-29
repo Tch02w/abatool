@@ -60,6 +60,7 @@ class ParallelActivity:
             self._phase_reads = {}
             self._active = 0
             self._timings = Counter()
+            self._inflight = Counter()
             self._cache_hits = set()
 
     def claim(self, key):
@@ -91,12 +92,17 @@ class ParallelActivity:
 
     @contextmanager
     def timed(self, name):
+        with self._lock:
+            inflight = self._inflight
+            inflight[name] += 1
         start = monotonic()
         try:
             yield
         finally:
             with self._lock:
-                self._timings[name] += monotonic() - start
+                inflight[name] -= 1
+                if self._inflight is inflight and self._end is None:
+                    self._timings[name] += monotonic() - start
 
     def track(self, process):
         with self._lock:
@@ -174,6 +180,7 @@ class ParallelActivity:
                     peakProcesses=self._process_peak, peakWorkingSetBytes=self._phase_rss,
                     readBytes=sum(self._phase_reads.values()) if self._phase_reads else None,
                     queueWaitMs=round(1000 * self._queue_wait),
+                    activeTasks=dict(+self._inflight) if self._end is None else {},
                     taskMs={k: round(v * 1000) for k, v in self._timings.items()})
 
     def snapshot(self):

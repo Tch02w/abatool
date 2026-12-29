@@ -17,6 +17,17 @@ static class OdbPostprocessRecoveryChecks
         };
 
         var eventTime = DateTimeOffset.Parse("2026-12-04T02:10:11.281Z");
+        var scans = new OdbPostprocessOperationSnapshot
+        {
+            Logs = ["SCAN_DONE|16|116|DA1400_13_U40D.odb", "CACHE_HIT|initial|A.odb|123",
+                "SCAN_START|17|116|B.odb", "SCAN_START|unfinished", "CACHE_HIT|numeric|unknown"],
+            LogTimestamps = [eventTime],
+        };
+        Check(scans.DisplayLogLines().SequenceEqual([
+            $"[{eventTime.ToLocalTime():HH:mm:ss}] 已返回 16/116 项 · DA1400_13_U40D.odb",
+            "已复用结构缓存 · A.odb", "开始读取 · 第 17/116 项 · B.odb",
+            "SCAN_START|unfinished", "CACHE_HIT|numeric|unknown"]),
+            "Keep timestamps and unknown events while explaining the scan counters");
         var logs = new OdbPostprocessOperationSnapshot
         {
             Logs = ["[DA1000.odb] 文件被占用", "[10:10:12] 继续", "旧日志"],

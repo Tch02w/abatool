@@ -27,12 +27,18 @@ internal static class OdbScanProgressChecks
         a.UpdatePostprocessJob(draft);
         var progress = new OdbScanProgress([a, b, c]);
         Check(progress.DisplayPhase("旧版进度") == "旧版进度", "Older control planes provide a batch phase");
+        var live = JsonSerializer.Deserialize<OdbPostprocessProgress>(
+            """{"percent":0,"scanDetail":"正在核对 ODB 来源"}""")!;
+        Check(progress.DisplayPhase("等待执行", live.ScanDetail) == "已读取 0 / 3 · 正在核对 ODB 来源",
+            "Report work before the first scan row arrives");
         progress.Apply([new() { Sequence = 1, Path = b.Path, Status = "running" }]);
         Check(b.PostprocessStatusDisplay == "正在分析" && a.PostprocessStatusDisplay == "等待分析",
             "Waiting and running paths must differ even for identical file names");
         progress.Apply([new() { Sequence = 2, Path = a.Path, Status = "cached", Item = Item(a.Path) }]);
         Check(progress.DisplayPhase("旧版进度") == "已读取 1 / 3 · 正在读取 same.odb",
             "Show the running operation instead of reporting the last cache hit as running");
+        Check(progress.DisplayPhase("读取中", "正在保存缓存") == "已读取 1 / 3 · 正在保存缓存",
+            "Do not count a file that's still being saved as finished");
         Check(a.HasPostprocessConfiguration && a.PostprocessJob?.LoadDirection == "3"
             && a.PostprocessSummary.Contains("缓存") && a.CompatibilityStatusDisplay == "未检查",
             "An early cache hit must retain the edited direction and keep compatibility independent");

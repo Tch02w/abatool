@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -415,6 +416,7 @@ def load_json_cache(
     *,
     source_identity: OdbSourceIdentity | None = None,
     verify_snapshot: bool = False,
+    check_wait: Callable[[], None] | None = None,
 ) -> dict[str, Any] | None:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     metadata_path = entry / "cache_metadata.json"
@@ -422,7 +424,7 @@ def load_json_cache(
     if not metadata_path.is_file() or not payload_path.is_file():
         return None
     try:
-        with json_file_lock(metadata_path):
+        with json_file_lock(metadata_path, check_wait=check_wait):
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             if not metadata_matches(
                 metadata,
@@ -450,6 +452,7 @@ def load_json_cache(
 
 def _scan_cache_unchanged(
     entry: Path, payload: dict[str, Any], metadata: dict[str, Any],
+    check_wait: Callable[[], None] | None = None,
 ) -> bool:
     """Compare both published files, including their exact serialized content."""
     info = entry / "cache_metadata.json"
@@ -465,7 +468,7 @@ def _scan_cache_unchanged(
     checksum = digest.hexdigest()
     expected = {**metadata, "payload_sha256": checksum}
     encoded = (json.dumps(expected, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    with json_file_lock(info):
+    with json_file_lock(info, check_wait=check_wait):
         try:
             with info.open("rb") as stream:
                 if stream.read(len(encoded) + 1) != encoded:
@@ -487,6 +490,7 @@ def save_json_cache(
     config_hash: str = "",
     config_snapshot: Any = None,
     source_identity: OdbSourceIdentity | None = None,
+    check_wait: Callable[[], None] | None = None,
 ) -> Path:
     entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     entry.mkdir(parents=True, exist_ok=True)
@@ -503,7 +507,7 @@ def save_json_cache(
         source_identity=source_identity,
     )
     if (source_identity is not None and kind in ("initial", "prescan")
-            and _scan_cache_unchanged(entry, payload, metadata)):
+            and _scan_cache_unchanged(entry, payload, metadata, check_wait)):
         require_odb_identity(odb_path, source_identity)
         return entry
     with tempfile.TemporaryDirectory(dir=entry, prefix=".new-") as staging:
@@ -513,13 +517,15 @@ def save_json_cache(
         with staged_payload.open("rb") as stream:
             metadata["payload_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         save_json(staged_metadata, metadata)
-        with json_file_lock(metadata_path):
+        with json_file_lock(metadata_path, check_wait=check_wait):
             if source_identity is not None:
                 require_odb_identity(odb_path, source_identity)
             elif kind in ("initial", "prescan") and quick_odb_fingerprint(odb_path) != content_fingerprint:
                 raise OdbSourceChangedError(f"ODB 文件在写入缓存前发生变化：{odb_path}")
             # Readers require both files. If interrupted, leave a miss, never a
             # payload from the new release paired with the previous metadata.
+            if check_wait:
+                check_wait()
             metadata_path.unlink(missing_ok=True)
             staged_payload.replace(entry / "payload.json")
             staged_metadata.replace(metadata_path)

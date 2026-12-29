@@ -53,9 +53,116 @@ def test_private_scan_requests_do_not_force_a_disk_sync(tmp_path, monkeypatch):
     # The two persistent cache files and the final scan report remain durable.
     assert starts == [0] and len(syncs) == 3
     assert _scan(source, force_rescan=True)["cache_hits"] == 0
-    assert starts == [0, 3] and len(syncs) == 4
+    # The worker ran again. The durable report is byte-identical.
+    assert starts == [0, 3] and len(syncs) == 3
     assert _scan(source)["cache_hits"] == 1
-    assert starts == [0, 3] and len(syncs) == 5
+    assert starts == [0, 3] and len(syncs) == 4  # cache_hits changed
+    assert _scan(source)["cache_hits"] == 1
+    assert starts == [0, 3] and len(syncs) == 4
+
+
+def test_large_scan_report_requires_exact_bytes_and_final_source_check(tmp_path, monkeypatch):
+    source = tmp_path / "模型甲.odb"
+    source.write_text("模型" * 40000)
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    report = tmp_path / "cache" / "scan_report.json"
+    cached = _scan(source)
+    data = report.read_bytes()
+    for changed in (data[:-2], data + b" ", data.replace(b'"cache_hits": 1', b'"cache_hits": 2')):
+        assert changed != data
+        report.write_bytes(changed)
+        assert _scan(source) == cached
+        assert report.read_bytes() == data
+    matches = runner._same_scan_report
+
+    def replace_source(*args):
+        assert matches(*args)
+        source.write_text("changed")
+        return True
+
+    monkeypatch.setattr(runner, "_same_scan_report", replace_source)
+    with pytest.raises(RuntimeError, match="模型甲"):
+        _scan(source)
+    assert report.read_bytes() == data
+
+
+def test_cancel_waiting_for_report_lock_does_not_publish(tmp_path, monkeypatch):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    report = tmp_path / "cache" / "scan_report.json"
+    original = report.read_bytes()
+    controller = runner.MultiProcessController()
+    waiting = Event()
+    lock = runner.json_file_lock
+
+    def observe(path, **kwargs):
+        if path == report:
+            waiting.set()
+        return lock(path, **kwargs)
+
+    monkeypatch.setattr(runner, "json_file_lock", observe)
+    with ThreadPoolExecutor(1) as pool, lock(report):
+        job = pool.submit(_scan, source, controller=controller)
+        assert waiting.wait(10)
+        controller.cancel()
+        assert job.result(timeout=3)["cancelled"]
+    assert report.read_bytes() == original
+    assert not list(tmp_path.rglob(".odb-scan-*"))
+
+
+@pytest.mark.parametrize("phase", ["lookup", "compare", "publish"])
+def test_cancel_while_waiting_for_individual_cache(tmp_path, monkeypatch, phase):
+    source = tmp_path / "case.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    meta, = tmp_path.rglob("cache_metadata.json")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
+    controller = runner.MultiProcessController()
+    lock, waiting = cache.json_file_lock, Event()
+    calls = []
+
+    def observe(path, **kwargs):
+        calls.append(path)
+        # Let the unchanged check run before blocking the actual replacement.
+        if phase == "publish" and len(calls) == 1:
+            return lock(path, **kwargs)
+        waiting.set()
+        return lock(path, **kwargs)
+
+    monkeypatch.setattr(cache, "json_file_lock", observe)
+    with ThreadPoolExecutor(1) as pool:
+        if phase == "publish":
+            # Acquire the external lock after private metadata has been written.
+            staged, resume = Event(), Event()
+            save = cache.save_json
+
+            def pause(path, value):
+                save(path, value)
+                if path.name == meta.name:
+                    staged.set()
+                    assert resume.wait(10)
+
+            monkeypatch.setattr(cache, "save_json", pause)
+            job = pool.submit(_scan, source, controller=controller, version="B", force_rescan=True)
+            assert staged.wait(10)
+        with lock(meta):
+            if phase == "publish":
+                resume.set()
+            else:
+                job = pool.submit(_scan, source, controller=controller, force_rescan=phase == "compare")
+            assert waiting.wait(10)
+            controller.cancel()
+            if phase == "lookup":
+                with pytest.raises(runner.ProcessCancelled):
+                    job.result(timeout=3)
+            else:
+                assert job.result(timeout=3)["cancelled"]
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
+    assert not list(tmp_path.rglob(".new-*"))
 
 
 def test_worker_request_failure_keeps_previous_input_and_never_launches(tmp_path, monkeypatch):

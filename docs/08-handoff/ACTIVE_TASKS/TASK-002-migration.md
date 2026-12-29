@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 结构读取耗时和缓存等待
+
+上轮参数扫描超时时，操作已经记录 `SCAN_START`，进度仍为「等待执行」。这次从开始核对来源起就报告正在进行的工作。结构扫描单独记录 worker、核验、缓存与报告发布耗时。重复扫描时比较报告内容，继续验证来源。等待文件锁支持取消。
+
+过程目录 `GPTWork/scan-timing-1229`。首次测试收集发现新增 import 与上一行相连，已修复。新增专项 `steps2` 4 项通过，`scan` 120 项通过，包括 3 个单模型缓存等待取消用例。上轮超时用例本轮 1.75 秒。原生服务测试日志 `dotnet.log` 通过增量结构进度和日志时间戳检查。另在 `prior` 使用上一目录包 11d0a46 做同一组三个 GJB 隔离副本的基准，已正常退出并复核源文件。下一步验证新目录包和原生界面。
+
 ## 11d0a46 准确续接点
 
 本次只调整逐帧图的准备与移入方式。包内八页和退出检查见 `GPTWork/transfer-1229/pages/run-5998bbc`。沿用 [c222e9a 版实测](#分变量重绘)的 WinUI 界面，未重复全套鼠标和输入操作。GJB-15 V40D [完整输出对照](../../06-testing/VALIDATION.md#11d0a46-完整输出复验)记录在 `GPTWork/field-models-1229/Fast-current`。两轮均已结束。开启、关闭跨组复用分别为 15.956 秒、49.873 秒。同名图像与动画的 387 组 SHA-256 全部一致。复查 `GPTWork/field-cache-1229/verified-fast.json`、`verified-full.json`、`field-verified.json`、`tables-verified.json` 和 `GPTWork/native-fields-1229/native-proof.json` 可区分三组验收及原生交互。已将 24 份本轮临时脚本核验转存到 `GPTWork/Temp/field-cache-1229-tools`，清单为 `test-tools.json`。未移动用户模型，未启动求解。

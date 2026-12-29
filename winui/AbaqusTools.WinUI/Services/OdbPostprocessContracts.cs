@@ -360,13 +360,31 @@ public sealed class OdbPostprocessOperationSnapshot
     {
         for (var index = start; index < Logs.Count; index++)
         {
-            var line = Logs[index];
+            var line = ScanLogText(Logs[index]);
             // Older backends can return only the raw message. Replaying it must not invent a time.
             if (index >= LogTimestamps.Count || HasTimePrefix(line))
                 yield return line;
             else
                 yield return $"[{LogTimestamps[index].ToLocalTime():HH:mm:ss}] {line}";
         }
+    }
+
+    private static string ScanLogText(string line)
+    {
+        // SCAN_START is a dispatch ordinal. SCAN_DONE counts returned rows,
+        // including cache hits and rows that report a model-specific error.
+        if (!line.StartsWith("SCAN_", StringComparison.Ordinal)
+            && !line.StartsWith("CACHE_", StringComparison.Ordinal)) return line;
+        return line.Split('|') switch
+        {
+            ["SCAN_DISCOVERED", var total] => $"结构读取 · 共 {total} 项",
+            ["SCAN_START", var ordinal, var total, var name] => $"开始读取 · 第 {ordinal}/{total} 项 · {name}",
+            ["SCAN_DONE", var count, var total, var name] => $"已返回 {count}/{total} 项 · {name}",
+            ["SCAN_FINISHED", var count, var total] => $"结构读取结束 · 返回 {count}/{total} 项",
+            ["CACHE_HIT", "initial", var name, _] => $"已复用结构缓存 · {name}",
+            ["CACHE_MISS", "initial", var name] => $"未使用结构缓存 · {name}",
+            _ => line,
+        };
     }
 
     private static bool HasTimePrefix(string line)
@@ -419,6 +437,9 @@ public sealed class OdbPostprocessOperationRequestSummary
 
 public sealed class OdbPostprocessProgress
 {
+    [JsonPropertyName("scanDetail")]
+    public string ScanDetail { get; init; } = string.Empty;
+
     [JsonPropertyName("percent")]
     public int Percent { get; init; }
 

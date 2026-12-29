@@ -33,6 +33,7 @@ from modules.postprocessor.postprocess_execution import (
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.runner import ScanEvent
 from modules.postprocessor.runner_parallel import MultiProcessController
+from modules.postprocessor.scan_timing import scan_detail
 from modules.submitter.cpu_policy import logical_cpu_count
 
 from .compatibility import ABAQUS_COMMAND_ENV, ABAQUS_RELEASE_ENV
@@ -859,6 +860,8 @@ class PostprocessOperationManager(OperationShutdownGuard):
                     self._finish_cancelled_locked(operation)
                     return
                 self._transition_locked(operation, "starting", f"{operation.kind}.starting")
+                if operation.kind == SCAN_KIND:
+                    operation.phase = "正在准备读取 ODB 结构"
                 self._transition_locked(operation, "running", f"{operation.kind}.running")
 
             if isinstance(operation.request, RegionExtractionRequest):
@@ -1087,6 +1090,11 @@ class PostprocessOperationManager(OperationShutdownGuard):
         if operation.controller.activity:
             snapshot["parallelism"] = operation.controller.activity.snapshot()
         if operation.kind == SCAN_KIND:
+            if operation.status == "running" and operation.controller.activity:
+                stages = snapshot["parallelism"]["stages"]
+                detail = scan_detail(stages[-1]) if stages else ""
+                if detail:
+                    snapshot["progress"]["scanDetail"] = detail
             snapshot["scanSequence"] = operation.scan_sequence
             if include_scan_changes:
                 snapshot["scanChanges"] = [

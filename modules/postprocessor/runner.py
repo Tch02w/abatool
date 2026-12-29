@@ -44,6 +44,7 @@ from .process_runner import (
 )
 from .runner_parallel import MultiProcessController
 from .scan_sessions import ScanSessions
+from .scan_timing import scan_summary, scan_timer
 from .source_identity import (
     OdbSourceChangedError,
     OdbSourceIdentity,
@@ -130,6 +131,56 @@ def _scan_source_errors(
     return errors
 
 
+def _same_scan_report(output: Path, payload: dict, check) -> bool:
+    """Compare exact save_json_mapping bytes without allocating a second catalog."""
+    if not output.is_file() or output.is_symlink():
+        return False
+    with output.open("rb") as existing:
+        block = bytearray()
+        for part in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload):
+            block.extend(part.encode("utf-8"))
+            if len(block) >= 65536:
+                check()
+                if existing.read(len(block)) != block:
+                    return False
+                block.clear()
+        block.extend(b"\n")
+        return existing.read(len(block) + 1) == block
+
+
+def _publish_scan_report(output, report, payload, returned, identities, scan_event, controller, *, explicit):
+    """Publish only after the final source check, even on a byte-for-byte match."""
+    def check():
+        if controller is not None and controller.cancel_requested:
+            raise ProcessCancelled("ODB structure scan cancelled")
+
+    def verify():
+        errors = _scan_source_errors(returned, identities, scan_event)
+        if errors:
+            raise OdbSourceChangedError("\n".join(errors))
+        check()
+
+    wait = check if controller is not None else None
+    try:
+        if explicit and not payload.get("cancelled"):
+            check()
+            if output.is_file():
+                with json_file_lock(output, check_wait=wait):
+                    if _same_scan_report(output, payload, check):
+                        verify()
+                        return True
+            # Never hold the shared report lock while syncing a new private file.
+            save_json(report, payload)
+        with json_file_lock(output, check_wait=wait):
+            verify()
+            if not payload.get("cancelled"):
+                report.replace(output)
+        return False
+    except ProcessCancelled:
+        payload["cancelled"] = True
+        return False
+
+
 def scan_folder(
     abaqus_command: str,
     odb_folder: Path,
@@ -170,25 +221,27 @@ def scan_folder(
                 original_event(path, status, message, item)
 
         scan_event = record
-    identities = {}
-    unavailable = []
-    for path in selected:
-        if scan_event and controller is not None and controller.cancel_requested:
-            raise ProcessCancelled("ODB structure scan cancelled")
-        if source_identities is None:
-            try:
-                identities[path] = capture_odb_identity(path)
-            except (OSError, OdbSourceChangedError) as error:
-                if not scan_event:
-                    raise
-                message = f"无法确认 ODB 来源：{path}，{error}"
-                scan_event(path, "failed", message, None)
-                unavailable.append(message)
-        else:
-            expected = source_identities.get(path)
-            if expected is None or expected.path != path:
-                raise OdbSourceChangedError(f"ODB 路径与预检查时不一致：{path}")
-            identities[path] = expected
+    timed = scan_timer(controller if selected_paths is not None else None)
+    with timed("scanIdentity"):
+        identities = {}
+        unavailable = []
+        for path in selected:
+            if scan_event and controller is not None and controller.cancel_requested:
+                raise ProcessCancelled("ODB structure scan cancelled")
+            if source_identities is None:
+                try:
+                    identities[path] = capture_odb_identity(path)
+                except (OSError, OdbSourceChangedError) as error:
+                    if not scan_event:
+                        raise
+                    message = f"无法确认 ODB 来源：{path}，{error}"
+                    scan_event(path, "failed", message, None)
+                    unavailable.append(message)
+            else:
+                expected = source_identities.get(path)
+                if expected is None or expected.path != path:
+                    raise OdbSourceChangedError(f"ODB 路径与预检查时不一致：{path}")
+                identities[path] = expected
 
     # Even two simultaneous scans of the same paths must have separate worker files.
     with tempfile.TemporaryDirectory(dir=cache_dir, prefix=".odb-scan-") as directory:
@@ -233,20 +286,17 @@ def scan_folder(
         if (not set(returned).issubset(selected)
                 or (not payload.get("cancelled") and sorted(returned) != sorted(selected))):
             raise RuntimeError(f"扫描结果与请求的 ODB 列表不一致：{folder}")
-        if selected_paths is not None:
-            save_json(report, payload)
         output = cache_dir / ("parameters_report.json" if parameters_only else "scan_report.json")
         if counts_only:
             output = cache_dir / "parameter_counts_report.json"
-        with json_file_lock(output):
-            errors = _scan_source_errors(returned, identities, scan_event)
-            if errors:
-                raise OdbSourceChangedError("\n".join(errors))
-            if controller is not None and controller.cancel_requested:
-                payload["cancelled"] = True
-            if not payload.get("cancelled"):
-                report.replace(output)
+        with timed("scanPublish"):
+            unchanged = _publish_scan_report(
+                output, report, payload, returned, identities, scan_event, controller,
+                explicit=selected_paths is not None,
+            )
     if selected_paths is not None and log:
+        if activity and not payload.get("cancelled"):
+            log(scan_summary(activity.snapshot()["stages"][-1], unchanged))
         for row in rows:
             warning = analysis_warning(row.get("structure_catalog") or {})
             if warning:
@@ -325,41 +375,48 @@ def _scan_selected_paths_parallel(
             file_size=identity.size, mtime_ns=identity.mtime_ns,
         )
 
-    for path in selected_paths:
+    def check_wait():
         if controller is not None and controller.cancel_requested:
-            break
-        identity = identities[path]
-        cached = None
-        if not force_rescan:
-            # A full catalog also satisfies a parameter request, never the reverse.
-            for key, scope in scopes:
-                candidate = load_json_cache(
-                    cache_dir, "initial", identity.fingerprint, version, key,
-                    source_identity=identity, verify_snapshot=scope != "full",
-                )
-                if not candidate or candidate.get("error"):
-                    continue
-                if not _matches_structure_report(candidate, scope):
-                    continue
-                cached = candidate
+            raise ProcessCancelled("ODB structure scan cancelled")
+
+    timed = scan_timer(controller)
+    with timed("scanLookup"):
+        for path in selected_paths:
+            if controller is not None and controller.cancel_requested:
                 break
-        if cached is None:
-            misses.append(path)
-            if log:
-                log(f"CACHE_MISS|initial|{path.name}")
-            continue
-        try:
-            require_odb_identity(path, identity)
-        except OdbSourceChangedError as error:
+            identity = identities[path]
+            cached = None
+            if not force_rescan:
+                # A full catalog also satisfies a parameter request, never the reverse.
+                for key, scope in scopes:
+                    candidate = load_json_cache(
+                        cache_dir, "initial", identity.fingerprint, version, key,
+                        source_identity=identity, verify_snapshot=scope != "full",
+                        check_wait=check_wait if controller is not None else None,
+                    )
+                    if not candidate or candidate.get("error"):
+                        continue
+                    if not _matches_structure_report(candidate, scope):
+                        continue
+                    cached = candidate
+                    break
+            if cached is None:
+                misses.append(path)
+                if log:
+                    log(f"CACHE_MISS|initial|{path.name}")
+                continue
+            try:
+                require_odb_identity(path, identity)
+            except OdbSourceChangedError as error:
+                if scan_event:
+                    scan_event(path, "failed", str(error), None)
+                failures.append(str(error))
+                continue
+            results[path] = enrich(path, cached)
             if scan_event:
-                scan_event(path, "failed", str(error), None)
-            failures.append(str(error))
-            continue
-        results[path] = enrich(path, cached)
-        if scan_event:
-            scan_event(path, "cached", "已复用结构缓存", results[path])
-        if log:
-            log(f"CACHE_HIT|initial|{path.name}|{identity.fingerprint[:12]}")
+                scan_event(path, "cached", "已复用结构缓存", results[path])
+            if log:
+                log(f"CACHE_HIT|initial|{path.name}|{identity.fingerprint[:12]}")
 
     cached_count = len(results)
     if log:
@@ -384,32 +441,36 @@ def _scan_selected_paths_parallel(
 
         identity = identities[path]
         require_odb_identity(path, identity)
-        if sessions is not None:
-            sessions.run(job_dir, child_log)
-        else:
-            run_process(
-                [
-                    abaqus_command, "python", str(abaqus_script("scan_odb.py")),
-                    "--folder", str(odb_folder), "--output", str(result_path),
-                    "--selection", str(selection_path),
-                    *(["--parameters-only"] if parameters_only else []),
-                    *(["--frame-counts"] if counts_only else []),
-                ],
-                job_dir, child_log, controller,
-            )
-        require_odb_identity(path, identity)
-        odbs = _load_json_report(result_path).get("odbs", [])
-        if (not isinstance(odbs, list) or len(odbs) != 1 or not isinstance(odbs[0], dict)
-                or not isinstance(odbs[0].get("path"), str) or Path(odbs[0]["path"]).resolve() != path):
-            raise RuntimeError(f"ODB 扫描未返回匹配的唯一结果：{path}")
-        item = enrich(path, odbs[0])
-        if not item.get("error"):
-            if not _matches_structure_report(item, requested_scope):
+        with timed("scanWorker"):
+            if sessions is not None:
+                sessions.run(job_dir, child_log)
+            else:
+                run_process(
+                    [
+                        abaqus_command, "python", str(abaqus_script("scan_odb.py")),
+                        "--folder", str(odb_folder), "--output", str(result_path),
+                        "--selection", str(selection_path),
+                        *(["--parameters-only"] if parameters_only else []),
+                        *(["--frame-counts"] if counts_only else []),
+                    ],
+                    job_dir, child_log, controller,
+                )
+        with timed("scanValidate"):
+            require_odb_identity(path, identity)
+            odbs = _load_json_report(result_path).get("odbs", [])
+            if (not isinstance(odbs, list) or len(odbs) != 1 or not isinstance(odbs[0], dict)
+                    or not isinstance(odbs[0].get("path"), str) or Path(odbs[0]["path"]).resolve() != path):
+                raise RuntimeError(f"ODB 扫描未返回匹配的唯一结果：{path}")
+            item = enrich(path, odbs[0])
+            if not item.get("error") and not _matches_structure_report(item, requested_scope):
                 raise RuntimeError(f"ODB 结构报告的读取范围与请求不一致：{path}")
-            save_json_cache(
-                cache_dir, "initial", path, identity.fingerprint, version, item,
-                config_hash=config_hash, config_snapshot=scan_snapshot, source_identity=identity,
-            )
+        if not item.get("error"):
+            with timed("scanCacheWrite"):
+                save_json_cache(
+                    cache_dir, "initial", path, identity.fingerprint, version, item,
+                    config_hash=config_hash, config_snapshot=scan_snapshot, source_identity=identity,
+                    check_wait=check_wait if controller is not None else None,
+                )
         return item
 
     workers = min(workers, max(len(misses), 1))

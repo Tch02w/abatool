@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 后处理日志中的目录和短耗时](ACTIVE_TASKS/TASK-002-migration.md#后处理日志中的目录和短耗时)补充 WinUI 发布事件和毫秒显示。
+2026-12-30 [TASK-002 后处理日志中的目录和短耗时](ACTIVE_TASKS/TASK-002-migration.md#后处理日志中的目录和短耗时)补充 WinUI 发布事件和毫秒显示。100 项回归及[原生窗口日志复验](../06-testing/VALIDATION.md#6ac9954-后处理日志与结果路径)通过。
 
 2026-12-30 [TASK-002 多模型图像整理与批次耗时](ACTIVE_TASKS/TASK-002-migration.md#多模型图像整理与批次耗时)通过交替对照、两模型 4K 混合请求和 1,125 项回归。[原生双模型整理](../06-testing/VALIDATION.md#de1e218-原生双模型整理)和[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-de1e218)通过。
 

@@ -4,7 +4,9 @@
 
 2026-12-30。F017、F020、F022、F030。在 `de1e218` 的 `first-history.txt` 中可复现原始 `INDEX_INCREMENTAL` 与 2 毫秒显示为 0.00 秒。新实现只改展示和耗时摘要，保留接口事件、队列检查点及时间戳。详见[功能说明](../../03-features/POSTPROCESSING.md#多模型图像整理与批次耗时)。
 
-`GPTWork/log-display-1230` 中的 `logs` 共 100 项通过，含结构和并行预扫描、API、分组队列及原生客户端请求。`dotnet run --no-restore --project tests/winui_postprocess/OdbPostprocess.Tests.csproj -c Release` 成功，含 38 项恢复和日志检查。准确续接点为在隔离桌面新包核对两种结果目录、耗时和仅数据切换，缓存按来源保留的问题另行处理。
+`GPTWork/log-display-1230` 中的 `logs` 共 100 项通过，含结构和并行预扫描、API、分组队列及原生客户端请求。`dotnet run --no-restore --project tests/winui_postprocess/OdbPostprocess.Tests.csproj -c Release` 成功，含 38 项恢复和日志检查。[目录版 6ac9954](../../05-development/RELEASE.md#开发机候选包-6ac9954)和[八页与两轮实际输出](../../06-testing/VALIDATION.md#6ac9954-后处理日志与结果路径)验证通过。核对 8 条路径和 5 条计时，原生程序正常退出，3 份过程脚本按摘要归档到 `GPTWork/Temp/log-display-1230-tools`。`docs-final` 文档导航、安装清单及发布说明共 76 项通过，65 份文档中 1,821 个页内链接核对无误。未重做安装测试。
+
+准确续接点为按来源区分具有相同内容指纹、不同修改时间的结构与预扫描缓存。见 `GPTWork/parallel-finish-1230/cache-recheck.json`。要求不放宽来源校验，保留旧缓存兼容与来源变化失败测试。现场缺口见[验收审计](../../06-testing/COMPLETION_AUDIT.md)。
 
 ## 多模型图像整理与批次耗时
 

@@ -381,13 +381,141 @@ def limited_sample(request):
     plan = request.get("static_ranges_v1")
     if plan:
         selected = choose_sequences(
-            scan, plan["mode"], plan["expression"], prefracture_override=plan["override"]
+            scan,
+            plan["mode"],
+            plan["expression"],
+            prefracture_override=plan["override"],
         )
         for row in scan["frame_catalog"]:
-            if row["SequenceIndex"] not in selected:
-                for name in plan["fields"]:
+            for name in plan["fields"]:
+                needed = plan.get("remaining", {}).get(name, selected)
+                if row["SequenceIndex"] not in needed:
                     del row["ranges"][name]
     return scan
+
+
+def still(expression, fields=(S,)):
+    return job(static=fields, manual_sequence_expression=expression)
+
+
+def test_subset_and_union_use_actual_frame_ids_and_current_legend(cache):
+    _, invoke, calls, _, _ = cache
+    invoke(still("2-1"), worker=limited_sample)
+    invoke(still("0"), worker=limited_sample)
+    for expression in ("1", "1，2,2", "0,2", "0-2"):
+        request = still(expression)
+        result, hit = invoke(request, worker=limited_sample)
+        assert hit and len(calls) == 2
+        selected = choose_sequences(result, "manual", expression)
+        assert [
+            i for i, row in enumerate(result["frame_catalog"]) if S in row["ranges"]
+        ] == selected
+        jobs = [
+            {
+                "comparison_group": "new",
+                "selected_sequence_indices": selected,
+                "range_scan": result,
+            }
+        ]
+        limits = aggregate_group_ranges(jobs)["new"][S]
+        assert (limits["min"], limits["max"]) == (-max(selected), max(selected) + 1)
+
+
+def test_different_missing_frames_share_one_supplement_and_publish_full_result(cache):
+    _, invoke, calls, logs, _ = cache
+    invoke(still("0,1"), worker=limited_sample)
+    invoke(still("1,2", [U]), worker=limited_sample)
+    request = still("0-2", [S, U, R])
+    combined, hit = invoke(request, worker=limited_sample)
+    assert not hit and len(calls) == 3
+    assert calls[-1]["static_ranges_v1"]["remaining"] == {S: [2], U: [0]}
+    assert any("补读缺少的范围" in line for line in logs)
+    assert combined["frame_catalog"] == sample(request)["frame_catalog"]
+    assert invoke(request) == (combined, True)
+    assert invoke(still("2"), force=True, worker=limited_sample)[1] is False
+    assert "remaining" not in calls[-1]["static_ranges_v1"]
+
+
+def test_auto_reuse_requires_verified_damage_or_explicit_override(cache):
+    _, invoke, calls, _, _ = cache
+    invoke(still("0,2"), worker=limited_sample)
+    explicit = job(static=[S], frame_mode="auto", prefracture_sequence_index=0)
+    assert invoke(explicit, worker=limited_sample)[1]
+    automatic = job(static=[S], frame_mode="auto")
+    assert not invoke(automatic, worker=limited_sample)[1]
+    assert set(calls[-1]["scan_fields"]) == {D, S}
+    invoke(still("1-2", [U]), worker=limited_sample)
+    result, hit = invoke(job(static=[U], frame_mode="auto"), worker=limited_sample)
+    assert not hit and calls[-1]["static_ranges_v1"]["remaining"] == {U: [0]}
+    assert result["auto_detection"]["prefracture_sequence_index"] == 0
+    assert [
+        i for i, row in enumerate(result["frame_catalog"]) if U in row["ranges"]
+    ] == [0, 2]
+
+
+@pytest.mark.parametrize("defect", ["missing", "nan", "absence", "overlap", "timeline"])
+def test_broken_frame_supplement_is_not_published(cache, defect):
+    _, invoke, calls, _, _ = cache
+    invoke(still("1"), worker=limited_sample)
+
+    def broken(request):
+        scan = limited_sample(request)
+        frames = scan["frame_catalog"]
+        if defect == "missing":
+            del frames[2]["ranges"][S]
+        elif defect == "nan":
+            frames[2]["ranges"][S]["min"] = float("nan")
+        elif defect == "absence":
+            scan["unavailable_fields"][S] = {"field_absent": [0]}
+        elif defect == "overlap":
+            frames[1]["ranges"][S] = {"min": 0, "max": 100}
+        else:
+            frames[2]["StepTime"] = 999
+        return scan
+
+    with pytest.raises(ValueError, match="不一致|不完整"):
+        invoke(still("1-2"), worker=broken)
+    _, hit = invoke(still("1-2"), worker=limited_sample)
+    assert not hit and len(calls) == 3
+
+
+def test_partial_scan_keeps_absences_but_cannot_supply_full_animation(cache):
+    seed, invoke, calls, _, _ = cache
+    request = still("0-2")
+    scan = sample(request)
+    del scan["frame_catalog"][1]["ranges"][S]
+    scan["unavailable_fields"][S] = {"field_absent": [1]}
+    seed(request, scan)
+    reduced, hit = invoke(still("1,2"))
+    assert hit and reduced["unavailable_fields"] == scan["unavailable_fields"]
+    assert [row["ranges"] for row in reduced["frame_catalog"]][:2] == [{}, {}]
+    assert not invoke(job(animated=[S]), worker=lambda _: scan)[1]
+    assert len(calls) == 1
+
+
+def test_partial_candidate_must_prove_its_own_selection_and_ignore_extra_bounds(cache):
+    seed, invoke, calls, _, _ = cache
+    request = still("0,1")
+    broken = sample(request)
+    del broken["frame_catalog"][0]["ranges"][S]
+    seed(request, broken)
+    # Frame 1 itself is valid, but this entry does not cover its own request.
+    assert not invoke(still("1"), worker=limited_sample)[1]
+    seed(request, sample(request))
+    # A bound outside the declared selection cannot extend the coverage.
+    assert not invoke(still("2"), worker=limited_sample)[1]
+    assert len(calls) == 2
+
+
+def test_cross_batch_stills_reject_conflicting_frame_ranges(cache):
+    seed, invoke, _, _, _ = cache
+    seed(still("0,1"))
+    request = still("1,2")
+    changed = sample(request)
+    changed["frame_catalog"][1]["ranges"][S]["max"] = 2000
+    seed(request, changed)
+    with pytest.raises(ValueError, match="同帧范围不一致"):
+        invoke(still("0-2"))
 
 
 def test_only_still_fields_skip_unselected_ranges(cache):

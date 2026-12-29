@@ -305,6 +305,16 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
                 })
             assert row == original
 
+    # Keep the original selection and absence audit, even when a previous
+    # observation means only one of the requested limits is still needed.
+    refreshed.clear()
+    plan = {"fields": [name], "mode": "manual", "expression": "2,3", "override": -1,
+            "remaining": {name: [0, 2]}}
+    supplement = scope["scan"](dict(config, static_ranges_v1=plan), selected_values)
+    assert [i for k, i in refreshed if k == "S"] == [2]
+    assert supplement["unavailable_fields"] == missing
+    assert name not in supplement["frame_catalog"][3]["ranges"]
+
 
 def test_new_snapshots_cannot_reuse_old_zero_filled_assets_or_unqualified_prescans():
     for build, key in (

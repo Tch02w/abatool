@@ -399,7 +399,9 @@ def scan_open_odb(odb, config, reader, log):
         deferred = [spec for spec in specs if spec[0] in limited]
         log(f"仅静图变量 {len(deferred)} 个 · 色标按所选 {len(selected)}/{total} 帧计算")
         for ordinal, definition in enumerate(deferred, len(complete) + offset + 1):
-            scan_spec(ordinal, definition, selected)
+            remaining = plan.get("remaining", {}).get(definition[0])
+            needed = selected if remaining is None else selected.intersection(remaining)
+            scan_spec(ordinal, definition, needed)
     if "output_selection" in config:
         reader.add_history(odb, config, result)
         result["longitudinal_labels"] = rebar_labels

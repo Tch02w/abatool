@@ -68,15 +68,11 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 if fields is None
                 else set(fields) & FIELD_SETS.keys()
             )
-            # A partial column is eligible only for a matching still request.
-            # Other columns (including DAMAGET) remain reusable in full.
+            # Only still-only targets can use sparse observations. Resolve
+            # actual frame numbers after verifying the payload digest.
             partial = snapshot.get("static_ranges_v1")
             if partial:
-                plan = target.get("static_ranges_v1", {})
-                same_frames = all(
-                    partial[k] == plan.get(k) for k in ("mode", "expression", "override")
-                )
-                allowed = set(plan["fields"]) if same_frames else set()
+                allowed = set(target.get("static_ranges_v1", {}).get("fields", ()))
                 available.difference_update(set(partial["fields"]) - allowed)
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
@@ -85,11 +81,18 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             useful = available & wanted
             if useful:
                 candidates.append(
-                    (len(useful), meta_file.stat().st_mtime_ns, entry.name, useful)
+                    (
+                        _DAMAGE in useful,
+                        len(useful),
+                        meta_file.stat().st_mtime_ns,
+                        entry.name,
+                        useful,
+                        partial,
+                    )
                 )
         except (OSError, *_INVALID_CACHE):
             continue
-    for _, _, key, useful in sorted(candidates, reverse=True):
+    for _, _, _, key, useful, partial in sorted(candidates, reverse=True):
         check_cancelled()
         if useful & wanted:
             scan = load_json_cache(
@@ -102,7 +105,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 verify_snapshot=True,
             )
             if scan is not None:
-                yield scan, useful & wanted
+                yield scan, useful & wanted, partial
 
 
 def _timeline(scan):
@@ -181,7 +184,28 @@ def _valid_columns(scan, names, plan, *, detection=None):
     return all(_valid(scan, k, required if k in partial else None) for k in names)
 
 
-def _merge(result, scan, names):
+def _still_portions(scan, names, original, target, detection):
+    """Match declared source frames to the current selection on one timeline."""
+    if not original:
+        return {}
+    sparse = names.intersection(original["fields"])
+    if not sparse:
+        return {}
+    if (
+        original["mode"] == "auto"
+        and original["override"] < 0
+        and not _valid(scan, _DAMAGE)
+    ):
+        raise ValueError("静图缓存缺少有效的损伤判定")
+    if target["mode"] == "auto" and target["override"] < 0 and not detection:
+        # A later worker must first determine the pre-fracture frame.
+        return dict.fromkeys(sparse, frozenset())
+    requested = static_sequences(dict(scan, auto_detection=detection), target)
+    covered = requested & static_sequences(scan, original)
+    return dict.fromkeys(sparse, frozenset(covered))
+
+
+def _merge(result, scan, names, *, portions=None, continuing=()):
     """Copy only requested columns. Detection and labels travel with their source field."""
     if any(key.startswith("REBAR_") for key in names):
         labels = scan["longitudinal_labels"]
@@ -196,13 +220,25 @@ def _merge(result, scan, names):
         ]
     fields = names & FIELD_SETS.keys()
     loads = names & COMPONENTS.keys()
+    portions = portions or {}
     for name in fields:
+        if name in continuing and result["unavailable_fields"].get(name, {}) != scan[
+            "unavailable_fields"
+        ].get(name, {}):
+            raise ValueError(f"{name} 缺场记录不一致，请勾选“本次强制重扫”重新读取")
         if name in scan["unavailable_fields"]:
             result["unavailable_fields"][name] = scan["unavailable_fields"][name]
     for row, source in zip(result["frame_catalog"], scan["frame_catalog"], strict=True):
-        row["ranges"].update(
-            {k: source["ranges"][k] for k in fields if k in source["ranges"]}
-        )
+        for key in fields:
+            if key in portions and row["SequenceIndex"] not in portions[key]:
+                continue
+            if key in source["ranges"]:
+                bounds = source["ranges"][key]
+                if key in row["ranges"] and row["ranges"][key] != bounds:
+                    raise ValueError(
+                        f"{key} 同帧范围不一致，请勾选“本次强制重扫”重新读取"
+                    )
+                row["ranges"][key] = bounds
         if loads:
             row.setdefault("load", {}).update({k: source["load"][k] for k in loads})
         if _DAMAGE in names:
@@ -215,17 +251,29 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     wanted = set(snapshot["scan_fields_v1"])
     wanted.update(set(snapshot["read_values"]) & (COMPONENTS.keys() | HISTORIES))
     missing = wanted.copy()
+    gaps = {}
     result = timeline = None
     if not wanted:
         return None, False
-    for cached, names in _candidates(
+    for cached, names, original in _candidates(
         root, source, version, snapshot, key, missing, check_cancelled
     ):
         try:
             times = _timeline(cached)
             if result is not None and times != timeline:
                 continue
-            if not _valid_columns(cached, names, plan):
+            if not _valid_columns(cached, names, original):
+                continue
+            detection = (cached if _DAMAGE in names else result or {}).get(
+                "auto_detection", {}
+            )
+            portions = _still_portions(cached, names, original, plan, detection)
+            for name, indices in portions.items():
+                if not indices or (
+                    name in gaps and not gaps[name].intersection(indices)
+                ):
+                    names.discard(name)
+            if not names:
                 continue
         except _INVALID_CACHE:
             continue
@@ -239,8 +287,17 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
                     dict(zip(TIME, t, strict=True), ranges={}) for t in timeline
                 ],
             }
-        _merge(result, cached, names)
+        _merge(result, cached, names, portions=portions, continuing=gaps)
         missing.difference_update(names)
+        for name in names:
+            if name in portions:
+                if name not in gaps:
+                    gaps[name] = static_sequences(result, plan)
+                gaps[name].difference_update(portions[name])
+                if gaps[name]:
+                    missing.add(name)
+                    continue
+            gaps.pop(name, None)
         if not missing:
             break
     if result is None:
@@ -250,14 +307,21 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
         log(f"命中预扫描缓存，按变量复用 {reused}")
         return result, True
 
-    log(f"按变量复用 {reused}，仅补读 {'、'.join(sorted(missing))}")
-    extra = run(missing, result["auto_detection"])
+    if gaps:
+        details = "、".join(f"{k} {len(gaps[k])} 帧" for k in sorted(gaps))
+        log(f"复用已扫描静图帧，仅补读缺少的范围 · {details}")
+    if other := missing - gaps.keys():
+        prefix = f"按变量复用 {reused}，仅补读" if reused else "另需读取"
+        log(f"{prefix} {'、'.join(sorted(other))}")
+    extra = run(missing, result["auto_detection"], gaps)
     if _timeline(extra) != timeline:
         raise ValueError("补读帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
     detection = None if _DAMAGE in missing else result["auto_detection"]
-    if not _valid_columns(extra, missing, plan, detection=detection):
+    if not _valid_columns(
+        extra, missing - gaps.keys(), plan, detection=detection
+    ) or any(not _valid(extra, name, indices) for name, indices in gaps.items()):
         raise ValueError("预扫描补读结果不完整，请检查所选变量及可用帧")
-    _merge(result, extra, missing)
+    _merge(result, extra, missing, continuing=gaps)
     return result, False
 
 
@@ -278,7 +342,7 @@ def prepare_prescan(
 
     plan = snapshot.get("static_ranges_v1")
 
-    def run(missing=None, detection=None):
+    def run(missing=None, detection=None, gaps=None):
         check_cancelled()
         require_odb_identity(source.path, source)
         request = payload
@@ -288,6 +352,10 @@ def prepare_prescan(
                 fields.intersection_update(missing)
             if fields:
                 policy = dict(plan, fields=sorted(fields))
+                if gaps:
+                    policy["remaining"] = {
+                        k: sorted(indices) for k, indices in gaps.items()
+                    }
                 if detection and plan["mode"] == "auto" and plan["override"] < 0:
                     before = detection.get("prefracture_sequence_index")
                     if before is not None:

@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 同指纹副本的缓存复用](ACTIVE_TASKS/TASK-002-migration.md#同指纹副本的缓存复用)完成结构、按变量预扫独立存放和新旧各六轮实测。
+2026-12-30 [TASK-002 同指纹副本的缓存复用](ACTIVE_TASKS/TASK-002-migration.md#同指纹副本的缓存复用)完成结构、按变量预扫独立存放和新旧各六轮实测。1,149 项回归、[原生窗口复验](../06-testing/VALIDATION.md#02f8bd3-从出图切换到仅保留数据)和[安装与升级](../05-development/INSTALLATION.md#开发机候选包-02f8bd3)通过。首次提取用时增加待定位。
 
 2026-12-30 [TASK-002 后处理日志中的目录和短耗时](ACTIVE_TASKS/TASK-002-migration.md#后处理日志中的目录和短耗时)补充 WinUI 发布事件和毫秒显示。100 项回归及[原生窗口日志复验](../06-testing/VALIDATION.md#6ac9954-后处理日志与结果路径)通过。
 

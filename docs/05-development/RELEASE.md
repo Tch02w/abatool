@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 02f8bd3
+
+2026-12-30。使用项目虚拟环境从无未提交修改的 `02f8bd3db28ab81a1fe9955024801fc615ff4ab9` 运行 `packaging/build_release.py --no-restore`。输出位于 `GPTWork/release-win-x64-604c1bd04081/AbaqusTools`，清单 SHA-256 为 `7430ce3a04f0d120a136d5f5658a07ec169b2a5c2a9389801bf9bcec6d566a3b`。全部 1,704 个文件通过逐项核验，22 个 Abaqus 脚本与项目源码一致，随包 Wiki 含多副本缓存说明。记录见 `GPTWork/scan-isolation-1230/bundle-verification.json`。[原生窗口复验](../06-testing/VALIDATION.md#02f8bd3-从出图切换到仅保留数据) · [安装与升级](INSTALLATION.md#开发机候选包-02f8bd3)。
+
 ## 开发机候选包 6ac9954
 
 2026-12-30。由干净提交 `6ac995435865b57d007149569e4e640a7eeeee8f` 使用项目解释器执行 `packaging/build_release.py --no-restore` 构建。目录为 `GPTWork/release-win-x64-a4757a542631/AbaqusTools`。清单 SHA-256 为 `1a23d99fdd80d7568c126f2eaf6cac17e136ed04a30baab418e3c6ea8cd4cca9`。1,704 个文件摘要全部匹配，22 个 Abaqus 脚本与源码相同，随包 Wiki 包含结果目录说明。回执在 `GPTWork/log-display-1230/bundle-verification.json`。本包是日志修正后的免安装验证版，安装生命周期记录仍对应 [de1e218](INSTALLATION.md#开发机候选包-de1e218)。[原生窗口日志复验](../06-testing/VALIDATION.md#6ac9954-后处理日志与结果路径)通过。

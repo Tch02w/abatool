@@ -79,7 +79,7 @@ try
     }
     if (args.Length == 1 && args[0] == "--command-state-checks")
     {
-        WorkbenchCommandChecks.Run();
+        await WorkbenchCommandChecks.RunAsync();
         return 0;
     }
     if (args.Length == 2 && args[0] is "--command-state-api" or "--command-target-api")

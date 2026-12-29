@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 本机刷新按钮
+
+[定时刷新与手动点击](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已合并本机请求，命令状态与窗口契约回归通过，待新包检查。
+
 ## 完整模式的 GIF 处理
 
 [完整与自选动画](../03-features/POSTPROCESSING.md#绘制期间编码-gif)共享边绘制边编码的流程。完成首次绘图方案对照和旧包基准，新目录包待验证。[验收过程](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)

@@ -19,6 +19,7 @@ public sealed class WorkbenchCommandState
     private HashSet<string> _activeIds = [];
     private HashSet<string> _selectedIds = [];
     private bool _hasPendingTerminationTargets;
+    private Task _localSample = Task.CompletedTask;
     public bool CanStartQueue => !Locked && !QueueBusy && QueueKnown && !QueueActive;
     public bool CanStopQueue => !Locked && !QueueBusy && QueueKnown && QueueActive;
     public bool CanTerminateSelected => !Locked && !QueueBusy && QueueKnown && _activeIds.Overlaps(_selectedIds);
@@ -69,7 +70,31 @@ public sealed class WorkbenchCommandState
         if (ResourceBusy == value) return;
         ResourceBusy = value; RemoteRevision++; Changed?.Invoke();
     }
-    public void SetLocalRefreshBusy(bool value)
+    // Timer ticks share the UI thread with the button. A click joins a pending
+    // sample and asks for feedback without scheduling another read or repaint.
+    public async Task RefreshLocalAsync(Func<Task> readAndApply, bool notify)
+    {
+        if (notify)
+        {
+            if (!CanRefreshLocal) return;
+            SetLocalRefreshBusy(true);
+        }
+        else if (LocalRefreshBusy || !_localSample.IsCompleted)
+        {
+            return;
+        }
+        try
+        {
+            if (_localSample.IsCompleted) _localSample = readAndApply();
+            await _localSample;
+        }
+        finally
+        {
+            if (notify) SetLocalRefreshBusy(false);
+        }
+    }
+
+    private void SetLocalRefreshBusy(bool value)
     {
         if (LocalRefreshBusy == value) return;
         LocalRefreshBusy = value; Changed?.Invoke();

@@ -2,7 +2,7 @@ using AbaqusTools.WinUI.Services;
 
 internal static class WorkbenchCommandChecks
 {
-    public static void Run()
+    public static async Task RunAsync()
     {
         var state = new WorkbenchCommandState();
         var count = 0;
@@ -60,9 +60,7 @@ internal static class WorkbenchCommandChecks
         state.InvalidateRemote();
         Check(!state.CanUseRemote && state.CanRefreshLocal, "Remote observation failure broke local refresh or enabled disconnect");
         state.ApplyRemote(Remote("beta"));
-        state.SetLocalRefreshBusy(true);
-        Check(!state.CanRefreshLocal && state.CanUseRemote, "Local refresh incorrectly blocked remote commands");
-        state.SetLocalRefreshBusy(false);
+        await CheckLocalRefreshAsync(state, Check);
         before = state.QueueRevision; remoteBefore = state.RemoteRevision;
         state.SetLocked(true);
         Check(!state.CanStartQueue && !state.CanUseRemote && !state.CanRefreshLocal
@@ -136,6 +134,52 @@ internal static class WorkbenchCommandChecks
         try { missingAttempt.Validate(); throw new Exception("Unbound active attempt accepted"); }
         catch (ControlPlaneException) { count++; }
         Console.WriteLine($"{count} shared command-state checks passed.");
+    }
+
+    private static async Task CheckLocalRefreshAsync(WorkbenchCommandState state, Action<bool, string> check)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0, feedback = 0, changes = 0;
+        void Changed() => changes++;
+        async Task ReadAsync()
+        {
+            reads++;
+            await gate.Task;
+            if (state.LocalRefreshBusy) feedback++;
+        }
+        state.Changed += Changed;
+        var poll = state.RefreshLocalAsync(ReadAsync, notify: false);
+        await state.RefreshLocalAsync(ReadAsync, notify: false);
+        check(state.CanRefreshLocal && changes == 0 && reads == 1, "Background polling changed or blocked the button");
+        var click = state.RefreshLocalAsync(ReadAsync, notify: true);
+        check(!state.CanRefreshLocal && state.CanUseRemote, "Local refresh incorrectly blocked remote commands");
+        await state.RefreshLocalAsync(ReadAsync, notify: true);
+        await state.RefreshLocalAsync(ReadAsync, notify: false);
+        check(!click.IsCompleted && changes == 1 && reads == 1, "Click did not join the active local sample");
+        gate.SetResult();
+        await Task.WhenAll(poll, click);
+        check(state.CanRefreshLocal && changes == 2 && feedback == 1, "Joined refresh did not finish exactly once");
+        await state.RefreshLocalAsync(ReadAsync, notify: false);
+        check(changes == 2 && feedback == 1 && reads == 2, "Quiet poll reused stale data or notified the toolbar");
+        await state.RefreshLocalAsync(ReadAsync, notify: true);
+        check(changes == 4 && feedback == 2 && reads == 3, "Manual refresh did not load a new sample");
+        try
+        {
+            await state.RefreshLocalAsync(() => Task.FromException(new IOException("offline")), notify: true);
+            throw new Exception("Local refresh swallowed a read failure");
+        }
+        catch (IOException) { }
+        check(state.CanRefreshLocal && changes == 6, "Failed refresh left local commands disabled");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        try
+        {
+            await state.RefreshLocalAsync(() => Task.FromCanceled(cancelled.Token), notify: true);
+            throw new Exception("Local refresh swallowed cancellation");
+        }
+        catch (OperationCanceledException) { }
+        check(state.CanRefreshLocal && changes == 8, "Cancelled refresh left local commands disabled");
+        state.Changed -= Changed;
     }
 
     public static async Task RunApiAsync(ControlPlaneHost host)

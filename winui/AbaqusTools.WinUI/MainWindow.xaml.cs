@@ -27,7 +27,6 @@ public sealed partial class MainWindow : Window
     private readonly ControlPlaneHost _controlPlane;
     private readonly DispatcherTimer _resourceTimer;
     private readonly ProjectExplorerAdapter _fallbackExplorerAdapter;
-    private bool _resourceRefreshBusy;
     private bool _shutdownStarted;
     private bool _shutdownComplete;
     private bool _windowClosed;
@@ -114,21 +113,20 @@ public sealed partial class MainWindow : Window
         await page.SetResultRootAsync(root);
     }
 
-    public async Task RefreshLocalResourceNowAsync(bool notify = false)
-    {
-        if (_resourceRefreshBusy || _shutdownStarted)
-        {
-            return;
-        }
+    public Task RefreshLocalResourceNowAsync(bool notify = false) =>
+        _shutdownStarted || App.Current.Session.IsClosing
+            ? Task.CompletedTask
+            : App.Current.Commands.RefreshLocalAsync(ReadLocalResourceAsync, notify);
 
-        _resourceRefreshBusy = true;
-        App.Current.Commands.SetLocalRefreshBusy(true);
+    private async Task ReadLocalResourceAsync()
+    {
         try
         {
             var snapshot = await _controlPlane.GetLocalResourceAsync();
             LatestLocalResource = snapshot;
             ApplyLocalResourceSnapshot(snapshot);
-            if (notify) ShowFeedback("本机资源已刷新", LocalResourceStatusText.Text, InfoBarSeverity.Success);
+            if (App.Current.Commands.LocalRefreshBusy)
+                ShowFeedback("本机资源已刷新", LocalResourceStatusText.Text, InfoBarSeverity.Success);
         }
         catch (OperationCanceledException)
         {
@@ -137,18 +135,13 @@ public sealed partial class MainWindow : Window
         catch (Exception exception)
         {
             LocalResourceStatusText.Text = "本机资源不可用";
-            if (notify) ShowFeedback("本机资源刷新失败", exception.Message, InfoBarSeverity.Error);
+            if (App.Current.Commands.LocalRefreshBusy)
+                ShowFeedback("本机资源刷新失败", exception.Message, InfoBarSeverity.Error);
             if (ContentFrame.Content is ComputeResourcesPage page)
             {
                 page.ShowResourceError(exception.Message);
             }
         }
-        finally
-        {
-            _resourceRefreshBusy = false;
-            App.Current.Commands.SetLocalRefreshBusy(false);
-        }
-
     }
 
     private void ApplyLocalResourceSnapshot(LocalResourceSnapshot snapshot)

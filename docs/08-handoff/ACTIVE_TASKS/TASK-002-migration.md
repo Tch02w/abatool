@@ -6,7 +6,13 @@ F017、F020、F022。控制面只对同路径、同源身份的有效预扫描�
 
 ### 时间轴开发验证
 
-`GPTWork/timeline-1229` 的 `profile.log` 和 `trial.log` 为旧版计时与隔离实验，`candidate` 保存开发版五组对照，`focus` 有 231 项通过。首次执行 `tests/abaqus/verify_damage_fixture.py` 并传入 `--abaqus D:\SIMULIA\Commands\abaqus.bat` 时，脚本按模型名匹配已改为数字编号的工作目录，无法找到扫描结果。原始记录在 `fixture.log` 和 `GPTWork/damage-ring-9jvwdhll`。现通过实际 ODB 路径和成员对应，拒绝重复、缺失或未知成员。复测在 `fixture-fixed.log` 和 `GPTWork/damage-ring-dg3jjnlc/verified.json`，两份样例通过且源文件 SHA-256 不变。以上进程已退出。同版本八次交替计时已退出，记录在 `paired/summary.json`。初次文档测试把命令行参数连同脚本名识别为路径，已将两者分开。下一步核对目录包输出和原生窗口。
+`GPTWork/timeline-1229` 的 `profile.log` 和 `trial.log` 为旧版计时与隔离实验，`candidate` 保存开发版五组对照，`focus` 有 231 项通过。首次执行 `tests/abaqus/verify_damage_fixture.py` 并传入 `--abaqus D:\SIMULIA\Commands\abaqus.bat` 时，脚本按模型名匹配已改为数字编号的工作目录，无法找到扫描结果。原始记录在 `fixture.log` 和 `GPTWork/damage-ring-9jvwdhll`。现通过实际 ODB 路径和成员对应，拒绝重复、缺失或未知成员。复测在 `fixture-fixed.log` 和 `GPTWork/damage-ring-dg3jjnlc/verified.json`，两份样例通过且源文件 SHA-256 不变。以上进程已退出。同版本八次交替计时已退出，记录在 `paired/summary.json`。初次文档测试把命令行参数连同脚本名识别为路径，已将两者分开。
+
+### f8e7881 准确续接点
+
+[目录包](../../05-development/RELEASE.md#开发机候选包-f8e7881)完成[两版各五组出图与原生自选](../../06-testing/VALIDATION.md#f8e7881-同一模型的两版出图对照)。`GPTWork/timeline-1229/TimeOld-prior` 和 `TimeNew-current` 均有五组提交、结束状态、后台退出与源文件摘要，`comparison.json` 记录逐项比对。另验 `GPTWork/native-timeline-selected-1229/native-ui-68514970`，上级目录 `native-proof.json` 和 `full-vs-selected.json` 保存界面导出与数值对照。各进程已退出并移除后台连接描述，15 个专用脚本核对摘要后归档到 `GPTWork/Temp/timeline-1229-tools`。仅用测试副本和人工场，未操作用户源模型。
+
+`suite/result.xml` 有 1,164 项通过、零错误、零失败、零跳过，耗时 365.21 秒。文档路径复测 `docs-fix` 通过 52 项。对照八份变动的 Python 文件，Ruff 报告原有 26 项提示，无新增。下一步可单独测量首次读取和加载点提取时获取原始帧的代价，保留完整帧号、时间、增量和加载节点集取值对照。现场与发布仍见[迁移验收清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。
 
 ## 按静图实际帧复用范围
 

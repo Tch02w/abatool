@@ -8,6 +8,16 @@ F017、F020、F022。在 Abaqus Python 和 CAE 预扫描中，保留同一加载
 
 `GPTWork/vector-scan-1229/focus` 中 257 项通过。覆盖节点集求和、单双精度、四种向量、跨步帧去重、缺分量、非数、有限性、完整性、换集合、强制重扫及补读。前置对照在 `GPTWork/first-read-1229/Run1*`。第一次视口探测未注册 visualization，在绑定 ODB 时报类型错误。仅修正测试程序的模块导入，在 `GPTWork/vector-scan-1229/RechecksessionView` 重测通过，四种路径 41 帧一致。旧版五组出图在 `VectorOld-prior`，后台已正常退出。
 
+### 77062d7 准确续接点
+
+[目录包](../../05-development/RELEASE.md#开发机候选包-77062d7)和[五组图表核对](../../06-testing/VALIDATION.md#77062d7-加载点换向与图表对照)通过。G 盘 `GPTWork/vector-scan-1229` 的 `paired` 保存纯数据比对，`cold` 保存相同调用方式的四次计时，`parts` 保存同进程按帧交替的取值耗时。`VectorOld-prior` 和 `VectorNew-current` 包含两版正式分组接口的请求、结果、源文件摘要和关闭回执。第一次比较 `jobLimits` 失败，发现两版独立组名不同。修正验收脚本，逐个断言原组名与本批组名相符，再比对其余全部范围和缺场记录。`comparison.json` 核对通过，不需要重跑出图。
+
+`GPTWork/native-vector-selected-1229/native-ui-ea6b8c1f` 记录实际资源刷新和日志选区，上级的 `native-proof.json` 和 `full-vs-selected.json` 保存原生自选、前版自选与完整模式的对照。八页原生和依赖报告见发布记录。实际操作限开发机隔离目录和测试副本，无新增求解，未操作用户原始 ODB。
+
+`suite/result.xml` 覆盖后处理、选定控制面模块、WinUI、原生客户端和公共设施，1,190 项通过，零失败、零错误、零跳过，pytest 用时 345.72 秒。文档初检 `docs-initial` 和交接复查 `docs-final` 各通过 52 项。65 份说明中的 1,411 处锚点引用均可定位。Ruff 比对六份变动的 Python 文件与改动前的诊断，既有 25 条提示，无新增。
+
+三个窄窗口的验证目录见[资源列复测](TASK-004-ui-interaction.md#77062d7-资源列复测)。本轮后台、窗口和测试进程均已退出。20 个单次验收脚本已核对 SHA-256 并归入 `GPTWork/Temp/vector-scan-1229-tools`，与本轮模型和结果分开。下一步可测量新增动画时补齐普通场范围与渲染各自占用的时间，继续核查首次访问原始帧的成本。仍需按[现场与发布清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)补验，保留 PySide6 回退入口。
+
 ## 补读普通场复用时间轴
 
 F017、F020、F022。控制面只对同路径、同源身份的有效预扫描提供时间轴。工作进程核对步和序号，逐帧查视口，未确认的帧回查原始仓库。时间轴列由 `selected_values.py` 统一定义。详见[功能边界](../../03-features/POSTPROCESSING.md#补读普通场时复用时间轴)和[分段实测](../../06-testing/VALIDATION.md#分离时间轴和场输出的开销)。

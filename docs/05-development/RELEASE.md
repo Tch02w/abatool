@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 77062d7
+
+2026-12-29。用项目解释器在提交 `77062d757e79aa82a6edef13ff9e79f9366dd4ba` 的干净工作树执行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-a1a4f8b158d6/AbaqusTools`，清单 SHA-256 为 `07921d7eb25a3ffb637e268ba66fb31b2f64d4d99c2b7cd5420182f8051da92a`。报告 `GPTWork/vector-scan-pages-1229/pages/run-4d62cb0/workbench-check-137189feec2a4bc58340edaa994e64ed/report.json` 确认 1,704 份文件、随包依赖和八页启动检查通过。前后台均已退出，连接描述已移除。另见[五组方向切换和图表对照](../06-testing/VALIDATION.md#77062d7-加载点换向与图表对照)。本次没有安装或替换用户版本。
+
 ## 开发机候选包 f8e7881
 
 2026-12-29。用项目解释器在提交 `f8e7881bf651336cd22a5c277fe4a829f8186c11` 的干净工作树运行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-d4acb166ff80/AbaqusTools`，清单 SHA-256 为 `441c4dbd0ecf1546bbb3f9020c15b33d21a7a60d1a852986bd75a39a4f469107`。报告 `GPTWork/timeline-pages-1229/pages/run-f8cdc48/workbench-check-f877ceabca494c3c93574288edbdfdf0/report.json` 核对 1,704 份文件、七项随包检查和八页启动，前后台退出后连接描述已移除。另验[两版后处理输出](../06-testing/VALIDATION.md#f8e7881-同一模型的两版出图对照)。本次未替换用户安装。

@@ -28,7 +28,16 @@ F017、F020、F022、F030。增加按工作区保存的可选项，默认关闭�
 
 同一份 GJB-10 V40D 输入和同样的双动画变量，在 `frame-profile-1229/serialCompare`、`dualCompare` 复现 13 帧共 15 个像素不一致。前者最初的过程脚本按精简清单核对保留全部中间帧的输出，报告变量选择不符。改用完整清单验证并独立比对选择与色标，复核原文件通过。`primeView` 先按桩身位移定位视口后再绘应力，37 张均与串行一致。
 
-正式代码从实际绘图顺序中选择首个桩身变量。在另一路只执行该变量的首个有效帧定位和末帧切换，记录并核对视口回执。开发版 `dualAnchor` 与上述串行对照的 75 张白底 PNG、75 张透明 PNG 和 2 段 GIF 摘要逐一相同。原模型和求解状态不变。候选包需重建后再核对。
+正式代码从实际绘图顺序中选择首个桩身变量。在另一路只执行该变量的首个有效帧定位和末帧切换，记录并核对视口回执。开发版 `dualAnchor` 与上述串行对照的 75 张白底 PNG、75 张透明 PNG 和 2 段 GIF 摘要逐一相同。原模型和求解状态不变。候选包重建后的核对结果见下节。
+
+### 31a2001 准确续接点
+
+[视口修正验收](../../06-testing/VALIDATION.md#31a2001-并行绘图视口复验) · [候选包](../../05-development/RELEASE.md#开发机候选包-31a2001) · [隔离安装](../../05-development/INSTALLATION.md#开发机候选包-31a2001)。路径均从项目 G 盘 `GPTWork` 开始。没有启动求解，没有移动或写入任何用户原始模型。
+
+- 原生桌面 `native-viewport-1229/native-ui-2222a52a` 中的自动化脚本因复制时丢失 UTF-8 BOM，Windows PowerShell 5.1 解析报告 16 处错误，未启动应用。确认测试控制器退出、隔离配置为空，按字节恢复原脚本并通过语法解析。`native-ui-1edcd6ff` 重新操作八页通过。`native-viewport-1229/native-proof.json`、该次的 `resource-rows.json`、`log-proof.json`、`only-child.json` 记录了原生操作、两路回执和图像核对。前后台已退出，连接描述已移除。
+- `frame-profile-1229/anchor-focused` 的 225 项通过。增加定位分支用例后，`anchor-worker` 的 63 项通过。与 38e11b9 相比仅后处理模块及其测试有代码变化。用项目解释器在 `anchor-suites` 重跑前述 `postprocess` 全组，1,023 项通过。与本轮 `other`、`all-native` 的 JUnit 用例逐一比对，无重叠，共 2,188 项及 13 个子测试通过。其中 1,154 项、13 个子测试和 11 项原生启动检查沿用视口修正前的记录。未将重复运行的定向测试累加到总数。 文档更新后另跑 `tests/common/test_documentation_navigation.py`，52 项通过。README 和文档共 65 份，1,470 个本地标题链接无失配。
+- `frame-profile-1229/Anchor-current` 为 31a2001 随包后台操作记录，`round-001` 至 `round-004` 使用同一份 GJB-15 测试副本，未修改原件。四次都复用数值，逐批检查图像清单、色标、时长、布局、原始输入摘要和进程峰值。`anchor-package-results.json` 记录计时。后台已正常退出，描述已移除。两套八页自检及安装升级回执路径见本节开头。39 份本轮临时脚本及其测试副本在进程退出后移入 `Temp/frame-profile-1229-tools` 并逐一核对摘要，清单见其中的 `test-tools.json`。
+- 接续检查可优先覆盖工程模型的混凝土损伤、纵筋、全程缺场、仅土体切片和非默认视角。仅土体切片继续串行。另按[迁移核对](../../06-testing/COMPLETION_AUDIT.md)补独立 Windows 净机、混合 DPI、真实网络中断、GPU/MPI 记录、注销重启恢复和签名。保留 PySide 回退入口。
 
 ## 静图追加动画与逐帧极值
 

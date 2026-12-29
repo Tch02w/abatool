@@ -1,6 +1,8 @@
 # 完整迁移交付核对
 
-2026-12-29。[38e11b9 开发机复验](VALIDATION.md#38e11b9-单模型并行绘图)完成 2,182 项回归与 13 个子测试、四轮随包队列、八页原生自检、日志选区、资源行刷新和[隔离安装](../05-development/INSTALLATION.md#开发机候选包-38e11b9)。另一个样本出现像素差异，已[定位并修正](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#修正双进程视口定位)，需复验。
+2026-12-29。[31a2001 开发机复验](VALIDATION.md#31a2001-并行绘图视口复验)在相同变量选择下核对 152 个文件，完成两种模型的自选输出、八页交互、四轮队列和[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-31a2001)。[分批回归](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#31a2001-准确续接点)覆盖 2,188 项及 13 个子测试。仍待独立 Windows 净机、真实断网、混合 DPI、GPU/MPI 现场记录、注销与重启恢复、正式签名及发布确认。
+
+2026-12-29。[38e11b9 开发机复验](VALIDATION.md#38e11b9-单模型并行绘图)完成 2,182 项回归与 13 个子测试、四轮随包队列、八页原生自检、日志选区、资源行刷新和[隔离安装](../05-development/INSTALLATION.md#开发机候选包-38e11b9)。另一个样本出现像素差异，已[定位并修正](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#修正双进程视口定位)，已在 31a2001 复验。
 
 2026-12-29。[b1fee0e 开发机复验](VALIDATION.md#b1fee0e-静图追加动画与分组色标)通过 2,163 项回归及 13 个子测试、两版各五组出图、两模型统一色标、八页启动、日志选区、资源表刷新和[隔离安装升级卸载](../05-development/INSTALLATION.md#开发机候选包-b1fee0e)。尚待独立 Windows 净机、真实断网、混合 DPI、GPU/MPI 现场求解、注销与重启恢复以及正式签名验证。
 

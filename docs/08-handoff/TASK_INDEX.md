@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-002 单模型并行绘图](ACTIVE_TASKS/TASK-002-migration.md#修正双进程视口定位)已完成双进程成图与编码对照，视口修正待复验。
+2026-12-29 [TASK-002 单模型并行绘图](ACTIVE_TASKS/TASK-002-migration.md#31a2001-准确续接点)通过[双进程取景修正、逐帧核对、WinUI 自选导出、四轮队列](../06-testing/VALIDATION.md#31a2001-并行绘图视口复验)和[开发机隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-31a2001)。
 
 2026-12-29 [TASK-002 静图追加动画与逐帧极值](ACTIVE_TASKS/TASK-002-migration.md#b1fee0e-准确续接点)已通过[开发机出图、两模型色标和原生交互](../06-testing/VALIDATION.md#b1fee0e-静图追加动画与分组色标)、全套回归及[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-b1fee0e)。
 

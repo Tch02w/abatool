@@ -68,7 +68,57 @@ def verify_missing_stress(folder, config, command, prior):
     repeat.write_text(json.dumps(config), encoding="utf-8")
     replay = scan_field_ranges(command, repeat, folder / "stress-with-axis.json", print)
     assert replay == scan
+    verify_appended_animation(folder, command, config, field, scan)
     return scan["unavailable_fields"]
+
+
+def verify_appended_animation(folder, command, config, field, reference):
+    """Cross a step boundary while preserving missing frames on both sides."""
+    from modules.postprocessor.abaqus_scripts.selected_values import TIME
+    from modules.postprocessor.prescan_reuse import prepare_prescan
+    from modules.postprocessor.process_runner import scan_field_ranges
+    from modules.postprocessor.source_identity import capture_odb_identity
+
+    source = capture_odb_identity(Path(config["odb_path"]))
+    cache = folder / "stress-cache"
+    requests = []
+
+    def run(request):
+        requests.append(request)
+        name = "stress-still" if len(requests) == 1 else "stress-gaps"
+        job = folder / (name + ".json")
+        job.write_text(json.dumps(request), encoding="utf-8")
+        return scan_field_ranges(command, job, folder / (name + "-reply.json"), print)
+
+    for animation in (False, True):
+        payload = dict(config, frame_mode="manual", manual_sequence_expression="0,2")
+        payload.pop("verified_timeline")
+        payload["output_selection"] = {
+            "data": [],
+            "staticFields": [field],
+            "animationFields": [field] if animation else [],
+        }
+        result, hit = prepare_prescan(
+            cache,
+            source,
+            "fixture",
+            payload,
+            force=False,
+            worker=run,
+            log=print,
+            check_cancelled=lambda: None,
+        )
+        assert not hit
+        assert result["unavailable_fields"] == reference["unavailable_fields"]
+        if animation:
+            assert requests[-1]["full_range_gaps_v1"] == {field: [1, 3, 4]}
+            assert "verified_timeline" in requests[-1]
+            assert result["frame_catalog"] == [
+                {k: v for k, v in row.items() if k in (*TIME, "ranges")}
+                for row in reference["frame_catalog"]
+            ]
+    partial = json.loads((folder / "stress-gaps-reply.json").read_bytes())
+    assert [row["SequenceIndex"] for row in partial["frame_catalog"] if field in row["ranges"]] == [3]
 
 
 def verify(folder, files, command):

@@ -368,9 +368,20 @@ def scan_open_odb(odb, config, reader, log):
         log("变量 1/{} · {} · 已检查 {}/{} 帧 · 缺场 {} 帧 · 已在帧目录核对".format(
             len(specs), damage_spec[0], total, total, skipped))
     complete = [spec for spec in specs if spec[0] not in limited and spec != damage_spec]
+    gaps = config.get("full_range_gaps_v1", {})
+    if gaps.keys() - {spec[0] for spec in complete}:
+        raise ValueError("待补读的全程变量与预扫描配置不一致")
     offset = 1 if damage_spec else 0
     for ordinal, definition in enumerate(complete, offset + 1):
-        scan_spec(ordinal, definition)
+        name = definition[0]
+        needed = None
+        if name in gaps:
+            indices = gaps[name]
+            if not indices or any(type(i) is not int or not 0 <= i < total for i in indices):
+                raise ValueError(f"{name} 待补读的帧序号无效")
+            needed = set(indices)
+            log(f"补齐全程范围 · {name} · 待核对 {len(needed)}/{total} 帧")
+        scan_spec(ordinal, definition, needed)
 
     coverage_threshold = float(config["settings"].get("damage_angular_coverage", 0.9))
     first_observed = None

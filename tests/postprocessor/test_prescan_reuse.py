@@ -492,6 +492,10 @@ def limited_sample(request):
                 needed = plan.get("remaining", {}).get(name, selected)
                 if row["SequenceIndex"] not in needed:
                     del row["ranges"][name]
+    for name, needed in request.get("full_range_gaps_v1", {}).items():
+        for row in scan["frame_catalog"]:
+            if row["SequenceIndex"] not in needed:
+                del row["ranges"][name]
     return scan
 
 
@@ -629,7 +633,7 @@ def test_broken_frame_supplement_is_not_published(cache, defect):
     assert not hit and len(calls) == 3
 
 
-def test_partial_scan_keeps_absences_but_cannot_supply_full_animation(cache):
+def test_unbound_partial_scan_keeps_absences_but_cannot_supply_full_animation(cache):
     seed, invoke, calls, _, _ = cache
     request = still("0-2")
     scan = sample(request)
@@ -641,6 +645,152 @@ def test_partial_scan_keeps_absences_but_cannot_supply_full_animation(cache):
     assert [row["ranges"] for row in reduced["frame_catalog"]][:2] == [{}, {}]
     assert not invoke(job(animated=[S]), worker=lambda _: scan)[1]
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["animation", "extrema", "all"])
+def test_promote_still_intervals_only_with_proven_complete_coverage(cache, mode):
+    seed, invoke, calls, _, source = cache
+    for frames in ("0,1", "2"):
+        request = still(frames)
+        scan = limited_sample(request)
+        scan["odb_path"] = str(source.path)
+        seed(request, scan)
+    target = {
+        "animation": job(animated=[S]),
+        "extrema": job([S]),
+        "all": job(static=[S], frame_mode="all"),
+    }[mode]
+    result, hit = invoke(target, worker=limited_sample)
+    assert hit and not calls
+    assert result["frame_catalog"] == sample(target)["frame_catalog"]
+    assert invoke(target, force=True, worker=limited_sample)[1] is False
+    assert len(calls) == 1 and "full_range_gaps_v1" not in calls[0]
+
+
+def test_mixed_still_and_animation_fill_different_holes_in_one_worker(cache):
+    seed, invoke, calls, _, source = cache
+    for frames, field in [("0", S), ("1,2", U), ("1", R)]:
+        request = still(frames, [field])
+        seed(request, dict(limited_sample(request), odb_path=str(source.path)))
+    target = job([U], [R, S], [S], manual_sequence_expression="1,2")
+    result, hit = invoke(target, worker=limited_sample)
+    assert not hit and len(calls) == 1
+    assert calls[0]["full_range_gaps_v1"] == {S: [1, 2], U: [0]}
+    assert calls[0]["static_ranges_v1"]["remaining"] == {R: [2]}
+    assert (
+        result["frame_catalog"]
+        == limited_sample(
+            dict(
+                target,
+                static_ranges_v1=prescan_config_snapshot(target)["static_ranges_v1"],
+            )
+        )["frame_catalog"]
+    )
+    assert "full_range_gaps_v1" not in target
+    assert invoke(target) == (result, True)
+
+
+def test_auto_still_without_detection_does_not_limit_an_animation(cache):
+    seed, invoke, calls, _, source = cache
+    initial = still("1", [U, S])
+    seed(initial, dict(limited_sample(initial), odb_path=str(source.path)))
+    result, hit = invoke(
+        job(static=[U], animated=[S], frame_mode="auto"), worker=limited_sample
+    )
+    assert not hit and calls[0]["full_range_gaps_v1"] == {S: [0, 2]}
+    assert "verified_timeline" not in calls[0]
+    assert "remaining" not in calls[0]["static_ranges_v1"]
+    assert all(S in row["ranges"] for row in result["frame_catalog"])
+    assert [
+        i for i, row in enumerate(result["frame_catalog"]) if U in row["ranges"]
+    ] == [0, 2]
+
+
+def test_full_animation_keeps_actual_absences_and_ignores_undeclared_bounds(cache):
+    seed, invoke, calls, _, source = cache
+    request = still("0,1")
+    cached = sample(request)
+    cached["odb_path"] = str(source.path)
+    del cached["frame_catalog"][1]["ranges"][S]
+    cached["frame_catalog"][2]["ranges"][S]["max"] = 900
+    cached["unavailable_fields"][S] = {"field_absent": [1]}
+    seed(request, cached)
+
+    def supplement(payload):
+        scan = limited_sample(payload)
+        scan["unavailable_fields"][S] = {"field_absent": [1]}
+        return scan
+
+    result, hit = invoke(job(animated=[S]), worker=supplement)
+    assert not hit and calls[0]["full_range_gaps_v1"] == {S: [2]}
+    assert result["unavailable_fields"] == cached["unavailable_fields"]
+    assert result["frame_catalog"][1]["ranges"] == {}
+    assert result["frame_catalog"][2]["ranges"][S]["max"] == 3
+
+
+@pytest.mark.parametrize("change", ["missing", "time", "absence", "bounds", "cancel"])
+def test_rejected_animation_supplement_cannot_become_a_complete_cache_hit(
+    cache, change
+):
+    seed, invoke, calls, _, source = cache
+    request = still("0-1")
+    seed(request, dict(limited_sample(request), odb_path=str(source.path)))
+
+    def bad(payload):
+        scan = limited_sample(payload)
+        rows = scan["frame_catalog"]
+        if change == "missing":
+            del rows[2]["ranges"][S]
+        if change == "time":
+            rows[0]["IncrementNumber"] += 1
+        if change == "absence":
+            scan["unavailable_fields"][S] = {"field_absent": [1]}
+        if change == "bounds":
+            rows[0]["ranges"][S] = {"min": 0, "max": 23}
+        if change == "cancel":
+            raise ProcessCancelled("cancel")
+        return scan
+
+    target = job(animated=[S])
+    with pytest.raises(ProcessCancelled if change == "cancel" else ValueError):
+        invoke(target, worker=bad)
+    repaired, hit = invoke(target, worker=limited_sample)
+    assert not hit and len(calls) == 2
+    assert repaired["frame_catalog"] == sample(target)["frame_catalog"]
+
+
+@pytest.mark.parametrize("invalid", [[], [D], [[S]], [S, U], S])
+def test_unusable_still_fields_metadata_falls_back_to_a_full_read(cache, invalid):
+    _, invoke, calls, _, source = cache
+    request = still("0,1")
+    snapshot = prescan_config_snapshot(request)
+    snapshot["static_ranges_v1"]["fields"] = invalid
+    save_json_cache(
+        source.path.parent,
+        "prescan",
+        source.path,
+        source.fingerprint,
+        "2025",
+        sample(request),
+        config_hash=stable_config_hash(snapshot),
+        config_snapshot=snapshot,
+        source_identity=source,
+    )
+    target = job(animated=[S])
+    result, hit = invoke(target, worker=limited_sample)
+    assert not hit and calls == [target] and result == sample(target)
+
+
+def test_malformed_full_cache_entry_cannot_hide_a_gap(cache):
+    seed, invoke, calls, _, _ = cache
+    request = job(animated=[S])
+    bad = sample(request)
+    del bad["frame_catalog"][1]["ranges"][S]
+    seed(request, bad)
+    result, hit = invoke(request, worker=limited_sample)
+    assert not hit and len(calls) == 1
+    assert result["frame_catalog"] == sample(request)["frame_catalog"]
+    assert invoke(request) == (result, True)
 
 
 def test_partial_candidate_must_prove_its_own_selection_and_ignore_extra_bounds(cache):

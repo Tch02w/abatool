@@ -95,12 +95,18 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 if fields is None
                 else set(fields) & FIELD_SETS.keys()
             )
-            # Only still-only targets can use sparse observations. Resolve
-            # actual frame numbers after verifying the payload digest.
+            # Resolve sparse coverage only after verifying the payload. A
+            # complete timeline may draw on several still selections.
             partial = snapshot.get("static_ranges_v1")
-            if partial:
-                allowed = set(target.get("static_ranges_v1", {}).get("fields", ()))
-                available.difference_update(set(partial["fields"]) - allowed)
+            if partial is not None:
+                sparse = partial["fields"]
+                if (
+                    not isinstance(sparse, list)
+                    or not sparse
+                    or _DAMAGE in sparse
+                    or not set(sparse).issubset(available)
+                ):
+                    continue  # Fracture diagnostics can never be sparse.
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
             siblings = set()
@@ -151,6 +157,11 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             )
             if scan is not None:
                 same_file = same_path and scan.get("odb_path") == str(source.path)
+                if partial and not same_file:
+                    # Preserve historical still-to-still reuse across renames.
+                    # Only a verified same-file scan can supply full-range gaps.
+                    limited = target.get("static_ranges_v1", {}).get("fields", ())
+                    useful.difference_update(set(partial["fields"]).difference(limited))
                 if siblings:
                     useful -= siblings
                     if same_file:
@@ -250,12 +261,19 @@ def _still_portions(scan, names, original, target, detection):
         and not _valid(scan, _DAMAGE)
     ):
         raise ValueError("静图缓存缺少有效的损伤判定")
-    if target["mode"] == "auto" and target["override"] < 0 and not detection:
-        # A later worker must first determine the pre-fracture frame.
-        return dict.fromkeys(sparse, frozenset())
-    requested = static_sequences(dict(scan, auto_detection=detection), target)
-    covered = requested & static_sequences(scan, original)
-    return dict.fromkeys(sparse, frozenset(covered))
+    covered = frozenset(static_sequences(scan, original))
+    portions = dict.fromkeys(sparse, covered)
+    limited = sparse.intersection(target["fields"]) if target else set()
+    if limited:
+        # A pending fracture decision affects stills, never a full timeline.
+        if target["mode"] == "auto" and target["override"] < 0 and not detection:
+            selected = frozenset()
+        else:
+            selected = covered & static_sequences(
+                dict(scan, auto_detection=detection), target
+            )
+        portions.update(dict.fromkeys(limited, selected))
+    return portions
 
 
 def _merge(result, scan, names, *, portions=None, continuing=()):
@@ -353,7 +371,11 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
         for name in names:
             if name in portions:
                 if name not in gaps:
-                    gaps[name] = static_sequences(result, plan)
+                    gaps[name] = (
+                        static_sequences(result, plan)
+                        if plan and name in plan["fields"]
+                        else set(range(len(timeline)))
+                    )
                 gaps[name].difference_update(portions[name])
                 if gaps[name]:
                     missing.add(name)
@@ -420,9 +442,9 @@ def prepare_prescan(
                 fields.intersection_update(missing)
             if fields:
                 policy = dict(plan, fields=sorted(fields))
-                if gaps:
+                if gaps and fields.intersection(gaps):
                     policy["remaining"] = {
-                        k: sorted(indices) for k, indices in gaps.items()
+                        k: sorted(gaps[k]) for k in fields.intersection(gaps)
                     }
                 if detection and plan["mode"] == "auto" and plan["override"] < 0:
                     before = detection.get("prefracture_sequence_index")
@@ -431,6 +453,12 @@ def prepare_prescan(
                 request = dict(payload, static_ranges_v1=policy)
         if missing is None:
             return worker(request)
+        if gaps:
+            complete = gaps.keys() - (plan["fields"] if plan else ())
+            if complete:
+                request = dict(
+                    request, full_range_gaps_v1={k: sorted(gaps[k]) for k in complete}
+                )
         if verified and missing <= _VIEW_FIELDS:
             request = dict(request, verified_timeline=verified)
         # The worker reads only raw channels from data, and CAE fields from scan_fields.
@@ -460,7 +488,7 @@ def prepare_prescan(
             source_identity=source,
             verify_snapshot="scan_fields" in payload,
         )
-        if scan is not None and plan:
+        if scan is not None and snapshot.get("scan_fields_v1"):
             try:
                 _timeline(scan)
                 if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
@@ -478,7 +506,7 @@ def prepare_prescan(
     if scan is None:
         scan = run()
     check_cancelled()
-    if plan:
+    if snapshot.get("scan_fields_v1"):
         _timeline(scan)
         if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
             raise ValueError("预扫描所选帧的范围不完整，请检查变量或强制重扫")

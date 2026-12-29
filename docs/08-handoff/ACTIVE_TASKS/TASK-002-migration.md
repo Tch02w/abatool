@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 静图追加动画与逐帧极值
+
+F017、F020、F022。核验同一份 ODB 上静图预扫描的真实覆盖，按变量补齐全程缺少的范围。详见[合并和校验](../../03-features/POSTPROCESSING.md#从静图补齐全程范围)及[追加方法](../../repowiki/postprocessor.md#有了静图如何追加动画)。
+
+### 全程范围开发验证
+
+`GPTWork/image-upgrade-1229` 的 `existing` 中 305 项已有回归通过，新增测试后的 `focused` 中 87 项预扫描复用检查通过。开发版实测在 `candidate`，先对 GJB-15 V40D 工程副本完整读取 41 帧位移和应力的上下限，再从空缓存选择两段静图、追加应力动画、补选末段静图、追加位移动画和逐帧极值。逐项比较时间轴、加载点和有效帧范围。待补应力只测量 31–40 号帧，位移动画及逐帧极值无新进程。
+
+`tests/abaqus/verify_damage_fixture.py` 的新增跨步检查使用 G 盘人工场，运行参数为 `--abaqus D:\SIMULIA\Commands\abaqus.bat`。在 `GPTWork/damage-ring-5344n97n`，既有 0、2 号帧取值 10 和 12，缺口为 1、3、4。补读回执 `stress-gaps-reply.json` 仅有 3 号帧的应力值 14，1、4 仍明确缺场，合并结果与全扫一致。两份样例的损伤、断裂前帧和组色标检查通过。未启动求解。上述进程已退出。
+
 ## 改选加载点方向
 
 F017、F020、F022。在 Abaqus Python 和 CAE 预扫描中，保留同一加载点向量的其他完整分量，修改方向时只补读缺少的向量。[功能约定](../../03-features/POSTPROCESSING.md#改选加载点方向) · [操作说明](../../repowiki/postprocessor.md#改选加载点方向还要重读吗)

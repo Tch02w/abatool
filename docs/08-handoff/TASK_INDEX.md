@@ -1,8 +1,8 @@
 # 任务索引
 
-2026-12-29 [TASK-004 轮询期间手动刷新本机](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已完成命令状态测试，待原生按钮检查。
+2026-12-29 [TASK-004 轮询期间手动刷新本机](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已在新包核对后台轮询、按钮可用性、六列表头和手动刷新。
 
-2026-12-29 [TASK-002 完整输出与绘图同步编码](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)已实现，待目录包复验。
+2026-12-29 [TASK-002 完整输出与绘图同步编码](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)完成两种尺寸对照及原生完整导出。[续接点](ACTIVE_TASKS/TASK-002-migration.md#dc86310-准确续接点)
 
 2026-12-29 [TASK-002 结构读取耗时和缓存等待](ACTIVE_TASKS/TASK-002-migration.md#111950a-准确续接点)已核对三模型读取、锁等待取消、八页启动、原生进度与按变量提取。
 

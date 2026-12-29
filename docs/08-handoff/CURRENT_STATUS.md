@@ -2,11 +2,11 @@
 
 ## 本机刷新按钮
 
-[定时刷新与手动点击](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已合并本机请求，命令状态与窗口契约回归通过，待新包检查。
+[定时刷新与手动点击](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已合并本机请求，[dd3394a 原生验收](../06-testing/VALIDATION.md#dd3394a-本机刷新按钮)期间观察了 4 次自动更新，165 次采样均显示按钮可用。三次手动刷新均保留六列表头与选中行。
 
 ## 完整模式的 GIF 处理
 
-[完整与自选动画](../03-features/POSTPROCESSING.md#绘制期间编码-gif)共享边绘制边编码的流程。完成首次绘图方案对照和旧包基准，新目录包待验证。[验收过程](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)
+[完整与自选动画](../03-features/POSTPROCESSING.md#绘制期间编码-gif)共享边绘制边编码的流程。[两轮新旧包对照](../06-testing/VALIDATION.md#dc86310-完整模式同步编码验收)的图像、色标和时长一致。原生窗口已从按变量模式切回完整输出，核验 693 个图像文件。[验收过程](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)
 
 ## 结构读取耗时与等待
 

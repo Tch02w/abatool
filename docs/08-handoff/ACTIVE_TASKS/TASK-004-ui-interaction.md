@@ -4,7 +4,9 @@
 
 2026-12-29。测试目录 `GPTWork/native-gif-full-1229/native-ui-20d9a8ac`。旧包选中本机，在两次快照后，检查到手动刷新按钮可用，实际调用时却抛出 `ElementNotEnabledException`。旧窗口每 3 秒调用后台时都触发 `SetLocalRefreshBusy`，按钮会随之变灰。第二次窗口的四次采样中行标识、坐标及选区均保持，按钮可用性和列表重建需分别检查。
 
-主窗口的 `ReadLocalResourceAsync` 负责一次采集和显示，`WorkbenchCommandState.RefreshLocalAsync` 合并重叠查询。定时器不修改命令状态，手动点击加入未完成的本机查询，结束时只通知一次，取消或出错仍释放按钮。未改远端连接、传输和关闭守卫。回归目录 `GPTWork/render-pass-1229/local-poll` 的命令状态和窗口契约共 59 项通过，其中原生测试执行 64 个命令断言。下一步用新目录包连续观察本机轮询、六列表头和手动刷新。
+主窗口的 `ReadLocalResourceAsync` 负责一次采集和显示，`WorkbenchCommandState.RefreshLocalAsync` 合并重叠查询。定时器不修改命令状态，手动点击加入未完成的本机查询，结束时只通知一次，取消或出错仍释放按钮。未改远端连接、传输和关闭守卫。回归目录 `GPTWork/render-pass-1229/local-poll` 的命令状态和窗口契约共 59 项通过，其中原生测试执行 64 个命令断言。
+
+[dd3394a 复验](../../06-testing/VALIDATION.md#dd3394a-本机刷新按钮)已通过。`GPTWork/local-poll-pages-1229/pages/run-9ce1571` 的自检脚本保留了旧版目录保护条件，启动工作台前退出，未生成日志。换为新包的确切路径后，`run-bbb80a0` 完成八页核对。原生窗口 `GPTWork/native-local-poll-1229/native-ui-a2f82d09` 取消了旧版自动化脚本的禁用重试。165 次采样未发现自动轮询期间按钮被禁用，三次点击均成功。原生窗口和后台都已退出。下一项现场核对是在真实远端传输期间观察节点状态切换，不改变远端采集和传输期间既有的互斥保护。
 
 2026-12-29，F001、N04、N07。[78cc970](../../05-development/RELEASE.md#开发机候选包-78cc970)在三台 96 DPI 屏幕上复测窗口恢复 9 项通过，本机资源表标题和选区连续三次更新保持不变。[首次自选输出核对](../../06-testing/VALIDATION.md#78cc970-自选输出与资源刷新)已完成，等待日志时超时的窗口已正常关闭。在新隔离窗口按原时限复验，保持 24 个已选字符至主动点击查看最新。预扫描、渲染与结果发布期间没有自动取消选中，正常退出后连接描述文件已移除。
 

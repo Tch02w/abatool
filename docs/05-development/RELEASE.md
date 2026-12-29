@@ -1,5 +1,13 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 dd3394a
+
+2026-12-29。项目解释器从干净提交 `dd3394a1c7b6f035d2a793b938f572c5c681c32b` 运行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-7a1b737b3fbf/AbaqusTools`，清单 SHA-256 为 `021ce6a16539f57114626564f2205db535275e2bfc57863da2504085acba1ce2`。`GPTWork/local-poll-pages-1229/pages/run-bbb80a0` 核对 1,704 份文件、七项随包检查和八页启动，前后台正常退出并清除临时连接描述。[计算资源与自选输出](../06-testing/VALIDATION.md#dd3394a-本机刷新按钮)使用新的隔离配置。仅在开发机验收，未安装到当前用户环境。
+
+## 开发机候选包 dc86310
+
+2026-12-29。项目解释器从干净提交 `dc86310c8d97eb0acc9b3540c4a827923a650669` 构建，命令为 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-07426df78a46/AbaqusTools`，清单 SHA-256 为 `02bb8e69997f17b63359d35f68a3a31bd670159cfc7eb300581e7fcae840536c`。在 `GPTWork/gif-pages-1229/pages/run-c10c82c` 核对 1,704 份文件、随包后台检查和八页启动。前后台已退出，临时连接描述已移除。原生完整导出、日志选区与回执见[实测结果](../06-testing/VALIDATION.md#dc86310-完整模式同步编码验收)。原生测试还复现了自动轮询短暂禁用本机刷新按钮的问题，修复见后续版本。
+
 ## 开发机候选包 111950a
 
 2026-12-29。项目解释器从干净提交 `111950a10f5e0139832814be4947568b8c22b379` 构建，命令为 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-9063f162117e/AbaqusTools`，清单 SHA-256 为 `78992afb8ea65b8896e8b1b9e57739fd8f7985b5632258644aff6726c50dceab`。随包检查在 `GPTWork/scan-pages-1229/pages/run-3bcef55` 核对 1,704 份文件、七组后台依赖与功能检查和八页启动。前后台均已退出，临时连接信息已移除。另见[原生读取及输出实测](../06-testing/VALIDATION.md#111950a-结构读取和缓存等待)。仅在开发机隔离目录验收，未覆盖现用程序或安装到独立机器。

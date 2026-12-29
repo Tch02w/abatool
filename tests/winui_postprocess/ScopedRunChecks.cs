@@ -74,6 +74,47 @@ internal static class ScopedRunChecks
         }
         Check(store.Load(root)!.Output.OutputSelection!.Data.SequenceEqual(["U3", "H_CFN3", "PILE_U_MAG"]),
             "Failed selection save overwrote good workspace.");
+        var curves = new OdbPostprocessOutputOptions
+        {
+            OutputSelection = new() { Data = ["LOAD_SHARING", "U3", "RF3", "H_CFN3", "RM2", "UR1"],
+                StaticFields = [], AnimationFields = [] },
+        };
+        var automatic = Model("auto.odb", "same.odb");
+        var manual = Model("manual.odb", "same.odb");
+        var overrideRow = Model("override.odb", "same.odb");
+        manual.PostprocessJob!.FrameMode = "manual";
+        manual.PostprocessJob.ManualSequenceExpression = "0,1";
+        overrideRow.PostprocessJob!.PrefractureSequenceIndex = 1;
+        OdbFileRow[] curveRows = [automatic, manual, overrideRow];
+        var curvePlan = OdbScopedRunPlan.Resolve(named, curveRows, curveRows, root, root, null);
+        OdbPostprocessRunCreateRequest Snapshot(OdbPostprocessOutputOptions options) =>
+            OdbScopedRunPlan.BuildRequest(root, curvePlan.Rows, curvePlan.Groups, options, false, order, namedLegends);
+        Check(!JsonSerializer.Serialize(curves).Contains("AllFramesForCurves") &&
+            Snapshot(curves).Jobs.Single(j => j.Path == automatic.Path).FrameMode == "auto", "Changed default automatic mode.");
+        curves.AllFramesForCurves = true;
+        store.Save(root, new() { Output = curves });
+        var curveOptions = store.Load(root)!.Output;
+        var snapshot = Snapshot(curveOptions);
+        Check(curveOptions.AllFramesForCurves && snapshot.Jobs.Single(j => j.Path == automatic.Path).FrameMode == "all"
+            && automatic.PostprocessJob!.FrameMode == "auto" && !JsonSerializer.Serialize(snapshot).Contains("AllFramesForCurves"),
+            "The workspace shortcut must only change the automatic request copy.");
+        Check(snapshot.Jobs.Single(j => j.Path == manual.Path) is { FrameMode: "manual", ManualSequenceExpression: "0,1" }
+            && snapshot.Jobs.Single(j => j.Path == overrideRow.Path) is { FrameMode: "auto", PrefractureSequenceIndex: 1 },
+            "Explicit frame settings were overwritten.");
+        foreach (var incompatible in new OdbOutputSelection[] {
+            new() { Data = ["LOAD_SHARING"], StaticFields = ["PILE_U_MAG"], AnimationFields = [] },
+            new() { Data = ["LOAD_SHARING"], StaticFields = [], AnimationFields = ["PILE_U_MAG"] },
+            new() { Data = ["LOAD_SHARING", "PILE_U_MAG"], StaticFields = [], AnimationFields = [] },
+            new() { Data = ["LOAD_SHARING", "REBAR"], StaticFields = [], AnimationFields = [] },
+            new() { Data = ["U3"], StaticFields = [], AnimationFields = [] },
+        })
+        {
+            curves.OutputSelection = incompatible;
+            try { curves.Validate(); throw new InvalidOperationException("Unsupported curve plan accepted."); }
+            catch (InvalidDataException) { checks++; }
+            Check(Snapshot(curves).Jobs.Single(j => j.Path == automatic.Path).FrameMode == "auto",
+                "A stale shortcut changed frame selection for a different request.");
+        }
         var selectedMember = selectedGroup.Groups.Single();
         Check(!selectedMember.Standalone && selectedMember.Members.SequenceEqual([shared.Path]) &&
               selectedGroup.Jobs.Select(job => job.Path).SequenceEqual([shared.Path]), "Member paths and job snapshots disagree.");

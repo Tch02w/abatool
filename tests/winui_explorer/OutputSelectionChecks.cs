@@ -24,10 +24,12 @@ public sealed partial class TestApp
             var cancel = theme == ElementTheme.Dark;
             var calls = 0;
             OdbOutputSelection? saved = initial;
-            var dialog = OutputSelectionDialog.Create(_root.XamlRoot, initial, (next, error) =>
+            bool savedCurve = false;
+            var dialog = OutputSelectionDialog.Create(_root.XamlRoot, initial, false, (next, curve, error) =>
             {
                 if (++calls == 1) { error("写入失败，保留原选择"); return false; }
                 saved = next;
+                savedCurve = curve;
                 return true;
             });
             dialog.RequestedTheme = theme;
@@ -58,6 +60,9 @@ public sealed partial class TestApp
                 }
                 var keep = ButtonFor("仅保留数据");
                 var prefix = $"Output selection {theme}: ";
+                var curve = Named<CheckBox>(body, "AllFramesForCurves");
+                Check(curve.Visibility == Visibility.Collapsed && curve.IsChecked == false,
+                    prefix + "full curve hidden for mixed images");
                 Check(summary.Text == "数据 5 · 静图 1 · GIF 1" && keep.IsEnabled, prefix + "mixed draft loaded");
                 var row = (Grid)keep.Parent;
                 var pos = keep.TransformToVisual(row).TransformPoint(new(0, 0));
@@ -92,18 +97,36 @@ public sealed partial class TestApp
                 await Click("仅保留数据");
                 Check(summary.Text == "数据 5 · 静图 0 · GIF 0" && !keep.IsEnabled && calls == 0,
                     prefix + "data-only action has no immediate persistence");
+                Check(curve.Visibility == Visibility.Collapsed, prefix + "extrema still need fields");
+                var extrema = Descendants<CheckBox>(body).Single(b =>
+                    AutomationProperties.GetName(b) == "桩身位移大小 逐帧极值");
+                extrema.IsChecked = false;
+                await DispatchAsync();
+                body.UpdateLayout();
+                var curvePosition = curve.TransformToVisual(body).TransformPoint(new(0, 0));
+                Check(curve.Visibility == Visibility.Visible && curve.ActualWidth > 0 && curve.ActualHeight > 0
+                    && curvePosition.X + curve.ActualWidth <= body.ActualWidth + 1
+                    && curvePosition.Y + curve.ActualHeight <= body.ActualHeight + 1
+                    && curve.IsChecked == false, prefix + "full curve fits and defaults off");
+                curve.IsChecked = true;
+                field.IsChecked = true;
+                Check(curve.Visibility == Visibility.Collapsed && curve.IsChecked == false,
+                    prefix + "adding an animation clears full curve");
+                await Click("仅保留数据");
+                curve.IsChecked = true;
                 if (!cancel)
                 {
                     await Click("保存");
-                    Check(calls == 1 && ReferenceEquals(saved, initial) && Descendants<TextBlock>(body)
+                    Check(calls == 1 && !savedCurve && curve.IsChecked == true && ReferenceEquals(saved, initial) && Descendants<TextBlock>(body)
                         .Any(t => t.Text == "写入失败，保留原选择" && t.Visibility == Visibility.Visible),
                         prefix + "failed save leaves the draft open for retry");
                 }
                 await Click(cancel ? "取消" : "保存");
                 var result = await showing.AsTask().WaitAsync(TimeSpan.FromSeconds(10));
-                Check(cancel ? result == ContentDialogResult.None && calls == 0 && ReferenceEquals(saved, initial)
+                Check(cancel ? result == ContentDialogResult.None && calls == 0 && !savedCurve && ReferenceEquals(saved, initial)
                     : result == ContentDialogResult.Primary && calls == 2 && saved is { StaticFields.Length: 0, AnimationFields.Length: 0 }
-                      && saved.Data.SequenceEqual(initial.Data.Order(StringComparer.Ordinal)), prefix + "cancel or retry");
+                      && savedCurve && saved.Data.SequenceEqual(initial.Data.Where(k => k != "PILE_U_MAG").Order(StringComparer.Ordinal)),
+                    prefix + "cancel or retry");
                 Check(initial.StaticFields.Length == 1 && initial.AnimationFields.Length == 1 && initial.Data.Length == 5,
                     prefix + "original selection has not been mutated");
             }

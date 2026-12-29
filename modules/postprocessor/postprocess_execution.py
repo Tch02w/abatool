@@ -710,8 +710,7 @@ def _execute_group(
             scan = prepared[path]["range_scan"]
             tables = ENGINEERING.keys() & set(selection["data"])
             if not tables:
-                write_selected(config.parent, payload, scan)
-                return
+                return write_selected(config.parent, payload, scan, defer_metadata=True)
             skip_sections = tables <= {"REBAR", "LOAD_SHARING"}
             if not skip_sections:
                 full = full_numeric_source(
@@ -720,12 +719,12 @@ def _execute_group(
                 )
                 if full:
                     raw, manifest = full
-                    write_selected(config.parent, payload, scan, raw, manifest=manifest)
+                    metadata = write_selected(config.parent, payload, scan, raw, manifest=manifest, defer_metadata=True)
                     check_cancelled()
                     require_odb_identity(path, source)
                     extracted = False
                     tagged(path, "从已校验的完整数值结果提取所选工程表，跳过截面力重算")
-                    return
+                    return metadata
             # Only the temporary numeric job may skip FreeBody. Image requests
             # remain independent and still use their original group legends.
             with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
@@ -735,8 +734,7 @@ def _execute_group(
                     with timed("derive"):
                         derive_sharing(work, payload, scan)
                     check_cancelled()
-                    write_selected(config.parent, payload, scan, work)
-                    return
+                    return write_selected(config.parent, payload, scan, work, defer_metadata=True)
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
                 if skip_sections:
@@ -753,7 +751,7 @@ def _execute_group(
                 if not skip_sections and (problems := numeric_payload_validation_errors(work)):
                     raise ValueError("工程数据依赖不完整：" + "；".join(problems))
                 check_cancelled()
-                write_selected(config.parent, payload, scan, work)
+                return write_selected(config.parent, payload, scan, work, defer_metadata=True)
 
         def finalize(folder):
             with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("numericFinalize"):

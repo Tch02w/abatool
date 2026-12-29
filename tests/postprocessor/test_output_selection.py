@@ -72,6 +72,13 @@ def test_dependency_union_and_cache_identity():
 
     load = config(["U3", "RF3"])
     assert load["scan_fields"] == []
+    curve = ["LOAD_SHARING", "H_CFN3", "U3", "RF3"]
+    automatic = config(curve, mode="auto")
+    all_frames = config(curve, mode="all")
+    assert automatic["scan_fields"] == ["PILE_CON_DAMAGET"]
+    assert all_frames["scan_fields"] == []
+    assert numeric_config_snapshot(automatic) != numeric_config_snapshot(all_frames)
+    assert prescan_config_snapshot(automatic) != prescan_config_snapshot(all_frames)
     still = config(["RF3", "U3"], ["PILE_U_MAG"])
     assert still["scan_fields"] == ["PILE_U_MAG"]
     assert numeric_config_snapshot(load) == numeric_config_snapshot(still)
@@ -427,7 +434,14 @@ def test_sharing_table_preserves_worker_precision_and_never_exposes_hidden_colum
         assert not (work / "History_Output/load_resistance_processed.csv").exists()
         return
     derive_sharing(work, job, scan)
+    deferred = tmp_path / "deferred"
+    receipt = write_selected(deferred, job, scan, work, defer_metadata=True)
+    assert not (deferred / "metadata.json").exists()
     write_selected(public, job, scan, work)
+    assert json.loads((public / "metadata.json").read_bytes()) == receipt
+    assert (deferred / "History_Output/load_resistance_processed.csv").read_bytes() == (
+        public / "History_Output/load_resistance_processed.csv"
+    ).read_bytes()
     finalize_selected(public)
     assert not numeric_payload_validation_errors(public)
     assert (

@@ -199,7 +199,7 @@ def _check_history_input(path, frames, required, contact, direction="3"):
                 )
 
 
-def _build_sharing(work, frames, columns, direction):
+def _build_sharing(work, frames, columns, direction, *, prescan_metadata=None):
     from .postprocess_core import build_load_resistance_table
 
     if not columns:
@@ -217,14 +217,12 @@ def _build_sharing(work, frames, columns, direction):
         True,
         direction,
     )
-    if build_load_resistance_table(work) is None:
+    if build_load_resistance_table(work, prescan_metadata=prescan_metadata) is None:
         raise ValueError("荷载分担缺少加载点或接触历程")
 
 
 def derive_sharing(work: Path, job, scan):
     """Stage the verified input columns privately, without reopening the ODB."""
-    from .config import save_json
-
     frames = scan["frame_catalog"]
     contact = scan["contact_history_v1"]
     columns = contact["columns"]
@@ -255,15 +253,14 @@ def derive_sharing(work: Path, job, scan):
             for time, row in zip(times, contact["rows"], strict=True)
         ),
     )
-    save_json(
-        work / "metadata.json",
-        {
+    _build_sharing(
+        work, frames, columns, job["load_direction"],
+        prescan_metadata={
             "load_direction": job["load_direction"],
             "contact_history_columns": columns,
             "load_sharing_source": "prescan",
         },
     )
-    _build_sharing(work, frames, columns, job["load_direction"])
 
 
 def finalize_engineering_tables(work: Path, job, scan):
@@ -292,8 +289,8 @@ def finalize_engineering_tables(work: Path, job, scan):
 
 
 def write_selected(
-    root: Path, payload, scan, raw: Path | None = None, *, manifest=None
-):
+    root: Path, payload, scan, raw: Path | None = None, *, manifest=None, defer_metadata=False
+) -> dict:
     """Only the chosen columns and tables enter the durable asset."""
     from .config import save_json
     from .numeric_integrity import file_digest
@@ -373,17 +370,17 @@ def write_selected(
             details["numeric_worker_ms"] = receipt["numeric_worker_ms"]
             if receipt.get("freebody_report_stats"):
                 details["freebody_report_stats"] = receipt["freebody_report_stats"]
-    save_json(
-        root / "metadata.json",
-        dict(
-            odb_path=payload["odb_path"],
-            selected_data=keys,
-            selected_sequence_indices=sorted(indices),
-            canonical_timeline_points=len(frames),
-            history_sample_counts=counts,
-            **details,
-        ),
+    metadata = dict(
+        odb_path=payload["odb_path"],
+        selected_data=keys,
+        selected_sequence_indices=sorted(indices),
+        canonical_timeline_points=len(frames),
+        history_sample_counts=counts,
+        **details,
     )
+    if not defer_metadata:
+        save_json(root / "metadata.json", metadata)
+    return metadata
 
 
 def _table(path):

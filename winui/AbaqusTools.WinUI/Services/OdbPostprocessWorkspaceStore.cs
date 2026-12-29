@@ -45,6 +45,8 @@ public sealed class OdbPostprocessOutputOptions
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OdbOutputSelection? OutputSelection { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllFramesForCurves { get; set; }
     public int ParallelWorkers { get; set; } = 2;
     public bool FullTimehistory { get; set; }
     public string RebarMethod { get; set; } = "element_cut";
@@ -77,6 +79,8 @@ public sealed class OdbPostprocessOutputOptions
     public void Validate()
     {
         OutputSelection?.Validate();
+        if (AllFramesForCurves && OutputSelection?.SupportsFullCurve != true)
+            throw new InvalidDataException("全程曲线仅适用于荷载分担、加载点与接触历程数据。");
         var (min, max) = ImageLimits(ImageUnit);
         // Saved workspaces may come from a larger machine; clamp on restore.
         if (ParallelWorkers < 1 || ExpectedRebarCount is < 0 or > 10000

@@ -19,7 +19,7 @@ from .cache import (
     stable_config_hash,
     write_numeric_cache_metadata,
 )
-from .config import save_json
+from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .load_sharing import SHARING_VERSION
 from .numeric_integrity import inventory_matches
@@ -154,6 +154,7 @@ def prepare_numeric_asset(
             f"{base.name}-r{uuid4().hex[:12]}"
         )
         with _stage(result_root) as staging:
+            metadata = None
             with cache_lock(), timed("numericLookup"):
                 entry = cached()
                 cache_ready = entry is not None
@@ -173,13 +174,16 @@ def prepare_numeric_asset(
                 config.update(output_dir=str(staging), comparison_group="ODB公共数据",
                               legend_ranges={}, animation_legend_ranges={}, render_outputs=False)
                 config_path = staging / "job_config.json"
-                save_json(config_path, config)
+                # The worker only consumes this temporary path. _rebase_paths
+                # durably writes the final configuration before publication.
+                write_worker_request(config_path, config)
                 check()
                 log(f"提取一次 ODB 公共数值数据，配置={numeric_hash[:12]}")
-                extract(config_path)
+                metadata = extract(config_path)
             check()
             metadata_path = staging / "metadata.json"
-            metadata = json.loads(metadata_path.read_bytes())
+            if metadata is None:
+                metadata = json.loads(metadata_path.read_bytes())
             metadata.update(
                 odb_path=str(path), numeric_cache_reused=cache_ready, content_fingerprint=fingerprint,
                 numeric_config_hash=numeric_hash, result_layout_version=RESULT_LAYOUT_VERSION,

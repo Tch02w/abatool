@@ -192,6 +192,35 @@ def test_rebase_only_rewrites_json_containing_temporary_paths(tmp_path, monkeypa
     assert unchanged.read_bytes() == b'{ "value" : 3 }' and set(hidden) == {config, unchanged}
 
 
+def test_private_inputs_commit_once_with_final_paths_and_identity(tmp_path, monkeypatch):
+    source = tmp_path / "selected.odb"
+    source.write_bytes(b"example")
+    committed = []
+    save = numeric_publication.save_json
+
+    def saving(path, obj):
+        committed.append((path.name, obj.copy()))
+        save(path, obj)
+
+    def extract(config):
+        assert json.loads(config.read_bytes())["output_dir"] == str(config.parent)
+        assert not committed
+        write_valid_numeric_payload(config.parent)
+        (config.parent / "metadata.json").unlink()
+        return {"producer": "selected"}
+
+    monkeypatch.setattr(numeric_publication, "save_json", saving)
+    result = numeric_publication.prepare_numeric_asset(
+        capture_odb_identity(source), payload={}, result_root=tmp_path / "results", cache_root=tmp_path / "cache",
+        abaqus_version="2025", numeric_hash="c" * 64, numeric_snapshot={}, extract=extract,
+        finalize=build_xlsx, check_cancelled=lambda: None, log=lambda text: None,
+    )
+    assert [name for name, _ in committed] == ["metadata.json", "job_config.json"]
+    assert committed[0][1]["producer"] == "selected" and committed[0][1]["odb_path"] == str(source)
+    assert committed[1][1]["output_dir"] == str(result)
+    assert numeric_asset_is_valid(result, **identity(result))
+
+
 @pytest.mark.parametrize("action", ["fail", "cancel", "success"])
 def test_release_change_preserves_published_reference(pipeline, monkeypatch, action):
     _, run, calls = pipeline

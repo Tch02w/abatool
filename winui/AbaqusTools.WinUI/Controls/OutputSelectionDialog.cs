@@ -10,8 +10,8 @@ internal static class OutputSelectionDialog
     internal static string Describe(OdbOutputSelection value) =>
         $"{(value.Data.Contains("FULL") ? "完整数据" : $"数据 {value.Data.Length}")} · 静图 {value.StaticFields.Length} · GIF {value.AnimationFields.Length}";
 
-    internal static ContentDialog Create(XamlRoot root, OdbOutputSelection? initial,
-        Func<OdbOutputSelection?, Action<string>, bool> save)
+    internal static ContentDialog Create(XamlRoot root, OdbOutputSelection? initial, bool allFramesForCurves,
+        Func<OdbOutputSelection?, bool, Action<string>, bool> save)
     {
         bool applyingPreset = false;
         var data = new Dictionary<string, CheckBox>();
@@ -32,7 +32,14 @@ internal static class OutputSelectionDialog
         var status = new Grid { ColumnSpacing = 8 };
         status.ColumnDefinitions.Add(new ColumnDefinition());
         status.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var body = new StackPanel { Spacing = 8, Children = { controls, status, error, scroll } };
+        var fullCurve = new CheckBox
+        {
+            Content = "全程曲线 · 跳过自动损伤选帧",
+            IsChecked = allFramesForCurves, Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(fullCurve, "AllFramesForCurves");
+        ToolTipService.SetToolTip(fullCurve, "自动选帧的模型改用全部帧，省去损伤扫描。保留手动帧和指定的破坏前帧。模型原参数不变。");
+        var body = new StackPanel { Spacing = 8, Children = { controls, status, fullCurve, error, scroll } };
         var dialog = new ContentDialog
         {
             XamlRoot = root, Title = "选择输出变量", Content = body,
@@ -148,6 +155,10 @@ internal static class OutputSelectionDialog
             var plan = Current();
             var images = plan.StaticFields.Length + plan.AnimationFields.Length;
             var hasData = plan.Data.Length > 0;
+            var eligible = plan.SupportsFullCurve;
+            fullCurve.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
+            if (!eligible) fullCurve.IsChecked = false;
+            scroll.MaxHeight = Math.Clamp(root.Size.Height - 350, 180, 580) - (eligible ? 40 : 0);
             dialog.IsPrimaryButtonEnabled = hasData || images > 0;
             summary.Text = dialog.IsPrimaryButtonEnabled ? Describe(plan) : "请至少选择一项数据、静图或动画。";
             keepData.IsEnabled = hasData && images > 0;
@@ -203,7 +214,7 @@ internal static class OutputSelectionDialog
             }
             var useDefault = full.IsChecked is true && plan.StaticFields.Length == still.Count
                 && plan.AnimationFields.Length == gifs.Count;
-            args.Cancel = !save(useDefault ? null : plan, ShowError);
+            args.Cancel = !save(useDefault ? null : plan, plan.SupportsFullCurve && fullCurve.IsChecked is true, ShowError);
         };
         return dialog;
     }

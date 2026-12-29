@@ -81,6 +81,14 @@ public sealed class OdbOutputSelection
     // Keep this in sync with the section worker and output_selection.needs_rebar_inputs.
     internal bool NeedsRebarInputs => RequestsRebar || Data.Any(k => k is "FULL" or "AXIAL" or "MOMENT");
 
+    // These validated outputs use the complete timeline. No field ranges,
+    // section cuts or images may be dropped to enable this shortcut.
+    internal bool SupportsFullCurve => StaticFields.Length == 0 && AnimationFields.Length == 0
+        && Data.Contains("LOAD_SHARING")
+        && Data.All(k => k == "LOAD_SHARING" || k.StartsWith("H_", StringComparison.Ordinal)
+            || Vectors.Any(v => k.Length == v.Key.Length + 1 && k.StartsWith(v.Key, StringComparison.Ordinal)
+                && k[^1] is '1' or '2' or '3'));
+
     public void Validate()
     {
         var fields = Fields.Select(f => f.Field).ToHashSet();

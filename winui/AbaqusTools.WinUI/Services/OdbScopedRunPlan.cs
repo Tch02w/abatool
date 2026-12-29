@@ -171,7 +171,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         AnimationFps = output.AnimationFps,
         AnimationDurationSeconds = output.AnimationTimingMode == "duration" ? output.AnimationDurationSeconds : null,
         RebarCutToleranceMm = output.RebarTolerance,
-        Jobs = rows.Select(row => row.PostprocessJob!.Clone()).ToArray(),
+        Jobs = rows.Select(row => SnapshotJob(row.PostprocessJob!, output)).ToArray(),
         Groups = groups.Select(group => new OdbPostprocessGroupDraft
         {
             Id = StableGroupDraftId(root, group),
@@ -184,6 +184,15 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
                 ? new Dictionary<string, OdbLegendOverride>(overrides) : new Dictionary<string, OdbLegendOverride>(),
         }).ToArray(),
     };
+
+    private static OdbPostprocessJobDraft SnapshotJob(OdbPostprocessJobDraft job, OdbPostprocessOutputOptions output)
+    {
+        var snapshot = job.Clone();
+        if (output.AllFramesForCurves && output.OutputSelection?.SupportsFullCurve == true
+            && snapshot.FrameMode == "auto" && snapshot.PrefractureSequenceIndex < 0)
+            snapshot.FrameMode = "all";
+        return snapshot;
+    }
 
     private static string StableGroupDraftId(string root, OdbExecutionGroup group)
     {

@@ -14,7 +14,7 @@ from typing import BinaryIO
 
 from PIL import GifImagePlugin, Image, ImageChops
 
-from .config import save_json
+from .config import save_json, write_worker_request
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, timing
 from .image_tasks import GIF_COMPARE_ROWS, image_worker_limit, map_images, no_check, transparent_png
@@ -523,7 +523,7 @@ def plot_pile_bending(output_dir: Path) -> list[Path]:
     return targets
 
 
-def build_load_resistance_table(output_dir: Path) -> Path | None:
+def build_load_resistance_table(output_dir: Path, *, prescan_metadata: dict | None = None) -> Path | None:
     """Build an engineering-ready pile/root-key load-sharing history."""
 
     load_path = output_dir / "data" / "load_point_raw.csv"
@@ -537,7 +537,7 @@ def build_load_resistance_table(output_dir: Path) -> Path | None:
         return None
 
     metadata_path = output_dir / "metadata.json"
-    metadata = (
+    metadata = prescan_metadata if prescan_metadata is not None else (
         json.loads(metadata_path.read_text(encoding="utf-8"))
         if metadata_path.exists()
         else {}
@@ -604,7 +604,13 @@ def build_load_resistance_table(output_dir: Path) -> Path | None:
 
     target = history_output_dir / "load_resistance_processed.csv"
     write_csv(target, processed_rows)
-    save_json(metadata_path, dict(metadata, load_sharing_coverage=coverage))
+    receipt = dict(metadata, load_sharing_coverage=coverage)
+    if prescan_metadata is not None:
+        # Only consumed inside the private .derived-* directory. The selected
+        # edition commits coverage along with its complete source identity.
+        write_worker_request(metadata_path, receipt)
+        return target
+    save_json(metadata_path, receipt)
     notes = {
         "coverage": coverage,
         "missing_data": "缺少任一所选方向时，受影响的分项、合计、平均和余量留空。桩顶反力为零时不计算比例。",

@@ -789,6 +789,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private OdbPostprocessOutputOptions CaptureOutputOptions() => new()
     {
         OutputSelection = _outputSelection,
+        AllFramesForCurves = _allFramesForCurves,
         ParallelWorkers = ParallelWorkerCount(),
         FullTimehistory = FullTimehistoryCheckBox.IsChecked is true,
         RebarMethod = SelectedTag(RebarMethodComboBox, "element_cut"),
@@ -808,7 +809,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private void RestoreOutputOptions(OdbPostprocessOutputOptions options)
     {
-        SetOutputSelection(options.OutputSelection);
+        SetOutputSelection(options.OutputSelection, options.AllFramesForCurves);
         ParallelWorkersNumberBox.Value = Math.Clamp(options.ParallelWorkers, 1, (int)ParallelWorkersNumberBox.Maximum);
         FullTimehistoryCheckBox.IsChecked = options.FullTimehistory;
         RebarMethodComboBox.SelectedIndex = options.RebarMethod == "element_cut" ? 0 : 1;

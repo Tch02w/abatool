@@ -8,6 +8,12 @@
 
 项目虚拟环境运行 `pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py tests/winui/test_shell_contract.py`，1,052 项通过，证据在 `all-current\result.xml`。
 
+补充运行 `pytest tests/control_plane/test_postprocess_group_queue.py`，37 项通过，记录在 `group-cases`。离线构建并运行 `tests/winui_postprocess/OdbPostprocess.Tests.csproj`，见 `dotnet-build.log` 和 `dotnet-checks.log`。文档导航、安装清单与 README 检查 76 项通过，记录在 `docs-code`。
+
+[fa21fa8 四批桌面核验](../../06-testing/VALIDATION.md#fa21fa8-连续追加与纯数据)见 `native-new-2b9d8121` 的 `verified.json`、`resource-rows.json`、`ui.log` 和四组队列及子任务回执。`native-check.json` 汇总输出及 CSV 摘要。首次逐格比对发现两份测试副本的路径不同，逐一验证 Summary!B1 和源文件摘要，再比较其他格。使用 `compare.py paired g1:both:force` 强制串行绘制包含两项损伤输出的参照，见 `both-ref.log`。三批逐帧证据为 `b0-ui0.json`、`b1-ui1.json`、`g1-ui2.json`。安装验收与证据见[独立标识升级](../../05-development/INSTALLATION.md#开发机候选包-fa21fa8)。
+
+准确续接点为[交付核对](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。本轮进程已结束，未更改正式安装。12 个临时脚本在 `GPTWork\Temp\render-more-1230-tools`，保留 `test-tools.json` 核对归档路径和摘要。复现实验需另建 G 盘隔离目录并更新相应脚本中的目录校验，勿覆盖现有批次。若要评估提速比例，应在统一缓存、相同负载和相同输出下重复测量。
+
 ## 混凝土损伤积分点读取
 
 2026-12-30，F017、F020、F022。实测 CAE 的耗时集中在生成已筛选子集的数据块。改为逐帧核对子集点数、原场点数、块位置与单元归属，合格才复用原场块。形状异常、数据不完整或读取失败全部回退。保持 CAE 活动显示组峰值、每帧的损伤阈值、自动选帧和缓存判据。实现见[功能说明](../../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录)。

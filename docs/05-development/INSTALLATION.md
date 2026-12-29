@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 fecf3eb
+
+2026-12-30，[fecf3eb 目录版](RELEASE.md#开发机候选包-fecf3eb)的正式标识文件为 `GPTWork/installer-win-x64-c596546c05f8/AbaqusTools-0.1.0-win-x64-setup.exe`。大小 127,466,420 字节，SHA-256 为 `c01331243fbd4754b50fb7560278b04bbf6415120ea890bfa347658797114abd`。这是开发机上的未签名候选文件。未安装正式标识，未上传二进制文件。
+
+测试使用独立标识，从 1d0a5ee 的 `installer-win-x64-4027ee4b0e64` 升级到 `installer-win-x64-efcaeb922a9c`。核对外来目录与重定向保护、安装、活动进程保护、升级、后台 API、安装后八页启动及退出、卸载和用户数据保留，9 项通过。升级前 2 份、卸载前 15 份数据摘要保持一致。无强制清理、遗留注册项或进程。回执为 `GPTWork/installer-lifecycle-02b537a7cc36/verification.json`。独立净机、签名及正式标识升级待验。
+
 ## 开发机候选包 1d0a5ee
 
 2026-12-30，[1d0a5ee 目录版](RELEASE.md#开发机候选包-1d0a5ee)的候选安装文件为 `GPTWork/installer-win-x64-c2d46112b119/AbaqusTools-0.1.0-win-x64-setup.exe`。大小为 127,459,077 字节，SHA-256 为 `fdf3d73448f808b6544001fdca40281642d9a6a6ef4014b0e60f52fb9ad71aee`。本地未签名候选，未安装正式标识，未上传二进制文件。

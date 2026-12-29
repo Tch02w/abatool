@@ -2,7 +2,7 @@
 
 ## 纵筋逐帧提取
 
-已完成[纵筋提取和截面方向修正](ACTIVE_TASKS/TASK-002-migration.md#纵筋逐帧读取与截面方向)，[505 条截面记录复算](../06-testing/VALIDATION.md#纵筋全程截面复算)通过。开发机有筋模型的完整数值用时中位数从 14.60 秒降到 9.10 秒。待验收对应目录包。
+已完成[纵筋提取和截面方向修正](ACTIVE_TASKS/TASK-002-migration.md#纵筋逐帧读取与截面方向)，[505 条截面记录复算](../06-testing/VALIDATION.md#纵筋全程截面复算)通过。开发机有筋模型的完整数值用时中位数从 14.60 秒降到 9.10 秒。[fecf3eb 目录包](../05-development/RELEASE.md#开发机候选包-fecf3eb)通过[原生两批输出及工作簿检查](../06-testing/VALIDATION.md#fecf3eb-原生纵筋导出)和[独立安装升级](../05-development/INSTALLATION.md#开发机候选包-fecf3eb)。下一步检查预扫和全时程截面报告。[外部环境](../06-testing/COMPLETION_AUDIT.md)仍待验证。
 
 ## 1d0a5ee 开发机验收
 

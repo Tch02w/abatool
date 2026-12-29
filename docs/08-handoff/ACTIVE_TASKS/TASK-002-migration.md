@@ -4,7 +4,13 @@
 
 已实现 WinUI 工作区开关、恢复草稿、分组请求、跨组原图核验与来源记录。无需改动数值计算或 Abaqus worker。专项回归 `GPTWork/visual-cache-1229/reuse2` 145 项通过，.NET 草稿和运行范围检查通过。首次故障为 Windows 测试准备直接覆盖隐藏的 job_config.json 被拒，改用原位打开写入，保留隐藏属性和破坏配置后的拒用断言。
 
-续接点为完成扩大回归、目录包原生检查和六模型开关对照，隔离目录 `GPTWork/visual-models-1229`。不改动用户模型或替换现用程序。
+[0ca8d73 目录版](../../05-development/RELEASE.md#开发机候选包-0ca8d73)通过八页启动、自检、资源刷新和按变量输出。六模型对照保持各组独立色标，原图来源可追溯。预扫描与数值均命中时，跨组重绘 28.538 秒，复用 0.920 秒。改变位移色标后 6 个模型均重绘。详见[四轮验收](../../06-testing/VALIDATION.md#0ca8d73-跨组复用与色标变化)。
+
+### 0ca8d73 准确续接点
+
+- `GPTWork/visual-cache-1229/` 下的 `pages/run-56792e5` 为自检，`tables-verified.json` 和 `verified-visual.json` 为图像、表格和计时核对。原生桌面记录见 `GPTWork/native-visual-1229/native-ui-53977caa` 及同级的 `native-proof.json`。模型对照记录在 `GPTWork/visual-models-1229/Check-current` 和 `Changed-current`，均有关闭与源文件校验记录。所有本轮测试窗口、独立后台均已退出，15 个过程脚本已核对散列并移至 `GPTWork/Temp/visual-cache-1229-tools`。
+- 首次扩大回归的 `suite/test.log` 记录 1,054 项通过和 1 项超时。复现入口为项目解释器执行 `-m pytest tests/postprocessor/test_compatibility_publication.py -q`，使用独立 G 盘基准目录。并发检查用例在 `first.result(timeout=10)` 超时，当时有另一项大文件复制在进行。隔离复测 `publication/test.log` 9 项通过，该例用时 1.24 秒。尚不能据此认定唯一原因，未更改超时或断言。 在大文件核对和原生测试退出后按相同测试范围、相同超时重跑，`suite-recheck/result.xml` 记录 1,055 项全部通过，耗时 289.59 秒，该用例用时 0.394 秒。
+- 下一步按[完整迁移核对](../../06-testing/COMPLETION_AUDIT.md)保留独立净机、混合 DPI、物理断线、真实 GPU/MPI、正式安装与签名等未验项目。原图复用按模型核验，变量级部分重绘尚未实现。保留旧前端回滚入口，不在用户模型上启动新求解。
 
 ## 93bb131 目录包与连续查询
 

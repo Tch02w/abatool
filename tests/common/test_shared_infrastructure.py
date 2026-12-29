@@ -6,8 +6,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
+from modules.common import json_io
 from modules.common import qt_compat as common_qt
 from modules.common.app_paths import resolve_app_data_dir
 from modules.common.json_io import json_file_lock, load_json_mapping, save_json_mapping
@@ -15,6 +16,27 @@ from modules.submitter import qt_compat as submitter_qt
 
 
 class SharedInfrastructureTests(unittest.TestCase):
+    def test_cancellable_lock_retries_quickly_then_caps_polling(self) -> None:
+        for busy in (PermissionError, BlockingIOError):
+            acquire = Mock(side_effect=[busy] * 7 + [None])
+            check = Mock()
+            with patch.object(json_io.time, "sleep") as sleep:
+                json_io._acquire_interruptibly(acquire, busy, check)
+            self.assertEqual(sleep.call_args_list, [call(t) for t in (0.005, 0.01, 0.02, 0.04, 0.08, 0.1, 0.1)])
+            self.assertEqual(check.call_count, 8)
+
+    def test_lock_retry_stops_on_cancellation_or_unrelated_error(self) -> None:
+        acquire = Mock(side_effect=PermissionError)
+        with patch.object(json_io.time, "sleep") as sleep:
+            with self.assertRaisesRegex(PermissionError, "cancel"):
+                json_io._acquire_interruptibly(
+                    acquire, PermissionError, Mock(side_effect=[None, PermissionError("cancel")])
+                )
+            with self.assertRaisesRegex(OSError, "disk"):
+                json_io._acquire_interruptibly(Mock(side_effect=OSError("disk")), PermissionError, Mock())
+        self.assertEqual(acquire.call_count, 1)
+        sleep.assert_called_once_with(0.005)
+
     @unittest.skipUnless(os.name == "nt", "Checks Windows byte-range locking")
     def test_first_writer_waits_before_initializing_empty_lock_file(self) -> None:
         import msvcrt

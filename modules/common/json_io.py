@@ -11,6 +11,20 @@ from pathlib import Path
 from typing import Any
 
 
+def _acquire_interruptibly(acquire: Callable[[], None], busy: type[OSError], check_wait: Callable[[], None]) -> None:
+    # Short cache publications often finish within one scheduler tick.
+    # Retain the old polling ceiling for long ODB extractions.
+    delay = 0.005
+    while True:
+        check_wait()
+        try:
+            acquire()
+            return
+        except busy:
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
+
+
 @contextmanager
 def json_file_lock(path: Path, *, check_wait: Callable[[], None] | None = None) -> Iterator[None]:
     """Serialize revision checks across threads and separate control-plane processes."""
@@ -25,26 +39,18 @@ def json_file_lock(path: Path, *, check_wait: Callable[[], None] | None = None) 
             else:
                 # LK_LOCK times out after ten attempts. A numeric extraction can
                 # take hours, and another group must remain cancellable while waiting.
-                while True:
-                    check_wait()
-                    try:
-                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except PermissionError:
-                        time.sleep(0.1)
+                _acquire_interruptibly(
+                    lambda: msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1), PermissionError, check_wait
+                )
         else:
             import fcntl
 
             if check_wait is None:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
             else:
-                while True:
-                    check_wait()
-                    try:
-                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        break
-                    except BlockingIOError:
-                        time.sleep(0.1)
+                _acquire_interruptibly(
+                    lambda: fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB), BlockingIOError, check_wait
+                )
         try:
             # The byte-range lock can extend beyond EOF. Initialize the legacy
             # marker under that lock so first-time writers cannot race.

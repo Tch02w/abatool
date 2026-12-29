@@ -329,8 +329,8 @@ def cache_entry_dir(
     return path
 
 
-def scan_source_entry(entry: Path, source: OdbSourceIdentity, *, publish: bool = False) -> Path:
-    """Keep the legacy slot for its first writer, even when two scans race.
+def source_cache_entry(entry: Path, source: OdbSourceIdentity, *, publish: bool = False) -> Path:
+    """Keep the legacy slot for its first writer, even when two sources race.
 
     The common configuration directory remains the index for partial scans.
     A second path gets a stable sibling, independent of mtime and file ID:
@@ -448,7 +448,7 @@ def load_json_cache(
     primary = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
     entry = primary
     if source_identity is not None and kind in ("initial", "prescan"):
-        entry = scan_source_entry(primary, source_identity)
+        entry = source_cache_entry(primary, source_identity)
     metadata_path = entry / "cache_metadata.json"
     payload_path = entry / "payload.json"
     if not metadata_path.is_file() or not payload_path.is_file():
@@ -545,7 +545,7 @@ def save_json_cache(
         metadata["load_siblings_v1"] = sorted(payload["load_siblings_v1"])
     scan_source = source_identity if kind in ("initial", "prescan") else None
     if scan_source is not None:
-        current = scan_source_entry(entry, scan_source)
+        current = source_cache_entry(entry, scan_source)
         if _scan_cache_unchanged(current, payload, metadata, check_wait):
             require_odb_identity(odb_path, scan_source)
             return current
@@ -559,7 +559,7 @@ def save_json_cache(
         with ExitStack() as locks:
             locks.enter_context(json_file_lock(metadata_path, check_wait=check_wait))
             if scan_source is not None:
-                target = scan_source_entry(entry, scan_source, publish=True)
+                target = source_cache_entry(entry, scan_source, publish=True)
                 if target != entry:
                     entry = target
                     metadata_path = entry / "cache_metadata.json"
@@ -689,6 +689,7 @@ def numeric_cache_is_valid(
     abaqus_version: str,
     config_hash: str,
     source_identity: OdbSourceIdentity | None = None,
+    private: bool = False,
 ) -> bool:
     metadata_path = entry / "cache_metadata.json"
     if not metadata_path.is_file():
@@ -703,7 +704,9 @@ def numeric_cache_is_valid(
         content_fingerprint=content_fingerprint,
         abaqus_version=abaqus_version,
         config_hash=config_hash,
-    ) and source_matches(metadata, source_identity) and inventory_matches(entry, metadata.get("files")) and numeric_payload_is_valid(entry)
+    ) and source_matches(metadata, source_identity) and (
+        not private or source_identity is not None and Path(metadata["odb_path"]) == source_identity.path
+    ) and inventory_matches(entry, metadata.get("files")) and numeric_payload_is_valid(entry)
 
 
 def write_numeric_cache_metadata(
@@ -715,6 +718,7 @@ def write_numeric_cache_metadata(
     config_hash: str,
     config_snapshot: dict[str, Any],
     source_identity: OdbSourceIdentity | None = None,
+    expected_files: dict[str, Any] | None = None,
 ) -> None:
     entry.mkdir(parents=True, exist_ok=True)
     metadata = cache_metadata(
@@ -723,6 +727,8 @@ def write_numeric_cache_metadata(
         source_identity=source_identity,
     )
     metadata["files"] = numeric_inventory(entry)
+    if expected_files is not None and metadata["files"] != expected_files:
+        raise ValueError(f"数值缓存副本与已发布清单不一致：{odb_path}")
     save_json(entry / "cache_metadata.json", metadata)
 
 

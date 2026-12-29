@@ -69,6 +69,8 @@ F021 沿用 v1 筛选条件、排序、游标、统计和错误语义。查询�
 
 提取与渲染阶段中，`parallelism.stages[].activeTasks` 显示当前任务数，`taskMs` 累计同名任务的毫秒数。`gifDrain` 记录绘图结束后等待提前编码线程返回的时间，包含提前编码回退的情况。`finalizeWait` 仅在争用本批整理锁时记录，独立于 `derive`、`numericFinalize` 和 `renderFinalize` 的实际工作时间。未执行的项可缺省。多模型可重叠，累计值不可直接相加推算整批用时。渲染清单中的同名 `processing_ms.gifDrain` 仍只描述本成员成功采用的提前编码。调低上限的提示优先，其次 `waitReason` 依次提示整理排队、GIF 收尾、图像整理和数据表整理。
 
+数值发布补充五个可选计时键。`numericWait` 记录取得公共版本锁和持久缓存锁的耗时（含无争用时的开销），`numericLookup` 记录公共版本核对与缓存恢复，`numericPublish` 记录路径修正、公共清单校验与发布，`numericStore` 记录持久副本制作、校验与入库，`groupPublish` 记录成员标记、配置、仅数据模式回执和成员清单写入。日志省略四舍五入后为零的分项。可用 `activeTasks` 与 `waitReason` 查看当前状态，阶段总耗时仍取 `elapsedMs`。
+
 当 `renderFinalize` 同时活跃的数量大于 1，且没有更高优先级的调低并发、排队或编码等待提示时，`waitReason` 包含正在并行整理图像的模型数。完成日志中的「后处理用时」取完成前快照的 `elapsedMs`，同名阶段的实际时长分别累加。「各模型累计用时」取任务计时，省略零值及未执行项。接口结构保持不变。
 
 结构读取或提取操作详情新增 `parallelism`。分组取当前运行子操作的 ID。示例请求如下。

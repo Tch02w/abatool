@@ -29,8 +29,11 @@ def run_timing_lines(snapshot):
     work = [
         f"{label} {elapsed_text(tasks[key])}"
         for key, label in (
+            ("numericWait", "等待数据锁"), ("numericLookup", "核对已有数据"),
             ("numericWorker", "提取数值"), ("derive", "计算工程表"),
-            ("numericFinalize", "整理数据"), ("renderLookup", "核对已有图像"),
+            ("numericFinalize", "整理数据"), ("numericPublish", "发布数值"),
+            ("numericStore", "保存数值缓存"), ("groupPublish", "发布成员记录"),
+            ("renderLookup", "核对已有图像"),
             ("renderWorker", "CAE 绘图"), ("gifDrain", "等待 GIF 编码"),
             ("renderFinalize", "整理图像"), ("finalizeWait", "等待整理"),
         )
@@ -230,6 +233,16 @@ class ParallelActivity:
                 reason = "正在校验并整理图像"
             elif tasks.get("numericFinalize") or tasks.get("derive"):
                 reason = "正在整理数据表"
+            elif tasks.get("numericWait"):
+                reason = f"{tasks['numericWait']} 个模型等待数据锁"
+            elif tasks.get("numericLookup"):
+                reason = "正在核对已有数据"
+            elif tasks.get("numericPublish"):
+                reason = "正在校验并发布数值"
+            elif tasks.get("numericStore"):
+                reason = "正在保存数值缓存"
+            elif tasks.get("groupPublish"):
+                reason = "正在发布成员记录"
             elif waiting and active >= self._limit:
                 reason = "已达并发上限"
             elif waiting:

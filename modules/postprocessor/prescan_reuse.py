@@ -13,7 +13,7 @@ from .cache import (
     metadata_matches,
     prescan_config_snapshot,
     save_json_cache,
-    scan_source_entry,
+    source_cache_entry,
     stable_config_hash,
 )
 from .output_selection import (
@@ -87,7 +87,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
         if entry.name == exact_key or len(entry.name) != 64 or entry.name.startswith("s-"):
             continue
         try:
-            meta_file = scan_source_entry(entry, source) / "cache_metadata.json"
+            meta_file = source_cache_entry(entry, source) / "cache_metadata.json"
             meta = json.loads(meta_file.read_bytes())
             if not metadata_matches(
                 meta,

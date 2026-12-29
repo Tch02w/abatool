@@ -77,6 +77,11 @@ def test_finalizer_wait_can_cancel_without_releasing_another_models_slot(cancel_
     ("gifDrain", "正在完成 GIF 编码"),
     ("renderFinalize", "正在校验并整理图像"),
     ("numericFinalize", "正在整理数据表"),
+    ("numericWait", "1 个模型等待数据锁"),
+    ("numericLookup", "正在核对已有数据"),
+    ("numericPublish", "正在校验并发布数值"),
+    ("numericStore", "正在保存数值缓存"),
+    ("groupPublish", "正在发布成员记录"),
     ("derive", "正在整理数据表"),
 ])
 def test_live_reason_behind_process_count_and_lower_limit(task, reason):

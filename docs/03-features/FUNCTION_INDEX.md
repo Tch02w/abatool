@@ -36,7 +36,7 @@ F012 [批次进度读取](ODB_RESULT_BATCH.md#批次进度读取)见 `modules/co
 
 F016、F017、F022 [强制重扫与缓存写入](POSTPROCESSING.md#强制重扫与缓存写入)见 `modules/postprocessor/cache.py` 的 `_scan_cache_unchanged`、`save_json_cache`，以及 `modules/postprocessor/config.py` 的 `write_worker_request`。调用见 `modules/postprocessor/runner.py` 和 `modules/postprocessor/postprocess_execution.py`。测试见 `tests/postprocessor/test_scan_source_identity.py`、`tests/postprocessor/test_prescan_reuse.py`。
 
-F016、F017、F020、F022 [同指纹的多份 ODB](POSTPROCESSING.md#同指纹的多份-odb)见 `modules/postprocessor/cache.py` 的 `scan_source_entry`、`load_json_cache`、`save_json_cache`，`modules/postprocessor/prescan_reuse.py` 的 `_candidates` 和 `prepare_prescan`。来源核对沿用 `modules/postprocessor/source_identity.py` 的 `source_matches` 与 `require_odb_identity`。测试在 `tests/postprocessor/test_scan_source_identity.py` 与 `tests/postprocessor/test_prescan_reuse.py`。[原生窗口复验](../06-testing/VALIDATION.md#02f8bd3-从出图切换到仅保留数据) · [空缓存与写入对照](../06-testing/VALIDATION.md#首次运行与缓存写入分开计时)。
+F016、F017、F020、F022 [同指纹的多份 ODB](POSTPROCESSING.md#同指纹的多份-odb)见 `modules/postprocessor/cache.py` 的 `source_cache_entry`、`load_json_cache`、`save_json_cache`，`modules/postprocessor/prescan_reuse.py` 的 `_candidates` 和 `prepare_prescan`。来源核对沿用 `modules/postprocessor/source_identity.py` 的 `source_matches` 与 `require_odb_identity`。测试在 `tests/postprocessor/test_scan_source_identity.py` 与 `tests/postprocessor/test_prescan_reuse.py`。[原生窗口复验](../06-testing/VALIDATION.md#02f8bd3-从出图切换到仅保留数据) · [空缓存与写入对照](../06-testing/VALIDATION.md#首次运行与缓存写入分开计时)。
 
 F017、F022 分组队列查询在 `modules/control_plane/postprocess_group_queue.py` 的 `PostprocessGroupQueueManager._save`、`get`、`get_if_changed` 和 `list_snapshots`。回归见 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_poll_during_queue_commit_reads_only_published_version`、`test_group_wait_tracks_child_registration_and_completion` 和 `test_clear_pending_keeps_current_and_source_changes_fail_only_affected_group`。详见[队列状态读取](POSTPROCESSING.md#队列状态读取)。
 
@@ -150,7 +150,7 @@ F017、F020、F030 的[场输出预扫描](POSTPROCESSING.md#逐帧读取与重�
 
 第一阶段修复的完整输入、发布及恢复规则见[后处理说明](POSTPROCESSING.md#源文件核对与结果发布)、[队列说明](LOCAL_SCHEDULING.md#队列文件的事务与旧格式)与[测试记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第一阶段可靠性修复)。
 
-- F017/F020/F022 公共资产发布在 `modules/postprocessor/numeric_publication.py` 的 `prepare_numeric_asset`。WinUI 与 `modules/postprocessor/batch_window.py` 共用发布逻辑。回归见 `tests/postprocessor/test_numeric_publication.py`、`tests/postprocessor/test_queue_cache.py`、`tests/postprocessor/test_legacy_payload_parity.py`。
+- F017/F020/F022 公共资产发布在 `modules/postprocessor/numeric_publication.py` 的 `prepare_numeric_asset`。WinUI 与 `modules/postprocessor/batch_window.py` 共用发布逻辑。回归见 `tests/postprocessor/test_numeric_publication.py`、`tests/postprocessor/test_queue_cache.py`、`tests/postprocessor/test_legacy_payload_parity.py`。 数值缓存按来源保存与双向复制核验见 `cache.py` 的 `source_cache_entry`、`numeric_cache_is_valid`、`write_numeric_cache_metadata` 和 `numeric_integrity.py` 的 `inventory_matches`。阶段计时见 `postprocess_execution.py` 的 `_execute_group`、`parallel_activity.py` 的 `run_timing_lines` 和 `ParallelActivity.snapshot`，测试见 `tests/postprocessor/test_parallel_activity.py`。
 - F016/F017/F022 文件身份在 `modules/postprocessor/source_identity.py` 的 `capture_odb_identity`、`require_odb_identity` 和 `source_matches`。缓存核对在 `modules/postprocessor/cache.py`。回归见 `tests/postprocessor/test_scan_source_identity.py`。
 - F017/F020/F022 数值表和工作簿验证在 `modules/postprocessor/numeric_integrity.py` 的 `validate_numeric_tables`、`numeric_inventory`。图像检查在 `modules/postprocessor/render_integrity.py` 的 `source_pngs`、`check_gif`、`verify_render_manifest`。回归见 `tests/postprocessor/test_result_assets.py`、`tests/postprocessor/test_render_integrity.py`、`tests/control_plane/test_postprocess_group_queue.py`。
 - F004/F005/F011 队列事务在 `modules/submitter/queue_store.py` 的 `joblist_transaction` 和 `load_joblist_snapshot`。行编辑版本由 `modules/control_plane/job_queues.py` 的 `edit_revision` 生成。原生操作入口为 `winui/AbaqusTools.WinUI/Pages/JobQueuePage.Edit.cs` 和 `winui/AbaqusTools.WinUI/Pages/RestartChainPage.xaml.cs`。回归见 `tests/control_plane/test_queue_integrity.py`、`tests/winui_host/test_queue_directories_api.py`。
@@ -172,7 +172,7 @@ F003/F005 的 SSD 同名 INP 与前置文件核对入口为 `modules/submitter/l
 
 F004 的队列文件写入由 `modules/submitter/queue_store.py` 的 `save_joblist_state` 和 `atomic_write_json` 完成。文件占用的真实请求回归为 `tests/control_plane/test_queue_write_contention.py`。[短时与持续占用](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
 
-F008/F012 与共享设置保存使用 `modules/common/json_io.py` 的 `json_file_lock`。空锁文件已有其他持有者时的 Windows 测试在 `tests/common/test_shared_infrastructure.py`，同一结果图版本的并发保存见 `tests/control_plane/test_odb_result_graphs_api.py`。
+F008/F012 与共享设置保存使用 `modules/common/json_io.py` 的 `json_file_lock`。空锁文件已有其他持有者时的 Windows 测试在 `tests/common/test_shared_infrastructure.py`，同一结果图版本的并发保存见 `tests/control_plane/test_odb_result_graphs_api.py`。 F016/F017/F020/F022 的可取消锁在同文件 `_acquire_interruptibly` 内递增重试间隔，退避上限、立即取消与其他错误的回归见同一共享测试文件。
 
 F004/F005 运行中的暂停、恢复由 `modules/control_plane/local_queue_runtime.py` 的 `_apply_pause_control`、`_finish_pause_control` 处理，回归在 `tests/control_plane/test_local_queue_runtime_api.py`。[控制命令的返回状态](LOCAL_SCHEDULING.md#暂停和恢复运行中的本机作业)
 

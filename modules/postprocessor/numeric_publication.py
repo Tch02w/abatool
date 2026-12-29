@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -15,12 +15,14 @@ from .cache import (
     NUMERIC_PIPELINE_VERSION,
     cache_entry_dir,
     numeric_cache_is_valid,
+    source_cache_entry,
     stable_config_hash,
     write_numeric_cache_metadata,
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
 from .load_sharing import SHARING_VERSION
+from .numeric_integrity import inventory_matches
 from .result_assets import (
     ASSET_MANIFEST_NAME,
     RESULT_LAYOUT_VERSION,
@@ -60,7 +62,10 @@ def _rebase_paths(staging: Path, target: Path) -> None:
     for name in ("job_config.json", "metadata.json", "numeric_postprocess_manifest.json"):
         path = staging / name
         if path.is_file():
-            save_json(path, rebase(json.loads(path.read_bytes())))
+            original = json.loads(path.read_bytes())
+            rebased = rebase(original)
+            if rebased != original:
+                save_json(path, rebased)
             ensure_windows_hidden(path)
 
 
@@ -99,7 +104,7 @@ def full_numeric_source(source, result_root, abaqus_version, snapshot, required,
 def prepare_numeric_asset(
     source: OdbSourceIdentity, *, payload: dict, result_root: Path, cache_root: Path,
     abaqus_version: str, numeric_hash: str, numeric_snapshot: dict,
-    extract, finalize, check_cancelled, log,
+    extract, finalize, check_cancelled, log, timed=nullcontext,
 ) -> Path:
     """A cancelled or failed worker cannot remove an edition used by another group."""
     path, fingerprint = source.path, source.fingerprint
@@ -107,7 +112,7 @@ def prepare_numeric_asset(
     identity = dict(content_fingerprint=fingerprint, numeric_config_hash=numeric_hash,
                     abaqus_version=abaqus_version)
     cache_key = stable_config_hash([numeric_hash, abaqus_version, NUMERIC_PIPELINE_VERSION, WORKBOOK_VERSION])
-    entry = cache_entry_dir(cache_root, "numeric", fingerprint, cache_key)
+    primary = cache_entry_dir(cache_root, "numeric", fingerprint, cache_key)
     cache_identity = dict(content_fingerprint=fingerprint, config_hash=numeric_hash, abaqus_version=abaqus_version)
 
     def check():
@@ -115,33 +120,48 @@ def prepare_numeric_asset(
         require_odb_identity(path, source)
 
     def cached():
-        return numeric_cache_is_valid(entry, source_identity=source, **cache_identity)
+        entry = source_cache_entry(primary, source)
+        if numeric_cache_is_valid(entry, source_identity=source, private=entry != primary, **cache_identity):
+            return entry
+        return None
+
+    @contextmanager
+    def locked(key):
+        with ExitStack() as stack:
+            with timed("numericWait"):
+                stack.enter_context(json_file_lock(key, check_wait=check_cancelled))
+            yield
 
     def cache_lock():
         key = stable_config_hash([fingerprint, cache_key])
-        return json_file_lock(cache_root / "_numeric_locks" / key, check_wait=check_cancelled)
+        return locked(cache_root / "_numeric_locks" / key)
 
     check()
     lock_name = stable_config_hash([str(base.parent).casefold(), base.name])
-    with json_file_lock(result_root / "_numeric_locks" / lock_name, check_wait=check_cancelled):
+    with locked(result_root / "_numeric_locks" / lock_name):
         check()
         base.parent.mkdir(parents=True, exist_ok=True)
         if base.parent.resolve() != base.parent.absolute():
             raise ValueError(f"公共数据目录不能重定向：{base.parent}")
-        for existing in _editions(base):
-            if numeric_asset_is_valid(existing, source_identity=source, **identity):
-                check()
-                log(f"复用 ODB 公共数据，配置={numeric_hash[:12]}")
-                return existing
+        with timed("numericLookup"):
+            for existing in _editions(base):
+                if numeric_asset_is_valid(existing, source_identity=source, **identity):
+                    check()
+                    log(f"复用 ODB 公共数据，配置={numeric_hash[:12]}")
+                    return existing
         # A damaged edition may still be referenced by other groups. Never replace it.
         target = base if not base.exists() and not base.is_symlink() else base.with_name(
             f"{base.name}-r{uuid4().hex[:12]}"
         )
         with _stage(result_root) as staging:
-            with cache_lock():
-                cache_ready = cached()
-                if cache_ready:
+            with cache_lock(), timed("numericLookup"):
+                entry = cached()
+                cache_ready = entry is not None
+                if entry is not None:
+                    files = json.loads((entry / "cache_metadata.json").read_bytes())["files"]
                     copy_numeric_payload(entry, staging)
+                    if not inventory_matches(staging, files):
+                        raise ValueError(f"恢复的数值副本与缓存清单不一致：{path}")
             if cache_ready:
                 log(f"从持久缓存恢复 ODB 公共数据，配置={numeric_hash[:12]}")
             elif restore_previous_numeric_payload(
@@ -167,20 +187,29 @@ def prepare_numeric_asset(
             )
             save_json(metadata_path, metadata)
             finalize(staging)
-            _rebase_paths(staging, target)
-            write_numeric_asset_manifest(staging, odb_path=path, asset_id=target.name,
-                                         source_identity=source, **identity)
-            check()
-            staging.rename(target)
+            with timed("numericPublish"):
+                _rebase_paths(staging, target)
+                manifest = write_numeric_asset_manifest(staging, odb_path=path, asset_id=target.name,
+                                                        source_identity=source, **identity)
+                expected_files = json.loads(manifest.read_bytes())["files"]
+                check()
+                staging.rename(target)
 
         # The cache is a disposable copy, independent of the published asset.
         if not cache_ready:
-            with cache_lock():
-                if not cached():
-                    with _stage(cache_root) as temporary:
-                        copy_numeric_payload(target, temporary)
-                        write_numeric_cache_metadata(temporary, odb_path=path, config_snapshot=numeric_snapshot,
-                                                     source_identity=source, **cache_identity)
+            # Build and verify privately. A peer can publish the primary slot
+            # during this copy, so recheck both the hit and the owner under lock.
+            with _stage(cache_root) as temporary:
+                with timed("numericStore"):
+                    check()
+                    copy_numeric_payload(target, temporary)
+                    write_numeric_cache_metadata(
+                        temporary, odb_path=path, config_snapshot=numeric_snapshot, expected_files=expected_files,
+                        source_identity=source, **cache_identity,
+                    )
+                with cache_lock(), timed("numericStore"):
+                    if cached() is None:
+                        entry = source_cache_entry(primary, source, publish=True)
                         check()
                         entry.parent.mkdir(parents=True, exist_ok=True)
                         if entry.exists():

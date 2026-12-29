@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ from modules.postprocessor.result_assets import (
     resolve_group_member_asset,
 )
 from modules.postprocessor.runner_parallel import MultiProcessController
+from modules.postprocessor.source_identity import capture_odb_identity
 from tests.postprocessor.test_result_assets import write_valid_numeric_payload
 
 
@@ -69,6 +71,125 @@ def pipeline(tmp_path, monkeypatch):
 def identity(asset):
     manifest = json.loads((asset / ASSET_MANIFEST_NAME).read_bytes())
     return {key: manifest[key] for key in ("content_fingerprint", "numeric_config_hash", "abaqus_version")}
+
+
+@pytest.fixture
+def publish_copy(tmp_path):
+    calls = []
+    cache = tmp_path / "cache"
+
+    def publish(source, edition):
+        def extract(config):
+            calls.append(source)
+            write_valid_numeric_payload(config.parent)
+            (config.parent / "metadata.json").write_text(json.dumps({"producer": source.name}), encoding="utf8")
+
+        return numeric_publication.prepare_numeric_asset(
+            capture_odb_identity(source), payload={}, result_root=tmp_path / edition, cache_root=cache,
+            abaqus_version="2025", numeric_hash="b" * 64, numeric_snapshot={}, extract=extract,
+            finalize=build_xlsx, check_cancelled=lambda: None, log=lambda text: None,
+        )
+    return publish, cache, calls
+
+
+def test_concurrent_copies_restore_independently_after_cache_publication(tmp_path, monkeypatch, publish_copy):
+    publish, cache, calls = publish_copy
+    sources = [tmp_path / "a.odb", tmp_path / "b.odb"]
+    for i, path in enumerate(sources):
+        path.write_bytes(b"same")
+        os.utime(path, (1700000000 + i, 1700000000 + i))
+    barrier = threading.Barrier(2, timeout=10)
+    copy = numeric_publication.copy_numeric_payload
+
+    def simultaneous_copy(source, target):
+        if target.parent.parent == cache:
+            barrier.wait()  # Both preparations must run outside the shared publication lock.
+        copy(source, target)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(numeric_publication, "copy_numeric_payload", simultaneous_copy)
+        list(pool.map(lambda path: publish(path, "first"), sources))
+    entries = {Path(json.loads(p.read_bytes())["odb_path"]): p.parent
+               for p in (cache / "numeric").rglob("cache_metadata.json")}
+    assert entries.keys() == set(sources)
+    assert not list(cache.rglob("invalid-*"))
+    private, primary = sorted(entries, key=lambda p: not entries[p].name.startswith("s-"))
+    assert entries[private].name.startswith("s-") and not entries[primary].name.startswith("s-")
+    for source in sources:
+        meta = json.loads((publish(source, "restored") / "metadata.json").read_bytes())
+        assert meta["producer"] == source.name and meta["numeric_cache_reused"]
+    assert sorted(calls) == sources
+
+    (entries[private] / "data/timeline_alignment.csv").write_bytes(b"damaged")
+    os.utime(private, (primary.stat().st_mtime, primary.stat().st_mtime))
+    for source in (private, primary):
+        meta = json.loads((publish(source, "repaired") / "metadata.json").read_bytes())
+        assert meta["producer"] == source.name
+        assert meta["numeric_cache_reused"] == (source == primary)
+    assert calls[2:] == [private] and len(list(cache.rglob("invalid-*"))) == 1
+
+    # An otherwise valid primary with the same timestamp cannot be used
+    # under a different path's private key, including after a mistaken copy.
+    metadata = entries[private] / "cache_metadata.json"
+    saved = json.loads(metadata.read_bytes())
+    saved["odb_path"] = str(primary)
+    metadata.write_text(json.dumps(saved), encoding="utf8")
+    repaired = publish(private, "foreign")
+    assert calls[3:] == [private]
+    assert not json.loads((repaired / "metadata.json").read_bytes())["numeric_cache_reused"]
+
+
+def test_source_change_during_cache_copy_keeps_publication_but_blocks_cache_and_group(
+    pipeline, tmp_path, monkeypatch,
+):
+    source, run, calls = pipeline
+    copy = numeric_publication.copy_numeric_payload
+
+    def change_after_copy(origin, target):
+        copy(origin, target)
+        source.write_bytes(b"changed")
+
+    monkeypatch.setattr(numeric_publication, "copy_numeric_payload", change_after_copy)
+    with pytest.raises(RuntimeError, match="ODB"):
+        run("changed")
+    assert len(calls) == 1 and len(list(tmp_path.rglob(ASSET_MANIFEST_NAME))) == 1
+    assert not list((tmp_path / "cache" / "numeric").rglob("cache_metadata.json"))
+    assert not list(tmp_path.rglob(GROUP_MEMBER_MANIFEST_NAME))
+    assert not list((tmp_path / "cache").rglob("build-*"))
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_copy_damage_cannot_be_blessed_by_a_new_inventory(tmp_path, monkeypatch, publish_copy, restore):
+    publish, cache, calls = publish_copy
+    source = tmp_path / "a.odb"
+    source.write_bytes(b"same")
+    copy = numeric_publication.copy_numeric_payload
+    if restore:
+        publish(source, "before")
+
+    def damaged_copy(origin, target):
+        copy(origin, target)
+        (target / "data/extra.csv").write_bytes(b"unlisted")
+
+    monkeypatch.setattr(numeric_publication, "copy_numeric_payload", damaged_copy)
+    with pytest.raises(ValueError, match="副本.*清单不一致"):
+        publish(source, "after")
+    assert len(list((tmp_path / "after").rglob(ASSET_MANIFEST_NAME))) == int(not restore)
+    assert len(list(cache.rglob("cache_metadata.json"))) == int(restore)
+    assert not list(tmp_path.rglob("build-*")) and calls == [source]
+
+
+def test_rebase_only_rewrites_json_containing_temporary_paths(tmp_path, monkeypatch):
+    unchanged = tmp_path / "metadata.json"
+    unchanged.write_bytes(b'{ "value" : 3 }')
+    config = tmp_path / "job_config.json"
+    config.write_text(json.dumps({"paths": [str(tmp_path / "sub")]}), encoding="utf8")
+    hidden = []
+    monkeypatch.setattr(numeric_publication, "ensure_windows_hidden", hidden.append)
+    target = tmp_path.parent / "published"
+    numeric_publication._rebase_paths(tmp_path, target)
+    assert json.loads(config.read_bytes()) == {"paths": [str(target / "sub")]}
+    assert unchanged.read_bytes() == b'{ "value" : 3 }' and set(hidden) == {config, unchanged}
 
 
 @pytest.mark.parametrize("action", ["fail", "cancel", "success"])

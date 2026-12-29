@@ -766,6 +766,7 @@ def _execute_group(
             source, payload=payload, result_root=result_root, cache_root=cache_root,
             abaqus_version=abaqus_version, numeric_hash=numeric_hash, numeric_snapshot=numeric_snapshot,
             extract=extract, finalize=finalize, check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
+            timed=timed,
         )
         if activity and not extracted:
             activity.hit(path)
@@ -787,8 +788,9 @@ def _execute_group(
         payload["render_request_id"] = uuid4().hex
         check_cancelled()
         pending_marker = output_dir / INCOMPLETE_OUTPUT_MARKER
-        save_json(pending_marker, {"status": "incomplete", "odb_path": str(path), "batch_id": group_batch_id})
-        save_json(config_path, payload)
+        with timed("groupPublish"):
+            save_json(pending_marker, {"status": "incomplete", "odb_path": str(path), "batch_id": group_batch_id})
+            save_json(config_path, payload)
         settings = payload["settings"]
         manifest = None
         renderer = None
@@ -847,8 +849,9 @@ def _execute_group(
                 fresh_render = drawn is not None
         elif not render_requested:
             tagged(path, "只输出数据，跳过图像渲染和 GIF 编码")
-            save_json(output_dir / "render_postprocess_manifest.json",
-                      {"files": {}, "dataOnly": True, "outputSelection": selection})
+            with timed("groupPublish"):
+                save_json(output_dir / "render_postprocess_manifest.json",
+                          {"files": {}, "dataOnly": True, "outputSelection": selection})
         if manifest:
             costs = manifest.get("processing_ms", {})
             if "gifEncode" in costs:
@@ -869,14 +872,15 @@ def _execute_group(
                 tagged(path, f"GIF · {frames} 个源帧 · {seconds:g} 秒/轮 · 平均 {frames / seconds:.2f} 帧/秒")
         check_cancelled()
         require_odb_identity(path, source)
-        write_group_member_manifest(
-            output_dir,
-            asset_dir=shared_data_dir,
-            comparison_group=group.name,
-            odb_path=path,
-            content_fingerprint=fingerprint,
-            numeric_config_hash=numeric_hash,
-        )
+        with timed("groupPublish"):
+            write_group_member_manifest(
+                output_dir,
+                asset_dir=shared_data_dir,
+                comparison_group=group.name,
+                odb_path=path,
+                content_fingerprint=fingerprint,
+                numeric_config_hash=numeric_hash,
+            )
         check_cancelled()
         require_odb_identity(path, source)
         if fresh_render and manifest:

@@ -45,7 +45,7 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 | 保留部分静图或动画 | 在原对比组取消不需要的图像，重新运行。满足[复用条件](docs/repowiki/postprocessor.md#减少出图变量)时，程序只复制本次选中的图。 |
 | 改变 GIF 速度 | 在「GIF 播放方式」选择帧率或时长后重新运行。[播放速度与重绘条件](docs/repowiki/postprocessor.md#只改-gif-播放速度) |
 | 只查纵筋内力或荷载分担 | 清空输出选择，再勾选需要的[工程表](docs/repowiki/postprocessor.md#怎样减少工程表的等待时间)。轴力和弯矩另见[截面计算日志](docs/repowiki/postprocessor.md#首次计算轴力和弯矩时怎么看日志)。 |
-| 查看处理进度 | 运行日志会显示[预扫描进度、缺场和重试](docs/repowiki/postprocessor.md#预扫描进行到哪里了)及[每项绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)。单选模型可点「补全结构并浏览可用输出…」查看实际场目录。 |
+| 查看处理进度 | 运行日志分列「视口确认」和「原始场核对」的帧数，两者之和是本次检查的时间点数。各变量的[缺场帧数](docs/repowiki/postprocessor.md#预扫描进行到哪里了)和[绘图耗时](docs/repowiki/postprocessor.md#怎样看首次绘图的耗时)单独显示。单选模型可点「补全结构并浏览可用输出…」查看实际场目录。 |
 | 在求解日志中查警告 | 「作业概览」可翻阅运行日志和「STA 增量」，保留文本选区。点「查看最新」可回到末尾。[作业概览和日志](docs/repowiki/user-guide.md#作业概览和日志) |
 
 ## 工作台概览

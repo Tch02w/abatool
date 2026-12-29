@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 1870b46
+
+2026-12-29。Windows x64 免安装版 `GPTWork/release-win-x64-32f81b82d73b/AbaqusTools`，入口 `AbaqusTools.WinUI.exe`。干净的源提交 `1870b46b82a1205ad29f8358057b8fe5444549c0`，清单 SHA-256 为 `8d8e519263f2431c9f357026c05f44ffa3636caef3d2c46f112f205d7bddc107`。开发机 Windows PowerShell 5.1 已核对 1,704 份文件和运行依赖，八页启动、前后台退出和连接描述文件清理通过。见 `GPTWork/scan-cost-1229/selfcheck/run-f7000d7`。独立净机为 `not-assessed`。本轮没有重建安装程序或签名。[预扫描与工程表核验](../06-testing/VALIDATION.md#预扫描场目录与工程表首次提取)
+
 ## 开发机候选包 c6f4068
 
 2026-12-29。Windows x64 免安装目录 `GPTWork/release-win-x64-803dce4fef74/AbaqusTools`，入口 `AbaqusTools.WinUI.exe`。从干净的源提交 `c6f4068d0552dd2044c6b84073186e114e53c802` 构建，清单 SHA-256 为 `3183e243498ae1bacfdc9809ba0f0829c4049585c1a1587552310acc11de165e`。Windows PowerShell 5.1 随包自检通过 1,704 份文件、7 项依赖、八页导航、前后台退出和连接描述文件移除。完整验收机为开发机，独立净机状态 `not-assessed`。没有重建安装程序或签名。[新旧包分组出图性能及文件核对](../06-testing/VALIDATION.md#当前视口核对与原始帧核对的性能比较)

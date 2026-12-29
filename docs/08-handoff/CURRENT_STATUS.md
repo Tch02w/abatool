@@ -2,7 +2,7 @@
 
 ## 荷载分担方向修复
 
-[方向核对](ACTIVE_TASKS/TASK-002-migration.md#接触力修复接续点)已完成缺项复现及钢筋模型对照。正在核对候选版本的分组提示和按变量导出。旧数据复核方法见[用户说明](../repowiki/postprocessor.md#荷载分担有空白怎么办)。
+[方向核对](ACTIVE_TASKS/TASK-002-migration.md#接触力修复接续点)在 df23a63 通过 1,102 项相关测试、WinUI 后处理测试程序、[五轮自选与原生导出](../06-testing/VALIDATION.md#df23a63-接触力方向与队列提示)、[八页启动](../05-development/RELEASE.md#开发机候选包-df23a63)及[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-df23a63)。[旧表复核](../repowiki/postprocessor.md#荷载分担有空白怎么办)适用于缺少所选方向分量的模型。独立环境与对等验收见[完整核对表](../06-testing/COMPLETION_AUDIT.md)，保留 PySide 对照入口。
 
 ## 荷载分担与历程补读
 

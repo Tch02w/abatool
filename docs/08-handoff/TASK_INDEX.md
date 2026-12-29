@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-002 接触力方向与荷载分担](ACTIVE_TASKS/TASK-002-migration.md#接触力方向与荷载分担)已完成源码及模型对照，目录版验证进行中。
+2026-12-29 [TASK-002 接触力方向与荷载分担](ACTIVE_TASKS/TASK-002-migration.md#接触力方向与荷载分担)在 df23a63 已通过[模型与界面检查](../06-testing/VALIDATION.md#df23a63-接触力方向与队列提示)和[隔离安装验证](../05-development/INSTALLATION.md#开发机候选包-df23a63)，现场待验项目另列。
 
 2026-12-29 [TASK-002 荷载分担与历程补读](ACTIVE_TASKS/TASK-002-migration.md#9801c0e-准确续接点)已通过[五组两版输出对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)、原生八页检查、1,087 项回归与[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-9801c0e)。[工程表用法](../repowiki/postprocessor.md#怎样减少工程表的等待时间)。
 

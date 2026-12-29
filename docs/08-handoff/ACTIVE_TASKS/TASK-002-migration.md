@@ -14,7 +14,13 @@
 
 ### 接触力修复接续点
 
-首次相关测试 `first-focused` 224 项及 `added` 15 项通过。扩大范围后 `suite/test.log` 为 1,093 通过、9 失败。并行测试的模拟公共目录没有 `metadata.json`，补入两份不同状态的记录并验证日志只标记正确来源，`parallel-logs` 2 项通过。另外 8 项受 PowerShell 脚本执行限制，未生成检查报告，在隔离目录重跑整个 `tests/common/test_workbench_check.py`，`ps-check` 10 项全部通过。下一步核对 `suite-final`、干净目录版、原生队列提示与缓存复用。
+首次相关测试 `first-focused` 224 项及 `added` 15 项通过。扩大范围后 `suite/test.log` 为 1,093 通过、9 失败。并行测试的模拟公共目录没有 `metadata.json`，补入两份不同状态的记录并验证日志只标记正确来源，`parallel-logs` 2 项通过。另外 8 项受 PowerShell 脚本执行限制，未生成检查报告，在隔离目录重跑整个 `tests/common/test_workbench_check.py`，`ps-check` 10 项全部通过。
+
+干净提交 `df23a631be2ec402d5c3b320c0629e19bfabc439` 复核通过。项目解释器执行 pytest，`suite-final` 中 1,092 项通过，范围为后处理、控制面分组队列、请求与结构增量、旧设置、资源、WinUI 工具栏、文档和发布说明。加独立的 10 项 PowerShell 包检查，共 1,102 项，未叠加子集重跑。原生命令行 `tests/winui_postprocess/OdbPostprocess.Tests.csproj` Release 编译 0 警告、0 错误，测试程序退出 0，记录为 `dotnet-build.log` 与 `dotnet.log`。
+
+[目录包](../../05-development/RELEASE.md#开发机候选包-df23a63)已完成[五轮自选、资源刷新、日志选区和两段动画](../../06-testing/VALIDATION.md#df23a63-接触力方向与队列提示)及[隔离升级](../../05-development/INSTALLATION.md#开发机候选包-df23a63)。五轮请求使用 `rounds.py current <目录版> <完整提交> Axes <清单摘要> 5`，随后 `verify.py Axes`。运行目录和回执保留在项目 `GPTWork`。两组后台、原生窗口和自检均已退出，无待接回进程。11 份专用脚本按原相对目录移入 `GPTWork/Temp/contact-axes-1229-tools` 并核对 SHA-256，清单为 `test-tools.json`。重测需另建隔离输出，不能覆盖旧回执。
+
+后续按[迁移核对表](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)补独立 Windows 环境、真实远端中断与恢复、混合缩放屏幕、系统会话恢复和既有 GPU/MPI 运行证据，正式签名与切换另行验收。保留回滚入口。本次没有修改工程结果或启动新求解。
 
 ## 荷载分担与历程补读
 

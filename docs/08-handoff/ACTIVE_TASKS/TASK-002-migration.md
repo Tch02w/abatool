@@ -6,7 +6,15 @@ F017、F020、F022、F030。原先只有表达式、模式和断裂前帧设置�
 
 ### 选帧复用开发验证
 
-证据在 `GPTWork/scan-fields-1229`。首批 `focus` 通过 198 项，随后增加同帧冲突、来源选帧完整性和补读时视口切帧检查。`baseline` 和 `updated` 两轮五组只读比对已退出，`times.json` 记录耗时和实际范围数量，各组 `proof.json` 保存对照值，`verified.json` 记录源文件摘要。下一步用干净提交构建目录包，再验自选结果和原生界面。
+证据在 `GPTWork/scan-fields-1229`。首批 `focus` 通过 198 项，随后增加同帧冲突、来源选帧完整性和补读时视口切帧检查。`baseline` 和 `updated` 两轮五组只读比对已退出，`times.json` 记录耗时和实际范围数量，各组 `proof.json` 保存对照值，`verified.json` 记录源文件摘要。
+
+### c4a914a 准确续接点
+
+[开发机目录包](../../05-development/RELEASE.md#开发机候选包-c4a914a)通过[五组后台与原生自选复验](../../06-testing/VALIDATION.md#c4a914a-改选静图和动画)。在 `GPTWork/scan-fields-1229` 中，`FrameOld-prior` 和 `FrameNew-current` 各保存五组请求、子操作、源摘要和关闭证明，`comparison.json` 记录文件比对和计时。受限环境无法枚举旧包测试输出的数值目录，经授权读取通过。使用既有 G 盘测试副本，未移动用户源文件，未求解。
+
+`GPTWork/native-fields-selected-1229/native-ui-5361509b` 保存资源行、日志选区和导出记录。同级 `native-proof.json`、`full-vs-selected.json` 记录与完整输出及前一版自选导出的对照。隔离测试进程已退出，后台连接描述已移除。10 个专用脚本已核对摘要，归档到 `GPTWork/Temp/scan-fields-1229-tools`。
+
+组合回归 `suite/result.xml` 记录 1,146 项通过，零失败、零错误、零跳过，耗时 373.06 秒。专项复测 `focused-final` 87 项通过，文档导航 `docs-pre` 52 项通过。对照四份改动的 Python 文件，Ruff 仍报告扫描脚本原有的 16 项提示，无新增。后续性能检查优先看仍需启动 CAE 时的全程场可用性检查，单独统计启动、帧目录和出图。完整迁移仍需[现场与发布核对](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。
 
 ## 出图期间校验 GIF 和制作透明帧
 

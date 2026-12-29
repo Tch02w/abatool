@@ -132,9 +132,14 @@ public sealed class RemoteJobOperationSnapshot
         && TrackingState is "" or "tracking";
 
     [JsonIgnore]
+    public bool CanTerminate => Status is "queued" or "starting" or "running";
+
+    [JsonIgnore]
     public string StatusDisplay => !IsTerminal && TrackingState is "reconnecting" or "submission_unknown" or "unverified"
         ? TrackingState switch
         {
+            "reconnecting" when Status == "cancelling" => "终止待重连",
+            _ when Status == "cancelling" => "终止待核对",
             "reconnecting" => "等待重连核对", "submission_unknown" => "提交状态待核对", _ => "等待状态核对",
         }
         : Status switch

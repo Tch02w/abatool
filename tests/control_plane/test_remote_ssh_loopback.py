@@ -107,6 +107,7 @@ class _OneJob(paramiko.ServerInterface):
         )
         self.snapshot = _powershell_encoded_command(_profile_from_payload(self.profile))
         self.drop_ack = drop_ack
+        self.drop_monitor = False
         self.pending = Queue()
         self.ready = Event()
         self.stop = Event()
@@ -160,6 +161,11 @@ class _OneJob(paramiko.ServerInterface):
         }
         if self.receipt.exists():
             receipt = json.loads(self.receipt.read_bytes())
+            if self.drop_monitor:
+                known["terminate"] = _command_for(
+                    jobs._control_job_script(), abaqus_command=str(self.launcher), work_directory=work,
+                    job_name="case", action="terminate", operation_id=self.oid,
+                )
             known["status"] = _command_for(
                 jobs._job_status_script(), work_directory=work, job_name="case",
                 process_id=receipt["process_id"], process_start_ticks=receipt["process_start_ticks"],
@@ -201,6 +207,18 @@ class _OneJob(paramiko.ServerInterface):
                             # The receipt exists on the host. Disconnect before sending
                             # any response to the original start RPC.
                             self.events.append("lost-ack")
+                            session.close()
+                            break
+                        if self.drop_monitor and name == "status" and "lost-status" not in self.events:
+                            self.events.append("lost-status")
+                            session.close()
+                            break
+                        if self.drop_monitor and name == "terminate":
+                            # Only the mock job lock is released. The launcher and
+                            # termination command both ran via the actual SSH transport.
+                            assert self.work.resolve() == self.work and self.work.parent == self.compute
+                            (self.work / "case.lck").rename(self.work / "case.released")
+                            self.events.append("lost-terminate-ack")
                             session.close()
                             break
                         channel.sendall(process.stdout)
@@ -286,4 +304,69 @@ def test_remote_receipts_over_pinned_ssh_and_sftp(tmp_path, drop_ack):
             "events": server.events, "sameInput": True, "pinned": True, "launchCount": 1, "safeToStop": True,
             "originalReceiptPreserved": True if drop_ack else None,
         }
+    (root / "verification.json").write_text(json.dumps(proof, indent=2), encoding="utf-8")
+
+
+def test_monitor_disconnect_offline_cancel_restart_and_lost_control_ack(tmp_path):
+    """Two TCP disconnects and a fresh backend, with the original signed-in identity."""
+    root = tmp_path.resolve()
+    if root.drive.upper() == "C:" or not root.is_relative_to(Path(__file__).resolve().parents[2] / "GPTWork"):
+        pytest.skip("Requires a non-C: project GPTWork basetemp")
+    with _endpoint(root, False) as server:
+        server.drop_monitor = True
+        server.launcher.write_text(
+            '@echo off\nif /i "%~1"=="terminate" goto stop\n'
+            'echo called>>launch-count.txt\necho running>case.lck\nexit /b 0\n'
+            ':stop\necho called>>terminate-count.txt\necho Abaqus JOB case TERMINATED>case.log\n',
+            encoding="ascii",
+        )
+
+        def connect(runtime):
+            response = api_request(
+                runtime, "/api/v1/remote-server-commands", method="POST", timeout=25,
+                payload=command("connect", profile=server.profile,
+                                credentials={"password": server.password}, saveProfile=False),
+            )
+            assert response[0] == 200, response
+
+        with running_control_plane(root, remote_manager=RemoteConnectionManager()) as runtime:
+            connect(runtime)
+            request = request_for(server.source)
+            oid = create(runtime, request)
+            server.set_job(oid)
+            wait_for(lambda: view(runtime, oid)["trackingState"] == "reconnecting", seconds=35)
+            assert "lost-status" in server.events
+            receipt = server.receipt.read_bytes()
+            original = view(runtime, oid)
+            assert original["processId"] > 0 and original["status"] == "running"
+            result = api_request(runtime, f"/api/v1/remote-jobs/{oid}/control", method="POST",
+                                 payload={"schemaVersion": 1, "action": "cancel"})
+            assert result[0] == 202 and "terminate" not in server.events
+            assert view(runtime, oid)["status"] == "cancelling"
+            assert not runtime.remote_job_manager.prepare_shutdown(reserve=False)["safeToStop"]
+
+        with running_control_plane(root, remote_manager=RemoteConnectionManager()) as runtime:
+            restored = view(runtime, oid)
+            assert restored["trackingState"] == "reconnecting" and restored["status"] == "cancelling"
+            assert create(runtime, request) == oid
+            connect(runtime)
+            wait_for(lambda: "lost-terminate-ack" in server.events
+                     and view(runtime, oid)["trackingState"] == "reconnecting", seconds=30)
+            assert view(runtime, oid)["status"] == "cancelling"
+            assert not runtime.remote_job_manager.prepare_shutdown(reserve=False)["safeToStop"]
+            connect(runtime)
+            wait_for(lambda: view(runtime, oid)["status"] == "cancelled", seconds=35)
+            final = view(runtime, oid)
+            assert final["processId"] == original["processId"] and final["trackingState"] == "finished"
+            assert runtime.remote_job_manager.prepare_shutdown(reserve=False)["safeToStop"]
+            assert server.receipt.read_bytes() == receipt
+            assert server.events.count("status") >= 5
+            assert server.events.count("snapshot") == 3 and "recover" not in server.events
+            for event in ("workspace", "upload", "launch", "terminate"):
+                assert server.events.count(event) == 1
+            for event in ("launch", "terminate"):
+                assert (server.work / (event + "-count.txt")).read_text().splitlines() == ["called"]
+            proof = dict(events=server.events, operationId=oid, processId=final["processId"],
+                         before=original["status"], restored=restored["status"], final=final["status"],
+                         originalReceiptPreserved=True, safeToStop=True)
     (root / "verification.json").write_text(json.dumps(proof, indent=2), encoding="utf-8")

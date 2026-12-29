@@ -13,7 +13,7 @@ from modules.submitter.remote_connection import (
     RemoteTransferCancelled,
 )
 
-from .compatibility import CANCELLED, FAILED, RUNNING, TERMINAL_STATUSES
+from .compatibility import CANCELLED, CANCELLING, FAILED, RUNNING, TERMINAL_STATUSES
 from .contracts import ApiProblem
 from .remote_job_journal import RemoteJobJournal
 
@@ -38,10 +38,16 @@ class RemoteJobRecovery:
                     self._operations[op.operation_id] = op
                     self._client_requests[op.request.client_request_id] = op.operation_id
                     if op.status not in TERMINAL_STATUSES:
-                        if op.launch_state == "preparing":
+                        if op.launch_state == "preparing" and op.cancel_event.is_set():
+                            op.status, op.tracking_state = CANCELLED, "finished"
+                            op.phase = "提交前已取消，未启动远端作业"
+                        elif op.launch_state == "preparing":
                             op.status, op.tracking_state = FAILED, "interrupted"
                             op.phase = "后台在提交前中断，未自动提交"
                             op.error = {"code": "REMOTE_PREPARATION_INTERRUPTED", "message": op.phase}
+                        elif op.cancel_event.is_set():
+                            op.status, op.tracking_state = CANCELLING, "reconnecting"
+                            op.phase = self._cancel_phase(op)
                         else:
                             op.status, op.tracking_state = RUNNING, "reconnecting"
                             op.phase = "已恢复原任务，连接原服务器后核对；不会重复提交"
@@ -86,11 +92,14 @@ class RemoteJobRecovery:
                 "completion": {"error_seen": op.completion.error_seen, "termination_seen": op.completion.termination_seen},
                 "logTails": op.log_tails}
 
-    def _persist_locked(self, op, *, required=False):
+    def _persist_locked(self, op, *, required=False, request_cancel=False):
         if self._journal is None:
             return
         try:
-            self._journal.save(self._record(op))
+            record = self._record(op)
+            if request_cancel:
+                record["cancelRequested"] = True
+            self._journal.save(record)
         except (OSError, sqlite3.Error, ValueError) as exc:
             self._pending_saves.add(op.operation_id)
             self._storage_error = str(exc)
@@ -126,7 +135,10 @@ class RemoteJobRecovery:
             if self._futures.get(op.operation_id) is not future:
                 return
             try:
-                problem = RuntimeError("worker cancelled") if future.cancelled() else future.exception()
+                if future.cancelled() and op.cancel_event.is_set() and op.launch_state == "preparing":
+                    problem = RemoteTransferCancelled("提交前已取消")
+                else:
+                    problem = RuntimeError("worker cancelled") if future.cancelled() else future.exception()
                 if problem is None:
                     return
                 if op.status in TERMINAL_STATUSES:

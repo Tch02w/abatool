@@ -38,17 +38,23 @@ internal static class RemoteRecoveryChecks
                     ("submission_unknown", "提交状态待核对"), ("unverified", "等待状态核对") })
         {
             var operation = new RemoteJobOperationSnapshot { Status = "running", TrackingState = tracking };
-            if (operation.IsTerminal || operation.CanPauseResume || operation.StatusDisplay != label)
+            if (operation.IsTerminal || operation.CanPauseResume || !operation.CanTerminate || operation.StatusDisplay != label)
                 throw new Exception("Unconfirmed remote jobs must remain active with controls disabled");
+            var pending = new RemoteJobOperationSnapshot { Status = "cancelling", TrackingState = tracking };
+            var expected = tracking == "reconnecting" ? "终止待重连" : "终止待核对";
+            if (pending.IsTerminal || pending.CanPauseResume || pending.CanTerminate || pending.StatusDisplay != expected)
+                throw new Exception("Pending cancellation lost during " + tracking);
         }
+        var queued = new RemoteJobOperationSnapshot { Status = "queued", TrackingState = "preparing" };
+        if (!queued.CanTerminate || queued.CanPauseResume) throw new Exception("Pending remote submission controls");
         var cancelled = new RemoteJobOperationSnapshot { Status = "cancelled", TrackingState = "reconnecting" };
-        if (!cancelled.IsTerminal || cancelled.CanPauseResume || cancelled.StatusDisplay != "已取消")
+        if (!cancelled.IsTerminal || cancelled.CanPauseResume || cancelled.CanTerminate || cancelled.StatusDisplay != "已取消")
             throw new Exception("Terminal status must take precedence over stale tracking state");
         var warning = JsonSerializer.Deserialize<RemoteJobOperationSnapshot>("""
             {"status":"running","trackingState":"tracking","persistenceWarning":"记录暂未保存"}
             """)!;
         if (!warning.CanPauseResume || warning.PersistenceWarning != "记录暂未保存")
             throw new Exception("Storage warning must not replace current process state");
-        Console.WriteLine("6 native remote recovery presentation checks passed.");
+        Console.WriteLine("10 native remote recovery presentation checks passed.");
     }
 }

@@ -416,6 +416,18 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         finally:
             self._lock.release()
 
+    @staticmethod
+    def _cancel_phase(operation: RemoteJobOperation) -> str:
+        if operation.launch_state == "preparing":
+            return "正在取消提交，未启动远端作业"
+        if operation.tracking_state == "reconnecting":
+            return "终止请求已保存，等待重连原服务器核对"
+        if operation.launch_state == "intent":
+            return "终止请求已保存，等待核对原启动回执"
+        if operation.tracking_state == "unverified":
+            return "终止请求已保存，等待核对远端状态"
+        return "正在请求 Abaqus 温和终止"
+
     def control(self, operation_id: str, action: str) -> dict[str, Any]:
         if action not in REMOTE_JOB_CONTROLS:
             raise ApiProblem(400, "INVALID_REMOTE_JOB_CONTROL", "远端作业控制无效")
@@ -423,11 +435,14 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             operation = self._require_locked(operation_id)
             if operation.status in TERMINAL_STATUSES:
                 return self._snapshot_locked(operation)
-            previous_control = (operation.cancel_event.is_set(), operation.status, operation.phase)
+            if operation.cancel_event.is_set():
+                if action == "cancel":
+                    return self._snapshot_locked(operation)
+                raise ApiProblem(409, "REMOTE_JOB_CANCELLING", "已请求终止远端作业，不能暂停或恢复")
+            previous_control = (operation.status, operation.phase)
             if action == "cancel":
-                operation.cancel_event.set()
                 operation.status = CANCELLING
-                operation.phase = "正在请求 Abaqus 温和终止"
+                operation.phase = self._cancel_phase(operation)
             else:
                 if not operation.work_directory or operation.tracking_state != "tracking":
                     raise ApiProblem(409, "REMOTE_JOB_NOT_STARTED", "远端作业尚未启动")
@@ -435,12 +450,22 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             operation.updated_at = utc_now_text()
             operation.version += 1
             try:
-                self._persist_locked(operation, required=True)
+                if action == "cancel":
+                    # Upload and monitor threads read the event without the job lock.
+                    # Publish only after the journal has committed the request.
+                    self._persist_locked(operation, required=True, request_cancel=True)
+                    operation.cancel_event.set()
+                    if previous_control[0] == QUEUED:
+                        # A queued worker may otherwise sit behind hours of job
+                        # monitoring. A running worker checks the committed event.
+                        future = self._futures.get(operation_id)
+                        if future is not None and future.cancel():
+                            return self._snapshot_locked(operation)
+                else:
+                    self._persist_locked(operation, required=True)
             except ApiProblem:
                 if action == "cancel":
-                    if not previous_control[0]:
-                        operation.cancel_event.clear()
-                    operation.status, operation.phase = previous_control[1:]
+                    operation.status, operation.phase = previous_control
                 raise
         if action != "cancel":
             try:
@@ -449,7 +474,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                 raise ApiProblem(502, "REMOTE_JOB_CONTROL_UNCONFIRMED",
                                  "远端控制结果未确认，请核对原任务。") from exc
             with self._lock:
-                if operation.status not in TERMINAL_STATUSES:
+                if (operation.status == RUNNING and operation.tracking_state == "tracking"
+                        and not operation.cancel_event.is_set()):
                     operation.paused = action == "pause"
                     operation.phase = "已暂停" if operation.paused else "运行中"
                 self._persist_locked(operation)
@@ -472,6 +498,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
     def _run(self, operation_id: str) -> None:
         with self._lock:
             operation = self._require_locked(operation_id)
+            if operation.cancel_event.is_set():
+                raise RemoteTransferCancelled("提交前已取消")
             operation.status = STARTING
             operation.phase = "正在准备服务器工作目录"
             operation.percent = 2
@@ -487,6 +515,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         else:
             operation.tracking_state = "reconnecting"
             operation.phase = "连接中断或回执未确认，请连接原服务器继续核对，不会重复提交"
+        if operation.cancel_event.is_set():
+            operation.phase = self._cancel_phase(operation)
         operation.error = {"code": "REMOTE_JOB_TRACKING_INTERRUPTED", "message": str(error)}
         operation.completion.signature = ""
         operation.completion.stable_inactive_polls = 0
@@ -512,6 +542,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         operation.process_id, operation.process_start_ticks = receipts.start_identity(payload, operation.operation_id)
         operation.launch_state, operation.tracking_state = "started", "tracking"
         operation.status = CANCELLING if operation.cancel_event.is_set() else RUNNING
+        if operation.cancel_event.is_set():
+            operation.phase = self._cancel_phase(operation)
         operation.error = None
         self._persist_locked(operation)
 
@@ -529,6 +561,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
         if ntpath.normcase(returned) != ntpath.normcase(work_directory):
             raise RemoteConnectionError("远端目录与本次任务身份不一致")
         with self._lock:
+            if operation.cancel_event.is_set():
+                raise RemoteTransferCancelled("提交前已取消")
             operation.work_directory = work_directory
             operation.files = {
                 "sta": ntpath.join(work_directory, f"{operation.request.job_name}.sta"),
@@ -721,7 +755,8 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                     job_name=operation.request.job_name, datacheck=operation.request.datacheck,
                     cancelling=operation.cancel_event.is_set(), paused=operation.paused)
                 operation.status = CANCELLING if operation.cancel_event.is_set() and status == RUNNING else status
-                operation.phase = phase
+                operation.phase = (self._cancel_phase(operation)
+                                   if operation.status == CANCELLING and tracking_state == "unverified" else phase)
                 operation.updated_at = utc_now_text()
                 operation.version += 1
                 if status in TERMINAL_STATUSES:

@@ -383,8 +383,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             : string.Join("\r\n", operation.Logs));
         PauseResumeButton.Content = operation.Paused ? "恢复" : "暂停";
         PauseResumeButton.IsEnabled = operation.CanPauseResume;
-        TerminateButton.IsEnabled = !operation.IsTerminal
-            && operation.Status is "starting" or "running";
+        TerminateButton.IsEnabled = operation.CanTerminate;
         SetRemoteOutputButtons(operation);
         App.Current.MainWindow.ReportPageStatus(
             $"远端作业 · {operation.Request.JobName} · {operation.StatusDisplay}");
@@ -618,6 +617,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
     {
         if (_currentEntry?.RemoteOperation is { } remote)
         {
+            if (!remote.CanPauseResume) return;
             var selectedKey = _currentEntry.Key;
             var request = ++_snapshotRequest;
             try
@@ -714,12 +714,14 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         var jobName = remote?.Request.JobName ?? currentJob?.JobName ?? "作业";
         var localOperation = remote is null ? _runtime?.Operations.FirstOrDefault(x => x.ItemId == currentJob?.ItemId) : null;
         var archiving = localOperation?.IsArchiving is true;
+        if (remote is { CanTerminate: false }) return;
         if (archiving && (_cancellingArchive is not null || localOperation!.Phase != "archiving")) return;
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             Title = archiving ? $"取消 {jobName} 的归档？" : $"终止 {jobName}？",
             Content = archiving ? "停止后续归档和清理，保留已有文件；可以稍后恢复归档。已完成的计算结果不变。"
+                : remote is not null ? "先保存终止请求。未提交时取消提交，已启动时仅在确认原作业仍活动后请求终止。若连接中断，请在「计算资源」重连原服务器。"
                 : "将向 Abaqus 发送 terminate，并等待求解进程安全退出。",
             PrimaryButtonText = archiving ? "取消归档" : "终止作业",
             CloseButtonText = "取消",
@@ -785,6 +787,12 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
 
     private static void ShowRemoteControlResult(RemoteJobOperationSnapshot updated, string requested)
     {
+        if (updated.Status == "cancelling")
+        {
+            App.Current.MainWindow.ShowFeedback("已记录终止请求",
+                $"{updated.Request.JobName} · {updated.Phase}", InfoBarSeverity.Informational);
+            return;
+        }
         App.Current.MainWindow.ShowFeedback(updated.IsTerminal ? "远端作业已结束" : requested,
             $"{updated.Request.JobName} · {updated.Error?.Message ?? updated.StatusDisplay}",
             updated.Status == "failed" ? InfoBarSeverity.Error : InfoBarSeverity.Informational);

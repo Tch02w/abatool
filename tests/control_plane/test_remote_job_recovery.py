@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -146,11 +147,148 @@ def test_offline_cancel_is_persisted_and_delivered_only_after_reconnect(tmp_path
         cancelled = api_request(runtime, f"/api/v1/remote-jobs/{operation_id}/control", method="POST",
                                 payload={"schemaVersion": 1, "action": "cancel"})
         assert cancelled[0] == 202 and remote.controls == 0
+        pending = view(runtime, operation_id)
+        assert pending["status"] == "cancelling" and "重连" in pending["phase"]
     with running_control_plane(tmp_path, **options) as runtime:
+        restored = view(runtime, operation_id)
+        assert restored["trackingState"] == "reconnecting" and restored["status"] == "cancelling"
+        assert "终止" in restored["phase"] and "重连" in restored["phase"]
+        assert not runtime.remote_job_manager.prepare_shutdown(reserve=False)["safeToStop"]
         remote.fail_probe = False
         _connect(runtime)
         wait_for(lambda: view(runtime, operation_id)["status"] == "cancelled")
         assert remote.controls == 1 and remote.starts == 1
+
+
+def test_rejected_cancellation_never_reaches_the_monitor(tmp_path, monkeypatch):
+    """Finish an active probe while the journal is trying to persist a cancellation."""
+    remote = RecoverableRemote()
+    probing, reply, sent = threading.Event(), threading.Event(), threading.Event()
+    original = remote.execute_powershell
+
+    def execute(script, *, timeout=30):
+        if "process_active=$active" in script:
+            probing.set()
+            assert reply.wait(8)
+        if "exit_code=[int]$process.ExitCode" in script:
+            sent.set()
+        return original(script, timeout=timeout)
+
+    monkeypatch.setattr(remote, "execute_powershell", execute)
+    with running_control_plane(tmp_path, remote_manager=remote) as runtime:
+        _connect(runtime)
+        oid = create(runtime, request_for(tmp_path / "case.inp"))
+        assert probing.wait(5)
+        manager = runtime.remote_job_manager
+        save = manager._journal.save
+        attempted = []
+
+        def reject(record):
+            if record["cancelRequested"]:
+                attempted.append(manager._operations[oid].cancel_event.is_set())
+                reply.set()
+                sent.wait(.5)
+                raise sqlite3.OperationalError("disk unavailable")
+            save(record)
+
+        monkeypatch.setattr(manager._journal, "save", reject)
+        try:
+            result = api_request(runtime, f"/api/v1/remote-jobs/{oid}/control", method="POST",
+                                 payload={"schemaVersion": 1, "action": "cancel"})
+        finally:
+            reply.set()
+        assert result[0] == 503
+        assert remote.controls == 0 and not sent.is_set()
+        assert attempted == [False]
+        assert view(runtime, oid)["status"] == "running"
+        wait_for(lambda: not view(runtime, oid)["persistenceWarning"])
+        remote.complete = True
+        wait_for(lambda: view(runtime, oid)["status"] == "succeeded")
+        assert remote.controls == 0
+
+
+def test_pending_cancel_is_idempotent_and_fences_pause_resume(tmp_path):
+    remote = RecoverableRemote()
+    with running_control_plane(tmp_path, remote_manager=remote) as runtime:
+        _connect(runtime)
+        oid = create(runtime, request_for(tmp_path / "case.inp"))
+        wait_for(lambda: remote.probes > 0)
+        manager = runtime.remote_job_manager
+        operation = manager._operations[oid]
+
+        def command_for(action):
+            return api_request(runtime, f"/api/v1/remote-jobs/{oid}/control", method="POST",
+                               payload={"schemaVersion": 1, "action": action})
+
+        accepted = command_for("cancel")
+        assert accepted[0] == 202 and operation.cancel_event.is_set()
+        for action in ("pause", "resume"):
+            response = command_for(action)
+            assert response[0] == 409 and json_response(response)["error"]["code"] == "REMOTE_JOB_CANCELLING"
+        with manager._lock:
+            version = operation.version
+            assert manager.control(oid, "cancel")["version"] == version
+        wait_for(lambda: view(runtime, oid)["status"] == "cancelled")
+        assert remote.controls == 1
+
+
+def test_cancel_waiting_job_finishes_before_workers_free_up(tmp_path):
+    remote = RecoverableRemote()
+    with running_control_plane(tmp_path, remote_manager=remote) as runtime:
+        _connect(runtime)
+        manager = runtime.remote_job_manager
+        gate = threading.Event()
+        busy = [manager._executor.submit(gate.wait, 10) for _ in range(2)]
+        try:
+            request = request_for(tmp_path / "case.inp")
+            oid = create(runtime, request)
+            assert view(runtime, oid)["status"] == "queued"
+            result = api_request(runtime, f"/api/v1/remote-jobs/{oid}/control", method="POST",
+                                 payload={"schemaVersion": 1, "action": "cancel"})
+            assert result[0] == 202 and json_response(result)["status"] == "cancelled"
+            assert not any(task.done() for task in busy)
+            assert oid not in manager._futures and create(runtime, request) == oid
+            assert manager.prepare_shutdown(reserve=False)["safeToStop"]
+        finally:
+            gate.set()
+        assert remote.controls == remote.starts == 0
+    with running_control_plane(tmp_path, remote_manager=remote) as runtime:
+        restored = view(runtime, oid)
+        assert restored["status"] == "cancelled" and not restored["workDirectory"]
+        assert remote.controls == remote.starts == 0
+
+
+def test_delayed_pause_reply_cannot_revive_a_cancelling_job(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    remote = RecoverableRemote()
+    with running_control_plane(tmp_path, remote_manager=remote) as runtime:
+        _connect(runtime)
+        oid = create(runtime, request_for(tmp_path / "case.inp"))
+        wait_for(lambda: remote.probes > 0)
+        manager = runtime.remote_job_manager
+        entered, release = threading.Event(), threading.Event()
+        original = manager._execute_control
+
+        def delayed(operation, action):
+            if action == "pause":
+                entered.set()
+                assert release.wait(8)
+            else:
+                original(operation, action)
+
+        monkeypatch.setattr(manager, "_execute_control", delayed)
+        with ThreadPoolExecutor(1) as pool:
+            pause = pool.submit(manager.control, oid, "pause")
+            try:
+                assert entered.wait(5)
+                assert manager.control(oid, "cancel")["status"] == "cancelling"
+            finally:
+                release.set()
+            state = pause.result(timeout=5)
+            assert not state["paused"] and state["status"] == "cancelling" and state["phase"] != "已暂停"
+        wait_for(lambda: view(runtime, oid)["status"] == "cancelled")
+        assert remote.controls == 1
 
 
 def test_unreadable_probe_keeps_job_active_and_defers_controls(tmp_path):

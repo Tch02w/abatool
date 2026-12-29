@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 轮询回归与接续点
+
+2026-12-30，F004、F005、F010。主套件从 cc4e485 启动，项目解释器运行 `-m pytest tests --ignore=tests/common/test_workbench_check.py --ignore=tests/submitter/test_native_window_startup.py --tb=short --durations=18 -q`。临时目录、输出及 basetemp 均在 G 盘项目 GPTWork。两组单列的 Windows 测试在修正安装验收器后另跑。[分项结果及 XML 路径](../../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。
+
+复现可运行 `tests/winui_host/test_queue_poll_api.py`。服务端开始传递 `after_revision` 或 `log_for` 后，两个测试观察函数仍按旧签名接收请求，触发 TypeError，导致 3 个本机锁场景与 1 个远程记录写入场景没有走到显式读取。观察函数现仅检查 `wait`，原样传递其余选项给真实实现。连同 `tests/winui_host/test_shutdown_api.py` 共 25 项复测通过。保留原超时、锁竞争时序及断言，无生产轮询代码变更。
+
+本轮构建、自检、升级和回归会话均结束，隔离自检前后台已退出，无需重启历史任务。下一步用独立、无 Python 或 .NET SDK 的 Windows x64 设备复核目录版和安装版，记录主机环境及自检结果。仍需混合 DPI、系统实际注销或重启、物理网络长时 SSH 与中断恢复、有设备或多进程证据的 GPU/MPI 工程、正式标识和签名验收。保留 PySide6 兼容入口。
+
 ## 随包运行库来源
 
 2026-12-30。F026 旧自检清理了开发环境变量，但未检查进程实际加载的运行库。现按[发布自检约定](../../05-development/RELEASE.md#随包自检)核对两进程模块，安装后验收还会拒绝缺项、数量不符和布尔值冒充整数。通过同名外部模块、只有兼容库、缺失扩展等反例覆盖误判。
@@ -8,7 +16,9 @@
 
 目录包 cc4e485 在中文和方括号路径完成两种自检。首轮升级的八页检查也通过，安装验收器随后误判失败。复现入口为 `packaging/verify_installer.py` 的 `--check-desktop`。安装器返回的文件表有 1,705 个文件，含清单本身。启动报告单独记录清单摘要，仅对表内 1,704 个文件计数。现在直接按 `verified_bundle` 的原始清单比较。新增回归使用真实清单解析器，要求错误的 1,705 口径被拒绝。
 
-首轮完整现场保留在 `GPTWork/installer-lifecycle-9215c2eac50c/verification.json`。核对实际路径、标识、注册、摘要并使用修订的验收器复核报告后，仅卸载该轮独立测试标识，保留 15 份用户数据和额外文件，见同目录 `owned-uninstall.json`。更新后的 Windows 专项 12 项通过，见 `GPTWork/runtime-origin-1230/fixed-extra/result.xml`。下一步复用未改动的两份测试包重跑完整升级及卸载，独立无开发工具电脑仍待验。
+首轮完整现场保留在 `GPTWork/installer-lifecycle-9215c2eac50c/verification.json`。核对实际路径、标识、注册、摘要并使用修订的验收器复核报告后，仅卸载该轮独立测试标识，保留 15 份用户数据和额外文件，见同目录 `owned-uninstall.json`。更新后的 Windows 专项 12 项通过，见 `GPTWork/runtime-origin-1230/fixed-extra/result.xml`。
+
+4628950 使用原测试包重跑，见[九项升级与卸载结果](../../05-development/INSTALLATION.md#开发机候选包-cc4e485)和[目录版与安装版的自检记录](../../06-testing/VALIDATION.md#cc4e485-随包运行库来源)。所有自检前后台均已退出，两轮测试注册均已移除。开发期脚本已按原摘要归档到 `GPTWork/Temp/runtime-origin-1230-tools`。
 
 ## 远端长日志结束确认
 

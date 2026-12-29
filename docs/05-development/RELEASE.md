@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 cc4e485
+
+2026-12-30。使用项目解释器从干净提交 `cc4e4853c19ff7ed47a95e6f3a60ccde5aaead43` 运行 `packaging/build_release.py --no-restore`。免安装版在 `GPTWork/release-win-x64-624b6a001f72/AbaqusTools`，清单 SHA-256 为 `6795f07a88f5d83619175ebbe5a76de5dd3eced07ae6df25d2593ffa95d813f1`，逐一核对 1,704 个文件及 4 个提取脚本，见 `GPTWork/runtime-origin-1230/rt-files.json`。目录版和安装版均完成[实际运行库核对](../06-testing/VALIDATION.md#cc4e485-随包运行库来源)。后续 4628950 修订了[外部验收器](INSTALLATION.md#开发机候选包-cc4e485)、测试及文档，复测使用同一批二进制。
+
 ## 开发机候选包 ac616eb
 
 2026-12-30。使用项目解释器从干净提交 `ac616ebcee8a43aaddef57048fe4dacbf87e7214` 执行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-26162c33fe7c/AbaqusTools`。清单 SHA-256 为 `ab18c69bdf3cafb5cc86663a63d2fd81b51a2247b8b1543b5a15b05a5a058996`。逐项核对 1,704 个文件的名称、大小和 SHA-256，另核对 4 个提取脚本与源码一致。回执为 `GPTWork/remote-evidence-1230/ev-files.json`。见[原生远端日志复核](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和[安装检查](INSTALLATION.md#开发机候选包-ac616eb)。

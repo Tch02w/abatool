@@ -238,7 +238,7 @@ F022 未确认数值的检查点通过 `WorkbenchNumberBox.EditingText` 读取�
 
 F021 的根目录与对比组补索引由 `modules/control_plane/results.py` 的 `index_scope_directories`、`modules/control_plane/result_indexing.py` 的 `ResultIndexOperationManager.create_batch` 和 `modules/postprocessor/result_index.py` 的 `build_result_index` 实现。协议与优先级、取消和原子发布的回归见 `tests/control_plane/test_result_index_batches.py`。[操作说明](../repowiki/postprocessor.md#一次补齐多个批次的结果索引)
 
-F004/F005 的后台观测由 `LocalQueueRuntimeManager.snapshot`、`JobQueueService.snapshot` 和 `ControlPlaneHost` 处理。队列写入期间，WinUI 可延后本轮本机观察。`tests/winui_host/test_queue_poll_api.py` 与 `tests/winui_host/Program.cs` 的 `--queue-poll-api` 核对两类锁及再次竞争。严格读取和首次确认的自动快照都必须立即反映已提交状态。[界面行为](UI_INTERACTION.md) · [接口约定](../api-contract.md)
+F004/F005 的后台观测由 `LocalQueueRuntimeManager.snapshot`、`JobQueueService.snapshot` 和 `ControlPlaneHost` 处理。队列写入期间，WinUI 可延后本轮本机观察。`tests/winui_host/test_queue_poll_api.py` 与 `tests/winui_host/Program.cs` 的 `--queue-poll-api` 核对两类锁及再次竞争。严格读取和首次确认的自动快照都必须立即反映已提交状态。[界面行为](UI_INTERACTION.md) · [接口约定](../api-contract.md) 这两处轮询检查只观察 `wait`，其余参数按原值传递，覆盖队列修订号和运行日志范围的兼容性。见[轮询复测](../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。
 
 F001/F004 的后台初始化、调度记录和操作历史分别位于 `modules/control_plane/server.py` 的 `ControlPlaneRuntime`、`modules/submitter/scheduler_repository.py` 的 `SQLiteSchedulerRepository` 和 `modules/control_plane/operation_journal.py` 的 `OperationJournal._publish_first_record`。首次保存将建表和第一条记录一并发布。`tests/control_plane/test_operation_journal.py` 涵盖空预览、现有库、并发、外部同名文件、写入失败重试和重开。调度和启动失败的恢复见 `tests/submitter/test_scheduler_repository.py`、`tests/control_plane/test_api.py`。[存储和恢复约定](LOCAL_SCHEDULING.md#已有调度库首次建库和后台启动失败)
 

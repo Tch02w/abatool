@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-30 [TASK-002 随包运行库来源](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)已核对目录包，安装验收器计数修正后待升级复验。
+2026-12-30 [TASK-002 轮询回归与接续点](ACTIVE_TASKS/TASK-002-migration.md#轮询回归与接续点)完成主套件、Windows 专项和失败用例复测。[分项记录](../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。
+
+2026-12-30 [TASK-002 随包运行库来源](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)在开发机[目录版及安装版](../06-testing/VALIDATION.md#cc4e485-随包运行库来源)均核对通过。独立净机环境待验。
 
 2026-12-30 [TASK-002 远端长日志结束确认](ACTIVE_TASKS/TASK-002-migration.md#远端长日志结束确认)在 ac616eb 通过[WinUI 与回环 SSH 连续写入、错误复核](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和独立标识安装升级，现场远端长时运行待验。
 

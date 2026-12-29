@@ -35,10 +35,10 @@ def test_native_poll_defers_on_either_lock_then_reads_committed_failure(
         confirmed, next_locked, deferred_again = threading.Event(), threading.Event(), threading.Event()
         snapshot = runtime.local_queue_runtime.snapshot
 
-        def observe_request(*, wait=True):
+        def observe_request(*, wait=True, **options):
             if wait:
                 strict_read.set()
-            result = snapshot(wait=wait)
+            result = snapshot(wait=wait, **options)
             if wait and next_owner:
                 # Hold the confirmed HTTP response until the next writer has the other lock.
                 confirmed.set()
@@ -81,10 +81,10 @@ def test_overview_poll_reads_local_while_remote_journal_is_saving(tmp_path, monk
             assert release.wait(30)
             return save(record)
 
-        def observe_request(*, active_only=False, wait=True):
+        def observe_request(*, wait=True, **options):
             if wait:
                 strict_read.set()
-            return snapshot(active_only=active_only, wait=wait)
+            return snapshot(wait=wait, **options)
 
         monkeypatch.setattr(manager._journal, "save", hold_write)
         monkeypatch.setattr(manager, "list_snapshots", observe_request)

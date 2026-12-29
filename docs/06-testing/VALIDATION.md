@@ -1,5 +1,28 @@
 # 验收记录与已知缺口
 
+## 2026-12-30 迁移回归与轮询复测
+
+主套件、Windows 专项与轮询复测按 XML 中的类名和用例名核对。共 2,255 个不同测试及 13 个子检查在本轮取得通过记录，无跳过。主套件首轮有 4 项失败，修复测试辅助函数后定向复测，未将复测重复计入总数。没有改动应用的轮询逻辑或等待时间。
+
+| 范围 | 结果 | 回执 |
+|---|---|---|
+| 项目 `tests`，分开执行下列 Windows 专项 | 2,239 通过、4 失败，另 13 个子检查通过，824.67 秒 | `GPTWork/runtime-1230-suite/suite.xml` |
+| Windows PowerShell 自检及原生 Qt 回退窗口 | 12 通过，7.74 秒 | `GPTWork/runtime-origin-1230/fixed-extra/result.xml` |
+| 修正后重跑队列轮询及关闭接口 | 25 通过，含首轮 4 个失败用例，43.76 秒 | `GPTWork/runtime-origin-1230/poll/result.xml` |
+
+主套件中 955 项针对后处理，含 42 项输出自选和 36 项与旧版提取参数对照。另有控制面 714 项、提交器 374 项、公共模块 96 项、WinUI 界面约定 69 项、原生宿主 34 项及结果客户端 1 项。工程实测范围另见[原生自选和数值对照](#503e2a6-作业概览与自选输出)与[多节点刷新](#14da635-多节点定位与三屏刷新)。
+
+## cc4e485 随包运行库来源
+
+2026-12-30 在 Windows 10 开发机使用 Windows PowerShell 5.1 x64，工作目录为 `GPTWork/runtime-origin-1230/中文 [A+B]`。两次报告均为 `passed`，1,704 个文件的总数和清单摘要匹配。
+
+| 模式 | 结果 | 工作目录下的回执 |
+|---|---|---|
+| `-FilesOnly` | 0.98 秒。无进程号、页面或运行库记录 | `workbench-check-d4c52f1e5ed3445da4236e6aa7750a45/report.json` |
+| 完整启动 | 22.61 秒。七项依赖、八页控件、运行库来源、前后台关闭及描述文件清理均通过 | `workbench-check-99bf44692157404bb94040c2d5c3c68c/report.json` |
+
+[升级后的安装版](../05-development/INSTALLATION.md#开发机候选包-cc4e485)在 `GPTWork/installer-lifecycle-998a8129db5b/workbench-check-bba6d2a7c3684ae3a88ecf67a1b1b179/report.json` 记录相同结论。两份完整报告均核实了随包 CoreCLR、WinUI XAML、Python 运行库和当时已加载的 27 个 Python 扩展。这个数量随业务路径变化。运行库检查没有调用 Abaqus，`cleanMachine=not-assessed`，未证明独立净机兼容。
+
 ## ac616eb 远端长日志结束复核
 
 2026-12-30。使用[干净候选包](../05-development/RELEASE.md#开发机候选包-ac616eb)和随包控制面，在隔离 Windows 桌面依次打开八个页面。SSH、SFTP 和 Windows PowerShell 实际执行，连接指向固定指纹的本机回环端点，测试启动器模拟作业。未连接用户服务器，未启动 Abaqus 求解，未读写原始模型。

@@ -1,8 +1,12 @@
 # 当前状态与接续点
 
+## 2026-12-30 迁移回归
+
+[主套件和 Windows 专项](../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)共 2,255 个不同用例和 13 个子检查取得通过记录，含 4 项修复测试观察函数后复验的队列轮询场景。[复现步骤和后续现场验收](ACTIVE_TASKS/TASK-002-migration.md#轮询回归与接续点)。
+
 ## 随包运行库来源
 
-[随包检查](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)已通过目录包实测。安装验收器已修复清单计数误判，待全流程复验。
+[目录版与安装版](../06-testing/VALIDATION.md#cc4e485-随包运行库来源)已核对实际加载的 .NET、WinUI、Python 和 27 个扩展。4628950 修复验收器的清单计数误判后，[安装升级九项通过](../05-development/INSTALLATION.md#开发机候选包-cc4e485)。[首次失败及恢复](ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)。独立净机仍待验。
 
 ## 远端结束复核
 

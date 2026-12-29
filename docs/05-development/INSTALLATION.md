@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 cc4e485
+
+由[目录版](RELEASE.md#开发机候选包-cc4e485)生成未签名候选包 `GPTWork/installer-win-x64-c9211cfcfc70/AbaqusTools-0.1.0-win-x64-setup.exe`，127,381,046 字节，SHA-256 为 `113ab7970a3a367a4deb7ac3610ebc845fd3017915dad368682c4c41df63dcb0`。正式标识未安装、未发布。
+
+2026-12-30 使用独立标识从 ac616eb 升级至 cc4e485。输入为 `GPTWork/installer-win-x64-4e013701166a` 和 `GPTWork/installer-win-x64-9c98d55bb425` 的构建报告、测试宿主及 `--check-desktop`。首次验收器对清单文件多计一项，见[复现与清理](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#随包运行库来源)。修订验收器 4628950 用同一对安装包重跑，目录和联接点保护、首次安装、运行中保护、升级、后台启停、八页和运行库来源、卸载及用户数据保留共九项通过。升级前 2 份、卸载前 15 份文件摘要一致，未残留测试标识或进程。见 `GPTWork/installer-lifecycle-998a8129db5b/verification.json`。
+
 ## 开发机候选包 ac616eb
 
 从[目录版](RELEASE.md#开发机候选包-ac616eb)生成未签名候选安装包 `GPTWork/installer-win-x64-e95ab7cff065/AbaqusTools-0.1.0-win-x64-setup.exe`，127,377,606 字节，SHA-256 为 `200cf44d5cfd743e881d246a0efa930a03d4073992e4583fbe66537aa5de9051`。正式标识未安装、未发布。

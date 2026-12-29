@@ -2,7 +2,7 @@
 
 ## 概览按作业读取日志
 
-[回归和测量](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览日志接续点)已完成，待干净包验证选区、切换和安装升级。
+503e2a6 已通过[作业切换和选区、两轮变量自选及 148 个值的独立核对](../06-testing/VALIDATION.md#503e2a6-作业概览与自选输出)与[独立标识安装升级](../05-development/INSTALLATION.md#开发机候选包-503e2a6)。一轮复用数值，另一轮新增 U1、RF1 并重新生成数值。[回归和现场待验项](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览日志接续点)。
 
 ## 资源节点定位与局部刷新
 

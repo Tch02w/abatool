@@ -1,6 +1,6 @@
 # 任务索引
 
-[TASK-004 概览日志](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览日志接续点) · 已完成范围读取与旧活动记录修复，待候选包验收。
+2026-12-30 [TASK-004 概览日志](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览日志接续点)在 503e2a6 通过[原生切换、选区与两轮自选输出](../06-testing/VALIDATION.md#503e2a6-作业概览与自选输出)和独立标识的九项安装检查，现场长时运行待验。
 
 2026-12-30 [TASK-004 资源节点定位与局部刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#多节点接续点)在 14da635 通过[首末行定位、双向选择、同 DPI 三屏刷新](../06-testing/VALIDATION.md#14da635-多节点定位与三屏刷新)和九项安装检查，混合 DPI 仍待验证。
 

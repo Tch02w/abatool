@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 503e2a6
+
+2026-12-30。使用项目解释器从干净提交 `503e2a66f221dcf95ccc781901e97ce100856d87` 执行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-8d77bb068504/AbaqusTools`。清单 SHA-256 为 `dca3815a3d76af3d235f7e84a245fe025350ddbba2160349b83f16962feef68e`。逐项核对 1,704 个文件的名称、大小和 SHA-256，另核对 4 个提取脚本与源码一致。回执为 `GPTWork/log-tail-1230/lg-files.json`。见[原生交互与自选输出](../06-testing/VALIDATION.md#503e2a6-作业概览与自选输出)和[安装检查](INSTALLATION.md#开发机候选包-503e2a6)。
+
 ## 开发机候选包 14da635
 
 2026-12-30。从干净提交 `14da6353a8639266c766c5c285da996257d1a15b` 使用项目解释器执行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-ea76ebeca8d5/AbaqusTools`。清单 SHA-256 为 `b375fa69d589a13ad1fd12b502e5e97a285e983472fbf75071968bb3263ff009`。1,704 个文件的名称、大小、摘要均与清单一致，四个 Abaqus 脚本与源码一致。回执位于 `GPTWork/resource-grid-1230/pg-files.json`。见[多节点原生窗口](../06-testing/VALIDATION.md#14da635-多节点定位与三屏刷新)和[安装与升级](INSTALLATION.md#开发机候选包-14da635)。

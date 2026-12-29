@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -240,7 +240,9 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
             with timed("renderWorker"):
                 render(path, stream)
             check()
-            yield stream.finish()
+            with timed("gifDrain") if stream.future is not None else nullcontext():
+                prepared = stream.finish()
+            yield prepared
         return
 
     with TemporaryDirectory(dir=config["output_dir"], prefix=".draw-") as raw:
@@ -278,6 +280,7 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
                     future.result()
             check()
             log(f"单模型并行绘图 · 两路绘图实际用时 {perf_counter() - start:.2f} 秒")
-            prepared = _join_streams(streams)
+            with timed("gifDrain") if streams[0].future is not None else nullcontext():
+                prepared = _join_streams(streams)
             _collect(config, plan, jobs, check)
             yield prepared

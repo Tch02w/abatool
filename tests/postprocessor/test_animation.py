@@ -5,9 +5,25 @@ from PIL import Image
 
 from modules.postprocessor.postprocess import finalize_render_output
 from modules.postprocessor.postprocess_core import (
+    _same_gif_frame,
     build_gifs,
     build_transparent_backgrounds,
 )
+
+
+def test_banded_palette_compare_checks_rgb_and_transparency_in_last_row():
+    with Image.new("P", (3, 513), 0) as first, Image.new("P", (3, 513), 1) as second:
+        first.putpalette([10, 20, 30, 50, 60, 70])
+        second.putpalette([50, 60, 70, 10, 20, 30])
+        assert _same_gif_frame(first, second)
+        second.putpixel((2, 512), 0)
+        assert not _same_gif_frame(first, second)
+        first.putpixel((2, 512), 1)
+        assert _same_gif_frame(first, second)
+        second.info["transparency"] = 0
+        assert not _same_gif_frame(first, second)
+        first.info["transparency"] = 1
+        assert _same_gif_frame(first, second)
 
 
 def test_build_gif_contains_every_rendered_frame(tmp_path: Path) -> None:

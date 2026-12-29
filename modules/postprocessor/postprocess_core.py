@@ -17,7 +17,7 @@ from PIL import GifImagePlugin, Image, ImageChops
 from .config import save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, timing
-from .image_tasks import image_worker_limit, map_images, no_check, transparent_png
+from .image_tasks import GIF_COMPARE_ROWS, image_worker_limit, map_images, no_check, transparent_png
 from .load_sharing import directional_rows, sharing_warning
 from .render_integrity import (
     MANIFEST,
@@ -128,8 +128,18 @@ def _same_gif_frame(previous: Image.Image, current: Image.Image) -> bool:
         and previous.info.get("transparency") == current.info.get("transparency")
     ):
         return ImageChops.difference(previous, current).getbbox() is None
-    with previous.convert("RGBA") as left, current.convert("RGBA") as right:
-        return ImageChops.difference(left, right).getbbox(alpha_only=False) is None
+    # Palette indices alone do not determine the displayed colours. Keep
+    # conversion and the RGBA difference bounded even for wide CAE exports.
+    for top in range(0, previous.height, GIF_COMPARE_ROWS):
+        box = (0, top, previous.width, min(top + GIF_COMPARE_ROWS, previous.height))
+        with (
+            previous.crop(box) as a, current.crop(box) as b,
+            a.convert("RGBA") as left, b.convert("RGBA") as right,
+            ImageChops.difference(left, right) as delta,
+        ):
+            if delta.getbbox(alpha_only=False) is not None:
+                return False
+    return True
 
 
 def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> int:

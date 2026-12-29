@@ -18,6 +18,7 @@ import psutil
 
 from .gif_playback import Playback
 from .image_preparation import ImagePreparation
+from .image_tasks import GIF_COMPARE_ROWS
 from .postprocess_core import _write_gif
 from .render_integrity import FIELD_SETS, image_plan, verified_png
 
@@ -40,21 +41,31 @@ class PendingAnimations:
     preparation: ImagePreparation | None = None
 
 
-# One sequential encoder per admitted CAE process. Never block a renderer
-# waiting for space, even when users raise the Abaqus parallelism limit.
+# Never block a renderer waiting for space. A pair of large exports can
+# share one encoder, with separate bounded queues of frame numbers.
+_MAX_BYTES = 256 << 20
 _lock = threading.Lock()
 _reserved = 0
 _slots = threading.BoundedSemaphore(min(4, (os.process_cpu_count() or 1) // 2))
 _assist_slots = threading.BoundedSemaphore(min(2, (os.process_cpu_count() or 1) // 4))
 
 
+def _encoder_bytes(size):
+    width, height = size
+    full = (16 << 20) + 32 * width * height
+    # Only credit one of the three banded RGBA buffers. Keep the original
+    # allowance for smaller images and the full estimate for verification.
+    saved = 4 * width * max(0, height - GIF_COMPARE_ROWS)
+    return min(full, max(_MAX_BYTES // 2, full - saved))
+
+
 @contextmanager
 def _reserve(size, *, assist=False, parallelism=1):
     global _reserved
     slots = _assist_slots if assist else _slots
-    needed = (16 << 20) + 32 * size[0] * size[1]
+    needed = (16 << 20) + 32 * size[0] * size[1] if assist else _encoder_bytes(size)
     try:
-        budget = min(256 << 20, psutil.virtual_memory().available // 8)
+        budget = min(_MAX_BYTES, psutil.virtual_memory().available // 8)
     except (OSError, psutil.Error):
         budget = 0
     if assist:
@@ -232,25 +243,41 @@ def stream_animation_batch(requests, check, *, parallelism):
     """Reserve all encoders of one model before admitting optional GIF checks."""
     streams = [FrameStream(config, check, log) for config, log in requests]
     sizes = [_stream_size(stream) for stream in streams]
+    if not sizes or None in sizes:
+        yield streams
+        return
+    shared = (
+        len(sizes) == 2 and sizes[0] == sizes[1]
+        and _MAX_BYTES // 2 < _encoder_bytes(sizes[0]) <= _MAX_BYTES
+    )
+    reservations = sizes[:1] if shared else sizes
     with ExitStack() as stack:
         # The finalizer can only consume a complete set. If one half cannot
         # stream, free any earlier reservations before the renderer starts.
-        for size in sizes:
-            if size is None or not stack.enter_context(_reserve(size)):
+        for size in reservations:
+            if not stack.enter_context(_reserve(size)):
                 stack.close()
+                streams[0].log("提前编码名额或内存不足，绘图结束后再编码 GIF")
                 yield streams
                 return
 
+        if shared:
+            streams[0].log("两路 CAE 并行绘图，共用 1 个 GIF 编码线程")
+        stages = [
+            stack.enter_context(TemporaryDirectory(dir=s.config["output_dir"], prefix=".gif-work-"))
+            for s in streams
+        ]
+        pool = stack.enter_context(
+            ThreadPoolExecutor(len(reservations), thread_name_prefix="render-gif")
+        )
         # Each assistant already sees every reserved encoder in _reserved.
         # Protect capacity only for other processes still to be admitted.
         pending = max(0, parallelism - len(streams))
-        for stream, size in zip(streams, sizes, strict=True):
-            stage = stack.enter_context(
-                TemporaryDirectory(dir=stream.config["output_dir"], prefix=".gif-work-")
-            )
-            pool = stack.enter_context(ThreadPoolExecutor(1, thread_name_prefix="render-gif"))
-            stream.future = pool.submit(stream.encode, Path(stage), size, pending + 1)
+        # Signal every consumer before joining the pool or deleting any stage.
+        # _join_streams finishes them in submission order, also for a shared worker.
+        for stream, size, stage in zip(streams, sizes, stages, strict=True):
             stack.callback(stream.aborted.set)
+            stream.future = pool.submit(stream.encode, Path(stage), size, pending + 1)
         yield streams
 
 

@@ -67,6 +67,8 @@ F021 沿用 v1 筛选条件、排序、游标、统计和错误语义。查询�
 
 ## 后处理运行中调整并行上限
 
+提取与渲染阶段中，`parallelism.stages[].activeTasks` 显示当前任务数，`taskMs` 累计同名任务的毫秒数。`gifDrain` 记录绘图结束后等待提前编码线程返回的时间，包含提前编码回退的情况。`finalizeWait` 仅在争用本批整理锁时记录，独立于 `derive`、`numericFinalize` 和 `renderFinalize` 的实际工作时间。未执行的项可缺省。多模型可重叠，累计值不可直接相加推算整批用时。渲染清单中的同名 `processing_ms.gifDrain` 仍只描述本成员成功采用的提前编码。调低上限的提示优先，其次 `waitReason` 依次提示整理排队、GIF 收尾、图像整理和数据表整理。
+
 结构读取或提取操作详情新增 `parallelism`。分组取当前运行子操作的 ID。示例请求如下。
 
 ```http

@@ -545,3 +545,61 @@ def test_second_encoder_declined_frees_first_slot_before_render(tmp_path, monkey
         with gif_stream._reserve((20, 10)) as granted:
             assert granted
     assert not list(tmp_path.rglob(".gif-work-*"))
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "budget", "encoders"),
+    [(3840, 2160, 256, 1), (2560, 1440, 256, 2), (3840, 2160, 192, 0), (4096, 4096, 256, 0)],
+)
+def test_large_pair_admission_and_finish(tmp_path, monkeypatch, width, height, budget, encoders):
+    monkeypatch.setattr(
+        gif_stream.psutil, "virtual_memory", lambda: SimpleNamespace(available=budget << 23)
+    )
+    configs = [inputs(tmp_path / str(n)) for n in range(2)]
+    for cfg in configs:
+        cfg["settings"].update(image_width=width, image_height=height)
+    starts = [threading.Event(), threading.Event()]
+    threads = set()
+
+    def consume(self, stage, size, helper):
+        assert not helper and stage.is_dir()
+        threads.add(threading.current_thread())
+        starts[configs.index(self.config)].set()
+        assert self._next() == (FIELD, 1, 3)
+        assert self._next() is None
+        return gif_stream.PendingAnimations()
+
+    monkeypatch.setattr(gif_stream.FrameStream, "_encode_fields", consume)
+    with gif_stream.stream_animation_batch(
+        [(cfg, print) for cfg in configs], lambda: None, parallelism=2
+    ) as pair:
+        assert gif_stream._reserved == encoders * gif_stream._encoder_bytes((width, height))
+        assert gif_stream._reserved <= budget << 20
+        if encoders:
+            for event in starts[:encoders]:
+                assert event.wait(5)
+            assert starts[1].is_set() == (encoders == 2)
+            for stream in reversed(pair):
+                send(stream, numbers=(1,))
+            assert all(stream.finish() for stream in pair)
+            assert len(threads) == encoders
+        else:
+            assert all(stream.future is None for stream in pair)
+    assert gif_stream._reserved == 0
+    assert not list(tmp_path.rglob(".gif-work-*"))
+
+
+def test_shared_encoder_exits_on_full_queue_and_cancel(tmp_path):
+    configs = [inputs(tmp_path / str(n)) for n in range(2)]
+    for cfg in configs:
+        cfg["settings"].update(image_width=3840, image_height=2160)
+    with pytest.raises(ProcessCancelled), gif_stream.stream_animation_batch(
+        [(cfg, print) for cfg in configs], lambda: None, parallelism=2
+    ) as pair:
+        for _ in range(257):
+            send(pair[1], numbers=(1,))
+        assert pair[1].aborted.is_set()
+        raise ProcessCancelled("cancel while second stream queued")
+    assert all(s.future.done() for s in pair)
+    assert gif_stream._reserved == 0
+    assert not list(tmp_path.rglob(".gif-work-*"))

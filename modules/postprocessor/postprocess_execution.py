@@ -13,7 +13,7 @@ import re
 import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -462,6 +462,20 @@ def execute_postprocess_plan(
     }
 
 
+@contextmanager
+def _finalize_slot(lock, check_cancelled, timed):
+    """Only measure contention, and let a stopped batch leave the queue."""
+    if not lock.acquire(blocking=False):
+        with timed("finalizeWait"):
+            while not lock.acquire(timeout=0.1):
+                check_cancelled()
+    try:
+        check_cancelled()
+        yield
+    finally:
+        lock.release()
+
+
 def _execute_group(
     plan: PostprocessPlan,
     group: PostprocessGroup,
@@ -694,7 +708,7 @@ def _execute_group(
                 write_worker_request(work / "job_config.json", job)
                 run_numeric(work / "job_config.json")
                 check_cancelled()
-                with finalizer_lock, timed("derive"):
+                with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("derive"):
                     if skip_sections:
                         finalize_engineering_tables(work, job, scan)
                     else:
@@ -705,7 +719,7 @@ def _execute_group(
                 write_selected(config.parent, payload, scan, work)
 
         def finalize(folder):
-            with finalizer_lock, timed("numericFinalize"):
+            with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("numericFinalize"):
                 if selective_data:
                     finalize_selected(folder)
                 else:
@@ -767,7 +781,7 @@ def _execute_group(
             ) as prepared_gifs:
                 check_cancelled()
                 require_odb_identity(Path(path), source)
-                with finalizer_lock, timed("renderFinalize"):
+                with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("renderFinalize"):
                     return finalize_render_output(
                         output_dir, int(settings.get("animation_fps", 5)), render_config=request,
                         check_cancelled=check_cancelled, log=lambda text: tagged(path, text),

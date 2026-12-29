@@ -189,9 +189,18 @@ class ParallelActivity:
             stages = [*self._history, self._summary(now)] if self._phase else []
             last = stages[-1] if stages else {}
             active, waiting = last.get("active", 0), last.get("waiting", 0)
+            tasks = last.get("activeTasks", {})
             reason = ""
             if max(active, len(self._roots)) > self._limit:
                 reason = "已调低上限，等待在途任务自然结束"
+            elif tasks.get("finalizeWait"):
+                reason = f"{tasks['finalizeWait']} 个模型等待整理结果"
+            elif tasks.get("gifDrain"):
+                reason = "正在完成 GIF 编码"
+            elif tasks.get("renderFinalize"):
+                reason = "正在校验并整理图像"
+            elif tasks.get("numericFinalize") or tasks.get("derive"):
+                reason = "正在整理数据表"
             elif waiting and active >= self._limit:
                 reason = "已达并发上限"
             elif waiting:

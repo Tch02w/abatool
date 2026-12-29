@@ -11,6 +11,8 @@ from pathlib import Path
 import psutil
 from PIL import Image, ImageChops
 
+GIF_COMPARE_ROWS = 256
+
 
 def no_check() -> None:
     """Standalone exporters have no batch controller."""

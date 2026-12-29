@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F001 [多屏窗口恢复](UI_INTERACTION.md#多屏窗口恢复)由 `winui/AbaqusTools.WinUI/MainWindow.Closing.cs` 的 `RestoreWindowState`、`ApplyRestoredBounds` 选屏和定位。`winui/AbaqusTools.WinUI/MainWindow.xaml.cs` 的 `UpdateWindowSizeLimits` 重新测量下限。`winui/AbaqusTools.WinUI/Services/WindowLayoutConstraints.cs` 的 `FitToWorkArea` 与 `tests/winui_layout/Program.cs` 的 `VerifyRestoredBounds` 分别负责边界计算和回归。
+
 F016、F017、F022 [快速读取的进程复用与求解状态](POSTPROCESSING.md#快速读取的进程复用与求解状态)由 `modules/postprocessor/runner.py` 的 `_scan_selected_paths_parallel`、`analysis_warning` 与 `modules/postprocessor/scan_sessions.py` 的 `ScanSessions` 处理。Abaqus 入口见 `modules/postprocessor/abaqus_scripts/scan_odb.py` 的 `serve` 和同目录 `scan_odb_core.py` 的 `inspect_odb`。扫描建议见 `modules/postprocessor/postprocess_execution.py` 的 `suggested_job_from_scan`。WinUI 见 `winui/AbaqusTools.WinUI/Services/OdbPostprocessContracts.cs`、`winui/AbaqusTools.WinUI/Models/OdbFileRow.cs`、`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs` 的 `UpdateOdbNode`。测试见 `tests/postprocessor/test_scan_sessions.py`、`tests/postprocessor/test_structure_catalog.py`、`tests/winui_postprocess/Program.cs`。
 
 F021 PySide 兼容入口的目录变更信号见 `modules/postprocessor/postprocessor_page.py` 的 `_schedule_result_root_changed`、`_emit_result_root_changed`。回归见 `tests/postprocessor/test_enhancements.py` 的 `test_embedded_page_propagates_programmatic_folder_changes` 和 `test_embedded_page_source_route_emits_once_without_debounce_duplicate`。

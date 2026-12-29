@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
+using PixelRect = AbaqusTools.WinUI.Services.WindowLayoutConstraints.PixelRect;
 
 namespace AbaqusTools.WinUI;
 
@@ -28,17 +29,33 @@ public sealed partial class MainWindow
     private void RestoreWindowState()
     {
         var saved = App.Current.Session.State.Window;
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)?.WorkArea;
-        if (area is { } bounds)
+        var display = (long)saved.X + saved.Width > int.MaxValue || (long)saved.Y + saved.Height > int.MaxValue
+            ? DisplayArea.Primary
+            : DisplayArea.GetFromRect(new RectInt32(saved.X, saved.Y, saved.Width, saved.Height),
+                DisplayAreaFallback.Nearest);
+        if (display?.WorkArea is { Width: > 0, Height: > 0 } work)
         {
-            var width = Math.Clamp(saved.Width, 1, bounds.Width);
-            var height = Math.Clamp(saved.Height, 1, bounds.Height);
-            AppWindow.MoveAndResize(new RectInt32(Math.Clamp(saved.X, bounds.X, bounds.X + bounds.Width - width),
-                Math.Clamp(saved.Y, bounds.Y, bounds.Y + bounds.Height - height), width, height));
+            var draft = new PixelRect(saved.X, saved.Y, saved.Width, saved.Height);
+            ApplyRestoredBounds(draft, work);
+            // The HWND now reports the destination DPI. Refit from the original draft
+            // if the new minimum or Windows' automatic DPI adjustment changed the bounds.
             UpdateWindowSizeLimits();
+            ApplyRestoredBounds(draft, work);
         }
         RememberRestoredWindowBounds();
         if (saved.Maximized && AppWindow.Presenter is OverlappedPresenter presenter) presenter.Maximize();
+    }
+
+    private void ApplyRestoredBounds(PixelRect draft, RectInt32 work)
+    {
+        var presenter = AppWindow.Presenter as OverlappedPresenter;
+        // On desktop, WorkArea already includes the monitor's virtual screen origin.
+        var area = new PixelRect(work.X, work.Y, work.Width, work.Height);
+        var bounds = WindowLayoutConstraints.FitToWorkArea(draft, area,
+            new(presenter?.PreferredMinimumWidth ?? 1, presenter?.PreferredMinimumHeight ?? 1));
+        if (AppWindow.Position.X != bounds.X || AppWindow.Position.Y != bounds.Y
+            || AppWindow.Size.Width != bounds.Width || AppWindow.Size.Height != bounds.Height)
+            AppWindow.MoveAndResize(new RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
     }
 
     private void RememberRestoredWindowBounds()

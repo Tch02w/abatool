@@ -51,8 +51,24 @@ public static class WindowLayoutConstraints
     public static PixelSize ClampToMinimum(int width, int height, PixelSize minimum) =>
         new(Math.Max(width, minimum.Width), Math.Max(height, minimum.Height));
 
+    // Both rectangles use virtual desktop coordinates. Size must be final before
+    // clamping the origin, especially for a stale draft near a work-area edge.
+    public static PixelRect FitToWorkArea(PixelRect saved, PixelRect area, PixelSize minimum)
+    {
+        if (area.Width <= 0 || area.Height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(area));
+        var size = ClampToMinimum(saved.Width, saved.Height, minimum);
+        var width = Math.Min(size.Width, area.Width);
+        var height = Math.Min(size.Height, area.Height);
+        return new PixelRect(
+            (int)Math.Clamp(saved.X, area.X, (long)area.X + area.Width - width),
+            (int)Math.Clamp(saved.Y, area.Y, (long)area.Y + area.Height - height),
+            width, height);
+    }
+
     private static int BoundedPixels(double value, int workAreaExtent) =>
         (int)Math.Min(workAreaExtent, Math.Ceiling(value));
 
     public readonly record struct PixelSize(int Width, int Height);
+    public readonly record struct PixelRect(int X, int Y, int Width, int Height);
 }

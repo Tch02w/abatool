@@ -570,6 +570,8 @@ public sealed partial class MainWindow : Window
                 _restoredFrameWidthDip, _restoredFrameHeightDip,
                 display.WorkArea.Width, display.WorkArea.Height, navigationHeight,
                 explorerVisible: App.Current.Session.State.ExplorerVisible);
+            var position = AppWindow.Position;
+            var size = AppWindow.Size;
             if (presenter.PreferredMinimumWidth != minimum.Width)
             {
                 presenter.PreferredMinimumWidth = minimum.Width;
@@ -578,14 +580,12 @@ public sealed partial class MainWindow : Window
             {
                 presenter.PreferredMinimumHeight = minimum.Height;
             }
-            if (presenter.State == OverlappedPresenterState.Restored)
+            if (presenter.State == OverlappedPresenterState.Restored
+                && (size.Width < minimum.Width || size.Height < minimum.Height))
             {
-                var clamped = WindowLayoutConstraints.ClampToMinimum(
-                    AppWindow.Size.Width, AppWindow.Size.Height, minimum);
-                if (clamped.Width != AppWindow.Size.Width || clamped.Height != AppWindow.Size.Height)
-                {
-                    AppWindow.Resize(new SizeInt32(clamped.Width, clamped.Height));
-                }
+                // The loaded navigation row or expanding the sidebar can raise the
+                // minimum after startup. Keep the enlarged window inside the work area.
+                ApplyRestoredBounds(new(position.X, position.Y, size.Width, size.Height), display.WorkArea);
             }
         }
         finally

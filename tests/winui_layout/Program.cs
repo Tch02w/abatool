@@ -1,5 +1,6 @@
 using AbaqusTools.WinUI.Services;
 using System.Xml.Linq;
+using PixelRect = AbaqusTools.WinUI.Services.WindowLayoutConstraints.PixelRect;
 
 try
 {
@@ -50,8 +51,9 @@ try
     }
     Rejects(() => Size(1, 0, 1080));
     Rejects(() => WindowLayoutConstraints.MinimumOuterSize(1, -1, 16, 1920, 1080));
+    VerifyRestoredBounds();
     VerifyLayoutSources();
-    Console.WriteLine("16 window layout checks passed (sidebar visibility, DIP formulas, DPI, work-area caps, startup clamp, source dimensions)");
+    Console.WriteLine("Window layout checks passed (sidebar visibility, DIP formulas, DPI, work-area caps, multi-monitor restore, source dimensions)");
 }
 catch (Exception exception)
 {
@@ -61,6 +63,29 @@ catch (Exception exception)
 
 static WindowLayoutConstraints.PixelSize Size(double scale, int workWidth, int workHeight) =>
     WindowLayoutConstraints.MinimumOuterSize(scale, 16, 16, workWidth, workHeight);
+
+static void VerifyRestoredBounds()
+{
+    var left = new PixelRect(-2560, 0, 2560, 1410);
+    var portrait = new PixelRect(2560, -749, 1440, 2530);
+    var minimum = Size(1, portrait.Width, portrait.Height);
+    var saved = new PixelRect(-2200, 180, 1450, 890);
+    Check(WindowLayoutConstraints.FitToWorkArea(saved, left, minimum) == saved,
+        "A valid left-monitor position must retain its negative X coordinate");
+    saved = new PixelRect(2600, -550, 1340, 940);
+    Check(WindowLayoutConstraints.FitToWorkArea(saved, portrait, minimum) == saved,
+        "A maximized window's normal bounds can be above the primary monitor");
+    Check(WindowLayoutConstraints.FitToWorkArea(new(10000, 5000, 50, 30), portrait, minimum)
+        == new PixelRect(2742, 1101, 1258, 680), "Fit after applying both minimum dimensions");
+    Check(WindowLayoutConstraints.FitToWorkArea(new(2601, -680, 1980, 2850), portrait, minimum)
+        == portrait, "Oversized drafts must avoid the taskbar");
+    Check(WindowLayoutConstraints.FitToWorkArea(saved, portrait, Size(1.5, 1440, 2530))
+        == new PixelRect(2560, -550, 1440, 1020), "Refit against the destination monitor's DPI");
+    Check(WindowLayoutConstraints.FitToWorkArea(new(int.MaxValue, int.MinValue, 100, 900),
+        new(48, 32, 1872, 1048), minimum) == new PixelRect(662, 32, 1258, 900),
+        "Detached screens and nonzero work-area insets must leave the title bar accessible");
+    Rejects(() => WindowLayoutConstraints.FitToWorkArea(saved, default, minimum));
+}
 
 static void Check(bool condition, string message)
 {

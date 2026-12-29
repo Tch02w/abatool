@@ -9,11 +9,11 @@ import posixpath
 import zipfile
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from io import TextIOWrapper
-from itertools import islice
+from itertools import chain, islice
 from operator import itemgetter
 from pathlib import Path
 from typing import BinaryIO
@@ -396,10 +396,44 @@ class CsvRowIndex:
         self.marks.append((row, stream.tell()))
 
 
+def _csv_numeric_tail(
+    lines: Iterator[str], size: int, stream: TextIOWrapper, index: CsvRowIndex,
+    preceding: deque[tuple[int, list[list[str]]]] | None,
+) -> tuple[list[list[str]], int]:
+    """Delay splitting plain records until we know which pages are needed."""
+    keep = (preceding.maxlen or 0) if preceding is not None else 0
+    recent: deque[str | list[str]] = deque(maxlen=size * (keep + 1))
+    field_limit = csv.field_size_limit()
+    count = 0
+    next_mark = (index.marks[-1][0] if index.marks else 0) + index.interval
+    for line in lines:
+        # A short unquoted physical line is one complete record. For anything
+        # else let csv.reader consume continuations and enforce field limits,
+        # including in the discarded prefix.
+        if '"' in line or len(line) > field_limit:
+            recent.append(next(csv.reader(chain((line,), lines))))
+        else:
+            recent.append(line)
+        count += 1
+        if count >= next_mark:
+            index.sample(stream, count)
+            next_mark = count + index.interval
+
+    last = max(0, (count - 1) // size * size)
+    start = max(0, last - keep * size)
+    # The ring can start partway through a page when the last page is short.
+    records = islice(recent, start - (count - len(recent)), None)
+    rows = [next(csv.reader((row,))) if isinstance(row, str) else row for row in records]
+    if preceding is not None:
+        for number in range(max(size, start), last, size):
+            preceding.append((number, rows[number - start:number - start + size]))
+    return rows[last - start:], last
+
+
 def _csv_rows(
-    lines: Iterable[str], max_rows: int, offset: int | None,
+    lines: Iterator[str], max_rows: int, offset: int | None,
     preceding: deque[tuple[int, list[list[str]]]] | None = None,
-    *, stream: TextIOWrapper, index: CsvRowIndex | None = None,
+    *, stream: TextIOWrapper, index: CsvRowIndex | None = None, mostly_plain: bool = False,
 ) -> tuple[list[str], list[list[str]], int]:
     reader = csv.reader(lines)
     headers = next(reader, [])
@@ -412,6 +446,9 @@ def _csv_rows(
             index.sample(stream, start)
         skip = offset - start
         return headers, list(islice(reader, skip, skip + max_rows)), offset
+    if index and mostly_plain and max_rows:
+        rows, start = _csv_numeric_tail(lines, max_rows, stream, index, preceding)
+        return headers, rows, start
     # Advance in logical records, including quoted line breaks.
     rows = list(islice(reader, max_rows))
     start = 0
@@ -446,10 +483,14 @@ def read_csv_page(
         lines = iter(stream.readline, "") if index else stream
         decoded = (line.encode("latin-1").decode(codec) for line in lines) if transcode else lines
         return _csv_rows(decoded, max_rows, offset, preceding if codec != "gb18030" else None,
-                         stream=stream, index=index)
+                         stream=stream, index=index, mostly_plain=mostly_plain)
 
     with path.open("rb") as raw:
-        encoding = _bom_encoding(raw.peek(4)[:4])
+        sample = raw.peek(4)
+        encoding = _bom_encoding(sample[:4])
+        # This hint only picks a parser. Dense quoting is faster with one
+        # persistent reader. Every quoted line is parsed in either branch.
+        mostly_plain = offset is None and sample.count(b'"') < max(sample.count(b'\n'), sample.count(b'\r'))
         if encoding:
             with TextIOWrapper(raw, encoding=encoding, newline="") as stream:
                 return read(stream, encoding)

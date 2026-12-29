@@ -173,6 +173,44 @@ def test_csv_index_thins_and_deep_readers_share_only_complete_records(tmp_path):
         list(pool.map(check, range(count - 64 * 32, count + 1, 64)))
 
 
+@pytest.mark.parametrize("count", [0, 1, 11, 12, 13, 35, 36, 37, 48, 49, 59, 60, 61, 2049])
+def test_plain_csv_tail_and_preceding_pages_match_the_full_reader(tmp_path, count):
+    path = tmp_path / "tail.csv"
+    data = [f"{i},1.2e-9,,\r\n" for i in range(count)]
+    if count > 60:
+        data[-5:] = ['\r\n', '1,"A\rB\nC\r\nD"\n', '2,"a""b"\r\n', '3,Ｅ，Ｆ\n', '4,5,6']
+    path.write_bytes(('i,value\r\n' + ''.join(data)).encode("utf-8-sig"))
+    cache = TablePreviewCache()
+    query = request(path, 12)
+    revision = results.preview_result(query)["fileRevision"]
+    query["fileRevision"] = revision
+    end = results.preview_result(query | {"lastPage": True}, cache=cache)
+    assert end == results.preview_result(query | {"lastPage": True})
+    for n in range(1, 4):
+        start = end["rowOffset"] - n * 12
+        if start > 0:
+            expected = results.preview_result(query | {"rowOffset": start})
+            cached = cache.get(revision, None, 12, start)
+            assert cached is not None and cached["truncated"] and cached["rows"] == expected["rows"]
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_plain_csv_tail_checks_field_limit_in_discarded_rows(tmp_path, quoted):
+    path = tmp_path / "long.csv"
+    field = "A" * (csv.field_size_limit() + 1)
+    if quoted:
+        field = '"' + field + '"'
+    path.write_text("header\n" + "1\n" * 9000 + field + "\n" + "2\n" * 600, encoding="utf-8")
+    cache = TablePreviewCache()
+    query = request(path, 12)
+    revision = results.preview_result(query, cache=cache)["fileRevision"]
+    with pytest.raises(results.ApiProblem) as error:
+        results.preview_result(query | {"lastPage": True, "fileRevision": revision}, cache=cache)
+    assert error.value.code == "RESULT_PREVIEW_FAILED"
+    assert cache.get(revision, None, 12, None) is None
+    assert not cache.csv_indexes(revision)[1]
+
+
 def test_csv_reselection_discards_inflight_offsets_and_pages(tmp_path, monkeypatch):
     path = data_csv(tmp_path / "曲线.csv", 3000)
     cache = TablePreviewCache()

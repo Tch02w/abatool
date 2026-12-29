@@ -4,7 +4,9 @@
 
 2026-12-30，F021。原来从末页退过相邻三页后，每个未缓存页都要重新解析长 CSV 的前缀。现在按[逻辑记录保存文本位置](../../03-features/POSTPROCESSING.md#预览长表的首末页f021)，保留文件访问、版本复核和页面错误处理。测试由 `tests/control_plane/test_result_preview_cache.py` 覆盖读取字节量、多种编码、字段内换行、极深空页、重新选择和并发读取。
 
-项目解释器以 G 盘 `GPTWork/csv-nav-1230` 为临时根目录。`base-tests/result.xml` 的 54 项结果预览与客户端测试通过。补充新用例后，`deep-case/result.xml` 的 22 项通过，包含同一张 1,100,034 条记录表的并发读取。下一步对照旧版 cc4e485 与新包的 HTTP 响应及原生翻页。
+项目解释器以 G 盘 `GPTWork/csv-nav-1230` 为临时根目录。`base-tests/result.xml` 的 54 项结果预览与客户端测试通过。补充新用例后，`deep-case/result.xml` 的 22 项通过，包含同一张 1,100,034 条记录表的并发读取。
+
+首版 48aa7cf 与 cc4e485 对照时，未缓存页请求中位耗时从 288.22 降至 4.09 毫秒，首次末页从 296.47 增至 345.99 毫秒，见 `compare.json`。首版实窗在 `native-e988ea00/verified.json` 完成 96 次连续翻页和文件变更恢复。为降低首次扫描成本，普通短行延后拆列，增加 16 项边界和长字段测试。`plain-check/result.xml` 共 220 项通过。下一步核验修订版免安装程序和独立标识升级。
 
 ## 轮询回归与接续点
 

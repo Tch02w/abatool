@@ -2,7 +2,7 @@
 
 ## 远端结束复核
 
-[远端长日志修复与回归](ACTIVE_TASKS/TASK-002-migration.md#远端长日志结束确认)已通过回环 SSH 和 PowerShell 检查，原生候选包待验。
+ac616eb 已通过[回环 SSH、原生运行日志连续追加与错误确认](../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)和[独立标识安装升级](../05-development/INSTALLATION.md#开发机候选包-ac616eb)。[故障复现及待验范围](ACTIVE_TASKS/TASK-002-migration.md#远端长日志结束确认)。
 
 ## 概览按作业读取日志
 

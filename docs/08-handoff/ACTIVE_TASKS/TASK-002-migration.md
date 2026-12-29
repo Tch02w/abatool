@@ -8,7 +8,9 @@
 
 过程目录 `GPTWork/remote-evidence-1230`。综合回归 267 项通过（`regression/result.xml`）。文件存在判断调整后再次执行远端证据、状态探测、回环及断线专项，40 项全部通过（`end-check/result.xml`）。64 MiB 模拟 MSG 含开头错误及 524,288 行后续输出，LOG 完成行后另有 180 行。Windows PowerShell 本地单次补查 1.03 秒，响应 153 字节。前后两次普通探测分别为 0.535、0.386 秒，响应均为 11,185 字节，见 `cleanBench/measured.json`。该项含进程启动时间，未计入远端网络。
 
-下一步用干净目录包验证长日志冲突在原生窗口中的显示和退出，真实服务器物理断网及远端求解器仍待现场验证。
+2026-12-30 从 ac616eb 构建，完成[原生窗口持续追加与错误复核](../../06-testing/VALIDATION.md#ac616eb-远端长日志结束复核)及[独立标识安装升级](../../05-development/INSTALLATION.md#开发机候选包-ac616eb)。使用本机固定指纹端点、测试启动器和 G 盘隔离配置。观察到 42 次选区保持、后台 40 次状态轮询、一次结束复核。API 和 WinUI 均确认失败并显示 MSG 来源。
+
+准确续接点在 `GPTWork/remote-evidence-1230`。首次 `live1.log` 记录了窗口成功退出后立即断言描述文件已清除的失败。复查原会话而未重启，见 `live1/verified-later.json`。窗口和后台 PID 均已退出，连接文件已清除。后续脚本应在窗口退出后等待对应后台和描述文件清理。构建、测试和安装检查均已结束，6 个过程脚本按摘要核对后归入 `GPTWork/Temp/remote-evidence-1230-tools`。仍需独立 Windows 净机、混合 DPI、实体服务器大日志和物理断网、GPU/MPI 现场、系统重启及签名发布验收。
 
 ## 远端终止记录与重连
 

@@ -2,7 +2,7 @@
 
 ## 100 截面数值提取
 
-Abaqus 2025 的后台视口优化完成[全程 138 帧、13,800 行报告对照](../06-testing/VALIDATION.md#全程截面报告与后台刷新)。仍显式切帧，退出报告循环时恢复刷新。[迁移记录](ACTIVE_TASKS/TASK-002-migration.md#截面报告期间的视口刷新)。目录包复验中。
+Abaqus 2025 的后台视口优化完成[全程 138 帧、13,800 行报告对照](../06-testing/VALIDATION.md#全程截面报告与后台刷新)。仍显式切帧，退出报告循环时恢复刷新。[迁移记录](ACTIVE_TASKS/TASK-002-migration.md#截面报告期间的视口刷新)。组合回归 1,233 项通过。[86f78a0 原生两批导出](../06-testing/VALIDATION.md#86f78a0-原生出图与截面复验)与[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-86f78a0)通过。下一步分项检查有筋模型首次预扫。[独立净机等外部环境](../06-testing/COMPLETION_AUDIT.md)仍待验证。
 
 ## 纵筋逐帧提取
 

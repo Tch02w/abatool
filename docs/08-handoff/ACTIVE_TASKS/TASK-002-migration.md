@@ -4,7 +4,15 @@
 
 原生分组执行先尝试复用整批，未命中时对照每一个变量的静图和动画。完整模式保留逐帧图，原始任务选择不受临时绘制请求影响。回执会区分本次重绘变量和各原始批次的贡献。原有 186 项关联测试、分变量专项 20 项通过。隔离 G 盘副本 6 份均已通过 SHA-256。
 
-续接点为验证目录包、四轮实际输出及扩大范围回归。副本位于 `GPTWork/field-models-1229/samples`，自动化结果位于 `GPTWork/field-cache-1229`。
+[c222e9a](../../05-development/RELEASE.md#开发机候选包-c222e9a) 八页自检通过，记录为 `GPTWork/field-cache-1229/pages/run-4324847`。原生交互记录见 `GPTWork/native-fields-1229/native-ui-87ca5e22`。六模型四组结果见 `GPTWork/field-models-1229/Check-current`，完整模式三组结果见同级 `All-current`。两批均正常退出并复核源文件。[自选图像](../../06-testing/VALIDATION.md#c222e9a-六模型分变量重绘实测)逐一相同，[完整模式](../../06-testing/VALIDATION.md#c222e9a-完整模式与磁盘开销)同样保持一致，但本次复用较慢。
+
+### c222e9a 准确续接点
+
+验证记录在 `GPTWork/field-cache-1229`。用 `verified-full.json` 核对完整模式三批图像。已按 8 个变量交替测量 344 份原图的复制与移动。原始记录在 `file-test/timing.jsonl` 和 `pool-test/timing.jsonl`。按变量移动目录可把 344 次移动减至 24 次，四路复制没有稳定优势。保留单路复制。合并前核对暂存目录，不允许夹带文件或覆盖已有目标。
+
+扩大回归 `suite` 共 1,075 项，首轮 1,064 项通过，9 项 ODB 批次测试和 2 项通知接口测试等待超时。原参数复测这两个文件，`retry-batches-events` 40 项通过。目录移入改动后的 `transfer` 首轮 208/210，24 项分变量测试均通过，2 项分组队列测试分别在 30 秒内未观察到进度、5 秒内未进入验收阶段。单独复测队列文件 `retry-groups` 36 项通过。未修改等待限制。记录都在 `GPTWork/field-cache-1229` 下的对应目录，含 `test.log` 和 `result.xml`。原会话均已结束。保留高负载时的等待风险。
+
+文档导航 52 项通过。两个变动的 Python 文件通过 Ruff 格式及静态检查。下一步用新目录包在 GJB-15 V40D 验证完整模式，将位移图例设为 0–100，分别开启和关闭跨组复用。
 
 ## 跨组复用相同云图
 

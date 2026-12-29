@@ -129,6 +129,7 @@ def _stage_images(stage, config, plan, sources, check):
     fps = int(settings.get("animation_fps", 5))
     duration = settings.get("animation_duration_seconds")
     files, animations, layouts, origins = {}, {}, {}, []
+    prepared = set()
     applied = {kind: {} for kind in _ROLES}
     for slots, src, manifest, meta in sources:
         check()
@@ -145,13 +146,16 @@ def _stage_images(stage, config, plan, sources, check):
             for name in _files(config, slot, plan[slot]):
                 check()
                 # Generated from the timeline, never interpret a stored path.
-                source, target = src / name, stage / name
-                record = manifest["files"][name]
-                if source.resolve(strict=True) != source or not source.is_relative_to(
-                    src
-                ):
+                path = Path(name)
+                if path.anchor or ".." in path.parts or path.as_posix() != name:
                     raise ValueError("原图路径不合法")
-                target.parent.mkdir(parents=True, exist_ok=True)
+                source, target = src / path, stage / path
+                record = manifest["files"][name]
+                if source.resolve(strict=True) != source:
+                    raise ValueError("原图路径不合法")
+                if target.parent not in prepared:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    prepared.add(target.parent)
                 shutil.copyfile(source, target)
                 if record != {
                     "bytes": target.stat().st_size,
@@ -181,6 +185,34 @@ def _stage_images(stage, config, plan, sources, check):
                 }
                 origin.setdefault("retimed", []).append(field)
     return files, animations, layouts, applied, origins
+
+
+def _publish_images(out, stage, files, check):
+    # Each frame directory belongs to one animation, so a fresh render and
+    # a reused animation can never share it. Still images and GIFs do share
+    # their parent directories with other variables.
+    moves = {}
+    for name in files:
+        path = Path(name)
+        if path.parts[0] in ("frames", "frames_transparent"):
+            moves.setdefault(path.parent, set()).add(path.name)
+        else:
+            moves[path] = None
+    for relative, expected in moves.items():
+        check()
+        target = out / relative
+        source = stage / relative
+        if target.exists() or target.resolve() != target:
+            raise ValueError("已有同名图像或重定向路径")
+        if source.resolve(strict=True) != source:
+            raise ValueError("暂存图像路径已重定向")
+        if expected is not None and {p.name for p in source.iterdir()} != expected:
+            raise ValueError("逐帧图目录与复用清单不一致")
+    for relative in moves:
+        check()
+        target = out / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (stage / relative).rename(target)
 
 
 def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, check):
@@ -223,13 +255,7 @@ def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, c
             "sources": origins,
         },
     )
-    for name in files:
-        check()
-        target = out / name
-        if target.exists() or target.resolve() != target:
-            raise ValueError("已有同名图像或重定向路径")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        (stage / name).rename(target)
+    _publish_images(out, stage, files, check)
     if fresh:
         files.update(fresh["files"])
     settings = config["settings"]

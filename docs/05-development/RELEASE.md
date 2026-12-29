@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 c222e9a
+
+2026-12-29。使用项目解释器从干净提交 `c222e9a37f4ab58bafeffd5fba43b36a90f026c0` 执行 `packaging/build_release.py --no-restore`。开发机目录为 `GPTWork/release-win-x64-72e0062eaab6/AbaqusTools`。清单 SHA-256 为 `34bb429d97563d97f26f03e18bc9750bd350dcfbcd750ba9dbdaf08a80c19749`。随包自检核对 1,704 份文件、后台依赖、八页启动以及退出。开发机现用程序未替换。[分变量重绘检查](../06-testing/VALIDATION.md#分变量重绘检查)
+
 ## 开发机候选包 0ca8d73
 
 2026-12-29。干净提交 `0ca8d7306225eafc55459634060e0b820be8de6c`，用项目解释器运行 `packaging/build_release.py --no-restore`。开发机目录为 `GPTWork/release-win-x64-6551f3e58e9c/AbaqusTools`。清单 SHA-256 为 `65ba7b629c81b5743d29ddbc1128a7365a259dd8d933d3b2b7d0f695bc4f37f5`。自检通过 1,704 份文件、后台依赖和八页启动、退出检查。另见[跨组复用和色标变化验收](../06-testing/VALIDATION.md#0ca8d73-跨组复用与色标变化)。仅构建目录包，未替换已安装版本。

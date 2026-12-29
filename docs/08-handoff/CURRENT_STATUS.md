@@ -2,7 +2,7 @@
 
 ## 分变量重绘
 
-[分变量重绘](../03-features/POSTPROCESSING.md#跨组复用相同云图)已完成实现和专项测试，待核对四组实际产物与原生目录包。
+[分变量重绘](../03-features/POSTPROCESSING.md#跨组复用相同云图)已通过开发机八页、原生操作和[六模型四组自选输出](../06-testing/VALIDATION.md#c222e9a-六模型分变量重绘实测)。[完整模式](../06-testing/VALIDATION.md#c222e9a-完整模式与磁盘开销)图像一致，但在本次重负载测试中复用更慢。已改为按变量移动逐帧图目录，待验证新版目录包，见[续接点](ACTIVE_TASKS/TASK-002-migration.md#c222e9a-准确续接点)。
 
 ## 跨组复用相同云图
 

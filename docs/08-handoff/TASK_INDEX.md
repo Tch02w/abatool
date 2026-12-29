@@ -1,6 +1,6 @@
 # 任务索引
 
-[TASK-002 分变量重绘](ACTIVE_TASKS/TASK-002-migration.md#分变量重绘)完成实现和专项回归，待验实际图像。
+2026-12-29 [TASK-002 分变量重绘](ACTIVE_TASKS/TASK-002-migration.md#分变量重绘)已核对六模型自选输出和单模型完整输出。八页和原生交互已验。[后续检查](ACTIVE_TASKS/TASK-002-migration.md#c222e9a-准确续接点)。
 
 2026-12-29 [TASK-002 跨组复用相同云图](ACTIVE_TASKS/TASK-002-migration.md#跨组复用相同云图)完成开发机六模型对照、原生开关和导出、资源刷新及八页验收。[下一步和证据位置](ACTIVE_TASKS/TASK-002-migration.md#0ca8d73-准确续接点)。
 

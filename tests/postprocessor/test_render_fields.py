@@ -140,6 +140,62 @@ def test_merge_and_repeat_only_from_original_fields(tmp_path, full, redraw):
         assert bool(new[key]) != bool(fields)
 
 
+def test_reused_frames_move_once_per_background(tmp_path, monkeypatch):
+    _, _, out, config, _, _ = setup(tmp_path, full=True, peer=True)
+    config["legend_ranges"][FIELD]["max"] += 1
+    moves = []
+    rename = Path.rename
+
+    def track(path, target):
+        if any(p.name.startswith(".reuse-") for p in path.parents):
+            moves.append(Path(target).relative_to(out).as_posix())
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", track)
+    render_by_field(
+        cache_for(tmp_path, config),
+        lambda path, job: draw_fields(config, path, job),
+        noop,
+        nullcontext,
+        include_peers=True,
+    )
+    assert sorted(moves) == [GIF, f"frames/{FIELD}", f"frames_transparent/{FIELD}"]
+    verify_render_manifest(out)
+
+
+@pytest.mark.parametrize("defect", ["extra", "collision", "cancel"])
+def test_reused_frame_directories_fail_closed(tmp_path, defect):
+    _, old, out, config, prior, _ = setup(tmp_path, full=True, peer=True)
+    config["legend_ranges"][FIELD]["max"] += 1
+    folder = out / "frames" / FIELD
+
+    def draw(path, job):
+        fresh = draw_fields(config, path, job)
+        if defect == "extra":
+            (path.parent / "frames" / FIELD / "surprise.txt").write_bytes(b"extra")
+        elif defect == "collision":
+            folder.mkdir(parents=True)
+            (folder / "existing.txt").write_bytes(b"keep")
+        return fresh
+
+    def check():
+        if defect == "cancel" and list(out.glob(".reuse-*/frames/*/*.png")):
+            raise ProcessCancelled("cancelled")
+
+    error = ProcessCancelled if defect == "cancel" else ValueError
+    with pytest.raises(error, match="cancelled|已有同名|逐帧图目录"):
+        render_by_field(
+            cache_for(tmp_path, config), draw, check, nullcontext, include_peers=True
+        )
+    if defect == "collision":
+        assert (folder / "existing.txt").read_bytes() == b"keep"
+    assert not list(out.glob(".reuse-*"))
+    assert not (out / GIF).exists()
+    assert not list(out.glob("frames*/*/*.png"))
+    assert all((old / name).is_file() for name in prior["files"])
+    verify_render_manifest(old)
+
+
 def test_static_only_redraw_can_retime_animation(tmp_path):
     _, old, out, config, _, _ = setup(tmp_path, peer=True)
     config["legend_ranges"][FIELD]["max"] = 23

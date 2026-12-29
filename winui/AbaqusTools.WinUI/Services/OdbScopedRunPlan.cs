@@ -166,6 +166,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         ImageHeight = output.ImageHeight,
         ExportWhiteBackgroundPng = output.WhiteBackground,
         ExportTransparentBackgroundPng = output.TransparentBackground,
+        ReuseMatchingGroupImages = output.ReuseMatchingGroupImages,
         AnimationFps = output.AnimationFps,
         AnimationDurationSeconds = output.AnimationTimingMode == "duration" ? output.AnimationDurationSeconds : null,
         RebarCutToleranceMm = output.RebarTolerance,

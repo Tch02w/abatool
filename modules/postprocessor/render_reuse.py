@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -16,9 +17,10 @@ from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import file_digest
 from .output_selection import normalize_selection
+from .paths import APP_NAME
 from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
 from .render_subset import narrow_output, projected_config
-from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER
+from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER, SHARED_DATA_ROOT_NAME
 
 _INVALID = (
     OSError,
@@ -102,12 +104,12 @@ def _load_checked(path, digest):
     return json.loads(raw)
 
 
-def _original(out, ref):
-    # Only an immediate sibling batch under this exact group is eligible.
+def _original(out, ref, *, group_dir=None):
+    # The caller may supply an enumerated sibling group, never a cached path.
     batch = ref["batch"]
     if not _BATCH.fullmatch(batch) or batch == out.parent.name:
         raise ValueError("原批次目录无效")
-    src = out.parent.parent / batch / out.name
+    src = (group_dir or out.parent.parent) / batch / out.name
     if src.resolve(strict=True) != src or (src / INCOMPLETE_OUTPUT_MARKER).exists():
         raise ValueError("原批次未发布或目录已移动")
     receipt = _load_checked(src / GROUP_MEMBER_MANIFEST_NAME, ref["member"])
@@ -120,12 +122,59 @@ def _original(out, ref):
         or "method" in origin
     ):
         raise ValueError("原批次渲染回执不一致")
-    return src, manifest, meta
+    return src, manifest, meta, receipt
 
 
-def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False):
+def _with_group_name(config, name):
+    """Change only the three places where the renderer records group provenance."""
+    result = dict(config, comparison_group=name)
+    for key in ("legend_ranges", "animation_legend_ranges"):
+        rules = config[key]
+        if any(rule["comparison_group"] != config["comparison_group"] for rule in rules.values()):
+            raise ValueError("当前组色标归属不一致")
+        result[key] = {field: dict(rule, comparison_group=name) for field, rule in rules.items()}
+    return result
+
+
+def _verify_group_origin(src, receipt, meta, config, source):
+    name = src.parent.parent.name
+    job = src / "job_config.json"
+    if job.is_symlink() or not job.is_file():
+        raise ValueError("原组任务记录不可用")
+    original = json.loads(job.read_bytes())
+    expected = _with_group_name(config, name)
+    visual_only = bool(config.get("output_selection"))
+    if (
+        receipt["kind"] != "comparison_group_member"
+        or receipt["comparison_group"] != name or meta["comparison_group"] != name
+        or receipt["odb_path"] != str(source.path) or receipt["content_fingerprint"] != source.fingerprint
+        or original["output_dir"] != str(src)
+        or original["render_request_id"] != meta["group_render_receipt"]["request_id"]
+        or _input_hash(original, visual_only=visual_only) != _input_hash(expected, visual_only=visual_only)
+    ):
+        raise ValueError("原组任务与渲染回执不符")
+    for kind, key in (("static", "legend_ranges"), ("animation", "animation_legend_ranges")):
+        rules = expected[key]
+        applied = meta["applied_legend_ranges"][kind]
+        if meta[key] != rules or set(applied) != set(rules):
+            raise ValueError("原组色标记录不完整")
+        for field, actual in applied.items():
+            # Requests must match exactly. The viewport may round a bound to
+            # single precision, just as in render_group_contours_core.apply_limits.
+            if actual["mode"] != "fixed" or not all(
+                math.isclose(actual[bound], rules[field][bound], rel_tol=1e-6)
+                for bound in ("min", "max")
+            ):
+                raise ValueError("原组实际使用的色标不匹配")
+
+
+def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False, group_dir=None, source=None):
     start = perf_counter()
-    src, manifest, meta = _original(out, ref)
+    src, manifest, meta, receipt = _original(out, ref, group_dir=group_dir)
+    if group_dir is not None:
+        _verify_group_origin(src, receipt, meta, config, source)
+        for key in ("comparison_group", "legend_ranges", "animation_legend_ranges"):
+            meta[key] = config[key]
     original = manifest.get("outputSelection")
     current = config.get("output_selection")
     if subset:
@@ -189,6 +238,8 @@ def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False):
         "source_request_id": ref["request"],
         "source_batch": ref["batch"],
     }
+    if group_dir is not None:
+        meta["group_render_receipt"]["source_group"] = group_dir.name
     different_data = original != current and original["data"] != current["data"]
     if different_data:
         meta["group_render_receipt"]["source_data"] = original["data"]
@@ -249,7 +300,7 @@ class RenderCache:
                 ref = self._lookup(entry.name)
                 if not ref:
                     continue
-                src, manifest, _ = _original(self.out, ref)
+                src, manifest, _, _ = _original(self.out, ref)
                 old = manifest.get("outputSelection")
                 if not old:
                     continue
@@ -271,10 +322,35 @@ class RenderCache:
                 continue
         return None
 
-    def restore(self, check_cancelled):
+    def _matching_group(self, check_cancelled):
+        """Probe the existing exact visual key for each local peer group."""
+        group = self.out.parent.parent
+        root = group.parent
+        reserved = {"未分组", "_批次记录", SHARED_DATA_ROOT_NAME}
+        if (
+            self.config.get("require_fixed_legends") is not True
+            or self.config["comparison_group"] != group.name or group.name in reserved
+            or root != self.source.path.parent / f"{APP_NAME}_Results"
+            or self.out.resolve(strict=True) != self.out
+        ):
+            return None, None
+        for peer in root.iterdir():
+            check_cancelled()
+            if peer == group or peer.name in reserved or peer.is_symlink() or peer.is_junction() or not peer.is_dir():
+                continue
+            projected = _with_group_name(self.config, peer.name)
+            inputs = _input_hash(projected, visual_only=self.snapshot["render_pipeline_version"] == 2)
+            key = stable_config_hash(dict(self.snapshot, inputs=inputs))
+            ref = self._lookup(key)
+            if ref is not None:
+                return peer, ref
+        return None, None
+
+    def restore(self, check_cancelled, *, reuse_matching_groups=False):
         if self.key is None:
             return None
         check_cancelled()
+        group_dir = None
         try:
             ref = self._lookup(self.key)
             legacy = ref is None and self.legacy_key is not None
@@ -284,6 +360,9 @@ class RenderCache:
             if subset:
                 legacy = False
                 ref = self._larger_original(check_cancelled)
+            if ref is None and reuse_matching_groups:
+                group_dir, ref = self._matching_group(check_cancelled)
+                legacy = subset = False
         except _INVALID:
             return None
         if ref is None:
@@ -292,7 +371,8 @@ class RenderCache:
             stage = Path(temp)
             try:
                 manifest, changed, different_data = _prepare(
-                    stage, self.out, self.config, ref, check_cancelled, legacy=legacy, subset=subset
+                    stage, self.out, self.config, ref, check_cancelled, legacy=legacy, subset=subset,
+                    group_dir=group_dir, source=self.source,
                 )
             except _INVALID as error:
                 self.log(f"无法复用原图，重新渲染：{error}")
@@ -312,6 +392,8 @@ class RenderCache:
             note += "，仅保留本次勾选的静图和动画"
         if different_data:
             note += "，数据按本次选择输出"
+        if group_dir is not None:
+            note += f"，来源对比组 {group_dir.name}"
         self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")
         return manifest
 

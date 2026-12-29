@@ -1,5 +1,7 @@
 # 任务索引
 
+[TASK-002 跨组复用相同云图](ACTIVE_TASKS/TASK-002-migration.md#跨组复用相同云图)已实现，待验六模型对照及 WinUI。
+
 2026-12-29 [TASK-002 93bb131 目录包与连续查询](ACTIVE_TASKS/TASK-002-migration.md#93bb131-目录包与连续查询)覆盖两组逐变量输出、同一后台配对计时、八页和资源刷新。
 
 2026-12-29 [TASK-002 本机查询连接复用](ACTIVE_TASKS/TASK-002-migration.md#本机查询连接复用)记录进度分段计时、空闲关闭修复及 .NET 客户端复验。

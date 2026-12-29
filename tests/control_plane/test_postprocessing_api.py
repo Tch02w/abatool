@@ -268,6 +268,29 @@ def test_postprocess_run_preserves_group_plan_and_reports_outputs(tmp_path: Path
         ]
 
 
+def test_cross_group_image_reuse_requires_explicit_boolean(tmp_path):
+    odb = tmp_path / "input.odb"
+    odb.write_bytes(b"fixture")
+    received = []
+
+    def runner(plan, *args):
+        received.append(plan.options.reuse_matching_group_images)
+        return {"outputCount": 0, "outputs": [], "groups": [], "resultRoots": []}
+
+    url = "/api/v1/odb-postprocess-operations"
+    with running_control_plane(tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=_settings) as runtime:
+        for i, option in enumerate((None, 1, "true", {}, [])):
+            body = dict(_run_payload(tmp_path, odb, f"bad-{i}"), reuseMatchingGroupImages=option)
+            assert api_request(runtime, url, method="POST", payload=body)[0] == 400
+        for i, option in enumerate(({}, {"reuseMatchingGroupImages": False}, {"reuseMatchingGroupImages": True})):
+            body = dict(_run_payload(tmp_path, odb, f"allowed-{i}"), **option)
+            accepted = json_response(api_request(runtime, url, method="POST", payload=body))
+            final = _wait(runtime, accepted["operationId"])
+            assert final["status"] == "succeeded"
+            assert final["request"].get("reuseMatchingGroupImages", False) is (i == 2)
+    assert received == [False, False, True]
+
+
 def test_optional_variable_selection_validated_before_launch(tmp_path):
     odb = tmp_path / "input.odb"
     odb.write_bytes(b"fixture")

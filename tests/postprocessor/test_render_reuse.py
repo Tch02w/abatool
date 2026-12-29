@@ -11,6 +11,7 @@ from modules.postprocessor.cache import (
     stable_config_hash,
 )
 from modules.postprocessor.gif_playback import Playback, retime_copy, validate_duration
+from modules.postprocessor.paths import result_root_for_odb
 from modules.postprocessor.postprocess_core import build_gifs, finalize_render_output
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.render_integrity import MANIFEST, verify_render_manifest
@@ -60,11 +61,12 @@ def noop():
     pass
 
 
-def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False):
+def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False, peer=False):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     source = capture_odb_identity(odb)
-    out = tmp_path / "group/batch_001/model"
+    root = result_root_for_odb(odb) if peer else tmp_path
+    out = root / "group/batch_001/model"
     config = render_case(out)
     config.update(
         odb_path=str(odb),
@@ -104,6 +106,15 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
         for rule in meta["applied_legend_ranges"].values():
             rule[FIELD]["mode"] = "fixed"
         (out / "metadata.json").write_text(json.dumps(meta))
+    if peer:
+        config["require_fixed_legends"] = True
+        meta = json.loads((out / "metadata.json").read_bytes())
+        meta["comparison_group"] = config["comparison_group"]
+        for key, kind, high in (("legend_ranges", "static", 1), ("animation_legend_ranges", "animation", 12)):
+            config[key] = meta[key] = {FIELD: dict(min=0, max=high, comparison_group="group")}
+            meta["applied_legend_ranges"][kind][FIELD] = dict(mode="fixed", min=0, max=high)
+        (out / "metadata.json").write_text(json.dumps(meta))
+        (out / "job_config.json").write_text(json.dumps(config))
     log = []
     producer = RenderCache(cache, source, "2025", config, log.append)
     receipt = finalize_render_output(out, 25, render_config=config)
@@ -116,16 +127,103 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
         numeric_config_hash="data",
     )
     producer.remember()
-    target = tmp_path / "group/batch_002/model"
+    target = root / ("对比组乙" if peer else "group") / "batch_002/model"
     target.mkdir(parents=True)
     config.update(output_dir=str(target), render_request_id="next")
+    if peer:
+        config["comparison_group"] = target.parent.parent.name
+        for key in ("legend_ranges", "animation_legend_ranges"):
+            config[key][FIELD]["comparison_group"] = config["comparison_group"]
 
-    def consume(check=noop, version="2025"):
+    def consume(check=noop, version="2025", *, cross=False):
         return RenderCache(
             cache, capture_odb_identity(odb), version, config, log.append
-        ).restore(check)
+        ).restore(check, reuse_matching_groups=cross)
 
     return consume, out, target, config, receipt, log
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_matching_group_is_opt_in_and_publishes_independent_images(tmp_path, full):
+    consume, out, target, config, receipt, log = setup(tmp_path, full=full, peer=True)
+    assert consume() is None and not list(target.iterdir())
+    originals = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    assert consume(cross=True)["files"] == receipt["files"]
+    meta = json.loads((target / "metadata.json").read_bytes())
+    for key in ("comparison_group", "legend_ranges", "animation_legend_ranges"):
+        assert meta[key] == config[key]
+    assert meta["group_render_receipt"] == dict(
+        request_id="next", status="succeeded", method="reused",
+        source_group="group", source_batch="batch_001", source_request_id="current",
+    )
+    assert "来源对比组 group" in log[-1]
+    for name in receipt["files"]:
+        assert not (target / name).samefile(out / name)
+    assert all(path.read_bytes() == data for path, data in originals.items())
+
+
+def test_cross_group_retime_keeps_original_group_and_animation(tmp_path):
+    consume, out, target, config, _, _ = setup(tmp_path, peer=True)
+    original = (out / GIF).read_bytes()
+    config["settings"]["animation_fps"] = 10
+    assert consume(cross=True) is not None
+    receipt = json.loads((target / "metadata.json").read_bytes())["group_render_receipt"]
+    assert receipt["method"] == "retimed" and receipt["source_group"] == "group"
+    assert (out / GIF).read_bytes() == original != (target / GIF).read_bytes()
+
+
+@pytest.mark.parametrize("defect", [
+    "static", "animation", "standalone", "wrong_group", "job", "missing_job", "unpublished",
+    "corrupt", "cancel", "outside", "worker", "version", "frame", "source", "selection", "view", "timeline",
+])
+def test_matching_group_rejects_unsafe_originals_and_keeps_target_clean(tmp_path, defect, monkeypatch):
+    consume, out, target, config, _, _ = setup(tmp_path, peer=True)
+    if defect == "static":
+        config["legend_ranges"][FIELD]["max"] += 1e-12
+    elif defect == "animation":
+        config["animation_legend_ranges"][FIELD]["min"] = -0.1
+    elif defect == "standalone":
+        config["require_fixed_legends"] = False
+    elif defect == "wrong_group":
+        config["legend_ranges"][FIELD]["comparison_group"] = "other"
+    elif defect == "job":
+        path = out / "job_config.json"
+        job = json.loads(path.read_bytes())
+        job["animation_legend_ranges"][FIELD]["max"] = 15
+        with path.open("r+b") as stream:
+            stream.write(json.dumps(job).encode())
+            stream.truncate()
+    elif defect == "missing_job":
+        (out / "job_config.json").unlink()
+    elif defect == "unpublished":
+        (out / INCOMPLETE_OUTPUT_MARKER).touch()
+    elif defect == "corrupt":
+        (out / GIF).write_bytes(b"broken")
+    elif defect == "outside":
+        target = tmp_path / "elsewhere/对比组乙/batch_002/model"
+        target.mkdir(parents=True)
+        config["output_dir"] = str(target)
+    elif defect == "worker":
+        monkeypatch.setattr("modules.postprocessor.render_reuse.abaqus_script", lambda _: Path(__file__))
+    elif defect == "frame":
+        config["selected_sequence_indices"] = [0]
+    elif defect == "source":
+        Path(config["odb_path"]).write_bytes(b"changed")
+    elif defect == "selection":
+        config["output_selection"]["animationFields"] = []
+    elif defect == "view":
+        config["settings"]["camera_up_vector"] = [0, 1, 0]
+    elif defect == "timeline":
+        (out / "asset/data/timeline_alignment.csv").write_text("broken")
+    if defect == "cancel":
+        def cancel_after_copy():
+            if any(target.glob(".render-*/animations/*.gif")):
+                raise ProcessCancelled("stop")
+        with pytest.raises(ProcessCancelled):
+            consume(cancel_after_copy, cross=True)
+    else:
+        assert consume(version="2024" if defect == "version" else "2025", cross=True) is None
+    assert not list(target.iterdir())
 
 
 @pytest.mark.parametrize("data", [["RF3", "U3"], ["AXIAL", "MOMENT"], ["FULL"], ["H_CFN3"]])

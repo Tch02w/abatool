@@ -802,6 +802,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RebarTolerance = RebarToleranceNumberBox.Value,
         WhiteBackground = WhiteBackgroundCheckBox.IsChecked is true,
         TransparentBackground = TransparentBackgroundCheckBox.IsChecked is true,
+        ReuseMatchingGroupImages = ReuseMatchingGroupImagesCheckBox.IsChecked is true,
     };
 
     private void RestoreOutputOptions(OdbPostprocessOutputOptions options)
@@ -820,6 +821,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RebarToleranceNumberBox.Value = Math.Round(options.RebarTolerance, 10);
         WhiteBackgroundCheckBox.IsChecked = options.WhiteBackground;
         TransparentBackgroundCheckBox.IsChecked = options.TransparentBackground;
+        ReuseMatchingGroupImagesCheckBox.IsChecked = options.ReuseMatchingGroupImages;
     }
 
     private void OnSelectAllClicked(object sender, RoutedEventArgs e)
@@ -2285,6 +2287,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RebarToleranceNumberBox.IsEnabled = idle;
         WhiteBackgroundCheckBox.IsEnabled = idle && HasStaticImages;
         TransparentBackgroundCheckBox.IsEnabled = idle && HasStaticImages;
+        ReuseMatchingGroupImagesCheckBox.IsEnabled = idle && HasImages;
         CancelCompatibilityButton.IsEnabled =
             _compatibilityBusy
             && !_compatibilityNeedsLookup

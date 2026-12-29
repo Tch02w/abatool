@@ -135,6 +135,10 @@ public sealed record OdbPostprocessRunCreateRequest
     [JsonPropertyName("exportWhiteBackgroundPng")]
     public bool ExportWhiteBackgroundPng { get; init; } = true;
 
+    [JsonPropertyName("reuseMatchingGroupImages")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReuseMatchingGroupImages { get; init; }
+
     [JsonPropertyName("exportTransparentBackgroundPng")]
     public bool ExportTransparentBackgroundPng { get; init; } = true;
 

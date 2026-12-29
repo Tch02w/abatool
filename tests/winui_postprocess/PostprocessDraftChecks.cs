@@ -69,6 +69,10 @@ static class PostprocessDraftChecks
             ["GIF帧率"] = "25.0", ["GIF时长"] = "4", ["纵筋容差"] = "1e-4", ["白底"] = "true", ["透明底"] = "true",
         };
         Check(!OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Equivalent numeric formatting detected as a change");
+        raw["跨组复用"] = "true";
+        Check(OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Changed group reuse option was lost");
+        raw["跨组复用"] = "false";
+        Check(!OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Default group reuse changed an old draft");
         foreach (var unfinished in new[] { "", "1e" })
         {
             raw["GIF时长"] = unfinished;

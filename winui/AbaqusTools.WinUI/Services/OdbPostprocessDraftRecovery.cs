@@ -132,6 +132,8 @@ public static class OdbPostprocessDraftRecovery
             ["GIF时长"] = value.AnimationDurationSeconds, ["纵筋容差"] = value.RebarTolerance,
             ["白底"] = value.WhiteBackground, ["透明底"] = value.TransparentBackground,
         };
+        if (raw.ContainsKey("跨组复用") || value.ReuseMatchingGroupImages)
+            expected["跨组复用"] = value.ReuseMatchingGroupImages;
         return expected.Any(pair => !raw.TryGetValue(pair.Key, out var text) || (pair.Value switch
         {
             bool flag => text != (flag ? "true" : "false"),

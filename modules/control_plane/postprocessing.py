@@ -367,6 +367,7 @@ class PostprocessRunRequest:
             "groupCount": len(self.plan.groups),
             "parallelWorkers": options.parallel_workers,
             "forceRescan": options.force_rescan,
+            **({"reuseMatchingGroupImages": True} if options.reuse_matching_group_images else {}),
             "batchId": self.plan.batch_id,
             **({"outputSelection": options.selection} if options.selection else {}),
         }
@@ -396,11 +397,13 @@ class PostprocessRunRequest:
             "animationFps",
             "animationDurationSeconds",
             "outputSelection",
+            "reuseMatchingGroupImages",
             "rebarCutToleranceMm",
             "jobs",
             "groups",
         }
-        _validate_fields(payload, allowed, required=allowed - {"animationDurationSeconds", "outputSelection"})
+        optional = {"animationDurationSeconds", "outputSelection", "reuseMatchingGroupImages"}
+        _validate_fields(payload, allowed, required=allowed - optional)
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
         except ValueError as exc:
@@ -508,6 +511,9 @@ class PostprocessRunRequest:
             ),
             settings=settings,
             selection=selection,
+            reuse_matching_group_images=(
+                _flag(payload, "reuseMatchingGroupImages") if "reuseMatchingGroupImages" in payload else False
+            ),
         )
         return cls(
             client_request_id=_client_request_id(payload),

@@ -43,10 +43,12 @@ internal static class ScopedRunChecks
         Check(subset.CanRun && subset.Rows.SequenceEqual([shared]) && subset.Groups.Count == 1, "Filtered jobs leaked outside the group.");
         Check(subset.Summary.Contains("1 / 2"), "Partial group preview lost denominator.");
         var selectedGroup = Request(subset);
-        Check(!JsonSerializer.Serialize(selectedGroup).Contains("outputSelection"),
+        Check(!JsonSerializer.Serialize(selectedGroup).Contains("outputSelection")
+              && !JsonSerializer.Serialize(selectedGroup).Contains("reuseMatchingGroupImages"),
             "A previous workspace must send an unchanged full-output request.");
         var output = new OdbPostprocessOutputOptions
         {
+            ReuseMatchingGroupImages = true,
             OutputSelection = new() { Data = ["U3", "H_CFN3", "PILE_U_MAG"], StaticFields = ["PILE_U_MAG"],
                 AnimationFields = ["PILE_CON_S_MISES"] },
         };
@@ -55,7 +57,9 @@ internal static class ScopedRunChecks
         var restored = store.Load(root)!.Output;
         var custom = OdbScopedRunPlan.BuildRequest(root, subset.Rows, subset.Groups, restored, false, order, namedLegends);
         var plan = JsonSerializer.SerializeToElement(custom).GetProperty("outputSelection");
-        Check(plan.GetProperty("data").GetArrayLength() == 3 &&
+        Check(restored.ReuseMatchingGroupImages &&
+              JsonSerializer.SerializeToElement(custom).GetProperty("reuseMatchingGroupImages").GetBoolean() &&
+              plan.GetProperty("data").GetArrayLength() == 3 &&
               plan.GetProperty("staticFields")[0].GetString() == "PILE_U_MAG" &&
               plan.GetProperty("animationFields")[0].GetString() == "PILE_CON_S_MISES", "Lost custom output choices.");
         foreach (var bad in new string[][] { [], ["FULL", "U3"], ["U3", "U3"], ["RF9"], ["H_CFN"] })

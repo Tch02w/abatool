@@ -123,6 +123,7 @@ class PostprocessOptions:
     expected_longitudinal_rebar_count: int
     settings: Mapping[str, Any]
     selection: dict[str, list[str]] | None = None
+    reuse_matching_group_images: bool = False
 
 
 @dataclass(frozen=True)
@@ -724,7 +725,9 @@ def _execute_group(
             renderer = RenderCache(cache_root, source, abaqus_version, payload, lambda text: tagged(path, text))
             if not plan.options.force_rescan:
                 with timed("renderLookup"):
-                    manifest = renderer.restore(check_cancelled)
+                    manifest = renderer.restore(
+                        check_cancelled, reuse_matching_groups=plan.options.reuse_matching_group_images,
+                    )
         fresh_render = render_requested and manifest is None
         if fresh_render:
             tagged(path, f"按对比组渲染所选图像，组={group.name}")

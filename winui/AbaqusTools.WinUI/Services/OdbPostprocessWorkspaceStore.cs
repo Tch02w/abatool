@@ -58,6 +58,8 @@ public sealed class OdbPostprocessOutputOptions
     public double RebarTolerance { get; set; } = 0.0001;
     public bool WhiteBackground { get; set; } = true;
     public bool TransparentBackground { get; set; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReuseMatchingGroupImages { get; set; }
 
     internal static (int Minimum, int Maximum) ImageLimits(string unit) =>
         unit == "mm" ? (30, 500) : (320, 4096);

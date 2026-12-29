@@ -26,6 +26,7 @@ public sealed partial class OdbPostprocessingPage
         ["GIF方式"] = AnimationTimingModeComboBox, ["GIF帧率"] = AnimationFpsNumberBox,
         ["GIF时长"] = AnimationDurationNumberBox, ["纵筋容差"] = RebarToleranceNumberBox,
         ["白底"] = WhiteBackgroundCheckBox, ["透明底"] = TransparentBackgroundCheckBox,
+        ["跨组复用"] = ReuseMatchingGroupImagesCheckBox,
     };
 
     private static string ChoiceValue(object? item) => item is ComboBoxItem option
@@ -168,7 +169,13 @@ public sealed partial class OdbPostprocessingPage
         IReadOnlyList<OdbFileRow> rows)
     {
         RestoreOutputOptions(workspace.Output);
-        if (inputs is not null) RestoreInputs(OutputDraftFields(), inputs);
+        if (inputs is not null)
+        {
+            var fields = OutputDraftFields();
+            // Older recovery drafts predate this option. Keep their workspace default.
+            if (!inputs.ContainsKey("跨组复用")) fields.Remove("跨组复用");
+            RestoreInputs(fields, inputs);
+        }
         _unavailableRows = workspace.UnavailableRows ?? [];
         _groupMemberOrder.Clear();
         _groupExecutionOrder = [.. workspace.GroupExecutionOrder];

@@ -302,6 +302,8 @@
                                 <CheckBox x:Name="WhiteBackgroundCheckBox" Content="白底 PNG" IsChecked="True" />
                                 <CheckBox x:Name="TransparentBackgroundCheckBox" Content="透明底 PNG" IsChecked="True" />
                             </StackPanel>
+                            <CheckBox x:Name="ReuseMatchingGroupImagesCheckBox" Content="跨组复用相同云图"
+                                      ToolTipService.ToolTip="先计算本组色标。仅当同一 ODB 的绘图条件和色标完全一致时，才复制其他组已校验的静图和动画。强制重扫时重新绘制。" />
                         </StackPanel>
                     </Expander>
 

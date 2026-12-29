@@ -42,7 +42,7 @@ F023 [Windows 控制面线程设置](../02-architecture/SYSTEM_ARCHITECTURE.md#�
 
 F022/F030 [后处理日志阅读](UI_INTERACTION.md#后处理日志阅读)使用 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.Log.cs` 的 `SetPostprocessLog` 与 `OnShowLatestPostprocessLog`。结构读取、对象提取与队列入口见同目录 `OdbPostprocessingPage.xaml.cs`、`OdbPostprocessingPage.StructureBrowser.cs`、`OdbPostprocessingPage.GroupQueue.cs`，增量文字取自 `winui/AbaqusTools.WinUI/Services/RuntimeLogUpdateState.cs` 的 `LatestText`。检查见 `tests/winui_logs/Program.cs` 和 `tests/winui/test_odb_postprocess_toolbar.py`。
 
-F020、F022、F030 [动画内的色标核对和纵筋标签](POSTPROCESSING.md#同一动画内的色标核对)见 `modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 的 `apply_limits`、`retains_fixed_legend` 和 `longitudinal_elements`。测试为 `tests/postprocessor/test_group_render_limits.py`，含样式漂移、静图独立设置、跨帧标签和异常表格。[实测](../06-testing/VALIDATION.md#固定动画色标与纵筋表内存)
+F020、F022、F030 [动画内的色标核对和纵筋标签](POSTPROCESSING.md#同一动画内的色标核对)见 `modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 的 `apply_limits`、`retains_fixed_legend` 和 `longitudinal_elements`。测试为 `tests/postprocessor/test_group_render_limits.py`，含样式漂移、静图独立设置、跨帧标签和异常表格。[实测](../06-testing/VALIDATION.md#固定动画色标与纵筋表内存) · [目录包实测](../06-testing/VALIDATION.md#af52225-目录包复验)
 
 F020、F022、F030 [绘制期间编码 GIF](POSTPROCESSING.md#绘制期间编码-gif)由 `modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 的 `notify_frame` 报告进度，完整模式通过 `modules/postprocessor/runner_parallel.py` 的 `render_group_contours` 开启通知，`modules/postprocessor/postprocess_execution.py` 在 `_execute_group` 中接入 `modules/postprocessor/gif_stream.py` 的 `stream_animations`。帧名与源图核对见 `modules/postprocessor/render_integrity.py` 的 `image_plan`、`animation_paths`、`verified_png` 和 `source_pngs`。最终验证由 `modules/postprocessor/postprocess_core.py` 的 `build_gifs`、`finalize_render_output` 完成。回归见 `tests/postprocessor/test_gif_stream.py`、`tests/postprocessor/test_group_render_limits.py`、`tests/postprocessor/test_image_tasks.py` 和 `tests/postprocessor/test_damage_availability.py`。 [完整模式实测](../06-testing/VALIDATION.md#dc86310-完整模式同步编码验收)
 
@@ -216,7 +216,7 @@ F022 未确认数值的检查点通过 `WorkbenchNumberBox.EditingText` 读取�
 
 F021 的根目录与对比组补索引由 `modules/control_plane/results.py` 的 `index_scope_directories`、`modules/control_plane/result_indexing.py` 的 `ResultIndexOperationManager.create_batch` 和 `modules/postprocessor/result_index.py` 的 `build_result_index` 实现。协议与优先级、取消和原子发布的回归见 `tests/control_plane/test_result_index_batches.py`。[操作说明](../repowiki/postprocessor.md#一次补齐多个批次的结果索引)
 
-F004/F005 的后台观测由 `LocalQueueRuntimeManager.snapshot`、`JobQueueService.snapshot` 和 `ControlPlaneHost` 处理。队列写入期间，WinUI 可延后本轮本机观察。真实 HTTP 和 C# 客户端覆盖在 `tests/winui_host/test_queue_poll_api.py`。[界面行为](UI_INTERACTION.md) · [接口约定](../api-contract.md)
+F004/F005 的后台观测由 `LocalQueueRuntimeManager.snapshot`、`JobQueueService.snapshot` 和 `ControlPlaneHost` 处理。队列写入期间，WinUI 可延后本轮本机观察。`tests/winui_host/test_queue_poll_api.py` 与 `tests/winui_host/Program.cs` 的 `--queue-poll-api` 核对两类锁及再次竞争。严格读取和首次确认的自动快照都必须立即反映已提交状态。[界面行为](UI_INTERACTION.md) · [接口约定](../api-contract.md)
 
 F001/F004 的后台初始化、调度记录和操作历史分别位于 `modules/control_plane/server.py` 的 `ControlPlaneRuntime`、`modules/submitter/scheduler_repository.py` 的 `SQLiteSchedulerRepository` 和 `modules/control_plane/operation_journal.py` 的 `OperationJournal._publish_first_record`。首次保存将建表和第一条记录一并发布。`tests/control_plane/test_operation_journal.py` 涵盖空预览、现有库、并发、外部同名文件、写入失败重试和重开。调度和启动失败的恢复见 `tests/submitter/test_scheduler_repository.py`、`tests/control_plane/test_api.py`。[存储和恢复约定](LOCAL_SCHEDULING.md#已有调度库首次建库和后台启动失败)
 

@@ -2,7 +2,15 @@
 
 ## 逐帧色标检查与纵筋标签
 
-2026-12-29。F020、F022、F030 的[绘图核对](../../06-testing/VALIDATION.md#固定动画色标与纵筋表内存)在 `GPTWork/legend-draw-1229`。试验 `First` 核对九项变量的实际色标属性。旧版 `A1`、新版试验 `B1`、`B2` 和旧版 `A2` 顺序运行，每轮保留 `comparison.json`、`splits.json` 和 `cpu.csv`。合并纵筋读取后 `Combined` 的 378 张图全部相同。含纵筋模型 `Rebar` 比较脚本因历史记录没有 `cae_render_ms` 抛出 KeyError。已确认 CAE 和测试进程均退出，直接对现有产物重新核对来源、请求标识、色标和 1,122 个文件，旧版时间留空。内存实测见 `rebar-memory.json`，仅压力测试重复 CSV 行。专项测试 `focused` 227 项通过。补充中文错误信息后继续核对新包与组合回归。
+2026-12-29。F020、F022、F030 的[绘图核对](../../06-testing/VALIDATION.md#固定动画色标与纵筋表内存)在 `GPTWork/legend-draw-1229`。试验 `First` 核对九项变量的实际色标属性。旧版 `A1`、新版试验 `B1`、`B2` 和旧版 `A2` 顺序运行，每轮保留 `comparison.json`、`splits.json` 和 `cpu.csv`。合并纵筋读取后 `Combined` 的 378 张图全部相同。含纵筋模型 `Rebar` 比较脚本因历史记录没有 `cae_render_ms` 抛出 KeyError。已确认 CAE 和测试进程均退出，直接对现有产物重新核对来源、请求标识、色标和 1,122 个文件，旧版时间留空。内存实测见 `rebar-memory.json`，仅压力测试重复 CSV 行。专项测试 `focused` 227 项通过。补充中文错误信息后，文档与绘图回归 `doc-headers` 95 项通过。
+
+### af52225 准确续接点
+
+[开发机目录包](../../05-development/RELEASE.md#开发机候选包-af52225)通过文件、依赖与八页启动检查。G 盘 `GPTWork/legend-draw-1229` 的 `Shipped/comparison.json` 记录含纵筋的 1,122 张图片核对。无纵筋模型由 `Plain-current` 随包后台执行，两种尺寸共 1,152 对文件，结果见 `verified-outputs.json`。原生 `GPTWork/native-legend-selected-1229/native-ui-9fb19b7b` 实测本机资源三次刷新和按变量导出，同级 `native-proof.json` 与 `full-vs-selected.json` 记录退出、摘要和精度。测试窗口、随包后台与出图进程已结束，未启动新求解。已将 31 份试验文件按清单迁至 `GPTWork/Temp/legend-draw-1229-tools` 并核实 SHA-256。[数值与图像核对](../../06-testing/VALIDATION.md#af52225-目录包复验)
+
+组合回归初次 `suite` 通过 1,117 项，`tests/winui_host/test_queue_poll_api.py` 中本机运行锁参数失败，单文件复测 3 项通过。旧断言无法区分手动读取错误、下一次自动读取忙碌和自动读取数据过期。用 `queue-contention-reproduce` 在严格读取成功后安排另一次写入取锁，稳定重现相同错误，首次失败时具体分支无记录。调整测试客户端，仅对自动读取明确返回的 `refreshPending` 做有限重试，手动读取与第一次确认的快照必须直接匹配。产品协议与刷新周期未改。新增交替取锁场景后，队列轮询与增量快照共 9 项通过，记录在 `queue-contention-fixed`。
+
+同目录 `suite-final/result.xml` 记录后处理、WinUI、原生客户端与相关控制面组合回归 1,119 项全部通过，耗时 325.96 秒，零错误、零跳过。包含交替持有两把锁的用例。文档导航 52 项通过。各验收命令均已结束。后续按[现场验收清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)在不带 Python 和 .NET SDK 的独立 Windows 环境复测，继续保留 PySide 回滚入口。
 
 ## 完整输出与绘图同步编码
 

@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 af52225
+
+2026-12-29。项目解释器从干净提交 `af522251bcb54022328c3d1e27ef1a8187726fac` 运行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-fb49667c88d2/AbaqusTools`，清单 SHA-256 为 `9bc26745b4b138b283cc06357ceebfce1ba8ab7c06c4386b12de615b5201e268`。在 `GPTWork/legend-draw-pages-1229/pages/run-ab55b1b` 验证 1,704 份文件、七项随包检查、八页启动、前后台退出和临时连接描述清除。另用隔离配置验证[按变量输出、完整导出与含纵筋出图](../06-testing/VALIDATION.md#af52225-目录包复验)。未安装到当前用户环境。
+
 ## 开发机候选包 dd3394a
 
 2026-12-29。项目解释器从干净提交 `dd3394a1c7b6f035d2a793b938f572c5c681c32b` 运行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-7a1b737b3fbf/AbaqusTools`，清单 SHA-256 为 `021ce6a16539f57114626564f2205db535275e2bfc57863da2504085acba1ce2`。`GPTWork/local-poll-pages-1229/pages/run-bbb80a0` 核对 1,704 份文件、七项随包检查和八页启动，前后台正常退出并清除临时连接描述。[计算资源与自选输出](../06-testing/VALIDATION.md#dd3394a-本机刷新按钮)使用新的隔离配置。仅在开发机验收，未安装到当前用户环境。

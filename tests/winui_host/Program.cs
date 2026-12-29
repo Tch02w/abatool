@@ -216,10 +216,22 @@ try
                 var poll = await host.GetLocalQueueRuntimeAsync(deferIfBusy: true);
                 if (!poll.RefreshPending) throw new Exception("Expected to defer the initial observation.");
                 var exact = await host.GetLocalQueueRuntimeAsync();
-                var next = await host.GetLocalQueueRuntimeAsync(deferIfBusy: true);
-                foreach (var confirmed in new[] { exact, next })
-                    if (confirmed.RefreshPending || confirmed.Queue.QueueItems.Single().Message != args[2])
-                        throw new Exception("Expected the confirmed failure after the writer released its lock.");
+                if (exact.RefreshPending || exact.Queue.QueueItems.Single().Message != args[2])
+                    throw new Exception("The strict read must return the committed failure immediately.");
+                // An unrelated writer can acquire either lock after the strict read.
+                // Retry only an explicit deferral, never a stale confirmed snapshot.
+                for (int attempt = 1; ; attempt++)
+                {
+                    var next = await host.GetLocalQueueRuntimeAsync(deferIfBusy: true);
+                    if (!next.RefreshPending)
+                    {
+                        if (next.Queue.QueueItems.Single().Message != args[2])
+                            throw new Exception("The first confirmed poll returned a stale queue.");
+                        break;
+                    }
+                    if (attempt >= 10) throw new Exception("All ten subsequent queue polls were deferred.");
+                    await Task.Delay(25);
+                }
             }
             finally { await host.DetachForCloseAsync(); }
         }

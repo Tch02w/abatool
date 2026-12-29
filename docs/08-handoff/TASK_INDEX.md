@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-002 逐帧色标与纵筋标签](ACTIVE_TASKS/TASK-002-migration.md#逐帧色标检查与纵筋标签)已完成两类模型对照与内存测试，待新包复核。
+2026-12-29 [TASK-002 逐帧色标与纵筋标签](ACTIVE_TASKS/TASK-002-migration.md#逐帧色标检查与纵筋标签)已完成两类模型对照与内存测试。[af52225 目录包验证](../06-testing/VALIDATION.md#af52225-目录包复验)已核对完整和自选输出，另补充自动刷新再次遇到写锁的回归。 [组合回归 1,119 项通过](ACTIVE_TASKS/TASK-002-migration.md#af52225-准确续接点)。
 
 2026-12-29 [TASK-004 轮询期间手动刷新本机](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已在新包核对后台轮询、按钮可用性、六列表头和手动刷新。
 

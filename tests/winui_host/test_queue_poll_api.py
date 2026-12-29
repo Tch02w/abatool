@@ -17,8 +17,14 @@ from tests.winui_host import test_shutdown_api
 queue_client = test_shutdown_api.close_client
 
 
-@pytest.mark.parametrize("owner", ["job_queue_service", "local_queue_runtime"])
-def test_native_poll_defers_on_either_lock_then_reads_committed_failure(tmp_path, monkeypatch, queue_client, owner):
+@pytest.mark.parametrize(("owner", "next_owner"), [
+    ("job_queue_service", None),
+    ("local_queue_runtime", None),
+    ("local_queue_runtime", "job_queue_service"),
+])
+def test_native_poll_defers_on_either_lock_then_reads_committed_failure(
+    tmp_path, monkeypatch, queue_client, owner, next_owner,
+):
     row = job(tmp_path, "Example")
     queue = tmp_path / "joblist.json"
     save_joblist_state([], [row], queue)
@@ -26,12 +32,20 @@ def test_native_poll_defers_on_either_lock_then_reads_committed_failure(tmp_path
     row.message = "Workspace refused"
     with running_control_plane(tmp_path, joblist_path=queue) as runtime, ThreadPoolExecutor(max_workers=1) as pool:
         strict_read = threading.Event()
+        confirmed, next_locked, deferred_again = threading.Event(), threading.Event(), threading.Event()
         snapshot = runtime.local_queue_runtime.snapshot
 
         def observe_request(*, wait=True):
             if wait:
                 strict_read.set()
-            return snapshot(wait=wait)
+            result = snapshot(wait=wait)
+            if wait and next_owner:
+                # Hold the confirmed HTTP response until the next writer has the other lock.
+                confirmed.set()
+                assert next_locked.wait(5)
+            elif not wait and next_locked.is_set() and result is None:
+                deferred_again.set()
+            return result
 
         monkeypatch.setattr(runtime.local_queue_runtime, "snapshot", observe_request)
         with getattr(runtime, owner)._lock:
@@ -41,6 +55,11 @@ def test_native_poll_defers_on_either_lock_then_reads_committed_failure(tmp_path
             assert strict_read.wait(8), "Client must reach its strict request while the writer still holds the lock"
             assert not client.done()
             save_joblist_state([], [row], queue)
+        if next_owner:
+            assert confirmed.wait(5)
+            with getattr(runtime, next_owner)._lock:
+                next_locked.set()
+                assert deferred_again.wait(5)
         result = client.result()
         assert result.returncode == 0, (result.stdout, result.stderr)
 

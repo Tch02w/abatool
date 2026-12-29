@@ -19,11 +19,12 @@ from .process_runner import (
 
 # Bound retained vendor allocations even during a scan of hundreds of files.
 MAX_FILES = 8
-MAX_CAE_FILES = 4
+MAX_PRESCAN_FILES = 4
 
 
 class _Session:
     def __init__(self, command, cwd, controller, label):
+        self.command = command
         self.controller = controller
         self.label = label
         self.count = 0
@@ -76,13 +77,23 @@ class _ScanPool:
         self.maximum = maximum
         self.idle = LifoQueue()
 
-    def _run(self, job_dir: Path, ticket: str, log):
+    def _run(self, job_dir: Path, ticket: str, log, *, command=None):
+        command = command or self.command
         if self.controller.cancel_requested:
             raise ProcessCancelled(f"{self.label}已取消")
         try:
             session = self.idle.get_nowait()
         except Empty:
-            session = _Session(self.command, job_dir, self.controller, self.label)
+            session = None
+        # CAE and Python share the same admitted slots. Retire the old reader
+        # before a change of mode, never keep an extra pool outside the limit.
+        if session is not None and session.command != command:
+            session.close()
+            session = None
+        if session is None:
+            if self.controller.cancel_requested:
+                raise ProcessCancelled(f"{self.label}已取消")
+            session = _Session(command, job_dir, self.controller, self.label)
         try:
             if self.controller.cancel_requested:
                 raise ProcessCancelled(f"{self.label}已取消")
@@ -129,32 +140,36 @@ class ScanSessions(_ScanPool):
 
 
 class PrescanSessions(_ScanPool):
-    """One group's CAE kernels. No prefetch, no cross-group state."""
+    """One group's CAE and channel readers. No prefetch, no cross-group state."""
 
     def __init__(self, abaqus_command: str, scratch: Path, controller):
         self.root = scratch.resolve()
         self._stats_lock = Lock()
         self.files = self.launches = 0
+        self.channel_files = self.channel_launches = 0
+        self.channel_command = _bat_command([
+            abaqus_command, "python", str(abaqus_script("selected_values.py")),
+            "--session", str(self.root),
+        ])
         super().__init__([
             abaqus_command, "cae", f"noGUI={abaqus_script('scan_legend_worker.py')}",
             "--", "--session", str(self.root),
-        ], controller, "范围预扫描", MAX_CAE_FILES)
+        ], controller, "范围预扫描", MAX_PRESCAN_FILES)
 
-    def run(self, job: Path, reply: Path, log):
+    def run(self, job: Path, reply: Path, log, *, channels=False):
         if (job.parent.parent != self.root or job.name != "job_config.json"
                 or reply.parent.parent != job.parent or reply.name != "result.json"):
             raise ValueError("预扫描请求与本组工作目录不匹配")
         # The job ordinal and the invocation's new temporary directory identify
         # exactly one reply. No user path or ODB name goes through the pipe.
-        first = self._run(job.parent, f"{job.parent.name}/{reply.parent.name}", log)
+        first = self._run(
+            job.parent, f"{job.parent.name}/{reply.parent.name}", log,
+            command=self.channel_command if channels else self.command,
+        )
         with self._stats_lock:
-            self.files += 1
-            self.launches += int(first)
-
-    def release_for_python(self):
-        # A channels-only supplement uses Abaqus Python in its admitted slot.
-        try:
-            session = self.idle.get_nowait()
-        except Empty:
-            return
-        session.close()
+            if channels:
+                self.channel_files += 1
+                self.channel_launches += int(first)
+            else:
+                self.files += 1
+                self.launches += int(first)

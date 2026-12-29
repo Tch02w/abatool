@@ -361,11 +361,13 @@ def add_history(odb, config, result):
         result["contact_history_v1"] = {"columns": columns, "rows": rows}
 
 
-def main():
+def write_channels(job, reply):
     from odbAccess import openOdb
 
-    with open(sys.argv[1], encoding="utf-8") as stream:
+    with open(job, encoding="utf-8") as stream:
         config = json.load(stream)
+    if config.get("scan_fields"):
+        raise ValueError("纯数据预扫描不能读取云图场值")
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
         siblings = {}
@@ -380,10 +382,36 @@ def main():
         if siblings:
             result["load_siblings_v1"] = siblings
         add_history(odb, config, result)
-        with open(sys.argv[2], "w", encoding="utf-8") as stream:
-            json.dump(result, stream, allow_nan=False)
     finally:
         odb.close()
+    with open(reply, "x", encoding="utf-8") as stream:
+        json.dump(result, stream, allow_nan=False)
+
+
+def serve_scans(directory, write):
+    """Acknowledge only a closed ODB and a completed, invocation-specific response."""
+    root = os.path.realpath(directory)
+    # CAE redirects sys.stdin and sys.stdout. Both readers use the launcher pipes.
+    with os.fdopen(os.dup(0), "rb") as commands:
+        for line in commands:
+            ticket = line.decode("ascii").rstrip("\r\n")
+            if not re.fullmatch(r"[0-9]+/\.scan-[a-z0-9_]+", ticket):
+                raise ValueError("无效的范围预扫描任务编号")
+            ordinal, nonce = ticket.split("/")
+            job = os.path.join(root, ordinal, "job_config.json")
+            reply = os.path.join(root, ordinal, nonce, "result.json")
+            if (os.path.realpath(job) != job or os.path.realpath(reply) != reply
+                    or not os.path.isdir(os.path.dirname(reply)) or os.path.exists(reply)):
+                raise ValueError("范围预扫描目录无效或已使用")
+            write(job, reply)
+            os.write(1, ("SCAN_RESULT|" + ticket + "\n").encode("ascii"))
+
+
+def main():
+    if sys.argv[1] == "--session":
+        serve_scans(sys.argv[2], write_channels)
+    else:
+        write_channels(sys.argv[1], sys.argv[2])
 
 
 def report_error(error):

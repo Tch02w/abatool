@@ -11,7 +11,6 @@ import builtins
 import json
 import math
 import os
-import re
 import sys
 import time
 import visualization  # noqa: F401 - registers CAE viewport and ODB display services
@@ -474,25 +473,6 @@ def write_scan(reader, config_path, output, reusable=False):
         print(json.dumps({"output": output, "frames": len(result["frame_catalog"]), "method": result["range_method"]}))
 
 
-def serve(reader, directory):
-    root = os.path.realpath(directory)
-    # CAE redirects sys.stdin and sys.stdout. Read one line from the launcher
-    # pipe only after the previous result has been closed and acknowledged.
-    with os.fdopen(os.dup(0), "rb") as commands:
-        for line in commands:
-            ticket = line.decode("ascii").rstrip("\r\n")
-            if not re.fullmatch(r"[0-9]+/\.scan-[a-z0-9_]+", ticket):
-                raise ValueError("无效的范围预扫描任务编号")
-            ordinal, nonce = ticket.split("/")
-            job = os.path.join(root, ordinal, "job_config.json")
-            reply = os.path.join(root, ordinal, nonce, "result.json")
-            if (os.path.realpath(job) != job or os.path.realpath(reply) != reply
-                    or not os.path.isdir(os.path.dirname(reply)) or os.path.exists(reply)):
-                raise ValueError("范围预扫描目录无效或已使用")
-            write_scan(reader, job, reply, reusable=True)
-            os.write(1, ("SCAN_RESULT|" + ticket + "\n").encode("ascii"))
-
-
 def main(reader):
     arguments = sys.argv[1:]
     if "--" in arguments:
@@ -503,7 +483,9 @@ def main(reader):
     parser.add_argument("--output")
     args = parser.parse_known_args(arguments)[0]
     if args.session:
-        serve(reader, args.session)
+        reader.serve_scans(
+            args.session, lambda job, reply: write_scan(reader, job, reply, reusable=True)
+        )
     elif args.config and args.output:
         write_scan(reader, args.config, args.output)
     else:

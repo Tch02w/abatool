@@ -224,15 +224,14 @@ def scan_field_ranges(
                 log(line)
 
         try:
-            if config.get("scan_fields") == []:
-                if sessions is not None:
-                    sessions.release_for_python()
+            channels = config.get("scan_fields") == []
+            if sessions is not None:
+                sessions.run(job, reply, on_log, channels=channels)
+            elif channels:
                 run_process(
                     [abaqus_command, "python", str(abaqus_script("selected_values.py")), str(job), str(reply)],
                     job.parent, on_log, controller,
                 )
-            elif sessions is not None:
-                sessions.run(job, reply, on_log)
             else:
                 run_process(
                     [abaqus_command, "cae", f"noGUI={abaqus_script('scan_legend_worker.py')}",

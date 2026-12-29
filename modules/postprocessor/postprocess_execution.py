@@ -625,6 +625,8 @@ def _execute_group(
     check_cancelled()
     if sessions is not None and sessions.files and log:
         log(f"范围预扫描 · CAE 实际读取 {sessions.files} 份 ODB · 启动 {sessions.launches} 次")
+    if sessions is not None and sessions.channel_files and log:
+        log(f"数据预扫描 · Abaqus Python 实际读取 {sessions.channel_files} 份 ODB · 启动 {sessions.channel_launches} 次")
 
     jobs = [
         {

@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 同组数据预扫描
+
+仅取数据时可[连续读取同组 ODB](../03-features/POSTPROCESSING.md#同组范围预扫描进程复用)。[四对实际试验](../06-testing/VALIDATION.md#六份副本交替对照)中六份输入的预扫描只启动 2 次 Abaqus Python，整批中位数下降 8.7%，该阶段进程树采样峰值工作集的中位数多约 33 MiB。见[任务记录](ACTIVE_TASKS/TASK-002-migration.md#同组数据预扫描进程复用)。
+
 ## 荷载分担全程曲线
 
 [全程曲线](../repowiki/postprocessor.md#只要荷载分担和历程时如何跳过损伤扫描)允许在不修改模型原设置的前提下跳过自动损伤选帧。默认关闭。已完成[18 批对照](../06-testing/VALIDATION.md#全程曲线与临时文件同步对照)，两模型四项数据的控制面同步由 34 次减至 26 次，耗时改善因模型而异。[任务记录](ACTIVE_TASKS/TASK-002-migration.md#荷载分担全程曲线)。

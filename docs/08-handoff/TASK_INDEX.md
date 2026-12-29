@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-002 提前核对动画与制作透明帧](ACTIVE_TASKS/TASK-002-migration.md#出图期间校验-gif-和制作透明帧)完成同一批图像的交替对照，待目录包复核。
+2026-12-29 [TASK-002 提前核对动画与制作透明帧](ACTIVE_TASKS/TASK-002-migration.md#出图期间校验-gif-和制作透明帧)完成同一批图像的交替对照，另通过[3c15b8a 目录包自选和完整导出](../06-testing/VALIDATION.md#3c15b8a-目录包复验)。[测试与接续](ACTIVE_TASKS/TASK-002-migration.md#3c15b8a-准确续接点)
 
 2026-12-29 [TASK-002 逐帧色标与纵筋标签](ACTIVE_TASKS/TASK-002-migration.md#逐帧色标检查与纵筋标签)已完成两类模型对照与内存测试。[af52225 目录包验证](../06-testing/VALIDATION.md#af52225-目录包复验)已核对完整和自选输出，另补充自动刷新再次遇到写锁的回归。 [组合回归 1,119 项通过](ACTIVE_TASKS/TASK-002-migration.md#af52225-准确续接点)。
 

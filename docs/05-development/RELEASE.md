@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 3c15b8a
+
+2026-12-29。用项目解释器在提交 `3c15b8a7239b338a3a38f2aef317936f8a701363` 的干净工作树执行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-6ee689bb28da/AbaqusTools`，清单 SHA-256 为 `9d7e4ff372023aeadbd549ba53f61414c476523634e1495f4701f18715bbf7ef`。开发机报告 `GPTWork/render-ahead-pages-1229/pages/run-f1bf1ed/workbench-check-2c2493733c5d4ca3b853791a74645a34/report.json` 记录 1,704 份文件、七项随包检查和八个页面通过。前后台退出并移除连接描述。另见[两次完整导出和一次原生自选导出](../06-testing/VALIDATION.md#3c15b8a-目录包复验)。本轮未覆盖安装到用户环境。
+
 ## 开发机候选包 af52225
 
 2026-12-29。项目解释器从干净提交 `af522251bcb54022328c3d1e27ef1a8187726fac` 运行 `packaging/build_release.py --no-restore`。目录为 `GPTWork/release-win-x64-fb49667c88d2/AbaqusTools`，清单 SHA-256 为 `9bc26745b4b138b283cc06357ceebfce1ba8ab7c06c4386b12de615b5201e268`。在 `GPTWork/legend-draw-pages-1229/pages/run-ab55b1b` 验证 1,704 份文件、七项随包检查、八页启动、前后台退出和临时连接描述清除。另用隔离配置验证[按变量输出、完整导出与含纵筋出图](../06-testing/VALIDATION.md#af52225-目录包复验)。未安装到当前用户环境。

@@ -4,6 +4,16 @@
 
 F020、F022、F030 的[绘制与回放对照](../../06-testing/VALIDATION.md#动画和透明图的提前处理对照)在 `GPTWork/render-ahead-1229`。`A1`、`B1` 各保存 CAE 计时、负载和文件摘要对比。`ReplayA1`、`ReplayB1`、`ReplayB2`、`ReplayA2` 的 `proof.json` 记录相同帧图的定时回放。初次受限环境读取测试 GIF 被拒绝，经授权重试成功，四轮均已退出。原型 224 项相关测试通过。新增的透明帧损坏测试最初把红色像素重新写成了相同的红色，导致没有触发拒绝发布。改为绿色并先断言文件内容已经改变，34 项复测通过。新增负载控制和容量边界后，图像准备专项 53 项通过。 预留其他模型编码内存后，图像、分组、结果批次和后处理接口组合检查 `integrated` 315 项通过，文档 `docs-pre` 52 项通过。
 
+### 3c15b8a 准确续接点
+
+[开发机候选包](../../05-development/RELEASE.md#开发机候选包-3c15b8a)的文件、七项随包检查和八页启动均通过。G 盘 `GPTWork/render-ahead-1229/Ahead-current` 隔离运行两个分组，结果见同级 `verified-outputs.json`，与 af52225 的同名输出共 1,152 对图像一致。首次准备窗口检查时沿用旧目录断言，在创建窗口前就已停止。核对新路径后，`GPTWork/native-ahead-selected-1229/native-ui-1116f1ee` 覆盖资源刷新、日志选区与真实自选导出，同级 `native-proof.json`、`full-vs-selected.json` 记录文件与数值核对。测试窗口与隔离后台已全部退出，连接描述已清除。
+
+后处理、WinUI、原生客户端及相关控制面组合回归 `suite/result.xml` 共 1,135 项通过，零错误、零跳过，耗时 407.37 秒。文档导航 `docs-qa` 52 项通过。变更的 Python 文件与上次提交比较，Ruff 未发现新增问题。两项既有告警仍在原位置。
+
+补测同一版本下的开关对照时，`B2` 的测试脚本未导入 `shutil`，在磁盘空间预检处停止，未运行 CAE。确认测试进程已结束、目录仅留下配置文件后补上导入，保留失败目录，用新目录运行后续对照。
+
+[四次真实出图](../../06-testing/VALIDATION.md#同一版本交替开启和关闭提前处理)的记录为同目录中 B4、A4、A5、B5 的 `comparison.json` 与 `cpu.csv`。二次文件核查见 `actual-pairs.json`，同样本出图和整理均值 96.41 → 80.29 秒。全部测试进程与会话已结束。11 份本轮过程文件已转入 `GPTWork/Temp/render-ahead-1229-tools`，逐项核对 SHA-256。后续需按[验收清单](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)在独立无 SDK 的 Windows 环境、真实网络与不同缩放的物理显示器上验收。
+
 ## 逐帧色标检查与纵筋标签
 
 2026-12-29。F020、F022、F030 的[绘图核对](../../06-testing/VALIDATION.md#固定动画色标与纵筋表内存)在 `GPTWork/legend-draw-1229`。试验 `First` 核对九项变量的实际色标属性。旧版 `A1`、新版试验 `B1`、`B2` 和旧版 `A2` 顺序运行，每轮保留 `comparison.json`、`splits.json` 和 `cpu.csv`。合并纵筋读取后 `Combined` 的 378 张图全部相同。含纵筋模型 `Rebar` 比较脚本因历史记录没有 `cae_render_ms` 抛出 KeyError。已确认 CAE 和测试进程均退出，直接对现有产物重新核对来源、请求标识、色标和 1,122 个文件，旧版时间留空。内存实测见 `rebar-memory.json`，仅压力测试重复 CSV 行。专项测试 `focused` 227 项通过。补充中文错误信息后，文档与绘图回归 `doc-headers` 95 项通过。

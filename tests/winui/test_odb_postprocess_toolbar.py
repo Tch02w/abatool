@@ -47,3 +47,21 @@ def test_force_rescan_is_consumed_only_when_request_is_recognized():
     assert editor.index("PostprocessGroupQueueAction.UpdatePending") < editor.index(reset)
     queue = (pages / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8-sig")
     assert f"if (added > 0) {reset}" in queue
+
+
+def test_log_follow_control_does_not_resize_log_or_toggle_expander():
+    pages = Path(__file__).resolve().parents[2] / "winui/AbaqusTools.WinUI/Pages"
+    page = ET.parse(pages / "OdbPostprocessingPage.xaml")
+    key = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    nodes = {n.get(key): n for n in page.iter() if n.get(key)}
+    parents = {child: node for node in page.iter() for child in node}
+    expander = nodes["PostprocessLogExpander"]
+    button = nodes["ShowLatestPostprocessLogButton"]
+    assert parents[button] is parents[expander]
+    assert button.get("Grid.Row") == expander.get("Grid.Row")
+    assert button.get("Visibility") == "Collapsed"
+    assert button.get("Click") == "OnShowLatestPostprocessLog"
+    assert nodes["PostprocessLogTextBox"].get("IsReadOnly") == "True"
+    for name in ("xaml", "GroupQueue", "StructureBrowser", "Recovery"):
+        code = (pages / f"OdbPostprocessingPage.{name}.cs").read_text(encoding="utf-8-sig")
+        assert "PostprocessLogTextBox.Text" not in code

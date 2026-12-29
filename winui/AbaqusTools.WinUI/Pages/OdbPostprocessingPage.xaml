@@ -381,5 +381,14 @@
                 PlaceholderText="预扫描、缓存命中、提取、渲染和索引消息会显示在这里。"
                 TextWrapping="NoWrap" />
         </Expander>
+        <Button
+            x:Name="ShowLatestPostprocessLogButton"
+            Grid.Row="3"
+            Margin="0,4,56,0"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Top"
+            Visibility="Collapsed"
+            Content="有新日志 · 查看最新"
+            Click="OnShowLatestPostprocessLog" />
     </Grid>
 </Page>

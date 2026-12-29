@@ -56,12 +56,12 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private string? _activePostprocessOperationId;
     private string? _activePostprocessKind;
     private long _lastPostprocessVersion = -1;
-    private int _displayedLogCount;
     private readonly PostprocessingExplorerAdapter _explorerAdapter;
 
     public OdbPostprocessingPage()
     {
         InitializeComponent();
+        InitializePostprocessLog();
         ParallelWorkersNumberBox.Maximum = Math.Max(1, Environment.ProcessorCount);
         RebarToleranceNumberBox.NumberFormatter = new Controls.PlainDecimalFormatter();
         RebarToleranceNumberBox.Value = 0.0001d;
@@ -249,7 +249,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             _activePostprocessOperationId = snapshot.OperationId;
             _activePostprocessKind = snapshot.Kind;
             _lastPostprocessVersion = -1;
-            _displayedLogCount = 0;
+            ResetPostprocessLog();
             ApplyPostprocessSnapshot(snapshot);
             App.Current.MainWindow.ReportPageStatus("已恢复未完成的 ODB 后处理操作");
             var progress = new PostprocessProgressSink(ApplyPostprocessProgressSnapshot);
@@ -1005,8 +1005,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         _activePostprocessOperationId = null;
         _activePostprocessKind = "odb.postprocess.scan";
         _lastPostprocessVersion = -1;
-        _displayedLogCount = 0;
-        PostprocessLogTextBox.Text = string.Empty;
+        ResetPostprocessLog();
         SetPostprocessBusy(true);
         try
         {
@@ -1755,14 +1754,14 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             ? PostprocessStatusDisplay(snapshot.Status)
             : snapshot.Progress.Phase;
         var logCount = snapshot.LogOffset + snapshot.Logs.Count;
-        if (logCount != _displayedLogCount)
+        if (logCount != _receivedLogCount)
         {
-            var replace = snapshot.LogOffset != 0 || logCount < _displayedLogCount;
-            var lines = snapshot.DisplayLogLines(replace ? 0 : _displayedLogCount);
+            var replace = snapshot.LogOffset != 0 || logCount < _receivedLogCount;
+            var lines = snapshot.DisplayLogLines(replace ? 0 : _receivedLogCount);
             var text = string.Join(Environment.NewLine, lines);
             if (text.Length > 0) text += Environment.NewLine;
-            PostprocessLogTextBox.Text = replace ? text : PostprocessLogTextBox.Text + text;
-            _displayedLogCount = logCount;
+            SetPostprocessLog(replace ? text : _postprocessLog.LatestText + text);
+            _receivedLogCount = logCount;
         }
         if (snapshot.Kind == "odb.postprocess.scan" && _scanProgress is { } scan)
         {
@@ -1854,7 +1853,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return;
         }
         var timestamp = (occurredAt ?? DateTimeOffset.Now).ToLocalTime().ToString("HH:mm:ss");
-        PostprocessLogTextBox.Text += $"[{timestamp}] {message.Trim()}{Environment.NewLine}";
+        SetPostprocessLog(_postprocessLog.LatestText + $"[{timestamp}] {message.Trim()}{Environment.NewLine}");
     }
 
     private int ParallelWorkerCount() => Math.Clamp(

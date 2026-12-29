@@ -8,6 +8,8 @@ internal sealed class RuntimeLogUpdateState(string initialText)
     private string? _pendingText;
 
     public bool HasPendingText => _pendingText is not null;
+    // Incremental producers must append to the newest snapshot, even while the view is frozen.
+    public string LatestText => _pendingText ?? _displayedText;
 
     public RuntimeLogTextUpdate? SetSnapshot(string? jobKey, string text, bool interacting)
     {

@@ -19,7 +19,9 @@ try
     ReadingHistorySurvivesRepeatedRollovers();
     SelectionAndScrollAreIndependent();
     NewAttemptDiscardsPendingHistory();
-    Console.WriteLine("12 runtime-log interaction behavior checks passed");
+    PostprocessAppendsAndGroupChangesRespectSelection();
+    ExplicitJumpFlushesLatestGroup();
+    Console.WriteLine("14 runtime-log interaction behavior checks passed");
     StaIncrementChecks.Run();
 }
 catch (Exception exception)
@@ -199,6 +201,35 @@ static void NewAttemptDiscardsPendingHistory()
     view.Snapshot("local:A\nattempt2", "new attempt");
     Check(view.LastResetView && view.Text == "new attempt" && !view.State.HasPendingText,
         "A requeued job must never inherit the previous attempt's deferred logs.");
+}
+
+static void PostprocessAppendsAndGroupChangesRespectSelection()
+{
+    var view = new LogView();
+    view.Snapshot(null, "scan\r\n");
+    view.Select(0, 4);
+    view.Snapshot(null, view.State.LatestText + "render\r\n");
+    view.Snapshot(null, view.State.LatestText + "result directory\r\n");
+    Check(view.State.LatestText == "scan\r\nrender\r\nresult directory\r\n" && view.Copy() == "scan",
+        "Appends must consume pending text, without overwriting a selected line.");
+    view.Select(0, 0);
+    view.Flush();
+    Check(view.Text == "scan\r\nrender\r\nresult directory\r\n" && !view.State.HasPendingText,
+        "The final update must include every pending append and the result directory.");
+}
+
+static void ExplicitJumpFlushesLatestGroup()
+{
+    var view = new LogView();
+    view.Snapshot(null, "group 1");
+    view.Select(0, 7);
+    view.DistanceFromBottom = 100;
+    view.Snapshot(null, "group 2");
+    view.Snapshot(null, "group 3");
+    Check(view.Copy() == "group 1" && view.State.HasPendingText,
+        "Starting another group in the same queue must preserve the selected text.");
+    Check(view.State.Flush(interacting: false)?.Text == "group 3" && !view.State.HasPendingText,
+        "Jump to latest must show only the newest group even while the reader is above the tail.");
 }
 
 // Model the destructive Text assignment that caused the bug: an assignment clears

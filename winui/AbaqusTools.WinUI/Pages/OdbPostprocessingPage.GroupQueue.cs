@@ -88,8 +88,7 @@ public sealed partial class OdbPostprocessingPage
             submitted = true;
             var initial = await App.Current.ControlPlane.StartPostprocessGroupQueueAsync(run);
             _groupQueue = null;
-            _childLogId = null;
-            PostprocessLogTextBox.Text = "";
+            ResetPostprocessLog();
             await AttachGroupQueueAsync(initial);
             ForceRescanCheckBox.IsChecked = false;
             if (initial.IsActive) ShowSuccess($"已受理 {initial.Groups.Count} 个提取任务。", "分组队列已创建");
@@ -297,13 +296,18 @@ public sealed partial class OdbPostprocessingPage
                         else ShowLiveParallelism(child);
                     }
                     if (child is null && _childLogId == group.ChildOperationId && _childLogVersion >= 0
-                        && PostprocessLogTextBox.Text.Length > 0) return;
+                        && _postprocessLog.LatestText.Length > 0) return;
                     if (child is not null && _childLogId == group.ChildOperationId && child.Version <= _childLogVersion) return;
+                    var count = child is null ? -1 : child.LogOffset + child.Logs.Count;
+                    if (child is null || _childLogId != group.ChildOperationId || count != _receivedLogCount)
+                    {
+                        SetPostprocessLog(child is null
+                            ? $"实时日志不可用，显示队列记录。{Environment.NewLine}{OdbPostprocessGroupLogReader.Receipt(group)}"
+                            : string.Join(Environment.NewLine, child.DisplayLogLines()));
+                        _receivedLogCount = count;
+                    }
                     _childLogId = group.ChildOperationId;
                     _childLogVersion = child?.Version ?? -1;
-                    var log = child is null ? $"实时日志不可用，显示队列记录。{Environment.NewLine}{OdbPostprocessGroupLogReader.Receipt(group)}"
-                        : string.Join(Environment.NewLine, child.DisplayLogLines());
-                    if (PostprocessLogTextBox.Text != log) PostprocessLogTextBox.Text = log;
                     if (!queue.IsActive || group.GroupId != queue.CurrentGroupId || child is null) return;
                     var percent = Math.Clamp(child.Progress.Percent, 0, 100);
                     PostprocessProgress.Value = percent;

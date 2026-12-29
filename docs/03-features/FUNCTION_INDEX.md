@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F022/F030 [后处理日志阅读](UI_INTERACTION.md#后处理日志阅读)使用 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.Log.cs` 的 `SetPostprocessLog` 与 `OnShowLatestPostprocessLog`。结构读取、对象提取与队列入口见同目录 `OdbPostprocessingPage.xaml.cs`、`OdbPostprocessingPage.StructureBrowser.cs`、`OdbPostprocessingPage.GroupQueue.cs`，增量文字取自 `winui/AbaqusTools.WinUI/Services/RuntimeLogUpdateState.cs` 的 `LatestText`。检查见 `tests/winui_logs/Program.cs` 和 `tests/winui/test_odb_postprocess_toolbar.py`。
+
 F020、F022、F030 [绘制期间编码 GIF](POSTPROCESSING.md#绘制期间编码-gif)由 `modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 的 `notify_frame` 报告进度，`modules/postprocessor/postprocess_execution.py` 在 `_execute_group` 中接入 `modules/postprocessor/gif_stream.py` 的 `stream_animations`。帧名与源图核对见 `modules/postprocessor/render_integrity.py` 的 `animation_paths` 和 `source_pngs`。最终验证由 `modules/postprocessor/postprocess_core.py` 的 `build_gifs`、`finalize_render_output` 完成。回归见 `tests/postprocessor/test_gif_stream.py`、`tests/postprocessor/test_image_tasks.py` 和 `tests/postprocessor/test_damage_availability.py`。
 
 N04、F005 [资源表头与行位置](UI_INTERACTION.md#资源列表横向滚动)见 `winui/AbaqusTools.WinUI/Pages/ComputeResourcesPage.xaml` 的 `ResourceCellPadding`、`ResourceColumnHeader` 和 `ResourceList`，更新见同名 `.xaml.cs` 中的 `RebuildRows`。回归在 `tests/winui/test_shell_contract.py` 的 `test_resource_samples_update_live_rows_and_use_one_header_viewport`。

@@ -212,8 +212,7 @@ public sealed partial class OdbPostprocessingPage
         _activePostprocessOperationId = null;
         _activePostprocessKind = "odb.postprocess.region";
         _lastPostprocessVersion = -1;
-        _displayedLogCount = 0;
-        PostprocessLogTextBox.Text = string.Empty;
+        ResetPostprocessLog();
         SetPostprocessBusy(true);
         try
         {

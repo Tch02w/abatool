@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 TASK-004 [后处理日志阅读](ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读)已完成状态与界面修改。TASK-002 [连续十六组验收](ACTIVE_TASKS/TASK-002-migration.md#连续十六组验收)正在核对，原生选区实测待完成。
+
 2026-12-29 TASK-002 [渲染与 GIF 编码并行](ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)通过[开发机验收](../06-testing/VALIDATION.md#动画提前编码与取消重试)。[01dc295 免安装版](../05-development/RELEASE.md#开发机候选包-01dc295)在一份 1500 × 1000 样本上强制重绘三轮的中位用时为 18.267 秒，对照版为 23.736 秒。数值表已缓存。独立净机、物理断线、混合 DPI、工程长时间运行与签名仍待验。
 
 2026-12-29 TASK-002 [预扫描场目录与首次工程表](ACTIVE_TASKS/TASK-002-migration.md#预扫描场目录与首次工程表)在 [1870b46 免安装版](../05-development/RELEASE.md#开发机候选包-1870b46)通过开发机实测。[双模型四轮对照](../06-testing/VALIDATION.md#预扫描场目录与工程表首次提取)预扫描均值下降 14.7%，整批下降 8.2%，沿用公共数值。另验无缓存工程表、跨步缺场、八页自检和原生强制重绘。独立净机、物理断线、混合 DPI、GPU/MPI、长期运行与签名仍待验。

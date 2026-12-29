@@ -84,6 +84,14 @@ def static_sequences(scan, plan):
     ))
 
 
+def loading_point_vectors(sequence, outputs, region, load_set):
+    """The full 3D table promises all six translational components."""
+    vectors = {"U": ("U1", "U2", "U3"), "RF": ("RF1", "RF2", "RF3")}
+    row = {"SequenceIndex": sequence}
+    _load_components(row, outputs, vectors, region, load_set, {})
+    return {key: [row["load"][name] for name in names] for key, names in vectors.items()}
+
+
 def _load_components(row, outputs, vectors, region, load_set, siblings):
     components = {}
     for field, names in vectors.items():

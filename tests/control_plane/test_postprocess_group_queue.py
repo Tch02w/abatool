@@ -100,6 +100,26 @@ def manager(source, runner):
         children.close()
 
 
+def test_sharing_gaps_follow_verified_members_across_queue_reload(source, monkeypatch):
+    from modules.control_plane import postprocess_group_queue as backend
+
+    verify = backend._member_output
+
+    def check(record, group, path):
+        output, root, warning = verify(record, group, path)
+        assert not warning
+        return output, root, group["name"] == "A"
+
+    monkeypatch.setattr(backend, "_member_output", check)
+    with manager(source, lambda plan, *args: publish(plan)) as queues:
+        oid = queues.create(run(source, "A", "B"))["operationId"]
+        snapshot = until(queues, oid, timeout=PUBLISH_IDLE_SECONDS)
+        assert snapshot["status"] == "succeeded"
+        assert [g["sharingWarnings"] for g in snapshot["groups"]] == [1, 0]
+    with manager(source, None) as queues:
+        assert queues.get(oid)["groups"] == snapshot["groups"]
+
+
 def test_missing_bookmark_fences_delayed_creation_after_input_validation(source, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 

@@ -20,6 +20,7 @@ from typing import Any
 from modules.common.json_io import json_file_lock
 
 from .config import save_json
+from .load_sharing import SHARING_VERSION
 from .numeric_integrity import (
     inventory_matches,
     numeric_inventory,
@@ -568,8 +569,10 @@ def numeric_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "rebar_cut_tolerance_mm",
         "damage_threshold",
     )
+    data = (payload.get("output_selection") or {}).get("data", ["FULL"])
     return {
         "numeric_pipeline_version": NUMERIC_PIPELINE_VERSION,
+        **({"load_sharing_version": SHARING_VERSION} if "FULL" in data or "LOAD_SHARING" in data else {}),
         **{key: payload.get(key) for key in keys},
         **({"selected_data_v1": payload["output_selection"]["data"]}
            if "output_selection" in payload and payload["output_selection"]["data"] != ["FULL"] else {}),

@@ -169,6 +169,8 @@ ODB 输出完成后增量写入索引；复制、移动或重命名时间目录�
 保留 Abaqus 原始有符号力（N）；`History_Output/load_resistance_processed.csv`
 提供统一为 kN 的桩顶反力、
 逐根根键承载力、根键合力与平均值、桩侧摩阻、分担比例及力平衡余量。
+缺少选定方向分量时对应分项和依赖它的合计留空，幅值只供参考。请查看
+[分担状态与排查方法](../repowiki/postprocessor.md#荷载分担有空白怎么办)。
 `History_Output/load_resistance_notes.json` 记录符号约定和公式；平衡余量可能包含桩端阻力、
 未提取分量及数值误差，不能未经核查直接当作桩端阻力。上述结果同时写入
 `summary.xlsx` 的 `Load_Sharing` 和 `Contact_Raw` 工作表。

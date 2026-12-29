@@ -45,7 +45,7 @@ FILE_DESCRIPTIONS = {
     "load_point_raw.csv": ("荷载与位移", "加载点的原始荷载和位移全过程"),
     "load_resistance_processed.csv": (
         "荷载分担",
-        "推荐使用：桩顶反力、各根键承载力、根键合力与平均值、桩侧摩阻及平衡余量，统一为 kN",
+        "桩顶反力、根键承载力、桩侧摩阻与平衡余量（kN）。缺项原因见新版表的 ContactHistoryDetail 列",
     ),
     "contact_history_raw.csv": (
         "根键历程输出",

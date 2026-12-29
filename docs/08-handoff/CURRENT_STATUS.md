@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 荷载分担方向修复
+
+[方向核对](ACTIVE_TASKS/TASK-002-migration.md#接触力修复接续点)已完成缺项复现及钢筋模型对照。正在核对候选版本的分组提示和按变量导出。旧数据复核方法见[用户说明](../repowiki/postprocessor.md#荷载分担有空白怎么办)。
+
 ## 荷载分担与历程补读
 
 [荷载分担与历程补读](ACTIVE_TASKS/TASK-002-migration.md#9801c0e-准确续接点)完成[五组两版对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)、[八页交互与带图导出](../06-testing/VALIDATION.md#9801c0e-原生自选与缺失变量)、1,087 项相关测试及[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-9801c0e)。额外的现场检查见[迁移核对](../06-testing/COMPLETION_AUDIT.md)。保留 PySide 对照与回滚入口。

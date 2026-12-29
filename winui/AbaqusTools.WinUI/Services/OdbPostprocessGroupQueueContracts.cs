@@ -27,6 +27,7 @@ public sealed class OdbPostprocessGroupQueueItem
     public string? ChildOperationId { get; init; }
     public OdbPostprocessChildSummary? ChildSummary { get; init; }
     public string Message { get; init; } = "";
+    public int SharingWarnings { get; init; }
     public OdbPostprocessRunCreateRequest? Run { get; init; }
     [JsonRequired] public OdbPostprocessResult Result { get; init; } = new();
 }

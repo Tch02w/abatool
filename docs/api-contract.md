@@ -121,6 +121,8 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 
 分组队列 `/api/v1/odb-postprocess-group-queues` 的 `groups[].childSummary` 可缺省。内容为阶段 `phase`、百分数 `percent`、累计日志行数 `logPosition`、最后日志时间 `lastLogAt`（可为空）及有限类别的 `logSummary`。运行中按间隔保存，关键状态随父记录保存。仅更新进度不推进命令版本。父回执保留分组结论，子任务详情 404、超时、旧版本迟到或缺少摘要均不能改变父状态与退出许可。
 
+`groups[].sharingWarnings` 为可选非负整数，表示本组已核验、已发布且荷载分担存在缺项的模型数，上限为该组 `result.outputCount`。普通完成、恢复核验和中断确认均从本批成员指向的公共数据读取。旧记录缺省时客户端不显示提示，不能由此断定旧结果分量齐全。状态和目录计数仍描述发布结果。
+
 ## 远端作业回执异常（F010）
 
 准备阶段无效回执使作业失败。启动意图已保存但身份不完整时保留原操作核对，重复请求不触发第二次启动。暂停或恢复未收到有效退出码时返回 HTTP 502 和 `REMOTE_JOB_CONTROL_UNCONFIRMED`，不推断暂停状态改变。详见[命令与核对字段](03-features/REMOTE_JOBS.md#后台如何核对服务器回执)。

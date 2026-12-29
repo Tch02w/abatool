@@ -104,6 +104,14 @@ def _check_tables(root: Path, metadata: dict[str, Any]) -> dict[str, int]:
             raise ValueError(f"已选时间轴与 {field} 记录数不符")
     allowed = set(selected)
     counts = {TIMELINE: len(frames)}
+    sharing = root / "History_Output/load_resistance_processed.csv"
+    if "load_sharing_coverage" in metadata or sharing.is_file():
+        from contextlib import closing
+
+        from .load_sharing import validate_sharing
+
+        with closing(_rows(sharing)) as rows:
+            validate_sharing(rows, metadata.get("load_sharing_coverage"), frames)
     if "selected_data" in metadata:
         from .output_selection import validate_selected
 

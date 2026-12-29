@@ -66,7 +66,7 @@ def damage_metrics(frame, concrete_region, threshold):
 def vector_sum(values, width=3):
     output = [0.0] * width
     for value in values:
-        data = value.data
+        data = value.dataDouble if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION" else value.data
         for index in range(min(width, len(data))):
             output[index] += float(data[index])
     return output
@@ -332,21 +332,26 @@ write_csv(
 )
 
 record_stage("timeline")
+# Both extraction paths must reject absent loading-point data instead of
+# silently replacing a missing displacement or reaction component with zero.
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+try:
+    from selected_values import collect_history, loading_point_vectors
+finally:
+    sys.path.pop(0)
 load_rows = []
 if need_load:
     load_region = assembly.nodeSets[load_set_name]
     for item in timeline:
         frame = item["frame"]
-        values = dict((name, [0.0, 0.0, 0.0]) for name in ("U", "UR", "RF", "RM"))
         outputs = frame.fieldOutputs
-        for variable in values:
+        values = loading_point_vectors(item["SequenceIndex"], outputs, load_region, load_set_name)
+        for variable in ("UR", "RM"):
+            values[variable] = [0.0, 0.0, 0.0]
             if variable in outputs:
                 points = outputs[variable].getSubset(region=load_region).values
                 if len(points):
                     values[variable] = vector_sum(points)
-                    continue
-            if variable in ("U", "RF") and "LOAD_SHARING" in table_request:
-                raise ValueError("Missing loading-point %s at sequence %s" % (variable, item["SequenceIndex"]))
         row = dict((name, item[name]) for name in timeline_headers)
         row.update(
             {
@@ -371,11 +376,6 @@ record_stage("loadPoint")
 
 # Use the same contact naming, per-step interpolation and aggregation as the
 # lightweight variable reader. Keep the full worker's CSV and source inventory.
-sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
-try:
-    from selected_values import collect_history
-finally:
-    sys.path.pop(0)
 history_columns, aligned_contacts, history_source_metadata = collect_history(
     steps, step_names[start_step_index:end_step_index + 1] if need_load else (),
     timeline, {}, align=True,

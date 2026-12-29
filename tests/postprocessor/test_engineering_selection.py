@@ -166,7 +166,8 @@ def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):
     path.write_bytes(b"synthetic")
     source = capture_odb_identity(path)
     snapshot = {"selected_sequence_indices": [0], "settings": {"axial_cut_count": 100}}
-    digest = stable_config_hash(snapshot)
+    from modules.postprocessor.load_sharing import SHARING_VERSION
+    digest = stable_config_hash(dict(snapshot, load_sharing_version=SHARING_VERSION))
     asset = numeric_asset_dir(tmp_path, path, source.fingerprint, digest, "2025")
     asset = asset.with_name(asset.name + "-r0123456789ab")
     write_valid_numeric_payload(asset)

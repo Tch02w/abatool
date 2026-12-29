@@ -1,5 +1,21 @@
 # TASK-002：后续迁移、完善与整理
 
+## 接触力方向与荷载分担
+
+[实现与缓存](../../03-features/POSTPROCESSING.md#按加载方向核对荷载分担) · [读表](../../repowiki/postprocessor.md#荷载分担有空白怎么办)
+
+### 修复与重现
+
+在 G 盘 `GPTWork/contact-axes-1229` 以既有模型副本和隔离结果复现。未启动求解。用 `axes.py prior` 读取 `range-check-1229/directOld` 的加载点与接触表，修复后改用 `axes.py first`。GJB-15 V40D 末帧只记录了第 3 方向和幅值，旧算法把 KEY_1_1 的 CFNM 当成第 1 方向有符号力，写入 +11.343845 kN。组合方向 1+3 则只用了 CFN3 的 10.300458 kN。两项均缺方向 1，不能据此推算其分量。旧成果未改写。
+
+新版在以上两组参数下各有 41 帧标明仅可参考幅值。诊断用方向 3 的原有单元格中 4,879 个一致，123 个零反力占比改留空。对 V40D 最后 10 帧模拟缺一根键、缺整步和重复末帧，分别得到 10 帧部分缺项、10 帧无记录和明确拒绝。源数据、情况构造与新旧结果分开保存。用户原始模型未参与改写。
+
+使用 `reinforced.py steelOld steelNew bars1` 只读复验 GJA-1-R U100D 测试副本。Abaqus 2025 两次实际读取均有 20 个接触列、2,688 个纵筋单元。对照 `bars1/compare.json`，两套读取结果的 CSV 与来源清单摘要一致，预扫描分担表与完整读取后生成的分担表相同。与上轮旧表逐项对照，方向 3 的 101 帧共 3,535 个原有单元格均一致。
+
+### 接触力修复接续点
+
+首次相关测试 `first-focused` 224 项及 `added` 15 项通过。扩大范围后 `suite/test.log` 为 1,093 通过、9 失败。并行测试的模拟公共目录没有 `metadata.json`，补入两份不同状态的记录并验证日志只标记正确来源，`parallel-logs` 2 项通过。另外 8 项受 PowerShell 脚本执行限制，未生成检查报告，在隔离目录重跑整个 `tests/common/test_workbench_check.py`，`ps-check` 10 项全部通过。下一步核对 `suite-final`、干净目录版、原生队列提示与缓存复用。
+
 ## 荷载分担与历程补读
 
 [实现边界](../../03-features/POSTPROCESSING.md#荷载分担与历程补读) · [使用步骤](../../repowiki/postprocessor.md#怎样减少工程表的等待时间)

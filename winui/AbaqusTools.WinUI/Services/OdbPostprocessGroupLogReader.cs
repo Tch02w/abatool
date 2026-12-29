@@ -12,7 +12,9 @@ internal sealed class OdbPostprocessGroupLogReader
             : queue.Groups.LastOrDefault(item => !string.IsNullOrEmpty(item.ChildOperationId));
 
     public static string Receipt(OdbPostprocessGroupQueueItem group) =>
-        $"「{group.Name}」{group.Message}" + (group.ChildSummary is { } summary
+        $"「{group.Name}」{group.Message}" +
+        (group.SharingWarnings > 0 ? $" · {group.SharingWarnings} 个模型荷载分担有缺项" : "") +
+        (group.ChildSummary is { } summary
             ? $"{Environment.NewLine}已保存的进度 · {summary.DisplayText()}" : "");
 
     // Called on the UI thread without awaiting in the parent polling loop.

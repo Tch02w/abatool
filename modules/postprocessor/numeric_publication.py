@@ -20,6 +20,7 @@ from .cache import (
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
+from .load_sharing import SHARING_VERSION
 from .result_assets import (
     ASSET_MANIFEST_NAME,
     RESULT_LAYOUT_VERSION,
@@ -74,6 +75,7 @@ def full_numeric_source(source, result_root, abaqus_version, snapshot, required,
     """Find an immutable, current full edition with exactly the same physics and frames."""
     full = dict(snapshot)
     del full["selected_data_v1"]
+    full["load_sharing_version"] = SHARING_VERSION
     config_hash = stable_config_hash(full)
     base = numeric_asset_dir(result_root, source.path, source.fingerprint, config_hash, abaqus_version)
     if base.parent.resolve() != base.parent.absolute():

@@ -116,7 +116,7 @@ public sealed partial class OdbPostprocessingPage
         foreach (var (key, name) in OdbOutputSelection.Histories)
             Row(name, "123M".Select(axis => Option(data, "H_" + key + axis, name + key + axis, key + axis)).ToArray());
         Section("工程计算");
-        Hint("轴力和弯矩需要截面力。只选纵筋或荷载分担可跳过截面切割。纵筋按选帧汇总，荷载分担保留全程。");
+        Hint("轴力和弯矩需要截面力。只选纵筋或荷载分担可跳过截面切割。纵筋按选帧汇总，荷载分担保留全程。缺方向分量时相关值留空，幅值另列。");
         foreach (var (key, name) in OdbOutputSelection.Engineering)
         {
             var box = Option(data, key, name, name);

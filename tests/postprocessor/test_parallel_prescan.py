@@ -33,6 +33,12 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
     def prepare(source, **kwargs):
         asset = tmp_path / source.path.stem
         (asset / "data").mkdir(parents=True)
+        metadata = {}
+        if source.path == paths[0]:
+            metadata["load_sharing_coverage"] = {
+                "direction": "1", "frames": 3, "incomplete": 1, "first_issue": "Load 帧序号 1，桩侧缺 CFS 方向 1",
+            }
+        (asset / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
         (asset / "data/timeline_alignment.csv").write_text(
             "SequenceIndex,StepIndex,StepName,FrameIndex\n"
             + "".join(f"{i},0,Load,{i}\n" for i in range(counts[source.path])),
@@ -70,6 +76,8 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
     outputs = execution._execute_group(plan, group, 0, lambda *a: None, messages.append,
                                        MultiProcessController(), threading.Lock())
     assert any("[a-first-alphabetically.odb] 帧选择 6" in message for message in messages)
+    warnings = [message for message in messages if "荷载分担 ·" in message]
+    assert len(warnings) == 1 and "[z-last-alphabetically.odb]" in warnings[0] and "1/3" in warnings[0]
     assert [Path(output).name for output in outputs] == [path.stem for path in paths]
     for output, count in zip(outputs, (3, 7)):
         with Image.open(Path(output) / "animations" / "PILE_U_MAG.gif") as gif:

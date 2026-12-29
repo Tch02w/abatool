@@ -18,6 +18,7 @@ from .config import save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, timing
 from .image_tasks import image_worker_limit, map_images, no_check, transparent_png
+from .load_sharing import directional_rows, sharing_warning
 from .render_integrity import (
     MANIFEST,
     _file_record,
@@ -512,44 +513,6 @@ def plot_pile_bending(output_dir: Path) -> list[Path]:
     return targets
 
 
-def _load_components(load_direction: str) -> list[int]:
-    components = []
-    for value in re.findall(r"[123]", str(load_direction)):
-        component = int(value)
-        if component not in components:
-            components.append(component)
-    return components or [3]
-
-
-def _float_or_none(value) -> float | None:
-    if value is None or str(value).strip() == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _component_history_value(
-    row: dict[str, str],
-    prefix: str,
-    components: list[int],
-    magnitude_column: str = "",
-) -> float | None:
-    values = [
-        value
-        for component in components
-        if (
-            value := _float_or_none(row.get(f"{prefix}{component}_N"))
-        ) is not None
-    ]
-    if len(components) == 1 and values:
-        return values[0]
-    if values:
-        return math.sqrt(sum(value * value for value in values))
-    return _float_or_none(row.get(magnitude_column)) if magnitude_column else None
-
-
 def build_load_resistance_table(output_dir: Path) -> Path | None:
     """Build an engineering-ready pile/root-key load-sharing history."""
 
@@ -580,11 +543,7 @@ def build_load_resistance_table(output_dir: Path) -> Path | None:
         or config.get("load_direction")
         or "3"
     )
-    components = _load_components(load_direction)
-    contact_by_sequence = {
-        int(float(row["SequenceIndex"])): row
-        for row in contact_rows
-    }
+
     key_ids = sorted(
         {
             match.group(1)
@@ -629,159 +588,17 @@ def build_load_resistance_table(output_dir: Path) -> Path | None:
         if column not in timeline_columns
         and not recognized_history_pattern.fullmatch(column)
     ]
-    processed_rows = []
-    for load_row in load_rows:
-        sequence = int(float(load_row["SequenceIndex"]))
-        contact_row = contact_by_sequence.get(sequence, {})
-        displacement_components = [
-            _float_or_none(load_row.get(f"U{component}_mm")) or 0.0
-            for component in components
-        ]
-        reaction_components = [
-            _float_or_none(load_row.get(f"RF{component}_N")) or 0.0
-            for component in components
-        ]
-        if len(components) == 1:
-            displacement = displacement_components[0]
-            reaction_signed_kn = reaction_components[0] / 1000.0
-        else:
-            displacement = math.sqrt(
-                sum(value * value for value in displacement_components)
-            )
-            reaction_signed_kn = None
-        reaction_kn = math.sqrt(
-            sum(value * value for value in reaction_components)
-        ) / 1000.0
-        row = {
-            key: load_row[key]
-            for key in (
-                "SequenceIndex",
-                "StepIndex",
-                "StepName",
-                "FrameIndex",
-                "IncrementNumber",
-                "StepTime",
-                "TotalTime",
-            )
-            if key in load_row
-        }
-        row.update(
-            {
-                "LoadDirection": load_direction,
-                "PileTopDisplacement_mm": displacement,
-                "PileTopDisplacementAbs_mm": abs(displacement),
-                "PileTopReactionSigned_kN": (
-                    reaction_signed_kn
-                    if reaction_signed_kn is not None
-                    else ""
-                ),
-                "PileTopReaction_kN": reaction_kn,
-            }
-        )
-        key_resistances = []
-        key_signed_forces = []
-        key_bearing_by_id = {}
-        for key_id in key_ids:
-            signed_force = _component_history_value(
-                contact_row,
-                f"{key_id}_CFN",
-                components,
-                f"{key_id}_CFNM_N",
-            )
-            bearing_kn = (
-                abs(signed_force) / 1000.0
-                if signed_force is not None
-                else 0.0
-            )
-            signed_kn = (
-                signed_force / 1000.0
-                if signed_force is not None and len(components) == 1
-                else ""
-            )
-            row[f"{key_id}_HistorySigned_kN"] = signed_kn
-            row[f"{key_id}_Bearing_kN"] = bearing_kn
-            key_resistances.append(bearing_kn)
-            key_bearing_by_id[key_id] = bearing_kn
-            if signed_force is not None:
-                key_signed_forces.append(signed_force / 1000.0)
-
-        root_key_total = sum(key_resistances)
-        for key_group in key_groups:
-            group_values = [
-                bearing
-                for key_id, bearing in key_bearing_by_id.items()
-                if key_id.startswith(key_group + "_")
-            ]
-            row[f"{key_group}_GroupCount"] = len(group_values)
-            row[f"{key_group}_GroupTotalBearing_kN"] = sum(group_values)
-            row[f"{key_group}_GroupAverageBearing_kN"] = (
-                sum(group_values) / len(group_values)
-                if group_values
-                else 0.0
-            )
-        shaft_signed = _component_history_value(
-            contact_row,
-            "PILE_CFS",
-            components,
-            "PILE_CFSM_N",
-        )
-        shaft_friction = (
-            abs(shaft_signed) / 1000.0
-            if shaft_signed is not None
-            else 0.0
-        )
-        unresolved = reaction_kn - root_key_total - shaft_friction
-        denominator = reaction_kn if reaction_kn > 1.0e-12 else None
-        row.update(
-            {
-                "RootKeyCount": len(key_ids),
-                "RootKeyHistorySignedSum_kN": (
-                    sum(key_signed_forces)
-                    if len(components) == 1
-                    else ""
-                ),
-                "RootKeyTotalBearing_kN": root_key_total,
-                "RootKeyAverageBearing_kN": (
-                    root_key_total / len(key_ids)
-                    if key_ids
-                    else 0.0
-                ),
-                "PileShaftFrictionSigned_kN": (
-                    shaft_signed / 1000.0
-                    if shaft_signed is not None and len(components) == 1
-                    else ""
-                ),
-                "PileShaftFriction_kN": shaft_friction,
-                "UnresolvedResistance_kN": unresolved,
-                "RootKeyShare_percent": (
-                    100.0 * root_key_total / denominator
-                    if denominator
-                    else 0.0
-                ),
-                "PileShaftShare_percent": (
-                    100.0 * shaft_friction / denominator
-                    if denominator
-                    else 0.0
-                ),
-                "UnresolvedShare_percent": (
-                    100.0 * unresolved / denominator
-                    if denominator
-                    else 0.0
-                ),
-                "ContactHistoryStatus": (
-                    "aligned"
-                    if contact_row
-                    else "missing_for_sequence"
-                ),
-            }
-        )
-        for column in passthrough_history_columns:
-            row[column] = contact_row.get(column, "")
-        processed_rows.append(row)
+    processed_rows, coverage = directional_rows(
+        load_rows, contact_rows, load_direction, key_ids, key_groups, passthrough_history_columns,
+    )
 
     target = history_output_dir / "load_resistance_processed.csv"
     write_csv(target, processed_rows)
+    save_json(metadata_path, dict(metadata, load_sharing_coverage=coverage))
     notes = {
+        "coverage": coverage,
+        "missing_data": "缺少任一所选方向时，受影响的分项、合计、平均和余量留空。桩顶反力为零时不计算比例。",
+        "magnitude": "Reference_kN 仅为接触合力幅值，不代表所选方向的有符号力，不参与分担计算。",
         "result_file": target.name,
         "purpose": "桩顶荷载在根键、桩侧摩阻及尚未单独解析部分之间的初步分担结果",
         "units": {
@@ -790,7 +607,7 @@ def build_load_resistance_table(output_dir: Path) -> Path | None:
             "share": "%",
         },
         "sign_convention": {
-            "HistorySigned": "保留 Abaqus History Output 原始方向；当前竖向根键与桩侧接触通常为负值",
+            "HistorySigned": "只在单方向有对应分量时保留原始符号",
             "Bearing_or_Friction": "用于承载分担的正值大小，取相应历史力的绝对值或多方向合力",
             "PileTopReaction": "桩顶反力大小；PileTopReactionSigned_kN 保留单方向符号",
         },
@@ -835,9 +652,12 @@ def plot_load_resistance(output_dir: Path) -> Path | None:
         ("PileShaftFriction_kN", "Pile-shaft friction"),
         ("UnresolvedResistance_kN", "Unresolved / other"),
     ):
+        values = [float(row[column]) if row[column] else math.nan for row in rows]
+        if not any(map(math.isfinite, values)):
+            continue
         ax.plot(
             displacement,
-            [float(row[column]) for row in rows],
+            values,
             label=label,
             linewidth=2.2 if column == "PileTopReaction_kN" else 1.7,
         )
@@ -927,7 +747,13 @@ def build_xlsx(output_dir: Path) -> Path:
         ("Pile axial", _pile_axial_method_summary(rebar_method)),
         ("Pile bending", bending_description),
         ("Rendering", "This workbook is group-independent; contour and GIF legends are stored with each comparison-group render")]
-    for index, values in enumerate(entries, 3): summary.write_row(index, 0, values, cell)
+    warning = sharing_warning(metadata.get("load_sharing_coverage"))
+    if warning:
+        entries.insert(1, ("荷载分担提示", warning))
+        note = workbook.add_format({"border": 1, "text_wrap": True, "valign": "vcenter", "bg_color": "#FFF2CC"})
+        summary.set_row(4, 64)
+    for index, values in enumerate(entries, 3):
+        summary.write_row(index, 0, values, note if warning and index == 4 else cell)
     summary.set_column("A:A", 24); summary.set_column("B:B", 90)
     sheets = [("Timeline", output_dir/"data"/"timeline_alignment.csv"),
         ("Load_Sharing", output_dir/"History_Output"/"load_resistance_processed.csv"),
@@ -950,6 +776,9 @@ def build_xlsx(output_dir: Path) -> Path:
                 try: sheet.write_number(row_index, column_index, float(value), number)
                 except ValueError: sheet.write(row_index, column_index, value, cell)
         for index, column in enumerate(columns): sheet.set_column(index, index, min(max(len(column)+2, 12), 34))
+        if name == "Load_Sharing" and "ContactHistoryDetail" in columns:
+            detail = columns.index("ContactHistoryDetail")
+            sheet.set_column(detail, detail, 65)
     workbook.close(); return target
 
 

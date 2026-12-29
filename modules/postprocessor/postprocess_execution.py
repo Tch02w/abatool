@@ -29,6 +29,7 @@ from .cache import (
 from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .frame_selection import describe_selection
+from .load_sharing import sharing_warning
 from .gif_playback import validate_duration
 from .legends import (
     aggregate_group_animation_ranges,
@@ -719,6 +720,10 @@ def _execute_group(
             activity.hit(path)
         if log:
             log(f"INDEX_SHARED_DATA|{shared_data_dir}")
+            if not selective_data or "LOAD_SHARING" in selection["data"]:
+                metadata = json.loads((shared_data_dir / "metadata.json").read_bytes())
+                if warning := sharing_warning(metadata.get("load_sharing_coverage")):
+                    tagged(path, warning)
         check_cancelled()
         require_odb_identity(Path(path), source)
         payload["source_output_dir"] = str(shared_data_dir)

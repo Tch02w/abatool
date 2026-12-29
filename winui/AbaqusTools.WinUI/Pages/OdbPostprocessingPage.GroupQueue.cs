@@ -345,12 +345,15 @@ public sealed partial class OdbPostprocessingPage
             _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result);
         var chosen = (GroupQueueEntries.SelectedItem as GroupChoice)?.Id;
         var choices = queue.Groups.Select((item, index) => new GroupChoice(item.GroupId,
-            $"{index + 1}. {item.Name} · {QueueStatus(item.Status)}")).ToArray();
+            $"{index + 1}. {item.Name} · {QueueStatus(item.Status)}" +
+            (item.SharingWarnings > 0 ? " · 分担缺项" : ""))).ToArray();
         GroupQueueEntries.ItemsSource = choices;
         GroupQueueEntries.SelectedItem = choices.FirstOrDefault(item => item.Id == chosen)
             ?? choices.FirstOrDefault(item => item.Id == queue.CurrentGroupId) ?? choices.FirstOrDefault();
         var waiting = queue.Groups.Count(item => item.Status == "queued");
-        GroupQueueSummary.Text = $"{QueueStatus(queue.Status)} · 等待 {waiting} 组 · 已发布 {queue.Result.OutputCount} 个结果目录";
+        var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
+        var progress = waiting == 0 && warnings > 0 ? $"荷载分担缺项 {warnings} 组" : $"等待 {waiting} 组";
+        GroupQueueSummary.Text = $"{QueueStatus(queue.Status)} · {progress} · 已发布 {queue.Result.OutputCount} 个结果目录";
         if (finished) ShowGroupQueueOutcome(queue);
         if (!_postprocessBusy)
         {
@@ -474,15 +477,19 @@ public sealed partial class OdbPostprocessingPage
 
     private static void ShowGroupQueueOutcome(OdbPostprocessGroupQueueSnapshot queue)
     {
+        var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
         var severity = queue.Status switch
         {
+            "succeeded" when warnings > 0 => InfoBarSeverity.Warning,
             "succeeded" when queue.Result.OutputCount > 0 => InfoBarSeverity.Success,
             "failed" => InfoBarSeverity.Error,
             "cancelled" => InfoBarSeverity.Informational,
             _ => InfoBarSeverity.Warning,
         };
-        App.Current.MainWindow.ShowFeedback($"分组队列{QueueStatus(queue.Status)}",
-            $"{queue.Phase} · 已发布 {queue.Result.OutputCount} 个结果目录", severity);
+        var message = $"{queue.Phase} · 已发布 {queue.Result.OutputCount} 个结果目录";
+        if (warnings > 0)
+            message += $"。{warnings} 组荷载分担缺少接触力分量，相关值已留空。请查看 Load_Sharing 的 ContactHistoryDetail 列。";
+        App.Current.MainWindow.ShowFeedback($"分组队列{QueueStatus(queue.Status)}", message, severity);
     }
 
     private static string QueueError(Exception error) => error is ControlPlaneException api ? api.ToDisplayMessage() : error.Message;

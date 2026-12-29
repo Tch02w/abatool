@@ -170,6 +170,9 @@ def _validate_record(record):
             raise ValueError("分组发布时间标识无效")
         expected = dict(_output_paths(group, Path(member)) for member in group["members"])
         outputs = list(map(Path, group["result"]["outputs"]))
+        warnings = group.get("sharingWarnings", 0)
+        if type(warnings) is not int or not 0 <= warnings <= len(outputs):
+            raise ValueError("荷载分担缺项的成员数与发布回执不符")
         if (any(p not in expected for p in outputs)
                 or _results(map(str, outputs), (str(expected[p]) for p in outputs)) != group["result"]):
             raise ValueError("分组发布路径与批次或来源不一致")
@@ -266,25 +269,28 @@ def _member_output(record, group, source):
 
         selection = normalize_selection(selection)
     expected_data = selection["data"] if selection and selection["data"] != ["FULL"] else None
-    if json.loads((asset / "metadata.json").read_bytes()).get("selected_data") != expected_data:
+    metadata = json.loads((asset / "metadata.json").read_bytes())
+    if metadata.get("selected_data") != expected_data:
         raise ValueError("公共数据与原组所选变量不一致")
     verify_render_manifest(output, expected_digest=data["render_manifest_sha256"], selection=selection)
     require_odb_identity(source, identity)
-    return str(output), str(root)
+    return str(output), str(root), bool(metadata.get("load_sharing_coverage", {}).get("incomplete"))
 
 
 def _outputs_on_disk(record, group):
     """Use the exact frozen attempt's directories; never adopt a different batch's artifacts."""
     paths, roots, errors = [], [], []
+    warnings = 0
     for member in group["members"]:
         try:
             verified = _member_output(record, group, Path(member))
             if verified:
                 paths.append(verified[0])
                 roots.append(verified[1])
+                warnings += int(verified[2])
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             errors.append(f"{Path(member).name}：{error}")
-    return _results(paths, roots), errors
+    return _results(paths, roots), errors, warnings
 
 
 class PostprocessGroupQueueManager:
@@ -567,7 +573,8 @@ class PostprocessGroupQueueManager:
             if not gid or gid != item["currentGroupId"]:
                 raise _conflict("待核对的中断组已变化")
             group = next(g for g in item["groups"] if g["groupId"] == gid)
-            result, errors = _outputs_on_disk(record, group)
+            result, errors, warnings = _outputs_on_disk(record, group)
+            group["sharingWarnings"] = warnings
             if not errors and result["outputCount"] == len(group["members"]):
                 state = "cancelled" if group.get("interruptedFrom") == "cancelling" else "succeeded"
                 group.update(status=state, result=result, message="已人工确认原进程结束并核对全部成员产物")
@@ -608,7 +615,8 @@ class PostprocessGroupQueueManager:
             if group["status"] == "queued":
                 # Recheck each input at dispatch so one invalid ODB does not block other groups.
                 continue
-            outputs, errors = _outputs_on_disk(record, group)
+            outputs, errors, warnings = _outputs_on_disk(record, group)
+            group["sharingWarnings"] = warnings
             if group["status"] in {"interrupted", "succeeded"} and not group.get("acknowledged"):
                 if outputs["outputCount"] != len(group["members"]):
                     errors.append("未能确认全部成员已发布")
@@ -730,7 +738,7 @@ class PostprocessGroupQueueManager:
             result = child.get("result") or {}
             state = child["status"]
             message = summary["phase"]
-            published, errors = _outputs_on_disk(record, group)
+            published, errors, warnings = _outputs_on_disk(record, group)
             if errors:
                 state, message = "failed", "；".join(errors)
             elif state == "succeeded" and (published["outputCount"] != len(group["members"])
@@ -740,7 +748,7 @@ class PostprocessGroupQueueManager:
                 record = copy.deepcopy(self._record(oid))
                 group = next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)
                 self._observations[child_id] = summary
-                group.update(status=state, message=message, result=published)
+                group.update(status=state, message=message, result=published, sharingWarnings=warnings)
                 record["snapshot"]["currentGroupId"] = ""
                 self._save(record)
                 return

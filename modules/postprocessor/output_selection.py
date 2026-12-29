@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .abaqus_scripts.selected_values import TIME
+from .load_sharing import load_components, sharing_warning
 from .render_integrity import FIELD_SETS
 
 UNITS = {"U": "mm", "UR": "rad", "RF": "N", "RM": "Nmm"}
@@ -171,14 +172,12 @@ def _same_time(value, expected):
 
 
 def _check_history_input(path, frames, required, contact, direction="3"):
-    from .postprocess_core import _load_components
-
     with closing(_table(path)) as rows:
         columns = next(rows)
         indices = [columns.index(k) for k in required]
         if contact:
             # Passthrough channels such as CAREA cannot supply a resistance.
-            axes = "".join(map(str, _load_components(direction)))
+            axes = "".join(map(str, load_components(direction)))
             force = re.compile(rf"(?:KEY(?:_\d+)+_CFN|PILE_CFS)[{axes}M]_N")
             forces = [i for i in indices if force.fullmatch(columns[i])]
         if columns[: len(TIME)] != list(TIME):
@@ -359,6 +358,8 @@ def write_selected(
         receipt = json.loads((raw / "metadata.json").read_bytes())
         if receipt.get("load_sharing_source") == "prescan":
             details["load_sharing_source"] = "prescan"
+        if "LOAD_SHARING" in keys:
+            details["load_sharing_coverage"] = receipt["load_sharing_coverage"]
         if "REBAR" in keys:
             details["rebar_element_count"] = receipt["rebar_element_count"]
         if manifest:
@@ -436,12 +437,19 @@ def finalize_selected(root):
             0,
             ["Min / Max", "Abaqus viewport limits per frame, before group overrides"],
         )
+        if warning := sharing_warning(metadata.get("load_sharing_coverage")):
+            note = book.add_format({"text_wrap": True, "valign": "vcenter", "bg_color": "#FFF2CC"})
+            summary.write_row(3, 0, ["荷载分担提示", warning], note)
+            summary.set_row(3, 64)
         for title, relative in selected_tables(keys).items():
             sheet = book.add_worksheet(title)
             sheet.freeze_panes(1, 1)
             sheet.set_column(0, 64, 19)
             rows = _table(root / relative)
             columns = next(rows)
+            if title == "Load_Sharing" and "ContactHistoryDetail" in columns:
+                detail = columns.index("ContactHistoryDetail")
+                sheet.set_column(detail, detail, 65)
             sheet.write_row(0, 0, columns, header)
             for index, row in enumerate(rows, 1):
                 if index >= 1048576:

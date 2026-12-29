@@ -1,5 +1,17 @@
 # TASK-002：后续迁移、完善与整理
 
+## 27b66ea 目录包验收
+
+2026-12-29，F012、F016、F017、F022、F026、F030。干净提交 `27b66ea` 的[目录包](../../05-development/RELEASE.md#开发机候选包-27b66ea)已通过[三级真实链与中断恢复](../../06-testing/VALIDATION.md#27b66ea-三级链与冷启动)、[四组自选输出与重复预扫描](../../06-testing/VALIDATION.md#27b66ea-自选输出与重复预扫描)。当前程序的测试均在 G 盘 GPTWork 内，未启动新求解。每组仍有约半分钟用于读取场范围。继续优化时应分开统计范围读取和渲染，保留强制重扫语义。
+
+### 准确续接点
+
+- `GPTWork/refresh-1229/final-suite` 为 1049 项关联回归，`pages/run-577bc70` 为八页启动和退出，`tables-verified.json` 为工作簿及逐帧核对。部分目录由隔离进程创建，沙箱读取被拒后已在原环境按只读方式复查。普通自检只覆盖启动与退出。
+- `GPTWork/sequential-result-batch-e5668fffea9f/verification.json` 与 `GPTWork/frozen-batch-interruption-55c780703516/verification.json` 分别是已算完的三级模型合并及中断夹具。前者两次冷启动，后者三次。均已退出。
+- `GPTWork/rescan-groups-1229/Check-current` 的 `observations.json`、`times-verified.json`、`closed.json` 和 `verified-sources.json` 记录分组、耗时、退出和来源。监督会话 62665 正常结束，后台 189184 退出码 0，连接描述已移除。后续检查应先看组记录和源文件哈希，不必重新求解。
+- 本轮 10 个一次性检查脚本已移至 `GPTWork/Temp/refresh-1229-tools`，按 `test-tools.json` 记录原路径和哈希并逐项复核。脚本绑定当时的目录和清单，复查优先看现有回执。
+- 开发机其他验收沿用下方列明的版本。独立净机、混合 DPI、物理断线、真实 GPU/MPI 和签名尚无新增证据。
+
 ## 批量合并状态查询
 
 2026-12-29，F012。将批次的可变工作记录与只读进度分离。[保存中查询](../../06-testing/VALIDATION.md#批量合并保存中的进度查询)在 `GPTWork/refresh-1229/batch-blocked` 复现两次超时，修改后 `work-lock` 的合并与扫描测试共 61 项通过。未改恢复条件和批次文件格式。子任务的独立查询仍需等待它自己的锁。

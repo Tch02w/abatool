@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F012、F017、F022、F026 的 27b66ea 目录版验收见[合并与恢复](../06-testing/VALIDATION.md#27b66ea-三级链与冷启动)和[按变量输出](../06-testing/VALIDATION.md#27b66ea-自选输出与重复预扫描)。客户端入口为 `tests/winui_host/Program.cs` 的 `--batch-api` 与 `--batch-recover-api`，中断检查为 `packaging/verify_batch_interruption.py`。
+
 F012 [批次进度读取](ODB_RESULT_BATCH.md#批次进度读取)见 `modules/control_plane/odb_result_batches.py` 的 `OdbResultBatchManager._publish`、`_save`、`get`、`list_snapshots`。阻塞回归见 `tests/control_plane/test_odb_result_batches.py` 的 `test_batch_readers_during_final_commit`。
 
 F016、F017、F022 [强制重扫与缓存写入](POSTPROCESSING.md#强制重扫与缓存写入)见 `modules/postprocessor/cache.py` 的 `_scan_cache_unchanged`、`save_json_cache`，以及 `modules/postprocessor/config.py` 的 `write_worker_request`。调用见 `modules/postprocessor/runner.py` 和 `modules/postprocessor/postprocess_execution.py`。测试见 `tests/postprocessor/test_scan_source_identity.py`、`tests/postprocessor/test_prescan_reuse.py`。

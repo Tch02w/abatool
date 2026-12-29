@@ -1,5 +1,11 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 27b66ea
+
+2026-12-29。从干净提交 `27b66eaa2e7cd454b619b4762439635ad93fd618` 执行项目的 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-b64c0a5e1e97/AbaqusTools`，清单列出 1704 个文件，清单 SHA-256 为 `bc0049c350f57753d582160e021651967d6c256ec0fd9b98d7d71732a5f60ad7`。开发机完整目录包自检已逐页启动八页并关闭。本轮未签名、未发布安装程序。
+
+[三级真实链与中断夹具](../06-testing/VALIDATION.md#27b66ea-三级链与冷启动)分别验证完成后的恢复和保存中断。 [重复预扫描及自选输出](../06-testing/VALIDATION.md#27b66ea-自选输出与重复预扫描)核对了 4 组结果。
+
 ## 开发机候选包 78cc970
 
 2026-12-29。干净提交 `78cc970233bfc3f2f03178c461cbdcb916d7298e`，在项目 Python 下运行 `packaging/build_release.py --no-restore`。程序为 `GPTWork/release-win-x64-5ede8aec5df7/AbaqusTools/AbaqusTools.WinUI.exe`，清单 SHA-256 为 `0cf16ab1a272e87fa0a91baf3d3fb812b61c8d5c19137b8539011ac89cad3d00`。开发机随包检查 `GPTWork/soak-1229/second/run-bd6dafc` 核对 1,704 份文件、后台依赖和八个页面。三屏复验 `screens-618e5810` 九项通过。显示器均为 96 DPI。独立净机与混合 DPI 尚未验证。

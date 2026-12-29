@@ -149,6 +149,20 @@ def unavailable_reason(outputs, field_names, variable, concrete_region):
     return None
 
 
+def view_confirms_fields(display, row, variables):
+    """Use positive matches only. Contact aliases and damage need raw outputs."""
+    step, frame = row["StepIndex"], row["FrameIndex"]
+    try:
+        display.setFrame(step=step, frame=frame)
+        current = tuple(display.fieldFrame)
+        if current != (step, frame) or not all(type(i) is int for i in current):
+            return False
+        entries = display.fieldVariables.variableList
+        return variables.issubset(entry[0] for entry in entries if isinstance(entry, (tuple, list)))
+    except (AttributeError, IndexError, KeyError, RuntimeError, TypeError):
+        return False
+
+
 def report(message):
     # CAE redirects Python stdout. The control plane decodes UTF-8 from fd 1.
     try:
@@ -179,11 +193,9 @@ def scan_open_odb(odb, config, reader, log):
     }
     specs = [spec for spec in active_specs(config) if region_names[spec[2]]]
     variables = tuple(dict.fromkeys(spec[1] for spec in specs))
-    concrete_centroids = None
-    if any(spec[5] for spec in specs) or "DAMAGET" in variables:
-        _, concrete_centroids = element_data(assembly, concrete_region)
-        z_values = [point[2] for point in concrete_centroids.values()]
-        z_min, z_max = min(z_values), max(z_values)
+    needs_concrete = any(spec[5] for spec in specs) or "DAMAGET" in variables
+    if needs_concrete and not any(owner for owner, _ in region_elements(assembly, concrete_region)):
+        raise RuntimeError("No concrete elements found in " + concrete_name)
     material = str(config.get("longitudinal_material", "HRB400")).strip()
     rebar_labels, rebar_centroids = {}, {}
     if "scan_fields" not in config or any(spec[2] == "rebar" for spec in specs):
@@ -192,16 +204,24 @@ def scan_open_odb(odb, config, reader, log):
     # Each ODB frame/repository lookup is expensive. Inspect all target variables
     # while reading the timeline. Keep only missing entries, never ODB objects.
     missing = {}
+    requested = frozenset(variables)
+    use_view = bool(requested) and requested.issubset({"U", "S", "PEEQ", "PEMAG"})
+    view_hits = 0
     last_update = time.perf_counter()
 
-    def observe(row, outputs):
-        nonlocal last_update
-        fields = frozenset(outputs.keys())
+    def observe(row, frame, outputs):
+        nonlocal last_update, view_hits
         index = row["SequenceIndex"]
-        for variable in variables:
-            reason = unavailable_reason(outputs, fields, variable, concrete_region)
-            if reason:
-                missing.setdefault(index, {})[variable] = reason
+        if outputs is None and use_view and view_confirms_fields(viewport.odbDisplay, row, requested):
+            view_hits += 1
+        else:
+            if outputs is None:
+                outputs = frame.fieldOutputs
+            fields = frozenset(outputs.keys())
+            for variable in variables:
+                reason = unavailable_reason(outputs, fields, variable, concrete_region)
+                if reason:
+                    missing.setdefault(index, {})[variable] = reason
         now = time.perf_counter()
         if now - last_update >= 5:
             log("帧目录已检查 {} 帧".format(index + 1))
@@ -209,7 +229,8 @@ def scan_open_odb(odb, config, reader, log):
 
     catalog = reader.timeline(odb, config, observe)
     total = len(catalog)
-    log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒".format(total, len(specs), time.perf_counter() - start))
+    log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
+        total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))
     unavailable = {}
     plan = config.get("static_ranges_v1", {})
     limited = set(plan.get("fields", ()))
@@ -222,8 +243,9 @@ def scan_open_odb(odb, config, reader, log):
         set_group(viewport, region_names[region_key], rebar_labels)
         if soil_section:
             cut_name = "FAST_XZ_" + spec
+            # Match the renderer. Only y determines this plane, independent of pile depth.
             cut = viewport.odbDisplay.ViewCut(name=cut_name, shape=PLANE,
-                origin=(0.0, float(config["settings"]["soil_section_coordinate"]), 0.5*(z_min+z_max)),
+                origin=(0.0, float(config["settings"]["soil_section_coordinate"]), 0.0),
                 normal=(0.0, 1.0, 0.0), axis2=(0.0, 0.0, 1.0), followDeformation=OFF)
             cut.setValues(showModelAboveCut=OFF, showModelBelowCut=OFF, showModelOnCut=ON, showFreeBodyCut=OFF)
             viewport.odbDisplay.setValues(viewCut=ON, viewCutNames=(cut_name,))
@@ -278,6 +300,9 @@ def scan_open_odb(odb, config, reader, log):
         if maximum >= damage_threshold:
             if not damage_frames:
                 log("正在核对损伤环向覆盖率")
+                _, concrete_centroids = element_data(assembly, concrete_region)
+                z_values = [point[2] for point in concrete_centroids.values()]
+                z_min, z_max = min(z_values), max(z_values)
             step = item["StepName"]
             if step not in frames_by_step:
                 frames_by_step[step] = odb.steps[step].frames

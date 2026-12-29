@@ -105,11 +105,19 @@ def test_worker_loads_scanner_and_reader_from_its_own_directory(monkeypatch, tmp
         assert result["longitudinal_labels"] == {}
     assert selected == ["C", "Steel", "C"]
     assert reads == [1, 1] and closed == [1, 1]
+    # Both stress fields share one exact name. Avoid the raw repository only
+    # for the actual frame, then recover via the raw field on a stale view.
+    display.fieldVariables = SimpleNamespace(variableList=[("S",)])
+    for i, expected_reads in [(0, 2), (1, 3)]:
+        display.fieldFrame = (0, i)
+        runpy.run_path(str(path))
+        assert len(reads) == expected_reads
+        assert json.loads(output.read_bytes()) == result
     cfg["start_step"] = "missing"
     config.write_text(json.dumps(cfg), encoding="utf-8")
     with pytest.raises(ValueError, match="missing"):
         runpy.run_path(str(path))
-    assert closed == [1, 1, 1]
+    assert closed == [1] * 5
 
 
 def test_reinforcement_mode_changes_both_cache_identities():

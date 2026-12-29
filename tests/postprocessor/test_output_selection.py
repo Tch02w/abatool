@@ -182,7 +182,7 @@ def test_read_all_load_components_with_one_frame_repository_access():
     )
     config = dict(load_set="N", output_selection=plan(COMPONENTS), start_step="Step", end_step="Step")
     observed = []
-    row, = timeline(odb, config, lambda row, outputs: observed.append(set(outputs)))
+    row, = timeline(odb, config, lambda row, frame, outputs: observed.append(set(outputs)))
     assert observed == [{"U", "UR", "RF", "RM"}]
     assert reads == [1] and set(row["load"]) == set(COMPONENTS)
 

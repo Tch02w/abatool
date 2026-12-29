@@ -50,6 +50,33 @@ def frame(index, fields):
     )
 
 
+@pytest.mark.parametrize(
+    "current, names, confirmed",
+    [
+        ((1, 7), [("U",), ("S",), ("PEEQ",)], True),
+        ((0, 7), [("S",), ("U",)], False),
+        ((1, 8), [("S",), ("U",)], False),
+        ((True, 7), [("S",), ("U",)], False),
+        (("Load", "Frame 7"), [("S",), ("U",)], False),
+        (None, [("U",), ("S",)], False),
+        ((1, 7), [("S11",), ("U",)], False),
+        ((1, 7), ["S11", "U3"], False),
+        ((1, 7), [(), ("U",)], False),
+        ((1, 7), None, False),
+    ],
+)
+def test_prescan_needs_every_exact_variable_in_the_requested_frame(current, names, confirmed):
+    calls = []
+    display = SimpleNamespace(
+        setFrame=lambda **kw: calls.append(kw),
+        fieldFrame=current,
+        fieldVariables=SimpleNamespace(variableList=names),
+    )
+    confirm = functions("scan_legend_limits.py", {"view_confirms_fields"})["view_confirms_fields"]
+    assert confirm(display, {"StepIndex": 1, "FrameIndex": 7}, {"S", "U"}) is confirmed
+    assert calls == [{"step": 1, "frame": 7}]
+
+
 def test_numeric_csv_separates_absence_empty_region_and_measured_zero():
     scope = functions(
         "extract_job.py",
@@ -151,6 +178,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         ON=True,
         session=SimpleNamespace(openOdb=lambda **kw: odb, Viewport=lambda **kw: view),
         active_specs=lambda cfg: specs,
+        region_elements=lambda *args: [("pile", 1)],
         element_data=lambda *args: ({}, {1: (0, 0, 0)}),
         longitudinal_data=lambda *args: ({}, {}),
         set_group=lambda *args: None,

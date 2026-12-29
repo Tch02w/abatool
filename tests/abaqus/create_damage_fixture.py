@@ -14,8 +14,10 @@ from abaqusConstants import (
     DEFORMABLE_BODY,
     INTEGRATION_POINT,
     MAGNITUDE,
+    MISES,
     NODAL,
     SCALAR,
+    TENSOR_3D_FULL,
     THREE_D,
     TIME,
     VECTOR,
@@ -104,6 +106,19 @@ def create(path, counts):
                     ),
                 )
                 step.setDefaultDeformedField(u)
+                # A missing frame within A and another at the end of B. A stale
+                # viewport must never turn either absence into a stress value.
+                if index not in (1, 5):
+                    stress = frame.FieldOutput(
+                        name="S", type=TENSOR_3D_FULL, description="Stress",
+                        validInvariants=(MISES,),
+                    )
+                    stress.addData(
+                        position=INTEGRATION_POINT,
+                        instance=instance,
+                        labels=labels,
+                        data=tuple((10.0 + index, 0., 0., 0., 0., 0.) for _ in labels),
+                    )
                 damage = frame.FieldOutput(
                     name="DAMAGET", type=SCALAR, description="Damage"
                 )

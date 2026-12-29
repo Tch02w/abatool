@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 TASK-002 [预扫描场目录与首次工程表](ACTIVE_TASKS/TASK-002-migration.md#预扫描场目录与首次工程表)已核对 G 盘的两份工程样本和两份人工损伤场。候选包验收中。
+
 2026-12-29 TASK-002 [首次绘图的当前帧检查](ACTIVE_TASKS/TASK-002-migration.md#在当前视口校验绘图变量)已通过[九批双模型核对](../06-testing/VALIDATION.md#当前视口核对与原始帧核对的性能比较)、原生 1500 × 1000 绘图和免安装包自检。
 
 2026-12-29 TASK-002 [减少出图变量时复用原批次](ACTIVE_TASKS/TASK-002-migration.md#减少出图变量时复用原批次)通过开发机双模型核对和原生操作。两份人工 ODB 已通过[断裂前帧和组色标检查](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)。TASK-004 [资源列表滚到最右后的刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#资源列表滚到最右后的刷新)通过窄窗口三处滚动位置与宽窗口实测。

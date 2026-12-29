@@ -107,7 +107,7 @@ def _load_components(row, outputs, vectors, region, load_set):
 
 
 def timeline(odb, config, observe=None):
-    """Visit each retained frame once. Only scalar observations leave the loop."""
+    """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
     names = list(steps.keys())
     for key in ("start_step", "end_step"):
@@ -144,12 +144,11 @@ def timeline(odb, config, observe=None):
                     "TotalTime": offset + time,
                     "ranges": {},
                 }
-                if observe is not None or vectors:
-                    outputs = frame.fieldOutputs
-                    if observe is not None:
-                        observe(row, outputs)
-                    if vectors:
-                        _load_components(row, outputs, vectors, region, config["load_set"])
+                outputs = frame.fieldOutputs if vectors else None
+                if observe is not None:
+                    observe(row, frame, outputs)
+                if vectors:
+                    _load_components(row, outputs, vectors, region, config["load_set"])
                 catalog.append(row)
         if step_index < end and count:
             # Only preceding steps and a one-frame continuation have no

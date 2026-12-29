@@ -38,6 +38,29 @@ def create_run(repo):
     return folder
 
 
+def verify_missing_stress(folder, config, command):
+    """Check a view-only scan against raw field names and known values."""
+    from modules.postprocessor.process_runner import scan_field_ranges
+
+    field = "PILE_CON_S_MISES"
+    config = dict(config, scan_fields=[field], output_selection={
+        "data": [field], "staticFields": [], "animationFields": [],
+    })
+    config.pop("static_ranges_v1", None)
+    job = folder / "missing-stress.json"
+    job.write_text(json.dumps(config), encoding="utf-8")
+    scan = scan_field_ranges(command, job, folder / "stress.json", print)
+    assert scan["unavailable_fields"] == {field: {"field_absent": [1, 4]}}
+    assert len(scan["frame_catalog"]) == 5
+    for row, value in zip(scan["frame_catalog"], [10, None, 12, 14, None], strict=True):
+        if value is None:
+            assert field not in row["ranges"]
+        else:
+            for limit in ("min", "max"):
+                assert math.isclose(row["ranges"][field][limit], value, rel_tol=1e-5)
+    return scan["unavailable_fields"]
+
+
 def verify(folder, files, command):
     from modules.postprocessor.config import load_defaults
     from modules.postprocessor.paths import batch_temp_dir
@@ -122,6 +145,10 @@ def verify(folder, files, command):
             "detection": auto,
             "limits": config["legend_ranges"][field],
         }
+        if name == "early":
+            report[name]["missing_stress"] = verify_missing_stress(
+                folder, json.loads((entry.parent / "job_config.json").read_bytes()), command
+            )
     assert set(report) == {"early", "late"}
     return report
 

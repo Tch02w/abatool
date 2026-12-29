@@ -364,7 +364,7 @@ public sealed class OdbPostprocessOperationSnapshot
     {
         for (var index = start; index < Logs.Count; index++)
         {
-            var line = ScanLogText(Logs[index]);
+            var line = OperationLogText(Logs[index]);
             // Older backends can return only the raw message. Replaying it must not invent a time.
             if (index >= LogTimestamps.Count || HasTimePrefix(line))
                 yield return line;
@@ -373,12 +373,13 @@ public sealed class OdbPostprocessOperationSnapshot
         }
     }
 
-    private static string ScanLogText(string line)
+    private static string OperationLogText(string line)
     {
         // SCAN_START is a dispatch ordinal. SCAN_DONE counts returned rows,
         // including cache hits and rows that report a model-specific error.
         if (!line.StartsWith("SCAN_", StringComparison.Ordinal)
-            && !line.StartsWith("CACHE_", StringComparison.Ordinal)) return line;
+            && !line.StartsWith("CACHE_", StringComparison.Ordinal)
+            && !line.StartsWith("INDEX_", StringComparison.Ordinal)) return line;
         return line.Split('|') switch
         {
             ["SCAN_DISCOVERED", var total] => $"结构读取 · 共 {total} 项",
@@ -387,6 +388,8 @@ public sealed class OdbPostprocessOperationSnapshot
             ["SCAN_FINISHED", var count, var total] => $"结构读取结束 · 返回 {count}/{total} 项",
             ["CACHE_HIT", "initial", var name, _] => $"已复用结构缓存 · {name}",
             ["CACHE_MISS", "initial", var name] => $"未使用结构缓存 · {name}",
+            ["INDEX_SHARED_DATA", var path] when !string.IsNullOrWhiteSpace(path) => $"已发布公共数值数据 · {path}",
+            ["INDEX_INCREMENTAL", var path] when !string.IsNullOrWhiteSpace(path) => $"已发布成员结果 · {path}",
             _ => line,
         };
     }

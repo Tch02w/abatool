@@ -13,6 +13,19 @@ from modules.postprocessor.parallel_activity import ParallelActivity, dispatch, 
 from modules.postprocessor.postprocess_execution import _finalize_slot
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.runner_parallel import MultiProcessController
+from modules.postprocessor.scan_timing import scan_summary
+
+
+def test_short_steps_keep_millisecond_precision_in_structure_and_batch_logs():
+    scan = dict(elapsedMs=99, cacheHits=1, total=2, queueWaitMs=0,
+                taskMs={"scanLookup": 2, "scanPublish": 100})
+    line = scan_summary(scan, unchanged=True)
+    assert "结构读取用时 99 毫秒 · 缓存命中 1/2 · 派发前累计等待 0 毫秒" in line
+    assert "缓存查询 2 毫秒 · 报告核对与发布 0.10 秒 · 报告内容相同" in line
+    stage = dict(phase="提取与渲染", elapsedMs=43, taskMs={"renderLookup": 1, "finalizeWait": 15})
+    elapsed, work = run_timing_lines(dict(elapsedMs=86, stages=[stage, stage]))
+    assert elapsed == "后处理用时 86 毫秒 · 提取与渲染 86 毫秒"
+    assert work.endswith("核对已有图像 2 毫秒 · 等待整理 30 毫秒")
 
 
 def test_elapsed_and_overlapping_model_work_are_reported_separately():

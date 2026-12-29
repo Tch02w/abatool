@@ -11,6 +11,7 @@ from time import monotonic
 import psutil
 
 from .process_runner import ProcessCancelled
+from .scan_timing import elapsed_text
 
 
 def run_timing_lines(snapshot):
@@ -22,11 +23,11 @@ def run_timing_lines(snapshot):
         tasks.update(stage["taskMs"])
     if not phases:
         return
-    parts = [f"后处理用时 {snapshot['elapsedMs'] / 1000:.2f} 秒"]
-    parts.extend(f"{name} {ms / 1000:.2f} 秒" for name, ms in phases.items())
+    parts = [f"后处理用时 {elapsed_text(snapshot['elapsedMs'])}"]
+    parts.extend(f"{name} {elapsed_text(ms)}" for name, ms in phases.items())
     yield " · ".join(parts)
     work = [
-        f"{label} {tasks[key] / 1000:.2f} 秒"
+        f"{label} {elapsed_text(tasks[key])}"
         for key, label in (
             ("numericWorker", "提取数值"), ("derive", "计算工程表"),
             ("numericFinalize", "整理数据"), ("renderLookup", "核对已有图像"),

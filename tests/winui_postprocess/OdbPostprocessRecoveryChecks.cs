@@ -28,6 +28,18 @@ static class OdbPostprocessRecoveryChecks
             "已复用结构缓存 · A.odb", "开始读取 · 第 17/116 项 · B.odb",
             "SCAN_START|unfinished", "CACHE_HIT|numeric|unknown"]),
             "Keep timestamps and unknown events while explaining the scan counters");
+        var publication = new OdbPostprocessOperationSnapshot
+        {
+            Logs = [@"INDEX_SHARED_DATA|G:\结果\ODB 数据", @"INDEX_INCREMENTAL|G:\结果\模型甲",
+                "INDEX_INCREMENTAL|", "INDEX_SHARED_DATA|a|b", "INDEX_OTHER|test"],
+            LogTimestamps = [eventTime, eventTime],
+        };
+        Check(publication.DisplayLogLines().SequenceEqual([
+            $@"[{eventTime.ToLocalTime():HH:mm:ss}] 已发布公共数值数据 · G:\结果\ODB 数据",
+            $@"[{eventTime.ToLocalTime():HH:mm:ss}] 已发布成员结果 · G:\结果\模型甲",
+            "INDEX_INCREMENTAL|", "INDEX_SHARED_DATA|a|b", "INDEX_OTHER|test"])
+            && publication.Logs[0].StartsWith("INDEX_SHARED_DATA|", StringComparison.Ordinal),
+            "Translate complete index events for display only, preserving original paths and unrecognized messages");
         var logs = new OdbPostprocessOperationSnapshot
         {
             Logs = ["[DA1000.odb] 文件被占用", "[10:10:12] 继续", "旧日志"],

@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 后处理日志中的目录和短耗时
+
+2026-12-30。F017、F020、F022、F030。在 `de1e218` 的 `first-history.txt` 中可复现原始 `INDEX_INCREMENTAL` 与 2 毫秒显示为 0.00 秒。新实现只改展示和耗时摘要，保留接口事件、队列检查点及时间戳。详见[功能说明](../../03-features/POSTPROCESSING.md#多模型图像整理与批次耗时)。
+
+`GPTWork/log-display-1230` 中的 `logs` 共 100 项通过，含结构和并行预扫描、API、分组队列及原生客户端请求。`dotnet run --no-restore --project tests/winui_postprocess/OdbPostprocess.Tests.csproj -c Release` 成功，含 38 项恢复和日志检查。准确续接点为在隔离桌面新包核对两种结果目录、耗时和仅数据切换，缓存按来源保留的问题另行处理。
+
 ## 多模型图像整理与批次耗时
 
 2026-12-30。F017、F020、F022、F030。普通整理锁把已编码的成员挡在另一成员的完整编码之后。现在借用仍持有的提前编码名额，资源充足时多运行一个独立成员的整理任务，数值报表仍使用普通锁。更新了输出目录冲突检查、实时提示和实际耗时日志。[实现与资源条件](../../03-features/POSTPROCESSING.md#多模型图像整理与批次耗时) · [对照与两模型结果](../../06-testing/VALIDATION.md#双模型图像整理对照)。

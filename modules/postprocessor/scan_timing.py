@@ -3,6 +3,11 @@
 from contextlib import nullcontext
 
 
+def elapsed_text(milliseconds: int) -> str:
+    """Keep brief steps visible at the snapshot's native resolution."""
+    return f"{milliseconds} 毫秒" if milliseconds < 100 else f"{milliseconds / 1000:.2f} 秒"
+
+
 def scan_timer(controller):
     activity = getattr(controller, "activity", None)
     return activity.timed if activity else lambda _: nullcontext()
@@ -30,7 +35,7 @@ def scan_detail(stage):
 def scan_summary(stage, unchanged):
     costs = stage["taskMs"]
     parts = [
-        f"{label} {costs[key] / 1000:.2f} 秒"
+        f"{label} {elapsed_text(costs[key])}"
         for key, label in (
             ("scanIdentity", "来源核对"),
             ("scanLookup", "缓存查询"),
@@ -43,7 +48,7 @@ def scan_summary(stage, unchanged):
     ]
     suffix = " · 报告内容相同，保留原文件" if unchanged else ""
     return (
-        f"结构读取用时 {stage['elapsedMs'] / 1000:.2f} 秒 · 缓存命中 {stage['cacheHits']}/{stage['total']}"
-        f" · 派发前累计等待 {stage['queueWaitMs'] / 1000:.2f} 秒"
+        f"结构读取用时 {elapsed_text(stage['elapsedMs'])} · 缓存命中 {stage['cacheHits']}/{stage['total']}"
+        f" · 派发前累计等待 {elapsed_text(stage['queueWaitMs'])}"
         f" · 分项累计（可并行） · {' · '.join(parts)}{suffix}"
     )

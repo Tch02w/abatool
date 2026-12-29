@@ -1,10 +1,12 @@
 # 当前状态与接续点
 
-2026-12-29 分组队列查询已与长时间写盘分离。成功和失败两条阻塞测试通过，见 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)。仍需核对目录包的连续运行结果与完整关联回归。
+2026-12-29 [78cc970 目录版](../05-development/RELEASE.md#开发机候选包-78cc970)在开发机通过八页启动关闭、三屏恢复、六列资源刷新、[按变量输出和日志选区](../06-testing/VALIDATION.md#78cc970-自选输出与资源刷新)、[新版 25 组连续重绘](../06-testing/VALIDATION.md#连续六模型重绘与队列查询)与[测试标识升级卸载](../05-development/INSTALLATION.md#开发机候选包-78cc970)。相关回归最后一次 962 项通过、7 项失败，7 项按原条件单独复跑全部通过。仍有时间敏感用例，详见 [TASK-002 失败现场与下一步](ACTIVE_TASKS/TASK-002-migration.md#78cc970-验收)。独立净机、不同 DPI、物理断线、GPU/MPI 和发布签名待验，保留 PySide 对照与回滚。
 
-2026-12-29 [日常草稿保存](../03-features/UI_INTERACTION.md#草稿写入顺序)通过三轮 64 份连续快照及单独保存、错误传播和重试检查。关联回归在 `GPTWork/soak-1229/full-recheck`，范围和前次失败见 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)。
+2026-12-29 分组队列查询已与长时间写盘分离。成功和失败两条阻塞测试通过，见 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)。[目录版并行对照](../06-testing/VALIDATION.md#同时运行期间的状态查询)中状态查询第 95 百分位由 268.04 毫秒降至 24.45 毫秒。
 
-2026-12-29 [f91c33f 目录版](../05-development/RELEASE.md#开发机候选包-f91c33f)已通过[三屏重开与最大化恢复](../06-testing/VALIDATION.md#三屏重开与工作区边界)、[自选输出](../06-testing/VALIDATION.md#三屏版本的自选输出)和[测试标识升级卸载](../05-development/INSTALLATION.md#开发机候选包-f91c33f)。三屏均为 96 DPI。[TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)正在验证六模型持续重绘和后续的[采样句柄回收](../06-testing/VALIDATION.md#采样线程和历史记录)。独立净机、混合 DPI、物理断线、GPU/MPI 和签名待验。
+2026-12-29 [日常草稿保存](../03-features/UI_INTERACTION.md#草稿写入顺序)通过三轮 64 份连续快照及单独保存、错误传播和重试检查。前次高负载回归在 `GPTWork/soak-1229/full-recheck`，范围和超时记录见 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)。
+
+2026-12-29 [f91c33f 目录版](../05-development/RELEASE.md#开发机候选包-f91c33f)已通过[三屏重开与最大化恢复](../06-testing/VALIDATION.md#三屏重开与工作区边界)、[自选输出](../06-testing/VALIDATION.md#三屏版本的自选输出)和[测试标识升级卸载](../05-development/INSTALLATION.md#开发机候选包-f91c33f)。三屏均为 96 DPI。[TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)已核对六模型持续重绘和后续的[采样句柄回收](../06-testing/VALIDATION.md#采样线程和历史记录)。独立净机、混合 DPI、物理断线、GPU/MPI 和签名待验。
 
 2026-12-29 [819e884 免安装包](../05-development/RELEASE.md#开发机候选包-819e884)完成[原生窗口和六份工程 ODB 复测](../06-testing/VALIDATION.md#原求解未完成时的原生窗口验收)。同批快速读取可复用解释器，六模型四轮对照平均耗时减少 31.1%。原求解中止、现有数据提取成功分别提示。866 项相关回归与八页自检通过。独立净机、混合 DPI、物理断线、数小时并发、GPU/MPI 和签名待验。[TASK-002](ACTIVE_TASKS/TASK-002-migration.md#同批快速读取和原求解状态)
 

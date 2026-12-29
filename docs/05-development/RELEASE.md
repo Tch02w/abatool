@@ -1,5 +1,11 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 78cc970
+
+2026-12-29。干净提交 `78cc970233bfc3f2f03178c461cbdcb916d7298e`，在项目 Python 下运行 `packaging/build_release.py --no-restore`。程序为 `GPTWork/release-win-x64-5ede8aec5df7/AbaqusTools/AbaqusTools.WinUI.exe`，清单 SHA-256 为 `0cf16ab1a272e87fa0a91baf3d3fb812b61c8d5c19137b8539011ac89cad3d00`。开发机随包检查 `GPTWork/soak-1229/second/run-bd6dafc` 核对 1,704 份文件、后台依赖和八个页面。三屏复验 `screens-618e5810` 九项通过。显示器均为 96 DPI。独立净机与混合 DPI 尚未验证。
+
+已复测[三种输出与日志选区](../06-testing/VALIDATION.md#78cc970-自选输出与资源刷新)、[25 组连续重绘](../06-testing/VALIDATION.md#连续六模型重绘与队列查询)和[隔离测试标识升级](INSTALLATION.md#开发机候选包-78cc970)。
+
 ## 开发机候选包 f91c33f
 
 2026-12-29。源提交 `f91c33f7a6e74caba2850d25018b4862027d267d`，目录版为 `GPTWork/release-win-x64-ef9fb3a177ba/AbaqusTools/AbaqusTools.WinUI.exe`。清单 SHA-256 为 `87ed825be0e09ddfc2761e7cae723ff8f2e56226f2211524399c1f518a8f176e`。开发机随包自检核对 1,704 个文件、7 项依赖、八个页面和前后台退出，见 `GPTWork/soak-1229/barcheck/run-2ef335f`。[三屏重开](../06-testing/VALIDATION.md#三屏重开与工作区边界)、[自选输出](../06-testing/VALIDATION.md#三屏版本的自选输出)及[测试标识升级](INSTALLATION.md#开发机候选包-f91c33f)通过。未签名，未在独立净机测试。

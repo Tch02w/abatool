@@ -1,8 +1,34 @@
 # TASK-002：后续迁移、完善与整理
 
+## 78cc970 验收
+
+2026-12-29。F001、F017、F022、F026、F030。[目录包](../../05-development/RELEASE.md#开发机候选包-78cc970)和两份[安装包](../../05-development/INSTALLATION.md#开发机候选包-78cc970)已构建。八页和三屏窗口检查通过。在[队列查询对照](../../06-testing/VALIDATION.md#写盘期间查询队列)中复现写入等待。原生资源行与自选输出见[结果核对](../../06-testing/VALIDATION.md#78cc970-自选输出与资源刷新)。验收窗口 `native-ui-f39e7958` 首次等待预扫描日志超时，已接回同一隔离桌面并核对原队列成功。原进程 167644、190004 已退出，未再次提交该任务。
+
+`GPTWork/soak-1229/full-recheck` 是应用查询锁改动前已开始的 967 项回归，960 通过、7 项超时。详见 `result.xml`。超时为分组冷启动 `[none]`、结构扫描范围 `[data6-still6-gif6-False]`、参数范围、同名文件缓存，以及结果批次的父项共享、取消和重启 `[final-3]`。此次运行尚未包含后加的两个查询测试，不能代表最终包。WinUI 草稿用例已通过。
+
+[两套连续重绘](../../06-testing/VALIDATION.md#连续六模型重绘与队列查询)均已结束，原控制面 177304、184908 和监控 174636、112720 已退出。旧版 72 组、新版 25 组，输出与基准一致。新版 1,655 次同时段状态查询中没有一次达到 1 秒。复测 [GJB-10 原生日志选区](../../06-testing/VALIDATION.md#78cc970-自选输出与资源刷新)和[隔离标识升级卸载](../../05-development/INSTALLATION.md#开发机候选包-78cc970)均按原时限通过，窗口与安装验收进程均正常退出。
+
+第一次独立回归 `GPTWork/soak-1229/final-regression` 中，先前 7 个超时样例全部通过，合计 968 通过、1 项命令冲突。复现位置为 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_clear_pending_keeps_current_and_source_changes_fail_only_affected_group`。模拟执行器开始只代表任务已启动。此时查询可能读到已提交的版本 2，子任务编号在版本 3 才可见，清空命令按预期拒绝版本 2。测试改为等待子任务编号发布，再清空等待组，清理时总是释放事件。另在阻塞保存用例验证提交完成后拒绝过期命令且状态不变。服务代码仍为 `78cc970`。三轮独立执行两种保存结果和清空等待组，各 3 项均通过，见 `published-1` 至 `published-3`。
+
+第二轮 `release-regression` 为 968 通过、1 失败。原生契约测试 `tests/winui_host/test_postprocess_group_queue_api.py` 在 `PostprocessGroupQueueChecks.cs` 等待首次队列结束时达到 15 秒限时，数据库随后显示 A 取消、B 成功、C 跳过。单独运行 `http-queue-isolated` 按原时限 4.16 秒通过。
+
+最后一轮 `confirmed-regression` 为 962 通过、7 失败，耗时 1728.73 秒。其中 6 项涉及重叠扫描、同名文件缓存、批次取消、实时并发调整、重试范围和远程保存期间本机轮询，均在等待时超时。原生分组队列契约在取消 A 时收到 409。该测试模拟 A 最多等待取消 20 秒，数据库最终记为 A 失败、B 成功、C 跳过。未将整套测试标为一次通过。按 XML 报告逐项重跑同一批 7 个用例，`retry-isolated` 13.94 秒全部通过，版本和时限未变。已按类和用例名确认两份报告恰好覆盖 969 个不同用例。
+
+复测命令在项目根目录运行。将 TEMP、TMP、TMPDIR、ABQ_TMPDIR 和测试数据目录均指向本项目 G 盘 GPTWork 的独立目录，预先核对盘符和实际路径。完整报告在 `GPTWork/soak-1229/confirmed-regression/result.xml`，单项复测在同级的 `retry-isolated/result.xml`。下例的 `--basetemp` 须使用新的空目录。
+
+```powershell
+.\.venv\Scripts\python.exe -B -X utf8 -m pytest tests/postprocessor tests/control_plane/test_shutdown_protocol.py tests/control_plane/test_shutdown_guard.py tests/control_plane/test_region_extraction_api.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocess_group_queue_http.py tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_operation_journal.py tests/control_plane/test_odb_result_batches.py tests/control_plane/test_live_parallelism.py tests/control_plane/test_legacy_postprocess.py tests/winui tests/winui_host -q --durations=14 --basetemp=GPTWork/next-queue-check
+```
+
+文档检查首次将 pytest 用例标识误识别为文件路径，导航测试 51 项通过、1 项失败。文件名和用例名已分开标注。复测 52 项通过，报告存放在 `GPTWork/soak-1229/docs-release.xml`。
+
+准确续接点。上述进程均已退出。未提交新求解，未在 C 盘生成或暂存 ODB。下一步应在稳定的存储环境单独复测整套用例，记录请求、文件落盘与模拟执行器等待时序。不能仅凭一次复跑判定长时间并发下的全部等待问题消失。独立净机、不同有效 DPI、物理断线、GPU/MPI、签名和正式切换仍待核对。
+
+临时验收脚本共 41 个，已按原目录结构存放于 `GPTWork/Temp/soak-1229-tools`，迁移前后核对摘要，清单为 `test-tools.json`。需要复查时直接读取对应测试目录的回执。脚本引用原测试目录和特定的包摘要，重放前须另设 G 盘隔离目录。
+
 ## 分组队列轮询与写入
 
-在持续重绘和大组回归同时运行期间，定向重试 `queue-publication` 有 6 项通过、2 项超时。失败项为 `test_fifo_live_append_update_skip_and_stale_commands` 与 `test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt[none]`，均在 30 秒内未观察到下一次状态进展。同一时段在 G 盘新建七个独立 5 KiB 文件，单次 `os.fsync` 耗时 76.9 至 3907.9 毫秒，详见 `GPTWork/soak-1229/durability/latencies-ms.json`，列依次为创建、写入和刷新用户缓冲、系统刷盘、关闭。该对照只说明同期存储延迟，不排除其他因素。保留停滞上限，下一步在无并发写入的情况下复测。文档导航 `docs-queue` 52 项通过。
+在持续重绘和大组回归同时运行期间，定向重试 `queue-publication` 有 6 项通过、2 项超时。失败项为 `test_fifo_live_append_update_skip_and_stale_commands` 与 `test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt[none]`，均在 30 秒内未观察到下一次状态进展。同一时段在 G 盘新建七个独立 5 KiB 文件，单次 `os.fsync` 耗时 76.9 至 3907.9 毫秒，详见 `GPTWork/soak-1229/durability/latencies-ms.json`，列依次为创建、写入和刷新用户缓冲、系统刷盘、关闭。该对照只说明同期存储延迟，不排除其他因素。停滞上限保留，单独复测见本页的 78cc970 验收记录。文档导航 `docs-queue` 52 项通过。
 
 2026-12-29，F017、F022。旧目录包的持续测试出现一次耗时约 18.2 秒的状态查询。源码中查询与持久化共享同一把锁。该现象能通过阻塞保存复现，单次实测的全部耗时无法归因到某一次写入。现有调度锁继续保护写命令和关闭判断，新增短锁只保护已提交记录的发布和获取。[读取契约](../../03-features/POSTPROCESSING.md#队列状态读取)不引入新字段。
 
@@ -22,7 +48,7 @@
 
 F016、F017、F020、F022、F023。原包连续重绘期间观察到每组新增一个 Windows 句柄。先保留历史记录单独复现，再用真实管理器和模拟扫描器复现，见[两组对照](../../06-testing/VALIDATION.md#采样线程和历史记录)。`handles-baseline` 两项新增测试均能复现，修改 `ParallelActivity.finish`、`track` 和 `PostprocessOperationManager._worker_done` 后 `handles-fixed` 两项通过。原有任务结果、重放和日志继续保留。
 
-续接位置。旧版 `819e884` 连续验收从 11:00:20 起使用 `GPTWork/soak-1229/Long-current`，按 `timer.json` 复核进程与创建时间。先读 `totals.json` 和 `idle.jsonl`，结束时核对 `summary.json`、`closed.json` 及 `verified-sources.json`。不要因等待超时重复启动。同路径 `handles-broad` 记录关联回归，接下来用修复后包对照六模型重绘。
+旧版 `819e884` 连续验收从 11:00:20 起使用 `GPTWork/soak-1229/Long-current`。结束时核对 `summary.json`、`closed.json` 及 `verified-sources.json`。同路径 `handles-broad` 保留第一次关联回归记录，后续目录包核对见本页的 78cc970 验收记录。
 
 ## 同批快速读取和原求解状态
 

@@ -1,6 +1,6 @@
 # 功能定位索引
 
-F017、F022 分组队列查询在 `modules/control_plane/postprocess_group_queue.py` 的 `PostprocessGroupQueueManager._save`、`get`、`get_if_changed` 和 `list_snapshots`。回归见 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_poll_during_queue_commit_reads_only_published_version` 和 `test_group_wait_tracks_child_registration_and_completion`。详见[队列状态读取](POSTPROCESSING.md#队列状态读取)。
+F017、F022 分组队列查询在 `modules/control_plane/postprocess_group_queue.py` 的 `PostprocessGroupQueueManager._save`、`get`、`get_if_changed` 和 `list_snapshots`。回归见 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_poll_during_queue_commit_reads_only_published_version`、`test_group_wait_tracks_child_registration_and_completion` 和 `test_clear_pending_keeps_current_and_source_changes_fail_only_affected_group`。详见[队列状态读取](POSTPROCESSING.md#队列状态读取)。
 
 F001 [草稿写入顺序](UI_INTERACTION.md#草稿写入顺序)见 `winui/AbaqusTools.WinUI/Services/WorkbenchSession.cs` 的 `SaveDraftAsync`、同目录 `WorkbenchSessionStore.cs` 的 `SaveCheckpointAsync`、`SaveAsync` 和 `DraftWriteQueue.Enqueue`。检查见 `tests/winui_host/SystemSessionEndChecks.cs` 的 `VerifyPendingCheckpointsAsync` 和 `tests/winui_host/test_shutdown_api.py` 的 `test_native_draft_and_legacy_workbench_settings`。
 

@@ -1,5 +1,13 @@
 # Windows 安装、升级与卸载（F026）
 
+## 开发机候选包 78cc970
+
+正式标识安装包位于 `GPTWork/installer-win-x64-2156c3cc58ee/AbaqusTools-0.1.0-win-x64-setup.exe`，127,206,950 字节，SHA-256 为 `134ce8ccda9fc597d5badbe5801fadaa9aab7d1eff3cb2098d82527c11ef3a08`。核对[目录版](RELEASE.md#开发机候选包-78cc970)提交和安装器摘要，未安装正式标识，未签名、未上传二进制文件。
+
+隔离测试标识从 `f91c33f` 升级至 `78cc970`，两个测试安装器的目录为 `GPTWork/installer-win-x64-c5074187229e` 和 `GPTWork/installer-win-x64-f6132263a36a`。两批重绘正在运行时，首次安装旧版超过验收工具 180 秒时限，未进入升级。工具强制清理两个自有安装进程，回执确认无残留进程和安装登记。失败现场保存在 `GPTWork/installer-lifecycle-8ef3a08f6003/verification.json`。
+
+两套连续重绘均结束后，按相同 180 秒时限在新测试目录复验，9 项通过。核对安装内容、运行中保护、升级保留、安装版后台与八页启动、正常关闭、卸载及数据留存。升级前 2 份、卸载前 15 份测试数据的 SHA-256 均未改变。没有强制清理、残留进程或登记。详见 `GPTWork/installer-lifecycle-d3d75013dffb/verification.json`。
+
 ## 开发机候选包 f91c33f
 
 2026-12-29。与[免安装版](RELEASE.md#开发机候选包-f91c33f)匹配的正式标识安装候选为 `GPTWork/installer-win-x64-2e3791886848/AbaqusTools-0.1.0-win-x64-setup.exe`。127,198,420 字节，SHA-256 为 `9b4cae97c2488220d8f19d059ca1511a4e58107b5c2367810278cd5507e8735d`。仅编译和核对，未安装正式标识，未签名或发布二进制文件。

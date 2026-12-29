@@ -42,6 +42,7 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 | 想做什么 | 操作 |
 |---|---|
 | 取第 3 方向的荷载和位移 | 点「仅 U3 + RF3」，保存后确认「数据 2 · 静图 0 · GIF 0」。在「结果浏览」选 `load_point_raw.csv` 或 Excel 的 `Load_Raw` 表，点[预览末页](docs/repowiki/user-guide.md#怎么直接看最后一级荷载)查看加载终点。 |
+| 同时取荷载、位移、静图和动画 | 按实际加载方向选择一对 U 和 RF 分量，再勾选「桩身位移大小」的静图与「桩身混凝土 Mises 应力」的 GIF。保存后确认「数据 2 · 静图 1 · GIF 1」。[按变量选择示例](docs/repowiki/postprocessor.md#按变量选择数据静图和动画) |
 | 只比较几帧的应力 | 给目标变量只勾「静图」。手动选 `0,1,2`，组色标使用这三帧，图片显示第 2 号帧。[静图选帧和色标](docs/repowiki/postprocessor.md#减少只画静图时的等待) |
 | 检查自动选帧 | 在「运行日志」按模型名查看「帧选择」。日志说明首次达标、断裂前帧和静图末帧，或说明只有末帧的原因。[自动选帧示例](docs/repowiki/postprocessor.md#怎么看自动选择了哪些帧) |
 | 换一批数据并保留图 | 点「清空数据勾选」，再勾选新的数据。程序会[核对原图](docs/repowiki/postprocessor.md#只换数据保留静图和动画)并[补读新增变量](docs/repowiki/postprocessor.md#加选一个变量要重读整个模型吗)。 |

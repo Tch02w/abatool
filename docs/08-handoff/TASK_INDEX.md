@@ -1,10 +1,12 @@
 # 任务索引
 
-2026-12-29 [TASK-002 分组队列轮询与写入](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)对应 F017、F022。已验证写入期间可查上版状态，真实连续分组和关联回归另记。
+2026-12-29 [TASK-002 78cc970 验收](ACTIVE_TASKS/TASK-002-migration.md#78cc970-验收)记录开发机目录版、升级卸载及新旧两版 97 组核对。关联回归 962 项通过，7 项失败后独立复跑均通过，整套稳定性待复核。N04 表头、选区和三次刷新位置复核见 [TASK-004](ACTIVE_TASKS/TASK-004-ui-interaction.md)。
+
+2026-12-29 [TASK-002 分组队列轮询与写入](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)对应 F017、F022。已验证写入期间可查上版状态，实测见[同一时段的查询统计](../06-testing/VALIDATION.md#同时运行期间的状态查询)。
 
 2026-12-29 F001 的[草稿写入顺序](../03-features/UI_INTERACTION.md#草稿写入顺序)与分组队列的测试等待条件在 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)记有两次超时复现和修复后的检查。
 
-2026-12-29 [TASK-002 连续分组与采样线程回收](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)已完成前版[自选输出和窗口核对](../06-testing/VALIDATION.md#三屏版本的自选输出)和[升级安装](../05-development/INSTALLATION.md#开发机候选包-f91c33f)。[句柄回收](../06-testing/VALIDATION.md#采样线程和历史记录)已在管理器复现并修复，待核对工程模型。
+2026-12-29 [TASK-002 连续分组与采样线程回收](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)已完成前版[自选输出和窗口核对](../06-testing/VALIDATION.md#三屏版本的自选输出)和[升级安装](../05-development/INSTALLATION.md#开发机候选包-f91c33f)。[句柄回收](../06-testing/VALIDATION.md#采样线程和历史记录)已在管理器复现并修复，[六模型对照](../06-testing/VALIDATION.md#连续六模型重绘与队列查询)通过。
 
 2026-12-29 [TASK-004 副屏与最大化恢复](ACTIVE_TASKS/TASK-004-ui-interaction.md#副屏与最大化恢复)已完成开发输出的[三屏原生检查](../06-testing/VALIDATION.md#三屏重开与工作区边界)。混合 DPI 待验。
 

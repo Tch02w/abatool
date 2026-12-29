@@ -236,6 +236,10 @@ def test_poll_during_queue_commit_reads_only_published_version(source, monkeypat
             assert latest["groups"][1]["status"] == "skipped"
             assert queues.get_if_changed(oid, original["version"]) == latest
             assert queues.get_if_changed(oid, latest["version"]) is None
+            # An unchanged poll during commit cannot authorize a later edit.
+            with pytest.raises(ApiProblem, match="已变化"):
+                queues.command(oid, "clear-pending", command(original))
+            assert queues.get(oid) == latest
 
 
 def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_reference(source, monkeypatch):
@@ -519,11 +523,14 @@ def test_clear_pending_keeps_current_and_source_changes_fail_only_affected_group
         hold.clear()
         release.clear()
         oid = queues.create(run(source, "kept", "removed"))["operationId"]
-        assert hold.wait(5)
-        state = queues.get(oid)
-        state = queues.command(oid, "clear-pending", command(state))
-        assert state["groups"][0]["status"] == "running" and state["groups"][1]["status"] == "cancelled"
-        release.set()
+        try:
+            assert hold.wait(5)
+            # The runner may start before its child ID is durably published.
+            state = until(queues, oid, lambda s: s["groups"][0]["childOperationId"])
+            state = queues.command(oid, "clear-pending", command(state))
+            assert state["groups"][0]["status"] == "running" and state["groups"][1]["status"] == "cancelled"
+        finally:
+            release.set()
         assert until(queues, oid)["status"] == "partial" and started == ["A", "kept"]
 
 

@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 [TASK-002 逐帧色标与纵筋标签](ACTIVE_TASKS/TASK-002-migration.md#逐帧色标检查与纵筋标签)已完成两类模型对照与内存测试，待新包复核。
+
 2026-12-29 [TASK-004 轮询期间手动刷新本机](ACTIVE_TASKS/TASK-004-ui-interaction.md#轮询期间手动刷新本机)已在新包核对后台轮询、按钮可用性、六列表头和手动刷新。
 
 2026-12-29 [TASK-002 完整输出与绘图同步编码](ACTIVE_TASKS/TASK-002-migration.md#完整输出与绘图同步编码)完成两种尺寸对照及原生完整导出。[续接点](ACTIVE_TASKS/TASK-002-migration.md#dc86310-准确续接点)

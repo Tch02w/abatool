@@ -1,4 +1,5 @@
 import ast
+import csv
 import json
 import math
 import os
@@ -17,17 +18,99 @@ def renderer():
     source = Path(__file__).resolve().parents[2] / "modules/postprocessor/abaqus_scripts/render_group_contours_core.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and
-                 n.name in ("apply_limits", "set_animation_limits", "set_static_limits", "legend_mode", "check_member_scan")]
+                 n.name in ("apply_limits", "set_animation_limits", "set_static_limits", "legend_mode",
+                            "check_member_scan", "retains_fixed_legend", "longitudinal_elements")]
     options = SimpleNamespace()
-    options.setValues = lambda **kwargs: vars(options).update(kwargs)
+    writes = []
+
+    def set_values(**kwargs):
+        writes.append(kwargs)
+        vars(options).update(kwargs)
+
+    options.setValues = set_values
     names = "DISCRETE CONTINUOUS SPECIFY SPECTRUM BANDED UNIFORM OFF ON".split()
-    scope = dict(os=os, math=math, viewport=SimpleNamespace(odbDisplay=SimpleNamespace(contourOptions=options)),
+    scope = dict(os=os, math=math, csv=csv, writes=writes,
+                 viewport=SimpleNamespace(odbDisplay=SimpleNamespace(contourOptions=options)),
                  odb_path="model.odb", config={"comparison_group": "组A", "require_fixed_legends": True},
                  applied_legends={"static": {}, "animation": {}}, legend_ranges={}, animation_legend_ranges={},
                  scanned_sequences={},
                  damage_spectrum_name="damage", **{name: name for name in names})
     exec(compile(tree, str(source), "exec"), scope)
     return scope
+
+
+@pytest.mark.parametrize("attribute", [
+    "minValue", "maxValue", "minAutoCompute", "maxAutoCompute", "contourType",
+    "intervalType", "contourEdges", "numIntervals", "contourStyle", "spectrum",
+    "outsideLimitsMode", "outsideLimitsBelowColor", "outsideLimitsAboveColor",
+])
+def test_animation_checks_the_real_view_after_each_frame_switch(renderer, attribute):
+    spec = {"name": "damage", "variable": "DAMAGET"}
+    limits = renderer["animation_legend_ranges"]
+    limits["damage"] = {"min": 0, "max": .45}
+    animate = renderer["set_animation_limits"]
+    options = renderer["viewport"].odbDisplay.contourOptions
+    animate(spec)
+    animate(spec)
+    assert len(renderer["writes"]) == 1
+    setattr(options, attribute, None)
+    animate(spec)
+    assert len(renderer["writes"]) == 2
+    assert renderer["writes"][0] == renderer["writes"][1]
+    delattr(options, attribute)
+    animate(spec)
+    assert len(renderer["writes"]) == 3
+
+
+def test_animation_does_not_skip_field_scope_changes_or_validation(renderer):
+    spec = {"name": "U", "variable": "U"}
+    animate = renderer["set_animation_limits"]
+    limits = renderer["animation_legend_ranges"]
+    limits["U"] = limits["S"] = {"min": 0, "max": 1}
+    renderer["legend_ranges"]["U"] = {"min": 0, "max": 1}
+    animate(spec)
+    animate({"name": "S", "variable": "S"})
+    renderer["set_static_limits"](spec)
+    renderer["set_static_limits"](spec)
+    assert len(renderer["writes"]) == 4
+    limits["U"] = {"min": 0, "max": 4e-13}
+    animate(spec)
+    assert renderer["writes"][-1]["maxValue"] == 4e-13
+    limits["U"] = {"min": 0, "max": math.nan}
+    with pytest.raises(ValueError, match="色标"):
+        animate(spec)
+    renderer["config"]["require_fixed_legends"] = False
+    limits.clear()
+    animate(spec)
+    animate(spec)
+    assert len(renderer["writes"]) == 7
+    assert renderer["writes"][-1]["maxAutoCompute"] == "ON"
+
+
+def test_rebar_elements_include_all_frames_and_preserve_instance_identity(renderer, tmp_path):
+    read = renderer["longitudinal_elements"]
+    job = {"longitudinal_labels": {"A": [1, 2]}}
+    assert read(dict(job, output_selection={"data": ["U3"]}), tmp_path) == {("A", 1), ("A", 2)}
+    path = tmp_path / "rebar/rebar_element_stress_force_timehistory.csv"
+    path.parent.mkdir()
+    path.write_text('ElementLabel,SequenceIndex,InstanceName\n1,0,A\n1,1,A\n\n1,1,"B,C"\n7,3,A\n',
+                    encoding="utf-8-sig")
+    assert read(job, tmp_path) == {("A", 1), ("A", 2), ("B,C", 1), ("A", 7)}
+    path.write_text("InstanceName,ElementLabel\n", encoding="utf-8")
+    assert read({}, tmp_path) == set()
+
+
+@pytest.mark.parametrize("content", [
+    "ElementLabel\n1", "InstanceName,InstanceName,ElementLabel\na,b,2",
+    "InstanceName,ElementLabel\nA,1\nA", "InstanceName,ElementLabel\nA,bad",
+    "InstanceName,ElementLabel\n,2", 'InstanceName,ElementLabel\n"unterminated,1',
+])
+def test_invalid_rebar_table_never_returns_partial_labels(renderer, tmp_path, content):
+    path = tmp_path / "rebar/rebar_element_stress_force_timehistory.csv"
+    path.parent.mkdir()
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises((ValueError, csv.Error)):
+        renderer["longitudinal_elements"]({}, tmp_path)
 
 
 @pytest.mark.parametrize("invalid", [None, {"min": 0, "max": math.nan}, {"min": 4, "max": 3}, {}])

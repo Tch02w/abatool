@@ -49,6 +49,37 @@ def read_rows(path):
         return list(csv.DictReader(stream))
 
 
+def longitudinal_elements(job, source_dir):
+    """Keep one key per element, even when every frame lists every bar."""
+    labels = {
+        (instance, int(label))
+        for instance, numbers in job.get("longitudinal_labels", {}).items()
+        for label in numbers
+    }
+    if job.get("output_selection"):
+        return labels
+
+    path = os.path.join(source_dir, "rebar", "rebar_element_stress_force_timehistory.csv")
+    with open(path, "r", encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream, strict=True)
+        header = next(rows, [])
+        if header.count("InstanceName") != 1 or header.count("ElementLabel") != 1:
+            raise ValueError("纵筋历程表的实例名或单元号列缺失或重复：" + path)
+        instance = header.index("InstanceName")
+        number = header.index("ElementLabel")
+        for row in rows:
+            if not row:
+                continue
+            if len(row) != len(header) or not row[instance].strip():
+                raise ValueError(f"纵筋历程表第 {rows.line_num} 行列数不符或实例名为空：{path}")
+            try:
+                label = int(row[number])
+            except ValueError as error:
+                raise ValueError(f"纵筋历程表第 {rows.line_num} 行单元号无效：{path}") from error
+            labels.add((row[instance], label))
+    return labels
+
+
 full_timeline = read_rows(os.path.join(source_output_dir, "data", "timeline_alignment.csv"))
 if not full_timeline:
     raise RuntimeError("Numeric cache has no timeline rows: {0}".format(source_output_dir))
@@ -72,16 +103,7 @@ if not selected_timeline:
 timeline = selected_timeline
 
 selection = config.get("output_selection")
-rebar_rows = [] if selection else read_rows(
-    os.path.join(source_output_dir, "rebar", "rebar_element_stress_force_timehistory.csv")
-)
-longitudinal = {}
-for instance, labels in config.get("longitudinal_labels", {}).items():
-    for label in labels:
-        longitudinal[(instance, int(label))] = True
-for row in rebar_rows:
-    key = (row["InstanceName"], int(row["ElementLabel"]))
-    longitudinal[key] = True
+longitudinal = longitudinal_elements(config, source_output_dir)
 
 settings = config["settings"]
 image_size_unit = str(settings.get("image_size_unit", "px")).lower()
@@ -283,6 +305,23 @@ def check_member_scan(spec, item, ranges, kind):
             config["comparison_group"], os.path.basename(odb_path), name, kind, item["SequenceIndex"]))
 
 
+def retains_fixed_legend(options, previous, minimum, maximum, style):
+    """setFrame can change display options. Reuse only a matching live viewport."""
+    try:
+        return (
+            options.minAutoCompute == OFF and options.maxAutoCompute == OFF
+            and options.minValue == previous["min"] and options.maxValue == previous["max"]
+            and math.isclose(previous["min"], minimum, rel_tol=1e-6)
+            and math.isclose(previous["max"], maximum, rel_tol=1e-6)
+            and options.contourType == BANDED and options.intervalType == UNIFORM
+            and options.contourEdges == OFF
+            and all(getattr(options, key) == val for key, val in style.items())
+        )
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        # Some CAE versions allow writing a setting without exposing it for reading.
+        return False
+
+
 def apply_limits(spec, ranges, kind):
     name = spec["name"]
     limits = ranges.get(name)
@@ -308,6 +347,11 @@ def apply_limits(spec, ranges, kind):
             raise ValueError("range")
     except (TypeError, KeyError, ValueError, OverflowError):
         raise ValueError(context + "的色标上下限无效。请重新预扫描或修正手动范围。")
+    previous = applied_legends[kind].get(name)
+    if (kind == "animation" and config.get("require_fixed_legends")
+            and previous and previous["mode"] == "fixed"
+            and retains_fixed_legend(options, previous, minimum, maximum, style)):
+        return
     options.setValues(contourType=BANDED, intervalType=UNIFORM, contourEdges=OFF,
                       minAutoCompute=OFF, minValue=minimum, maxAutoCompute=OFF, maxValue=maximum, **style)
     actual_min, actual_max = float(options.minValue), float(options.maxValue)

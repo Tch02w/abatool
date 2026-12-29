@@ -96,16 +96,50 @@ def primary(viewport, variable, refinement, position):
         viewport.odbDisplay.setPrimaryVariable(variableLabel=variable, outputPosition=position, refinement=refinement)
 
 
-def ring_coverage(frame, concrete_region, centroids, z_min, z_max, threshold, z_bins=100, angle_bins=36):
-    occupied, height = {}, max(z_max-z_min, 1.0)
-    values = frame.fieldOutputs["DAMAGET"].getSubset(
-        region=concrete_region, position=INTEGRATION_POINT, readOnly=True
-    ).values
+def damaged_elements(field, threshold):
+    """Return each element with at least one qualifying IP, keeping instance identity."""
+    import numpy as np
+
+    values = field.values
+    if not len(values):
+        raise ValueError("No concrete DAMAGET integration points for angular coverage")
+    matched = set()
+    count = 0
+    try:
+        for block in field.bulkDataBlocks:
+            # Compare the stored single-precision values as Python floats. In
+            # particular float32(0.9) is slightly below a threshold of 0.9.
+            data = np.asarray(block.data, dtype=np.float64).reshape(-1)
+            labels = np.asarray(block.elementLabels)
+            if labels.shape != data.shape or not np.isfinite(data).all():
+                break
+            count += len(data)
+            owner = block.instance.name
+            matched.update((owner, int(label)) for label in np.unique(labels[data >= threshold]))
+        else:
+            if count == len(values):
+                return matched
+    except Exception:  # noqa: BLE001 - some ODBs reject bulk or double-precision access.
+        pass
+
+    # Never mix a partial block read with FieldValue data.
+    matched.clear()
     for value in values:
-        try: damage = float(value.data)
-        except (TypeError, ValueError): damage = float(value.data[0])
-        if damage < threshold: continue
-        owner = getattr(value.instance, "name", ""); key = (owner, int(value.elementLabel))
+        raw = value.dataDouble if str(getattr(value, "precision", "")) == "DOUBLE_PRECISION" else value.data
+        try:
+            damage = float(raw)
+        except (TypeError, ValueError):
+            damage = float(raw[0])
+        if not math.isfinite(damage):
+            raise ValueError("Non-finite DAMAGET at concrete integration point")
+        if damage >= threshold:
+            matched.add((value.instance.name, int(value.elementLabel)))
+    return matched
+
+
+def ring_coverage(keys, centroids, z_min, z_max, z_bins=100, angle_bins=36):
+    occupied, height = {}, max(z_max-z_min, 1.0)
+    for key in keys:
         if key not in centroids: continue
         x, y, z = centroids[key]
         depth_bin = min(z_bins-1, max(0, int((z-z_min)/height*z_bins)))
@@ -137,16 +171,17 @@ def active_specs(config):
                  and (config.get("reinforcement_mode", "required") != "none" or spec[2] != "rebar"))
 
 
-def unavailable_reason(outputs, field_names, variable, concrete_region):
+def available_field(outputs, field_names, variable, concrete_region):
     if variable not in field_names:
-        return "field_absent"
+        return "field_absent", None
     if variable in ("DAMAGET", "DAMAGEC"):
-        values = outputs[variable].getSubset(
+        field = outputs[variable].getSubset(
             region=concrete_region, position=INTEGRATION_POINT, readOnly=True
-        ).values
-        if not len(values):
-            return "no_concrete_integration_points"
-    return None
+        )
+        if not len(field.values):
+            return "no_concrete_integration_points", None
+        return None, field
+    return None, None
 
 
 def view_confirms_fields(display, row, variables):
@@ -209,6 +244,44 @@ def scan_open_odb(odb, config, reader, log):
     view_hits = 0
     last_update = time.perf_counter()
 
+    damage_threshold = float(config["settings"]["damage_threshold"])
+    damage_spec = next((s for s in specs if s[1] == "DAMAGET"), None)
+    if damage_spec:
+        set_group(viewport, concrete_name, rebar_labels)
+    damage_step = None
+    geometry = None
+    damage_seconds = 0.0
+
+    def measure(item, definition, active_step):
+        spec, variable, _, refinement, position, _ = definition
+        viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
+        if active_step != item["StepIndex"]:
+            primary(viewport, variable, refinement, position)
+            viewport.odbDisplay.display.setValues(plotState=(CONTOURS_ON_DEF,))
+            viewport.odbDisplay.contourOptions.setValues(minAutoCompute=ON, maxAutoCompute=ON)
+            active_step = item["StepIndex"]
+        viewport.forceRefresh()
+        item["ranges"][spec] = {"min": float(viewport.odbDisplay.contourOptions.autoMinValue),
+                                 "max": float(viewport.odbDisplay.contourOptions.autoMaxValue)}
+        return active_step
+
+    def inspect_damage(row, field):
+        # Inspect the already filtered subset while the frame is open. Keep
+        # only a scalar, never an ODB object or a per-frame set of labels.
+        nonlocal geometry, damage_seconds, damage_step
+        damage_step = measure(row, damage_spec, damage_step)
+        if row["ranges"]["PILE_CON_DAMAGET"]["max"] < damage_threshold:
+            return
+        started = time.perf_counter()
+        if geometry is None:
+            log("正在核对损伤环向覆盖率")
+            _, centroids = element_data(assembly, concrete_region)
+            z = [p[2] for p in centroids.values()]
+            geometry = centroids, min(z), max(z)
+        keys = damaged_elements(field, damage_threshold)
+        row["DamageAngularCoverage"] = ring_coverage(keys, *geometry)
+        damage_seconds += time.perf_counter() - started
+
     def observe(row, frame, outputs):
         nonlocal last_update, view_hits
         index = row["SequenceIndex"]
@@ -219,9 +292,11 @@ def scan_open_odb(odb, config, reader, log):
                 outputs = frame.fieldOutputs
             fields = frozenset(outputs.keys())
             for variable in variables:
-                reason = unavailable_reason(outputs, fields, variable, concrete_region)
+                reason, subset = available_field(outputs, fields, variable, concrete_region)
                 if reason:
                     missing.setdefault(index, {})[variable] = reason
+                elif variable == "DAMAGET":
+                    inspect_damage(row, subset)
         now = time.perf_counter()
         if now - last_update >= 5:
             log("帧目录已检查 {} 帧".format(index + 1))
@@ -236,7 +311,7 @@ def scan_open_odb(odb, config, reader, log):
     limited = set(plan.get("fields", ()))
 
     def scan_spec(ordinal, definition, selected=None):
-        spec, variable, region_key, refinement, position, soil_section = definition
+        spec, variable, region_key, _, _, soil_section = definition
         field_start = last_update = time.perf_counter()
         label = "变量 {}/{} · {}".format(ordinal, len(specs), spec)
         skipped = 0
@@ -264,32 +339,29 @@ def scan_open_odb(odb, config, reader, log):
             # unselected frames. Omitted limits are neither absences nor zeroes.
             if selected is not None and index not in selected:
                 continue
-            viewport.odbDisplay.setFrame(step=item["StepIndex"], frame=item["FrameIndex"])
-            if active_step != item["StepIndex"]:
-                primary(viewport, variable, refinement, position)
-                viewport.odbDisplay.display.setValues(plotState=(CONTOURS_ON_DEF,))
-                viewport.odbDisplay.contourOptions.setValues(minAutoCompute=ON, maxAutoCompute=ON)
-                active_step = item["StepIndex"]
-            viewport.forceRefresh()
-            item["ranges"][spec] = {"min": float(viewport.odbDisplay.contourOptions.autoMinValue),
-                                     "max": float(viewport.odbDisplay.contourOptions.autoMaxValue)}
+            active_step = measure(item, definition, active_step)
 
         log("{} · 已检查 {}/{} 帧 · 缺场 {} 帧 · 用时 {:.2f} 秒".format(
             label, total, total, skipped, time.perf_counter() - field_start))
 
-    # Keep the old order for complete runs. Automatic selection needs the
-    # full DAMAGET history before still-only variables can be evaluated.
-    complete = [spec for spec in specs if spec[0] not in limited]
-    for ordinal, definition in enumerate(complete, 1):
+    # Damage is evaluated during the timeline pass, before still-only ranges.
+    if damage_spec:
+        skipped = 0
+        for index, reasons in missing.items():
+            if "DAMAGET" in reasons:
+                skipped += 1
+                unavailable.setdefault(damage_spec[0], {}).setdefault(reasons["DAMAGET"], []).append(index)
+        log("变量 1/{} · {} · 已检查 {}/{} 帧 · 缺场 {} 帧 · 已在帧目录核对".format(
+            len(specs), damage_spec[0], total, total, skipped))
+    complete = [spec for spec in specs if spec[0] not in limited and spec != damage_spec]
+    offset = 1 if damage_spec else 0
+    for ordinal, definition in enumerate(complete, offset + 1):
         scan_spec(ordinal, definition)
 
-    damage_threshold = float(config["settings"]["damage_threshold"])
     coverage_threshold = float(config["settings"].get("damage_angular_coverage", 0.9))
     first_observed = None
     missing_damage = []
-    damage_start = last_update = time.perf_counter()
     damage_frames = 0
-    frames_by_step = {}
     for item in catalog:
         maximum = item["ranges"].get("PILE_CON_DAMAGET", {}).get("max")
         if maximum is None:
@@ -298,25 +370,13 @@ def scan_open_odb(odb, config, reader, log):
             continue
         coverage = 0.0
         if maximum >= damage_threshold:
-            if not damage_frames:
-                log("正在核对损伤环向覆盖率")
-                _, concrete_centroids = element_data(assembly, concrete_region)
-                z_values = [point[2] for point in concrete_centroids.values()]
-                z_min, z_max = min(z_values), max(z_values)
-            step = item["StepName"]
-            if step not in frames_by_step:
-                frames_by_step[step] = odb.steps[step].frames
-            frame = frames_by_step[step][item["FrameIndex"]]
             damage_frames += 1
-            coverage = ring_coverage(frame, concrete_region, concrete_centroids, z_min, z_max, damage_threshold)
-            if time.perf_counter() - last_update >= 5:
-                log("损伤检查 · 已检查 {}/{} 帧".format(item["SequenceIndex"] + 1, total))
-                last_update = time.perf_counter()
+            coverage = item["DamageAngularCoverage"]
         item["MaxDAMAGET"] = maximum; item["DamageAngularCoverage"] = coverage
         item["FractureCandidate"] = maximum >= damage_threshold and coverage >= coverage_threshold
         if item["FractureCandidate"] and first_observed is None: first_observed = item["SequenceIndex"]
     if damage_frames:
-        log("损伤环向覆盖率 · 核对 {} 帧 · 用时 {:.2f} 秒".format(damage_frames, time.perf_counter() - damage_start))
+        log("损伤环向覆盖率 · 核对 {} 帧 · 用时 {:.2f} 秒".format(damage_frames, damage_seconds))
     first_fracture = first_observed
     if missing_damage and first_observed is not None and missing_damage[0] < first_observed:
         first_fracture = None
@@ -335,7 +395,7 @@ def scan_open_odb(odb, config, reader, log):
         selected = reader.static_sequences(result, plan)
         deferred = [spec for spec in specs if spec[0] in limited]
         log(f"仅静图变量 {len(deferred)} 个 · 色标按所选 {len(selected)}/{total} 帧计算")
-        for ordinal, definition in enumerate(deferred, len(complete) + 1):
+        for ordinal, definition in enumerate(deferred, len(complete) + offset + 1):
             scan_spec(ordinal, definition, selected)
     if "output_selection" in config:
         reader.add_history(odb, config, result)

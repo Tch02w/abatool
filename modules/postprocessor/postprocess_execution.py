@@ -28,6 +28,7 @@ from .cache import (
 )
 from .config import save_json
 from .file_attributes import ensure_windows_hidden
+from .frame_selection import describe_selection
 from .gif_playback import validate_duration
 from .gif_stream import stream_animations
 from .legends import (
@@ -533,8 +534,10 @@ def _execute_group(
             for field, reasons in range_scan["unavailable_fields"].items():
                 missing = sum(len(sequences) for sequences in reasons.values())
                 tagged(path, f"{field} 在 {missing}/{len(range_scan['frame_catalog'])} 帧缺少可用场输出，这些帧跳过该云图。")
-        tagged(path, f"帧选择={indices}；自动断裂前帧={detected}")
+        decision, message = describe_selection(payload, range_scan, indices, override)
+        tagged(path, message)
         return path, {
+            "frame_selection": decision,
             "payload": payload,
             "range_scan": range_scan,
             "selected_sequence_indices": indices,
@@ -586,6 +589,7 @@ def _execute_group(
                 group.group_id: {
                     "name": group.name,
                     "members": [str(path) for path in members],
+                    "frame_selection": {str(path): prepared[path]["frame_selection"] for path in members},
                     "ranges": group_ranges,
                     "animation_ranges": animation_ranges,
                 }

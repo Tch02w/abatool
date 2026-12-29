@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022 [自动选帧的判据和回执](POSTPROCESSING.md#损伤预扫描与选帧记录)见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `available_field`、`damaged_elements`、`ring_coverage` 和 `scan_open_odb`。控制面在 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 调用 `modules/postprocessor/frame_selection.py` 的 `describe_selection`。测试见 `tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_frame_selection.py` 和 `tests/postprocessor/test_parallel_prescan.py`。[真实工程核对](../06-testing/VALIDATION.md#工程模型的自动选帧与对照)
+
 F023 [Windows 控制面线程设置](../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)在 `modules/control_plane/__main__.py` 的 `_prepare_numeric_runtime`，启动服务前初始化数值库并恢复环境。检查见 `tests/control_plane/test_numeric_runtime.py`。
 
 F022/F030 [后处理日志阅读](UI_INTERACTION.md#后处理日志阅读)使用 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.Log.cs` 的 `SetPostprocessLog` 与 `OnShowLatestPostprocessLog`。结构读取、对象提取与队列入口见同目录 `OdbPostprocessingPage.xaml.cs`、`OdbPostprocessingPage.StructureBrowser.cs`、`OdbPostprocessingPage.GroupQueue.cs`，增量文字取自 `winui/AbaqusTools.WinUI/Services/RuntimeLogUpdateState.cs` 的 `LatestText`。检查见 `tests/winui_logs/Program.cs` 和 `tests/winui/test_odb_postprocess_toolbar.py`。
@@ -52,7 +54,7 @@ F020、F022、F030 的[图像复用与 GIF 改速](POSTPROCESSING.md#图像复�
 
 F017、F020、F022、F030 的[预扫描复用](POSTPROCESSING.md#自选变量的预扫描复用)从 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 进入 `modules/postprocessor/prescan_reuse.py` 的 `prepare_prescan`。配置和正文校验见 `modules/postprocessor/cache.py` 的 `load_json_cache`。补读加载点和历程见 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `timeline`、`_load_components` 和 `add_history`。测试见 `tests/postprocessor/test_prescan_reuse.py`、`tests/postprocessor/test_output_selection.py`。
 
-F017、F020、F030 的[场输出预扫描](POSTPROCESSING.md#逐帧读取与重试)由 `modules/postprocessor/process_runner.py` 的 `scan_field_ranges` 统一接收结果，`modules/postprocessor/runner_parallel.py` 复用该入口。`modules/postprocessor/abaqus_scripts/scan_legend_worker.py` 直接加载同目录脚本，`modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb`、`unavailable_reason` 和 `report` 负责场检查、分区色标和进度。打包检查见 `packaging/build_release.py`。测试见 `tests/postprocessor/test_unreinforced_prescan.py`、`tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_process_output.py`、`tests/postprocessor/test_layout.py`。
+F017、F020、F030 的[场输出预扫描](POSTPROCESSING.md#逐帧读取与重试)由 `modules/postprocessor/process_runner.py` 的 `scan_field_ranges` 统一接收结果，`modules/postprocessor/runner_parallel.py` 复用该入口。`modules/postprocessor/abaqus_scripts/scan_legend_worker.py` 直接加载同目录脚本，`modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb`、`available_field` 和 `report` 负责场检查、分区色标和进度。打包检查见 `packaging/build_release.py`。测试见 `tests/postprocessor/test_unreinforced_prescan.py`、`tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_process_output.py`、`tests/postprocessor/test_layout.py`。
 
 [本机真实环境复核](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段真实环境验收)及[第三阶段性能与并发](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)沿用以下功能编号。
 
@@ -196,7 +198,7 @@ F021 未建索引时的逐层浏览由 `modules/control_plane/results.py` 的 `_
 
 F004/F025 队列共用编辑表单见 `winui/AbaqusTools.WinUI/Pages/JobQueuePage.Edit.cs` 的 `EditSelectedItemAsync` 和 `OnCandidateDirectoriesClicked`。队列工具栏位于同目录 `JobQueuePage.xaml`。两处通过 `WorkbenchNumberBox.FrameAppearance` 选取文本框或下拉框的主题外观。原生几何与颜色回归在 `tests/winui_numberbox/App.xaml.cs` 的 `CheckTextFieldAppearanceAsync` 和 `CheckQueueToolbarAppearanceAsync`。单条及批量目录的保存由 `modules/control_plane/job_queue_commands.py` 处理，测试在 `tests/control_plane/test_queue_directories.py`、`tests/winui_host/test_queue_directories_api.py`。[框高和排列约定](UI_INTERACTION.md) · [目录设置](LOCAL_SCHEDULING.md)
 
-F017/F020 的逐帧损伤可用性由 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `unavailable_reason` 及 `extract_job.py` 的 `damage_metrics` 核对。`modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 按预扫覆盖范围出图。`modules/postprocessor/cache.py` 的数值、预扫描配置签名分别决定缓存复用。回归见 `tests/postprocessor/test_damage_availability.py`。[场输出与图例约定](POSTPROCESSING.md)
+F017/F020 的逐帧损伤可用性由 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `available_field` 及 `extract_job.py` 的 `damage_metrics` 核对。`modules/postprocessor/abaqus_scripts/render_group_contours_core.py` 按预扫覆盖范围出图。`modules/postprocessor/cache.py` 的数值、预扫描配置签名分别决定缓存复用。回归见 `tests/postprocessor/test_damage_availability.py`。[场输出与图例约定](POSTPROCESSING.md)
 
 F022 对比组间的执行顺序保存于 `winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs` 的 `GroupExecutionOrder`。组名和独立模型位置由 `OdbComparisonGroups.OrderExecutionGroups` 处理，运行范围与追加共用 `OdbScopedRunPlan.Resolve`。原生排序与完整预览在 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.GroupExecutionOrder.cs`，域测试在 `tests/winui_postprocess/GroupExecutionOrderChecks.cs`。[分组使用说明](../repowiki/postprocessor.md)
 

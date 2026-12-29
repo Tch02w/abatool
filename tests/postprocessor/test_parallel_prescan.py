@@ -66,8 +66,10 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
 
     monkeypatch.setattr(execution, "render_group_contours", render)
     monkeypatch.setattr(execution, "write_group_member_manifest", lambda *a, **kw: None)
-    outputs = execution._execute_group(plan, group, 0, lambda *a: None, None,
+    messages = []
+    outputs = execution._execute_group(plan, group, 0, lambda *a: None, messages.append,
                                        MultiProcessController(), threading.Lock())
+    assert any("[a-first-alphabetically.odb] 帧选择 6" in message for message in messages)
     assert [Path(output).name for output in outputs] == [path.stem for path in paths]
     for output, count in zip(outputs, (3, 7)):
         with Image.open(Path(output) / "animations" / "PILE_U_MAG.gif") as gif:
@@ -80,7 +82,12 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
     records = list(tmp_path.rglob("comparison_group_legends.json"))
     assert records
     for record in records:
-        assert json.loads(record.read_text(encoding="utf-8"))["g"]["members"] == [str(path) for path in paths]
+        data = json.loads(record.read_text(encoding="utf-8"))["g"]
+        assert data["members"] == list(data["frame_selection"]) == [str(path) for path in paths]
+        for path in paths:
+            item = data["frame_selection"][str(path)]
+            assert item["selected"] == [{"SequenceIndex": counts[path] - 1}]
+            assert item["reason"] == "unknown"
 
 
 def test_same_named_odbs_have_isolated_parallel_prescan_configs(tmp_path, monkeypatch):

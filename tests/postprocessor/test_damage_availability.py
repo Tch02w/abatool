@@ -4,12 +4,14 @@ import ast
 import builtins
 import csv
 import io
+import math
 import os
 import traceback
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from modules.postprocessor.abaqus_scripts import selected_values
@@ -35,12 +37,58 @@ def functions(file, names, **scope):
     return scope
 
 
+def _damage_reader():
+    return functions("scan_legend_limits.py", {"damaged_elements"}, math=math)["damaged_elements"]
+
+
+def test_bulk_damage_preserves_precision_multiple_points_and_instance_identity():
+    def block(name, labels, data):
+        return SimpleNamespace(
+            instance=SimpleNamespace(name=name), elementLabels=labels,
+            data=np.array(data, dtype=np.float32).reshape(-1, 1),
+        )
+
+    a = block("A", [1, 1, 2, 2, 3], [0.2, 0.95, 0.9, 0, 0.94])
+    b = block("B", [1, 1, 3], [0.92, 0.94, 0])
+    # The placeholder values deliberately cannot supply a FieldValue fallback.
+    field = SimpleNamespace(values=[None] * 8, bulkDataBlocks=[a, b])
+    assert _damage_reader()(field, 0.9) == {("A", 1), ("A", 3), ("B", 1)}
+    assert ("A", 2) in _damage_reader()(field, float(np.float32(0.9)))
+
+
+@pytest.mark.parametrize("fault", ["short", "label_count", "unsupported", "nonfinite"])
+def test_damage_fallback_restarts_from_all_field_values(fault):
+    owner = SimpleNamespace(name="pile")
+    bad = SimpleNamespace(instance=owner, elementLabels=[99], data=[[1.0]])
+    blocks = [bad]
+    if fault == "label_count":
+        bad.data = [[1.0], [0.8]]
+    elif fault == "unsupported":
+        blocks.append(object())
+    elif fault == "nonfinite":
+        blocks.append(SimpleNamespace(instance=owner, elementLabels=[2], data=[math.nan]))
+    field = SimpleNamespace(bulkDataBlocks=blocks, values=[
+        SimpleNamespace(instance=owner, elementLabel=1, data=(0.8,)),
+        SimpleNamespace(instance=owner, elementLabel=2, precision="DOUBLE_PRECISION", dataDouble=0.9),
+    ])
+    assert _damage_reader()(field, 0.9) == {("pile", 2)}
+
+
+def test_missing_or_nonfinite_damage_cannot_fill_a_sector():
+    with pytest.raises(ValueError, match="No concrete"):
+        _damage_reader()(SimpleNamespace(values=[]), 0.9)
+    with pytest.raises(ValueError, match="Non-finite"):
+        _damage_reader()(SimpleNamespace(values=[SimpleNamespace(data=math.nan)]), 0.9)
+
+
 class Field:
     def __init__(self, *values):
         self.values = [SimpleNamespace(data=v) for v in values]
+        self.subsets = 0
 
     def getSubset(self, *, region, position, readOnly):
         assert (region, position, readOnly) == ("concrete", "IP", True)
+        self.subsets += 1
         return self
 
 
@@ -167,9 +215,10 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         )
     ]
     messages = []
+    inspected = []
     scope = functions(
         "scan_legend_limits.py",
-        {"scan", "scan_open_odb", "unavailable_reason"},
+        {"scan", "scan_open_odb", "available_field"},
         report=messages.append,
         time=SimpleNamespace(perf_counter=count(1, 1.5).__next__),
         os=os,
@@ -183,6 +232,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         longitudinal_data=lambda *args: ({}, {}),
         set_group=lambda *args: None,
         primary=set_primary,
+        damaged_elements=lambda field, threshold: inspected.append(field) or {1},
         ring_coverage=lambda *args: 1.0,
     )
     config = {
@@ -195,6 +245,8 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
         "settings": {"damage_threshold": 0.8},
     }
     scan = scope["scan"](config, selected_values)
+    assert inspected == [frames[3].fieldOutputs["DAMAGET"]]
+    assert all(f.fieldOutputs["DAMAGET"].subsets == 1 for f in frames if "DAMAGET" in f.fieldOutputs)
     assert any("变量 2/3 · PILE_CON_DAMAGEC · 已检查 4/4 帧 · 缺场 4 帧" in line for line in messages)
     assert any("损伤环向覆盖率 · 核对 1 帧" in line for line in messages)
     missing = scan["unavailable_fields"]

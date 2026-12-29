@@ -20,7 +20,8 @@
 - `range-check-1229/suite/result.xml` 对应后处理模块、分组队列、后处理 API 和文档导航 1,042 项。`extra` 额外 45 项中 8 个 PowerShell 自检因沙盒 SecurityError 未运行至断言，使用原系统策略在 `outside` 完整复测 45 项通过。覆盖原有后处理兼容、计算资源、扫描增量、分组 HTTP、工具栏、发布说明与随包检查。两份成功回执逐一按类与名称去重，1,087 项，无失败、错误、跳过。
 - `rounds.py` 检测到 `Before-prior` 是早期单项试验目录，启动前拒绝复用。核对该进程已退出，改用 `Baseline-prior` 和 `Candidate-current`。两次五组任务分别在 `blankrun.log` 与 `candidate.log`，子任务、请求、进程采样与退出回执在对应目录。`compare.py` 的逐文件和逐单元格检查通过。`Negative-again` 首轮测试器对错误响应中的空 result 取字段失败。重新核对 CFS1 失败、零份输出和退出回执，在 `Absent-again` 只补测 CFN1。两次均无后台残留。
 - 实际桌面记录为 `native-range-1229/native-ui-39fb6d87` 下的 `resource-rows.json`、`log-proof.json`、`only-child.json`、`verified.json` 和上级的 `native-proof.json`、`check.log`。随包文件和八页导航检查为 `range-pages-1229/pages/run-2e3024f/workbench-check-4eab3e9755c14e7e8f64e1e7904dba65/report.json`。前后台正常退出，描述文件移除。旧版运行中断的工程模型未重新求解。
-- 继续核对隔离安装与升级。独立 Windows 净机、混合 DPI、真实网络中断、GPU/MPI、系统注销重启及签名仍按[迁移核对](../../06-testing/COMPLETION_AUDIT.md)分别验收。保留 PySide 回滚入口。
+- 已完成[隔离安装升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-9801c0e)。源码 9801c0e，后续 2c54fc6 只更新说明。确认本轮前后台、验收与安装器进程退出后，29 个专用过程脚本及测试副本移入 `Temp/range-check-1229-tools`，摘要清单见 `test-tools.json`。其余回执、G 盘隔离样本及结果保留原位。
+- 下一步优先对照多向加载及不同分析步接触输出不齐的工程样本，另以相同模型重复测量大批量追加出图。独立 Windows 净机、混合 DPI、真实网络中断、GPU/MPI、系统注销重启及签名仍按[迁移核对](../../06-testing/COMPLETION_AUDIT.md)分别验收。保留 PySide 回滚入口。
 
 ## 单模型并行绘图
 

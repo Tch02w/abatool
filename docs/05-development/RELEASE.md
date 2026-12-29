@@ -2,7 +2,7 @@
 
 ## 开发机候选包 9801c0e
 
-2026-12-29。项目解释器执行 `packaging/build_release.py --no-restore`，从干净提交 `9801c0ebd6a522d24841c550aa459be902d221c0` 生成 `GPTWork/release-win-x64-3fbe68c81f36/AbaqusTools`。清单 SHA-256 为 `3a062f107a14a29826173382b9539bbea2c70d8f64933634be13180578fc8122`，列出 1,704 份文件。四个 Abaqus 脚本与源码、清单逐一核对，见[五组输出对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)。本轮为开发机免安装候选包，未替换日常安装，未发布安装程序。
+2026-12-29。项目解释器执行 `packaging/build_release.py --no-restore`，从干净提交 `9801c0ebd6a522d24841c550aa459be902d221c0` 生成 `GPTWork/release-win-x64-3fbe68c81f36/AbaqusTools`。清单 SHA-256 为 `3a062f107a14a29826173382b9539bbea2c70d8f64933634be13180578fc8122`，列出 1,704 份文件。四个 Abaqus 脚本与源码、清单逐一核对，见[五组输出对照](../06-testing/VALIDATION.md#9801c0e-荷载分担与历程补读)。另有[候选安装器与隔离升级记录](INSTALLATION.md#开发机候选包-9801c0e)。未替换日常安装，未发布安装程序。
 
 ## 开发机候选包 31a2001
 

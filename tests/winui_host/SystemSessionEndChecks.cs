@@ -34,11 +34,12 @@ static class SystemSessionEndChecks
         Require(clock.Elapsed < TimeSpan.FromSeconds(1) && timeout.SaveError is not null, "Session end waited without a bound");
         pending.SetResult();
 
+        await VerifyPendingCheckpointsAsync();
         var path = Path.Combine(directory, "中文 草稿.json");
         var store = new WorkbenchSessionStore(path);
         var state = store.Load();
         state.Pages["new-job"] = new() { ["CpuNumberBox"] = "1+" };
-        var first = store.SaveAsync(state);
+        var first = store.SaveCheckpointAsync(state);
         state.Pages["new-job"]["CpuNumberBox"] = "20";
         await first;
         Require(new WorkbenchSessionStore(path).Load().Pages["new-job"]["CpuNumberBox"] == "1+",
@@ -47,7 +48,7 @@ static class SystemSessionEndChecks
         for (var index = 0; index < 64; index++)
         {
             state.Pages["new-job"]["CpuNumberBox"] = index.ToString();
-            writes.Add(store.SaveAsync(state));
+            writes.Add(store.SaveCheckpointAsync(state));
         }
         await Task.WhenAll(writes);
         Require(new WorkbenchSessionStore(path).Load().Pages["new-job"]["CpuNumberBox"] == "63",
@@ -72,7 +73,46 @@ static class SystemSessionEndChecks
         await retry.SaveAsync(state);
         Require(new WorkbenchSessionStore(Path.Combine(blocker, "session.json")).Load().Pages["new-job"]["CpuNumberBox"] == "63",
             "A failed checkpoint poisoned the next write");
-        Console.WriteLine("15 session-end and asynchronous draft checks passed; no native window or OS shutdown invoked.");
+        Console.WriteLine("Session-end and asynchronous draft checks passed, including checkpoint coalescing.");
+    }
+
+    private static async Task VerifyPendingCheckpointsAsync()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var written = new List<string>();
+        var queue = new DraftWriteQueue(json =>
+        {
+            written.Add(json);
+            if (json == "started")
+            {
+                entered.Set();
+                Require(release.Wait(TimeSpan.FromSeconds(10)), "Test disk writer stayed blocked");
+            }
+            if (json == "failure") throw new IOException("disk failure");
+        });
+        var started = queue.Enqueue("started", true);
+        Task previous, latest, exact, replaced, failure, retry;
+        try
+        {
+            Require(entered.Wait(TimeSpan.FromSeconds(5)), "Test disk writer did not start");
+            previous = queue.Enqueue("before", true);
+            latest = queue.Enqueue("latest", true);
+            exact = queue.Enqueue("reset", false);
+            replaced = queue.Enqueue("after", true);
+            failure = queue.Enqueue("failure", true);
+            retry = queue.Enqueue("retry", false);
+            Require(previous == latest && replaced == failure && latest != failure,
+                "Only adjacent, pending checkpoints may share a write");
+            Require(!latest.IsCompleted && !exact.IsCompleted && !failure.IsCompleted,
+                "A blocked write was reported as saved");
+        }
+        finally { release.Set(); }
+        await Task.WhenAll(started, previous, latest, exact, retry);
+        Require(failure.IsFaulted && failure.Exception?.InnerException is IOException,
+            "The failed batch did not report the disk error");
+        Require(written.SequenceEqual(new[] { "started", "latest", "reset", "failure", "retry" }),
+            "An in-flight write or an explicit save was replaced, or a retry was lost");
     }
 
     private static void Require(bool condition, string message)

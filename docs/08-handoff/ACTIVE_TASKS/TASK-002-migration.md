@@ -1,5 +1,29 @@
 # TASK-002：后续迁移、完善与整理
 
+## 分组队列轮询与写入
+
+在持续重绘和大组回归同时运行期间，定向重试 `queue-publication` 有 6 项通过、2 项超时。失败项为 `test_fifo_live_append_update_skip_and_stale_commands` 与 `test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt[none]`，均在 30 秒内未观察到下一次状态进展。同一时段在 G 盘新建七个独立 5 KiB 文件，单次 `os.fsync` 耗时 76.9 至 3907.9 毫秒，详见 `GPTWork/soak-1229/durability/latencies-ms.json`，列依次为创建、写入和刷新用户缓冲、系统刷盘、关闭。该对照只说明同期存储延迟，不排除其他因素。保留停滞上限，下一步在无并发写入的情况下复测。文档导航 `docs-queue` 52 项通过。
+
+2026-12-29，F017、F022。旧目录包的持续测试出现一次耗时约 18.2 秒的状态查询。源码中查询与持久化共享同一把锁。该现象能通过阻塞保存复现，单次实测的全部耗时无法归因到某一次写入。现有调度锁继续保护写命令和关闭判断，新增短锁只保护已提交记录的发布和获取。[读取契约](../../03-features/POSTPROCESSING.md#队列状态读取)不引入新字段。
+
+在 `GPTWork/soak-1229` 下，`queue-lock-before` 两个测试均在挂起写入时等查询超时，`queue-lock-after` 两项通过。检查覆盖单条、列表、按版本查询、读者改动副本、保存成功后切换版本和失败后拒绝查询及安全退出。测试用事件控制保存，读取期限保持 2 秒。
+
+`queue-coverage` 的 FIFO 样例在等待 A 发布时超时。该次首个工作簿和数值清单、GIF、成员清单分别到 11:45:59、11:46:05 和 11:46:13 才落盘。真实写入的 FIFO 和冷启动样例采用与成品复核测试相同的 30 秒停滞上限，模拟状态测试仍为 10 秒。等待期间不会用无进展的轮询或日志续期。未改变服务中的超时、写盘要求或结果检查。
+
+## 连续分组与采样线程回收
+
+后续回归 `handles-broad` 962 通过、2 失败。分组测试 `test_fifo_live_append_update_skip_and_stale_commands` 在版本 13 达到整队 10 秒等待期限，数据库在版本 14 显示 A、B、D 成功且 C 已跳过。再次运行 `review-timeouts` 时，模拟 A 的 8 秒等待先失败，更新 B 收到版本冲突。测试现按子任务登记和组结束检查是否持续推进，默认 10 秒没有进展仍失败，绝对期限为初始组数的两倍加一再乘以停滞时限。新增三项模拟时钟测试，覆盖缓慢推进、只有心跳和越过总时限。模拟 A 通过事件等待命令处理完，在异常退出时也释放，另保留 60 秒上限。生产队列版本校验、持久化和调度超时不变。
+
+另一项为工作台草稿测试。在 `handles-broad` 和 `review-timeouts` 中，64 份连续快照遇到 40 秒测试超时，最后已提交的输入分别为 31 和 26。新实现只合并相邻且尚未写入的例行快照，明确保存保留独立任务。测试继续提交 64 份快照，用实际日常保存入口检查最终值 63，另外阻塞写入器检查先后次序、失败传播和恢复。保留原生宿主的 40 秒期限和刷盘。开发机 `--session-checks` 三次为 2498、2009、2298 毫秒，见 `checkpoint-times.txt`。仅表示连续写入检查，不能换算成日常界面提速比例。宿主与 WinUI 编译均零警告零错误。未触发操作系统注销。
+
+2026-12-29。F001、F026、F030 的 [f91c33f 目录版](../../05-development/RELEASE.md#开发机候选包-f91c33f)和[测试标识安装升级](../../05-development/INSTALLATION.md#开发机候选包-f91c33f)已在开发机通过。原生八页、窗口恢复、资源行刷新、日志、原求解状态及[自选输出核对](../../06-testing/VALIDATION.md#三屏版本的自选输出)已完成，测试应用正常退出。核对工作簿时先比较文件摘要，发现不同后逐格对照，唯一不同项为 Summary 的副本路径。
+
+回归位置为 `GPTWork/soak-1229`。首次 `output-review` 在 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt[versioned]` 等待 10 秒超时，87 通过、1 失败。关闭后测试库记录第一组成功、第二组取消。未改超时值，单项 `queue-versioned-check` 1.72 秒通过，整组 `output-check-2` 88 项 46.44 秒通过。尚不能从单次超时判断原因。
+
+F016、F017、F020、F022、F023。原包连续重绘期间观察到每组新增一个 Windows 句柄。先保留历史记录单独复现，再用真实管理器和模拟扫描器复现，见[两组对照](../../06-testing/VALIDATION.md#采样线程和历史记录)。`handles-baseline` 两项新增测试均能复现，修改 `ParallelActivity.finish`、`track` 和 `PostprocessOperationManager._worker_done` 后 `handles-fixed` 两项通过。原有任务结果、重放和日志继续保留。
+
+续接位置。旧版 `819e884` 连续验收从 11:00:20 起使用 `GPTWork/soak-1229/Long-current`，按 `timer.json` 复核进程与创建时间。先读 `totals.json` 和 `idle.jsonl`，结束时核对 `summary.json`、`closed.json` 及 `verified-sources.json`。不要因等待超时重复启动。同路径 `handles-broad` 记录关联回归，接下来用修复后包对照六模型重绘。
+
 ## 同批快速读取和原求解状态
 
 2026-12-29。[六模型十二组实测及基准](../../06-testing/VALIDATION.md#六份工程模型的连续分组与首次读取)记录原包连续运行和新旧版快速读取。原包对 GJB-10 的 37 帧正确发布，但模型行未提示原求解外部终止。新版从诊断数据取得求解状态，在侧栏、模型行和运行日志区分原求解中止与当前提取成功，保留可用帧。扫描进程只在同一批快速读取中复用，按任务逐项关闭文件、检查身份和写入缓存，最多 8 份后轮换。[实现与限制](../../03-features/POSTPROCESSING.md#快速读取的进程复用与求解状态)

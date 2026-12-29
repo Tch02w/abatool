@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 f91c33f
+
+2026-12-29。源提交 `f91c33f7a6e74caba2850d25018b4862027d267d`，目录版为 `GPTWork/release-win-x64-ef9fb3a177ba/AbaqusTools/AbaqusTools.WinUI.exe`。清单 SHA-256 为 `87ed825be0e09ddfc2761e7cae723ff8f2e56226f2211524399c1f518a8f176e`。开发机随包自检核对 1,704 个文件、7 项依赖、八个页面和前后台退出，见 `GPTWork/soak-1229/barcheck/run-2ef335f`。[三屏重开](../06-testing/VALIDATION.md#三屏重开与工作区边界)、[自选输出](../06-testing/VALIDATION.md#三屏版本的自选输出)及[测试标识升级](INSTALLATION.md#开发机候选包-f91c33f)通过。未签名，未在独立净机测试。
+
 ## 开发机候选包 819e884
 
 2026-12-29。干净提交 `819e88460f2d2500dc9d67d628026cb1c41a209a`，使用项目 Python 运行 `packaging/build_release.py --no-restore`。免安装程序位于 `GPTWork/release-win-x64-388f3d2dbe87/AbaqusTools/AbaqusTools.WinUI.exe`。清单 SHA-256 为 `0081241eff0d998159625c41b08bba33e188f03d32d61f46fb6a4eea2302e709`。随包自检在开发机核对 1,704 份文件、7 项后台依赖、8 页启动、前后台退出和连接描述文件移除。回执在 `GPTWork/engineering-1229/barcheck/run-159e9e8`。独立净机仍为 `not-assessed`。本次未构建安装器或签名。[窗口验收](../06-testing/VALIDATION.md#原求解未完成时的原生窗口验收)

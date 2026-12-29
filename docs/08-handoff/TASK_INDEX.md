@@ -1,5 +1,11 @@
 # 任务索引
 
+2026-12-29 [TASK-002 分组队列轮询与写入](ACTIVE_TASKS/TASK-002-migration.md#分组队列轮询与写入)对应 F017、F022。已验证写入期间可查上版状态，真实连续分组和关联回归另记。
+
+2026-12-29 F001 的[草稿写入顺序](../03-features/UI_INTERACTION.md#草稿写入顺序)与分组队列的测试等待条件在 [TASK-002](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)记有两次超时复现和修复后的检查。
+
+2026-12-29 [TASK-002 连续分组与采样线程回收](ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)已完成前版[自选输出和窗口核对](../06-testing/VALIDATION.md#三屏版本的自选输出)和[升级安装](../05-development/INSTALLATION.md#开发机候选包-f91c33f)。[句柄回收](../06-testing/VALIDATION.md#采样线程和历史记录)已在管理器复现并修复，待核对工程模型。
+
 2026-12-29 [TASK-004 副屏与最大化恢复](ACTIVE_TASKS/TASK-004-ui-interaction.md#副屏与最大化恢复)已完成开发输出的[三屏原生检查](../06-testing/VALIDATION.md#三屏重开与工作区边界)。混合 DPI 待验。
 
 2026-12-29 [TASK-002 同批快速读取和原求解状态](ACTIVE_TASKS/TASK-002-migration.md#同批快速读取和原求解状态)已核验原版六模型十二组及新版本动态并发、取消、原生提示和六模型重新出图。[验收记录](../06-testing/VALIDATION.md#原求解未完成时的原生窗口验收)

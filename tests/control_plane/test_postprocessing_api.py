@@ -6,6 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from modules.control_plane.events import EventStore
+from modules.control_plane.postprocessing import (
+    PostprocessOperationManager,
+    PostprocessScanRequest,
+)
 from modules.postprocessor.process_runner import ProcessCancelled
 from tests.control_plane.test_api import (
     api_request,
@@ -13,6 +18,36 @@ from tests.control_plane.test_api import (
     running_control_plane,
     sse_data,
 )
+
+
+def test_completed_and_prestart_cancelled_scans_release_futures_but_keep_results(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def scanner(request, progress, log, controller):
+        started.set()
+        assert release.wait(10)
+        return {"key": request.client_request_id}
+
+    manager = PostprocessOperationManager(EventStore(), scan_runner=scanner)
+    requests = [PostprocessScanRequest(name, tmp_path, (tmp_path / name,), 1, False) for name in ("a", "b")]
+    try:
+        first = manager.create_scan(requests[0])["operationId"]
+        assert started.wait(5)
+        second = manager.create_scan(requests[1])["operationId"]
+        assert manager.cancel(second)["status"] == "cancelled"
+        assert set(manager._futures) == {first}
+        assert not manager.prepare_shutdown(reserve=False)["safeToStop"]
+        release.set()
+        # A barrier on the single worker ensures its completion callbacks ran.
+        manager._executor.submit(lambda: None).result(timeout=5)
+        assert not manager._futures
+        assert manager.get(first)["result"] == {"key": "a"}
+        for request, oid in zip(requests, (first, second), strict=True):
+            assert manager.create_scan(request) == manager.get(oid)
+        assert manager.prepare_shutdown(reserve=False)["safeToStop"]
+    finally:
+        release.set()
+        manager.close()
 
 
 def _settings() -> tuple[str, str, dict]:

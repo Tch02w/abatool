@@ -292,6 +292,10 @@ class PostprocessGroupQueueManager:
         self._children = postprocess_manager
         self._lock = threading.RLock()
         self._condition = threading.Condition(self._lock)
+        # Writers serialize commands and durable commits under _condition.
+        # Readers take only this short lock. Published records are replaced,
+        # never edited in place, so a poll can copy one after releasing it.
+        self._publication = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="postprocess-group-queue")
         self._records = {}
         # Only this authenticated server can still receive a delayed POST from
@@ -320,7 +324,7 @@ class PostprocessGroupQueueManager:
                     item.update(status="suspended", phase="后台已重启，等待核对并继续")
                     self._save(record)
         except (OSError, RuntimeError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
-            self._storage_error = str(error)
+            self._storage_error = str(error) or type(error).__name__
 
     def _available(self):
         if self._storage_error:
@@ -343,9 +347,11 @@ class PostprocessGroupQueueManager:
         try:
             self._journal.save(record)
         except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as error:
-            self._storage_error = str(error)
+            with self._publication:
+                self._storage_error = str(error) or type(error).__name__
             self._available()
-        self._records[item["operationId"]] = record
+        with self._publication:
+            self._records[item["operationId"]] = record
 
     def _checkpoint_child_locked(self, oid, gid, summary):
         # Only recovery needs these intermediate samples. Keep the visible
@@ -367,21 +373,23 @@ class PostprocessGroupQueueManager:
         return self._records[oid]
 
     def get(self, operation_id):
-        with self._condition:
-            return _snapshot(self._record(operation_id))
+        with self._publication:
+            record = self._record(operation_id)
+        return _snapshot(record)
 
     def get_if_changed(self, operation_id, after_version):
-        with self._condition:
+        with self._publication:
             record = self._record(operation_id)
-            if after_version == record["snapshot"]["version"]:
-                return None
-            return _snapshot(record)
+        if after_version == record["snapshot"]["version"]:
+            return None
+        return _snapshot(record)
 
     def list_snapshots(self, *, active_only=False):
-        with self._condition:
+        with self._publication:
             self._available()
-            return [_snapshot(r) for r in reversed(list(self._records.values()))
-                    if not active_only or r["snapshot"]["status"] in ACTIVE]
+            records = list(self._records.values())
+        return [_snapshot(r) for r in reversed(records)
+                if not active_only or r["snapshot"]["status"] in ACTIVE]
 
     def withdraw_missing(self, payload):
         """Fence an unacknowledged creation without stopping or modifying a queue."""

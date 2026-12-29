@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+2026-12-29，F001、F026、N04、N07。开发机 [f91c33f 目录版](../05-development/RELEASE.md#开发机候选包-f91c33f)已核对[三屏位置和最大化恢复](VALIDATION.md#三屏重开与工作区边界)、[六列表头与自选输出](VALIDATION.md#三屏版本的自选输出)，[独立测试标识升级](../05-development/INSTALLATION.md#开发机候选包-f91c33f)验证安装版八页及卸载。三屏都是 96 DPI。独立净机、实际混合缩放、物理断线、GPU/MPI 和签名仍待验。
+
 N07 和 F023 在 [2873fbd 免安装版](../05-development/RELEASE.md#开发机候选包-2873fbd)验证[后处理日志选区](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读)以及[控制面内存、动态并发和取消接续](VALIDATION.md#控制面线程池和私有提交量)。[16 组调度实测](VALIDATION.md#连续十六组任务的发布与资源占用)重复使用两份工程副本，尚缺大规模独立 ODB 的长期运行。独立机器、远程物理断线、GPU/MPI 工程和混合 DPI 等仍待验。
 
 N07 在 [01dc295 免安装版](../05-development/RELEASE.md#开发机候选包-01dc295)通过[动画提前编码与取消重试](VALIDATION.md#动画提前编码与取消重试)。在 1500 × 1000 和 480 × 360 两种图幅比对了新旧版的数值、色标、静图和动画。原生操作涵盖按变量选择、强制重扫、结果发布和八页导航。N04 在两次启动中分别核对本机行三次刷新及六个表头。独立 Windows 环境、物理断线、真实工程长期并发和混合 DPI 等项目仍待验。[交接与续接](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)

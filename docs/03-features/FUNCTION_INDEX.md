@@ -1,5 +1,13 @@
 # 功能定位索引
 
+F017、F022 分组队列查询在 `modules/control_plane/postprocess_group_queue.py` 的 `PostprocessGroupQueueManager._save`、`get`、`get_if_changed` 和 `list_snapshots`。回归见 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_poll_during_queue_commit_reads_only_published_version` 和 `test_group_wait_tracks_child_registration_and_completion`。详见[队列状态读取](POSTPROCESSING.md#队列状态读取)。
+
+F001 [草稿写入顺序](UI_INTERACTION.md#草稿写入顺序)见 `winui/AbaqusTools.WinUI/Services/WorkbenchSession.cs` 的 `SaveDraftAsync`、同目录 `WorkbenchSessionStore.cs` 的 `SaveCheckpointAsync`、`SaveAsync` 和 `DraftWriteQueue.Enqueue`。检查见 `tests/winui_host/SystemSessionEndChecks.cs` 的 `VerifyPendingCheckpointsAsync` 和 `tests/winui_host/test_shutdown_api.py` 的 `test_native_draft_and_legacy_workbench_settings`。
+
+F017、F022 的分组队列测试等待条件在 `tests/control_plane/test_postprocess_group_queue.py` 的 `until`、`test_group_wait_tracks_child_registration_and_completion`。加入、调整、跳过和旧版本冲突见 `test_fifo_live_append_update_skip_and_stale_commands`。[时间边界与复现](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#连续分组与采样线程回收)
+
+F016、F017、F020、F022、F023 [运行结束后的资源回收](POSTPROCESSING.md#运行结束后的资源回收)见 `modules/postprocessor/parallel_activity.py` 的 `ParallelActivity.track`、`finish` 和 `modules/control_plane/postprocessing.py` 的 `PostprocessOperationManager._worker_done`。回归入口为 `tests/postprocessor/test_parallel_activity.py` 和 `tests/control_plane/test_postprocessing_api.py`。
+
 F001 [多屏窗口恢复](UI_INTERACTION.md#多屏窗口恢复)由 `winui/AbaqusTools.WinUI/MainWindow.Closing.cs` 的 `RestoreWindowState`、`ApplyRestoredBounds` 选屏和定位。`winui/AbaqusTools.WinUI/MainWindow.xaml.cs` 的 `UpdateWindowSizeLimits` 重新测量下限。`winui/AbaqusTools.WinUI/Services/WindowLayoutConstraints.cs` 的 `FitToWorkArea` 与 `tests/winui_layout/Program.cs` 的 `VerifyRestoredBounds` 分别负责边界计算和回归。
 
 F016、F017、F022 [快速读取的进程复用与求解状态](POSTPROCESSING.md#快速读取的进程复用与求解状态)由 `modules/postprocessor/runner.py` 的 `_scan_selected_paths_parallel`、`analysis_warning` 与 `modules/postprocessor/scan_sessions.py` 的 `ScanSessions` 处理。Abaqus 入口见 `modules/postprocessor/abaqus_scripts/scan_odb.py` 的 `serve` 和同目录 `scan_odb_core.py` 的 `inspect_odb`。扫描建议见 `modules/postprocessor/postprocess_execution.py` 的 `suggested_job_from_scan`。WinUI 见 `winui/AbaqusTools.WinUI/Services/OdbPostprocessContracts.cs`、`winui/AbaqusTools.WinUI/Models/OdbFileRow.cs`、`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs` 的 `UpdateOdbNode`。测试见 `tests/postprocessor/test_scan_sessions.py`、`tests/postprocessor/test_structure_catalog.py`、`tests/winui_postprocess/Program.cs`。

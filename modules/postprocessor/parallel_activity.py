@@ -100,6 +100,8 @@ class ParallelActivity:
 
     def track(self, process):
         with self._lock:
+            if self._end is not None:
+                return
             self._roots.add(process.pid)
             size = len(self._roots)
             self._peak_processes = max(self._peak_processes, size)
@@ -151,9 +153,14 @@ class ParallelActivity:
 
     def finish(self):
         with self._lock:
+            if self._end is not None:
+                return
             self._end = monotonic()
             self._stop.set()
             self.wake.set()
+            # A retained Thread pins a Windows handle even after it exits. The
+            # sampler checks _end under this lock, so never join it here.
+            self._sampler = None
 
     def _summary(self, now):
         counts = Counter(self._results.values())

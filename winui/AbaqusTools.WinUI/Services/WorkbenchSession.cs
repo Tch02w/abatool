@@ -104,7 +104,11 @@ public sealed class WorkbenchSession
         try
         {
             if (_newJobReset.PendingSave is { } resetting) writes.Add(resetting);
-            else { CapturePageDrafts(window); writes.Add(_store.SaveAsync(State)); }
+            else
+            {
+                CapturePageDrafts(window);
+                writes.Add(IsClosing ? _store.SaveAsync(State) : _store.SaveCheckpointAsync(State));
+            }
         }
         catch (Exception error) { writes.Add(Task.FromException(error)); }
         foreach (var capture in _checkpoints.Values)

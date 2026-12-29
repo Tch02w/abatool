@@ -12,6 +12,8 @@ Abaqus Tools 是面向 Windows 的 Abaqus 作业管理与 ODB 后处理工作台
 
 换电脑后想确认程序能否启动，可在完整程序目录使用随包的 `Check-Workbench.ps1`。[只查文件或试开八个页面](docs/repowiki/user-guide.md#在新电脑上检查工作台)均可用系统自带的 Windows PowerShell 完成，无需安装开发工具。
 
+多屏使用时，正常关闭会保存窗口位置和最大化状态。如果原屏幕已断开，程序会在可用工作区内重新定位。[窗口、菜单和侧栏](docs/repowiki/user-guide.md#启动和环境)
+
 ### 从源码启动
 
 在 Windows x64 上准备 Git、uv 和 .NET 10 SDK。第一次获取代码时，在准备存放项目的目录打开 PowerShell。已经解压源码 ZIP 的用户可直接在包含 `pyproject.toml` 的目录执行第二组命令。

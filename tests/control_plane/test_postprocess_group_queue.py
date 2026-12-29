@@ -6,8 +6,9 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -16,6 +17,7 @@ from PIL import Image
 from modules.control_plane.contracts import ApiProblem
 from modules.control_plane.events import EventStore
 from modules.control_plane.postprocess_group_queue import (
+    ACTIVE,
     TERMINAL,
     PostprocessGroupQueueManager,
 )
@@ -38,6 +40,11 @@ from modules.postprocessor.result_assets import (
 from modules.postprocessor.source_identity import capture_odb_identity
 from tests.control_plane.test_postprocessing_api import _run_payload, _settings
 from tests.postprocessor.test_result_assets import write_valid_numeric_payload
+
+
+# Publishing a real workbook, GIF and receipts can take longer than an
+# in-memory state transition, particularly during concurrent render tests.
+PUBLISH_IDLE_SECONDS = 30
 
 
 @pytest.fixture
@@ -127,18 +134,108 @@ def test_missing_bookmark_fences_delayed_creation_after_input_validation(source,
         assert queues.list_snapshots() == []
 
 
-def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL, *, timeout=10):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        state = queues.get(oid)
+def until(queues, oid, predicate=lambda s: s["status"] in TERMINAL, *, timeout=10, clock=time):
+    started = advanced = clock.monotonic()
+    state = queues.get(oid)
+    # A group may register a child and then publish a terminal state. Repeated
+    # snapshots, version churn and log updates cannot extend either deadline.
+    total_limit = timeout * (2 * len(state["groups"]) + 1)
+    furthest = 0
+    while True:
+        now = clock.monotonic()
+        if now - started >= total_limit:
+            pytest.fail(f"Queue exceeded {total_limit}s total: {state}")
         if predicate(state):
             return state
-        time.sleep(.01)
-    pytest.fail(str(state))
+        progress = sum(bool(g["childOperationId"]) + (g["status"] not in ACTIVE) for g in state["groups"])
+        if progress > furthest:
+            advanced, furthest = now, progress
+        if now - advanced >= timeout:
+            pytest.fail(f"No group progress for {timeout}s: {state}")
+        clock.sleep(.01)
+        state = queues.get(oid)
+
+
+@pytest.mark.parametrize("case", ["progress", "heartbeats", "late_poll"])
+def test_group_wait_tracks_child_registration_and_completion(case):
+    seconds = 0
+
+    def advance(_):
+        nonlocal seconds
+        seconds += 50 if case == "late_poll" else 1
+
+    def snapshot(_):
+        elapsed = 0 if case == "heartbeats" else seconds
+        return {
+            "version": seconds,
+            "status": "succeeded" if elapsed >= 32 else "running",
+            "groups": [
+                {"childOperationId": str(i) if elapsed >= 8 + 16 * i else "",
+                 "status": "succeeded" if elapsed >= 16 + 16 * i else "queued"}
+                for i in range(2)
+            ],
+        }
+
+    clock = SimpleNamespace(monotonic=lambda: seconds, sleep=advance)
+    queues = SimpleNamespace(get=snapshot)
+    if case == "progress":
+        assert until(queues, "id", clock=clock)["status"] == "succeeded" and seconds == 32
+    else:
+        reason = "No group progress" if case == "heartbeats" else "exceeded 50s total"
+        with pytest.raises(pytest.fail.Exception, match=reason):
+            until(queues, "id", clock=clock)
+        assert seconds == (10 if case == "heartbeats" else 50)
 
 
 def command(state, **extra):
     return dict(schemaVersion=1, clientRequestId=uuid4().hex, expectedVersion=state["version"], **extra)
+
+
+@pytest.mark.parametrize("fail_save", [False, True])
+def test_poll_during_queue_commit_reads_only_published_version(source, monkeypatch, fail_save):
+    from concurrent.futures import ThreadPoolExecutor
+
+    saving, release = threading.Event(), threading.Event()
+    with manager(source, None) as queues, ThreadPoolExecutor(2) as pool:
+        monkeypatch.setattr(queues, "_start", lambda oid: None)
+        original = queues.create(run(source, "A", "B"))
+        oid = original["operationId"]
+        saved = queues._journal.save
+
+        def delayed_save(record):
+            saving.set()
+            assert release.wait(15)
+            if fail_save:
+                raise OSError("unavailable disk")
+            saved(record)
+
+        def poll():
+            assert queues.get_if_changed(oid, original["version"]) is None
+            assert queues.list_snapshots(active_only=True) == [original]
+            return queues.get(oid)
+
+        monkeypatch.setattr(queues._journal, "save", delayed_save)
+        skip = command(original, expectedGroupId=original["groups"][1]["groupId"])
+        writing = pool.submit(queues.command, oid, "skip-pending", skip)
+        try:
+            assert saving.wait(5)
+            copy = pool.submit(poll).result(timeout=2)
+            assert copy == original and not writing.done()
+            copy["groups"][0]["run"].clear()
+            assert queues.get(oid) == original
+        finally:
+            release.set()
+        if fail_save:
+            with pytest.raises(ApiProblem, match="unavailable disk"):
+                writing.result(timeout=10)
+            with pytest.raises(ApiProblem, match="unavailable disk"):
+                queues.get_if_changed(oid, original["version"])
+            assert not queues.prepare_shutdown()["safeToStop"]
+        else:
+            latest = writing.result(timeout=30)
+            assert latest["groups"][1]["status"] == "skipped"
+            assert queues.get_if_changed(oid, original["version"]) == latest
+            assert queues.get_if_changed(oid, latest["version"]) is None
 
 
 def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_reference(source, monkeypatch):
@@ -184,7 +281,7 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
     with manager(source, execution.execute_postprocess_plan) as queues:
         def submit(name):
             oid = queues.create(run(source, name))["operationId"]
-            state = until(queues, oid, timeout=30)
+            state = until(queues, oid, timeout=PUBLISH_IDLE_SECONDS)
             assert state["status"] == "succeeded", state["groups"][0]["message"]
             return Path(state["result"]["outputs"][0])
 
@@ -208,10 +305,13 @@ def test_fifo_live_append_update_skip_and_stale_commands(source):
         started.append((group.name, plan.jobs[source].load_direction))
         if group.name == "A":
             waiting.set()
-            assert release.wait(8)
+            # Hold A until the test has durably appended, edited and skipped.
+            # The scope cleanup also releases it if a command assertion fails.
+            assert release.wait(60)
         return publish(plan)
 
-    with manager(source, runner) as queues:
+    with manager(source, runner) as queues, ExitStack() as cleanup:
+        cleanup.callback(release.set)
         payload = run(source, "A", "B", "C")
         oid = queues.create(payload)["operationId"]
         assert waiting.wait(5)
@@ -233,7 +333,7 @@ def test_fifo_live_append_update_skip_and_stale_commands(source):
             queues.command(oid, "update-pending", command(state, run=run(source, "A")))
         state = queues.command(oid, "skip-pending", command(state, expectedGroupId=state["groups"][2]["groupId"]))
         release.set()
-        done = until(queues, oid)
+        done = until(queues, oid, timeout=PUBLISH_IDLE_SECONDS)
         assert started == [("A", "1+3"), ("B", "3"), ("D", "1+3")]
         assert done["status"] == "partial"
         assert [g["status"] for g in done["groups"]] == ["succeeded", "succeeded", "skipped", "succeeded"]
@@ -314,7 +414,7 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
 
     with manager(source, runner) as first:
         oid = first.create(run(source, "A", "B"))["operationId"]
-        done = until(first, oid)
+        done = until(first, oid, timeout=PUBLISH_IDLE_SECONDS)
     member = Path(done["result"]["outputs"][0])
     manifest = member / GROUP_MEMBER_MANIFEST_NAME
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -376,7 +476,7 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
                 state = restored.command(oid, "acknowledge-interrupted", command(state, expectedGroupId=state["currentGroupId"]))
                 assert state["groups"][0]["status"] == "succeeded" and not state["currentGroupId"]
             restored.command(oid, "resume", command(state))
-            done = until(restored, oid)
+            done = until(restored, oid, timeout=PUBLISH_IDLE_SECONDS)
             assert done["status"] == "succeeded" and done["result"]["outputCount"] == 2
             assert started == ["A", "B", "B"]
         else:

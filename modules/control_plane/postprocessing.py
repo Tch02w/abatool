@@ -772,7 +772,15 @@ class PostprocessOperationManager(OperationShutdownGuard):
                     retryable=True,
                 ) from exc
             self._futures[operation.operation_id] = future
+            future.add_done_callback(partial(self._worker_done, operation.operation_id))
             return self._snapshot_locked(operation)
+
+    def _worker_done(self, operation_id: str, future: Future[None]) -> None:
+        # Keep the shutdown guard until the worker actually returns. Replays
+        # and history use _operations and do not need the completed Future.
+        with self._lock:
+            if self._futures.get(operation_id) is future:
+                del self._futures[operation_id]
 
     def get(self, operation_id: str, *, after_scan_sequence: int | None = None) -> dict[str, Any]:
         with self._lock:

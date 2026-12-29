@@ -21,13 +21,19 @@ public sealed class WorkbenchSessionState
 }
 
 /// <summary>Only allowlisted UI draft values; no passwords, tokens or runtime truth.</summary>
-public sealed class WorkbenchSessionStore(string path)
+public sealed class WorkbenchSessionStore
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, RespectNullableAnnotations = true };
+    private readonly string path;
+    private readonly DraftWriteQueue _writes;
     private bool _unreadable;
-    private readonly object _writeGate = new();
-    private Task _pendingWrite = Task.CompletedTask;
     private string? _savedJson;
+
+    public WorkbenchSessionStore(string path)
+    {
+        this.path = path;
+        _writes = new(SaveJson);
+    }
 
     public WorkbenchSessionState Load()
     {
@@ -58,19 +64,16 @@ public sealed class WorkbenchSessionStore(string path)
 
     public void Save(WorkbenchSessionState state) => SaveAsync(state).GetAwaiter().GetResult();
 
-    public Task SaveAsync(WorkbenchSessionState state)
+    public Task SaveAsync(WorkbenchSessionState state) => _writes.Enqueue(Capture(state), checkpoint: false);
+
+    internal Task SaveCheckpointAsync(WorkbenchSessionState state) => _writes.Enqueue(Capture(state), checkpoint: true);
+
+    private string Capture(WorkbenchSessionState state)
     {
         if (_unreadable) throw new IOException($"原工作台草稿无法读取，未覆盖它。请先检查：{path}");
         Validate(state);
         // Capture on the UI thread. The writer must never read mutable controls/state.
-        var json = JsonSerializer.Serialize(state, Options);
-        lock (_writeGate)
-        {
-            // Continue even after a failed write; a later retry may succeed.
-            _pendingWrite = _pendingWrite.ContinueWith(_ => SaveJson(json),
-                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-            return _pendingWrite;
-        }
+        return JsonSerializer.Serialize(state, Options);
     }
 
     private void SaveJson(string json)
@@ -91,5 +94,40 @@ public sealed class WorkbenchSessionStore(string path)
             _savedJson = json;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+}
+
+/// <summary>Only adjacent checkpoints still waiting for the disk writer may share a write.</summary>
+internal sealed class DraftWriteQueue(Action<string> write)
+{
+    private sealed class Pending(string json) { public string Json = json; }
+    private readonly object _gate = new();
+    private Task _tail = Task.CompletedTask;
+    private Pending? _checkpoint;
+
+    public Task Enqueue(string json, bool checkpoint)
+    {
+        lock (_gate)
+        {
+            if (checkpoint && _checkpoint is { } pending)
+            {
+                pending.Json = json;
+                return _tail;
+            }
+            var batch = new Pending(json);
+            _checkpoint = checkpoint ? batch : null;
+            // Explicit saves are barriers. A failed write must not poison the next one.
+            _tail = _tail.ContinueWith(_ =>
+            {
+                string captured;
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_checkpoint, batch)) _checkpoint = null;
+                    captured = batch.Json;
+                }
+                write(captured);
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return _tail;
+        }
     }
 }

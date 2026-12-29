@@ -3,12 +3,34 @@
 from __future__ import annotations
 
 import time
+import weakref
 
 import psutil
 import pytest
 
 from modules.postprocessor.parallel_activity import ParallelActivity, dispatch
 from modules.postprocessor.runner_parallel import MultiProcessController
+
+
+def test_finish_drops_sampler_without_losing_metrics_or_restarting():
+    activity = ParallelActivity(1, 2)
+    process = psutil.Process()
+    activity.begin("预扫描", 1)
+    activity.track(process)
+    sampler = activity._sampler
+    reference = weakref.ref(sampler)
+    activity.untrack(process)
+    activity.finish()
+    sampler.join(timeout=5)
+    assert not sampler.is_alive()
+    del sampler
+    assert reference() is None
+    final = activity.snapshot()
+    assert final["peakProcesses"] == 1
+    activity.track(process)
+    assert activity._sampler is None
+    activity.finish()
+    assert activity.snapshot() == final
 
 
 def test_hard_failure_stops_submissions_and_freezes_phase():

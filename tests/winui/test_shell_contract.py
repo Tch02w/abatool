@@ -749,6 +749,29 @@ def test_resource_samples_update_live_rows_and_use_one_header_viewport() -> None
     assert "GB" in tips["内存占用"] and "作业数" in tips["运行 / 等待（个）"]
 
 
+def test_resource_navigation_is_separate_from_sample_updates() -> None:
+    page = WINUI_ROOT / "Pages" / "ComputeResourcesPage.xaml"
+    code = page.with_suffix(".xaml.cs").read_text(encoding="utf-8")
+    local = code.split("public void ApplySnapshot(LocalResourceSnapshot snapshot)", 1)[1].split(
+        "public void ShowResourceError", 1
+    )[0]
+    assert "row.ActiveJobs.SequenceEqual(snapshot.ActiveJobs)" in local
+    assert "row.UpdateFrom(ResourceNodeRow.FromLocal(snapshot))" in local
+    assert "ReferenceEquals(ResourceList.SelectedItem, row)" in local
+    assert "_explorerAdapter.RefreshValues();" in local
+    assert "LocateResource" not in local
+    assert code.count("LocateResource(row);") == 2  # sidebar and explicit server menu
+    assert code.count("ResourceList.ScrollIntoView(") == 1
+    locate = code.split("private void LocateResource(", 1)[1].split("private static void", 1)[0]
+    assert "ResourceList.ScrollIntoView(row)" in locate
+    assert "_explorerAdapter.SelectResource(" in code
+    name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    labels = {el.get(name): el for el in ET.parse(page).iter() if el.get(name)}
+    for key in ("RemoteConnectionText", "DetailNameText", "DetailEndpointText"):
+        assert labels[key].get("TextTrimming") == "CharacterEllipsis"
+        assert f"SetResourceLabel({key}," in code
+
+
 def test_cross_page_remote_menu_checks_transfer_discovery_before_dispatch() -> None:
     page = (WINUI_ROOT / "Pages" / "ComputeResourcesPage.xaml.cs").read_text(encoding="utf-8")
     shell = (WINUI_ROOT / "MainWindow.Commands.cs").read_text(encoding="utf-8").split("private async Task RunRemoteMenuAsync", 1)[1]

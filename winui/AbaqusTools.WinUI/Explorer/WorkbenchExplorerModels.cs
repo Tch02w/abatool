@@ -123,3 +123,9 @@ public interface IWorkbenchExplorerPage
 {
     IWorkbenchExplorerAdapter ExplorerAdapter { get; }
 }
+
+// Opt in only when the page and sidebar share a single selection.
+public interface IWorkbenchExplorerSelectionSource
+{
+    string? SelectedItemId { get; }
+}

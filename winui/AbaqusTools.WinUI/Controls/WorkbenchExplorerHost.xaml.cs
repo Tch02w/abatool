@@ -136,6 +136,18 @@ public sealed partial class WorkbenchExplorerHost : UserControl
 
     private void ApplySnapshot(WorkbenchExplorerSnapshot snapshot)
     {
+        if (_adapter is IWorkbenchExplorerSelectionSource source)
+        {
+            _selectedByContext.TryGetValue(snapshot.ContextKey, out var previous);
+            var selected = source.SelectedItemId;
+            if (selected is null) _selectedByContext.Remove(snapshot.ContextKey);
+            else _selectedByContext[snapshot.ContextKey] = selected;
+
+            // A local sample changes bound values, not the node structure.
+            // Search results still need to be re-evaluated against live values.
+            if (ReferenceEquals(_snapshot, snapshot) && previous == selected
+                && string.IsNullOrWhiteSpace(ExplorerSearchBox.Text)) return;
+        }
         _snapshot = snapshot;
         ExplorerTitleText.Text = snapshot.Title;
         ExplorerSubtitleText.Text = snapshot.Subtitle;

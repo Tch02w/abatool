@@ -479,6 +479,35 @@ public sealed partial class TestApp : Application
         await DispatchAsync();
         Check(adapter.Selections == 2 && SelectedId(tree) == "b",
             $"A subsequent actual selection is still delivered once (calls={adapter.Selections}, selected={SelectedId(tree)})");
+
+        var shared = new SharedSelectionAdapter();
+        shared.Show("a");
+        explorer.Attach(shared);
+        await DispatchAsync();
+        Check(SelectedId(tree) == "a" && shared.Selections == 0,
+            "Attaching a list-backed sidebar mirrors the page without invoking its selection handler");
+        shared.Show("b");
+        await DispatchAsync();
+        var mirrored = tree.SelectedNode;
+        Check(SelectedId(tree) == "b" && shared.Selections == 0,
+            "Selecting a different table row updates the tree even when the snapshot is reused");
+        for (var i = 0; i < 100; i++) shared.Show("b");
+        await DispatchAsync();
+        Check(ReferenceEquals(tree.SelectedNode, mirrored) && shared.Selections == 0,
+            "Live samples preserve the selected container and do not send a sidebar navigation request");
+        shared.Show(null);
+        await DispatchAsync();
+        Check(tree.SelectedNode is null && card.Visibility == Visibility.Collapsed && shared.Selections == 0,
+            "Clearing a filtered table selection also clears sidebar details");
+        shared.Show("a");
+        shared.Show("b");
+        await DispatchAsync();
+        Check(SelectedId(tree) == "b" && shared.Selections == 0,
+            "Coalesced page selections apply the newest identity");
+        explorer.Attach(adapter, refreshOnAttach: false);
+        await DispatchAsync();
+        Check(SelectedId(tree) == "b" && adapter.Selections == 2,
+            "An ordinary page still restores its own selection after leaving the resource context");
     }
 
     private static string? SelectedId(TreeView tree) => (tree.SelectedNode?.Content as ExplorerItem)?.StableId;
@@ -497,7 +526,18 @@ public sealed partial class TestApp : Application
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    private sealed class SnapshotAdapter(string context) : IWorkbenchExplorerAdapter
+    private sealed class SharedSelectionAdapter() : SnapshotAdapter("resources"), IWorkbenchExplorerSelectionSource
+    {
+        public string? SelectedItemId { get; private set; }
+
+        public void Show(string? id)
+        {
+            SelectedItemId = id;
+            Notify();
+        }
+    }
+
+    private class SnapshotAdapter(string context) : IWorkbenchExplorerAdapter
     {
         private int _revision;
         public int Refreshes { get; private set; }
@@ -521,8 +561,9 @@ public sealed partial class TestApp : Application
         public void Publish(bool includeA)
         {
             Snapshot = Make(context, ++_revision, includeA);
-            SnapshotChanged?.Invoke(this, EventArgs.Empty);
+            Notify();
         }
+        protected void Notify() => SnapshotChanged?.Invoke(this, EventArgs.Empty);
         private static WorkbenchExplorerSnapshot Make(string context, int revision, bool includeA)
         {
             var a = new ExplorerItem { StableId = "a", Kind = ExplorerItemKind.ResultScope, Title = $"A {revision}" };

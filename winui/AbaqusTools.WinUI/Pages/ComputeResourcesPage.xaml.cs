@@ -53,6 +53,19 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         CpuSummaryText.Text = snapshot.CpuDisplay;
         CpuProgress.Value = snapshot.CpuPercent;
         QueueSummaryText.Text = $"队列作业：{snapshot.TotalJobs}";
+        if (_resourceRowsInitialized)
+        {
+            if ((ResourceStatusFilter.SelectedItem as ComboBoxItem)?.Tag as string == "offline") return;
+            if (ResourceNodes.FirstOrDefault() is { IsLocal: true } row
+                && row.ActiveJobs.SequenceEqual(snapshot.ActiveJobs))
+            {
+                row.UpdateFrom(ResourceNodeRow.FromLocal(snapshot));
+                ResourceItem(row);
+                _explorerAdapter.RefreshValues();
+                if (ReferenceEquals(ResourceList.SelectedItem, row)) ApplySelection();
+                return;
+            }
+        }
         RebuildRows();
     }
 
@@ -99,7 +112,7 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
             ResourceStatusFilter.SelectedIndex = 0;
         var row = ResourceNodes.FirstOrDefault(row => row.Key == $"remote:{profile}");
         if (row is null) return false;
-        ResourceList.SelectedItem = row;
+        LocateResource(row);
         return true;
     }
 
@@ -569,6 +582,7 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
     private void OnResourceSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         ApplySelection();
+        _explorerAdapter.SelectResource((ResourceList.SelectedItem as ResourceNodeRow)?.Key);
     }
 
     private async Task LoadRemoteSnapshotAsync()
@@ -1001,7 +1015,7 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
     {
         _remoteSnapshot = snapshot;
         RemoteSummaryText.Text = $"{snapshot.Profiles.Count} 个配置";
-        RemoteConnectionText.Text = snapshot.Connection.DisplayText;
+        SetResourceLabel(RemoteConnectionText, snapshot.Connection.DisplayText);
         ToolTipService.SetToolTip(RemoteConnectionText, null);
         if (!string.IsNullOrWhiteSpace(snapshot.ProfilesError))
         {
@@ -1117,24 +1131,39 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         {
             return;
         }
-        ResourceList.SelectedItem = ResourceNodes.FirstOrDefault(row =>
+        var row = ResourceNodes.FirstOrDefault(row =>
             string.Equals(row.Key, item.EntityId, StringComparison.Ordinal));
-        ApplySelection();
+        if (row is not null) LocateResource(row);
+    }
+
+    private void LocateResource(ResourceNodeRow row)
+    {
+        // Only explicit navigation may move the table. Sampling never calls this.
+        ResourceList.SelectedItem = row;
+        ResourceList.ScrollIntoView(row);
+        if (ResourceViewport.HorizontalOffset > 0) ResourceViewport.ChangeView(0, null, null, true);
+    }
+
+    private static void SetResourceLabel(TextBlock label, string value)
+    {
+        if (label.Text == value) return;
+        label.Text = value;
+        ToolTipService.SetToolTip(label, string.IsNullOrEmpty(value) ? null : value);
     }
 
     private void ApplySelection()
     {
         if (ResourceList.SelectedItem is not ResourceNodeRow row)
         {
-            DetailNameText.Text = "请选择资源";
-            DetailEndpointText.Text = string.Empty;
+            SetResourceLabel(DetailNameText, "请选择资源");
+            SetResourceLabel(DetailEndpointText, string.Empty);
             ResourceDetailFields.Visibility = Visibility.Collapsed;
             UpdateButtons();
             return;
         }
         ResourceDetailFields.Visibility = Visibility.Visible;
-        DetailNameText.Text = row.Name;
-        DetailEndpointText.Text = row.Endpoint;
+        SetResourceLabel(DetailNameText, row.Name);
+        SetResourceLabel(DetailEndpointText, row.Endpoint);
         DetailStatusText.Text = row.StatusDisplay;
         DetailCpuText.Text = row.CpuDisplay;
         DetailMemoryText.Text = row.MemoryDisplay;

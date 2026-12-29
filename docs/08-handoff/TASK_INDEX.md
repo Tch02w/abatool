@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-004 资源节点定位与局部刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#资源节点定位与局部刷新)已完成隔离复现、代码修改和控件回归，目录版复验中。
+
 2026-12-29 [TASK-002 远端终止记录与重连](ACTIVE_TASKS/TASK-002-migration.md#远端终止记录与重连)在 97ab4a5 通过[原生确认、两次回环断线及退出](../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)和九项安装检查，物理断网与远端求解器仍待验。
 
 2026-12-29 [TASK-002 接触力方向与荷载分担](ACTIVE_TASKS/TASK-002-migration.md#接触力方向与荷载分担)在 df23a63 已通过[模型与界面检查](../06-testing/VALIDATION.md#df23a63-接触力方向与队列提示)和[隔离安装验证](../05-development/INSTALLATION.md#开发机候选包-df23a63)，现场待验项目另列。

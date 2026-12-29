@@ -1,5 +1,15 @@
 # TASK-004：日志选区稳定与数字输入样式
 
+## 资源节点定位与局部刷新
+
+2026-12-30。实测目录 `GPTWork/resource-grid-1230`。97ab4a5 独立窗口使用 40 个隔离配置，其中 1 个连接固定指纹的本机 SSH 端点，另 39 个未连接。`probe1` 的界面驱动按 XAML 名称查找树失败，改为 UI 自动化暴露的 `ListControl` 后在 `probe2/rows.json` 复现。侧栏搜索并选择第 40 项，详情已切换，但表格滚动仍为 0%，所选项在视口外。手动滚到底后自动刷新保持在 100%，随后从侧栏选择第 1 项仍停在 100%。验证脚本的正常退出表示成功完成采样，不能作为旧功能通过的依据。
+
+[实现与交互](../../03-features/UI_INTERACTION.md#资源节点定位与局部刷新)已调整。主程序和侧栏测试构建均 0 警告 0 错误。`regression` 中项目解释器运行 `pytest tests/winui tests/control_plane/test_resources_api.py tests/control_plane/test_remote_servers_api.py tests/control_plane/test_remote_server_responsiveness.py tests/winui_host/test_shutdown_api.py`，108 项通过。`explorer/verification.json` 为原生控件 164 项通过，含 6 项列表选区联动检查。上述窗口与后台已退出。
+
+### 多节点接续点
+
+待从干净提交重新生成目录包，复查节点首末定位、纵横滚动、同 DPI 跨屏、后台刷新与关闭。三台显示器实测均为 96 DPI，不能覆盖混合缩放。
+
 ## 77062d7 资源列复测
 
 2026-12-29，F005、N04。在 `GPTWork/native-vector-selected-1229/native-ui-ea6b8c1f` 中，本机行三次刷新后仍选中，坐标为 (313, 308)，宽高为 1459 × 52。资源名称与地址、连接状态、CPU 占用、内存占用、运行与等待数量、计算目录六个标题的位置均未变化。

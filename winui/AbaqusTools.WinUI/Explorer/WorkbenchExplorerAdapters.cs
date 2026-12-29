@@ -554,11 +554,30 @@ public abstract class PageExplorerAdapterBase : WorkbenchExplorerAdapterBase
     });
 }
 
-public sealed class ResourceExplorerAdapter : PageExplorerAdapterBase
+public sealed class ResourceExplorerAdapter : PageExplorerAdapterBase, IWorkbenchExplorerSelectionSource
 {
     public override string ContextKey => "resources";
+    public string? SelectedItemId { get; private set; }
+
     public ResourceExplorerAdapter(Func<Task> refresh, Action<ExplorerItem> select)
         : base("计算资源", "尚无可用资源节点", refresh, select) { }
+
+    public override void Select(ExplorerItem item)
+    {
+        // Keep a user-selected group or job when a resource sample arrives.
+        SelectedItemId = item.StableId;
+        base.Select(item);
+    }
+
+    public void SelectResource(string? key)
+    {
+        var id = key is null ? null : $"resource:{key}";
+        if (SelectedItemId == id) return;
+        SelectedItemId = id;
+        Publish(Snapshot);
+    }
+
+    public void RefreshValues() => Publish(Snapshot);
 }
 
 public sealed class RestartChainExplorerAdapter : PageExplorerAdapterBase

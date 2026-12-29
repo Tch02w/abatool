@@ -62,7 +62,7 @@
                 <StackPanel Spacing="7">
                     <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="已保存服务器" />
                     <TextBlock x:Name="RemoteSummaryText" FontSize="20" FontWeight="SemiBold" Text="0 个配置" />
-                    <TextBlock x:Name="RemoteConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="当前未连接" />
+                    <TextBlock x:Name="RemoteConnectionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="当前未连接" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </Border>
         </Grid>
@@ -172,8 +172,8 @@
                     </Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource WorkbenchSectionTitleStyle}" Text="所选资源详情" />
                     <StackPanel Grid.Row="1" Spacing="4">
-                        <TextBlock x:Name="DetailNameText" FontSize="20" FontWeight="SemiBold" Text="请选择资源" />
-                        <TextBlock x:Name="DetailEndpointText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="—" />
+                        <TextBlock x:Name="DetailNameText" FontSize="20" FontWeight="SemiBold" Text="请选择资源" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="DetailEndpointText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="—" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <ScrollViewer x:Name="ResourceDetailFields" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                         <Grid ColumnSpacing="12" RowSpacing="10">

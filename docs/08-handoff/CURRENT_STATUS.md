@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 1d0a5ee 开发机验收
+
+1,215 项组合回归通过。已检查[八个原生页面与五批操作](../06-testing/VALIDATION.md#1d0a5ee-原生混合输出切换)、[目录包](../05-development/RELEASE.md#开发机候选包-1d0a5ee)和[安装升级](../05-development/INSTALLATION.md#开发机候选包-1d0a5ee)。保留 PySide6 对照与回退。后续性能检查聚焦有筋模型的逐帧读取，[外部环境](../06-testing/COMPLETION_AUDIT.md)未全部覆盖。
+
 ## 按变量混合输出
 
 [直接创建提取计划](../03-features/POSTPROCESSING.md#自选变量的顺序)已与工作台入口使用相同的选择顺序。两次[实际导出](../06-testing/VALIDATION.md#纵筋静图与位移动画混合输出)中的五份 CSV、纵筋静图和位移动画摘要一致。

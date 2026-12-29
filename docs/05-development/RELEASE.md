@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 1d0a5ee
+
+2026-12-30 从干净提交 `1d0a5ee76dddd3599a16628f5077070de2e55f8d` 构建 `GPTWork/release-win-x64-a689b54c5f8e/AbaqusTools`。清单 SHA-256 为 `8bdb78774dd644bec793cdd111c96ac163c6dd8fbb9387dad8231839e6c99a6d`。核对 1,705 个负载文件及 23 份随包 Abaqus 脚本，随包 Wiki 与仓库对应版本相同。记录在 `GPTWork/frame-cost-1230/bundle-final-verification.json`。已通过[混合输出复验](../06-testing/VALIDATION.md#纵筋静图与位移动画混合输出)和[独立安装标识验证](INSTALLATION.md#开发机候选包-1d0a5ee)。此前 8595660 的目录版用于复现直接调用的变量顺序问题，不作为本轮候选。
+
 ## 开发机候选包 1ff5b11
 
 2026-12-30。用 `1ff5b110f01312fbeb752a093bd73fa08973519c` 的干净工作树构建 `GPTWork/release-win-x64-b961f5383710/AbaqusTools`。清单 SHA-256 为 `96870e0774773c2ffba8f2405822a6c2ee2634c5ab7f320ab4a4b9551cab9e23`。1,704 个负载文件逐项核对通过，22 份 Abaqus 脚本与当前源码相同，随包 Wiki 已包含同组数据预扫描日志说明。见 `GPTWork/scan-measure-1230/bundle-verification.json`、[原生窗口验收](../06-testing/VALIDATION.md#1ff5b11-五批原生输出切换)及[安装检查](INSTALLATION.md#开发机候选包-1ff5b11)。

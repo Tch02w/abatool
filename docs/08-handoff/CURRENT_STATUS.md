@@ -2,7 +2,7 @@
 
 ## 静图追加动画
 
-[按变量补齐全程范围](ACTIVE_TASKS/TASK-002-migration.md#静图追加动画与逐帧极值)已通过工程副本逐帧核对和跨步缺场检查。目录包与组合回归待验。
+[按变量补齐全程范围](ACTIVE_TASKS/TASK-002-migration.md#b1fee0e-准确续接点)已通过[两版各五组出图、两模型统一色标及 WinUI 自选导出](../06-testing/VALIDATION.md#b1fee0e-静图追加动画与分组色标)、2,163 项回归及 13 个子测试、八页自检和[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-b1fee0e)。开发机候选包为 b1fee0e，尚未签名或正式发布。下一步核对 CAE 切帧耗时，现场缺口见[完整迁移核对](../06-testing/COMPLETION_AUDIT.md)。
 
 ## 改选加载点方向
 

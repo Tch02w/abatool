@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-002 静图追加动画与逐帧极值](ACTIVE_TASKS/TASK-002-migration.md#静图追加动画与逐帧极值)已完成开发和两种数据的逐帧验证，待验目录包。
+2026-12-29 [TASK-002 静图追加动画与逐帧极值](ACTIVE_TASKS/TASK-002-migration.md#b1fee0e-准确续接点)已通过[开发机出图、两模型色标和原生交互](../06-testing/VALIDATION.md#b1fee0e-静图追加动画与分组色标)、全套回归及[隔离升级卸载](../05-development/INSTALLATION.md#开发机候选包-b1fee0e)。
 
 2026-12-29 [TASK-002 改选加载点方向](ACTIVE_TASKS/TASK-002-migration.md#77062d7-准确续接点)已通过[开发机出图、六分量逐帧核对和八页复验](../06-testing/VALIDATION.md#77062d7-加载点换向与图表对照)。[免安装版](../05-development/RELEASE.md#开发机候选包-77062d7)
 

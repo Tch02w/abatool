@@ -10,6 +10,18 @@ F017、F020、F022。核验同一份 ODB 上静图预扫描的真实覆盖，按
 
 `tests/abaqus/verify_damage_fixture.py` 的新增跨步检查使用 G 盘人工场，运行参数为 `--abaqus D:\SIMULIA\Commands\abaqus.bat`。在 `GPTWork/damage-ring-5344n97n`，既有 0、2 号帧取值 10 和 12，缺口为 1、3、4。补读回执 `stress-gaps-reply.json` 仅有 3 号帧的应力值 14，1、4 仍明确缺场，合并结果与全扫一致。两份样例的损伤、断裂前帧和组色标检查通过。未启动求解。上述进程已退出。
 
+### b1fee0e 准确续接点
+
+[免安装版](../../05-development/RELEASE.md#开发机候选包-b1fee0e)、[隔离安装升级](../../05-development/INSTALLATION.md#开发机候选包-b1fee0e)、[两版各五组出图、两模型统一色标及 WinUI](../../06-testing/VALIDATION.md#b1fee0e-静图追加动画与分组色标)已在开发机复验。程序和安装器均为候选，未替换用户安装，未启动求解，未触碰原始 ODB。
+
+- `GPTWork/image-upgrade-1229` 下，`candidate` 和 `peer` 对照 GJB-15、GJB-12 的独立全扫与补读。`peer/two-model.json` 的两组上下限已与完整逐帧极值和成员倒序核对。两模型均只补测 10 帧应力，再次获取位移动画及逐帧极值时无需启动预扫描进程。
+- 同目录 `ImageOld-prior`、`ImageNew-current` 为 77062d7 和 b1fee0e 的正式分组请求、回执和退出记录。`comparison.json` 记录各阶段计时、图表与范围。每版各五组，时间不含应用启动和客户端轮询。
+- `GPTWork/native-image-upgrade-1229/native-ui-0d26a61a` 保存六列表头和刷新位置、选择与日志记录，上级的 `native-proof.json`、`full-vs-selected.json` 核验 GJB-10 的 37 帧自选输出和完整模式。实际测试为本机资源刷新，未增加真实断网测试。
+- `GPTWork/image-upgrade-1229/focus-final` 中 274 项针对性回归通过。最终以项目解释器运行 `-m pytest tests --ignore=tests/submitter/test_native_window_startup.py --ignore=tests/common/test_workbench_check.py --durations=12`，`all-main` 中 2,152 项及 13 个子测试通过，耗时 725.72 秒。单独运行这两个 Windows 测试文件，`all-native` 中 11 项通过，耗时 9.24 秒。两组共 2,163 项，未重复计入针对性回归。原始记录为各目录下的 `test.log`、`result.xml`。验收进程均已退出，11 份专用脚本已移入 `GPTWork/Temp/image-upgrade-1229-tools`，逐份核验摘要并保存 `test-tools.json`。没有移动测试 ODB 或用户模型。
+- 文档导航回归在 `GPTWork/image-upgrade-1229/docs-final` 通过 52 项。README 和 Wiki 等 65 份 Markdown 文件共检查 1,433 处内部章节链接，未发现锚点不匹配。
+
+下一项在相同模型、相同选帧和图幅下拆分 CAE 切帧、显示组和场变量切换的开销。以同帧图像、固定色标、完整帧数和时长为对照，避免从预扫描提速推断绘图提速。现场缺口见[迁移核对表](../../06-testing/COMPLETION_AUDIT.md)，保留旧版回退入口。
+
 ## 改选加载点方向
 
 F017、F020、F022。在 Abaqus Python 和 CAE 预扫描中，保留同一加载点向量的其他完整分量，修改方向时只补读缺少的向量。[功能约定](../../03-features/POSTPROCESSING.md#改选加载点方向) · [操作说明](../../repowiki/postprocessor.md#改选加载点方向还要重读吗)

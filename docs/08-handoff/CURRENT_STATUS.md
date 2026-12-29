@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-29 [同组预扫描](../06-testing/VALIDATION.md#同组预扫描双向对照)在开发机通过六份真实模型的对照、取消和并行数调整，目录版复验待做。
+
 2026-12-29 [27b66ea 目录包](../05-development/RELEASE.md#开发机候选包-27b66ea)已通过八页启动和关闭、[三级链与重启](../06-testing/VALIDATION.md#27b66ea-三级链与冷启动)、[6 个模型共 4 组的自选输出](../06-testing/VALIDATION.md#27b66ea-自选输出与重复预扫描)及 1049 项关联回归。仍保留 PySide 对照。独立净机、混合 DPI、物理断线、真实 GPU/MPI 和签名待验。[验收文件和后续工作](ACTIVE_TASKS/TASK-002-migration.md#27b66ea-目录包验收)
 
 2026-12-29 [批量合并进度查询](../03-features/ODB_RESULT_BATCH.md#批次进度读取)已通过保存阻塞和重启回归。两项修改合并后 1049 项关联回归通过。

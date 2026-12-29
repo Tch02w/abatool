@@ -11,11 +11,14 @@ import builtins
 import json
 import math
 import os
+import re
 import sys
 import time
 import visualization  # noqa: F401 - registers CAE viewport and ODB display services
 import displayGroupOdbToolset as dgo
 
+
+VIEWPORT = "Legend Limit Scanner"
 
 SPECS = (
     ("PILE_U_MAG", "U", "pile", (INVARIANT, "Magnitude"), NODAL, False),
@@ -217,7 +220,7 @@ def scan(config, reader, log=report):
 def scan_open_odb(odb, config, reader, log):
     start = time.perf_counter()
     log("正在读取帧目录和场输出")
-    viewport = session.Viewport(name="Legend Limit Scanner", origin=(0, 0), width=160, height=110)
+    viewport = session.Viewport(name=VIEWPORT, origin=(0, 0), width=160, height=110)
     viewport.setValues(displayedObject=odb)
     assembly = odb.rootAssembly
     concrete_name = config["pile_concrete_set"]
@@ -403,24 +406,60 @@ def scan_open_odb(odb, config, reader, log):
     return result
 
 
+def write_scan(reader, config_path, output, reusable=False):
+    with open(os.path.abspath(config_path), "r", encoding="utf-8") as stream:
+        config = json.load(stream)
+    started = time.perf_counter()
+    result = scan(config, reader)
+    if reusable:
+        # scan() has already closed this ODB. Drop display groups, view cuts,
+        # selected variables and contour settings before accepting another job.
+        del session.viewports[VIEWPORT]
+        if len(session.odbs) or VIEWPORT in session.viewports:
+            raise RuntimeError("上一个模型的 ODB 或视口没有释放")
+    output = os.path.abspath(output)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    with open(output, "w", encoding="utf-8") as stream:
+        json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
+    report("已写出 {} 帧 · 扫描用时 {:.2f} 秒".format(len(result["frame_catalog"]), time.perf_counter() - started))
+    if not reusable:
+        print(json.dumps({"output": output, "frames": len(result["frame_catalog"]), "method": result["range_method"]}))
+
+
+def serve(reader, directory):
+    root = os.path.realpath(directory)
+    # CAE redirects sys.stdin and sys.stdout. Read one line from the launcher
+    # pipe only after the previous result has been closed and acknowledged.
+    with os.fdopen(os.dup(0), "rb") as commands:
+        for line in commands:
+            ticket = line.decode("ascii").rstrip("\r\n")
+            if not re.fullmatch(r"[0-9]+/\.scan-[a-z0-9_]+", ticket):
+                raise ValueError("无效的范围预扫描任务编号")
+            ordinal, nonce = ticket.split("/")
+            job = os.path.join(root, ordinal, "job_config.json")
+            reply = os.path.join(root, ordinal, nonce, "result.json")
+            if (os.path.realpath(job) != job or os.path.realpath(reply) != reply
+                    or not os.path.isdir(os.path.dirname(reply)) or os.path.exists(reply)):
+                raise ValueError("范围预扫描目录无效或已使用")
+            write_scan(reader, job, reply, reusable=True)
+            os.write(1, ("SCAN_RESULT|" + ticket + "\n").encode("ascii"))
+
+
 def main(reader):
     arguments = sys.argv[1:]
     if "--" in arguments:
         arguments = arguments[arguments.index("--") + 1:]
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--session")
+    parser.add_argument("--config")
+    parser.add_argument("--output")
     args = parser.parse_known_args(arguments)[0]
-    with open(os.path.abspath(args.config), "r", encoding="utf-8") as stream:
-        config = json.load(stream)
-    started = time.perf_counter()
-    result = scan(config, reader)
-    output = os.path.abspath(args.output)
-    os.makedirs(os.path.dirname(output), exist_ok=True)
-    with open(output, "w", encoding="utf-8") as stream:
-        json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
-    report("已写出 {} 帧 · 扫描用时 {:.2f} 秒".format(len(result["frame_catalog"]), time.perf_counter() - started))
-    print(json.dumps({"output": output, "frames": len(result["frame_catalog"]), "method": result["range_method"]}))
+    if args.session:
+        serve(reader, args.session)
+    elif args.config and args.output:
+        write_scan(reader, args.config, args.output)
+    else:
+        parser.error("expected --config and --output or --session")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 [TASK-002 同组范围预扫描进程复用](ACTIVE_TASKS/TASK-002-migration.md#同组范围预扫描进程复用)记录逐模型回执、调节和取消测试。
+
 2026-12-29 [TASK-002 27b66ea 目录包验收](ACTIVE_TASKS/TASK-002-migration.md#27b66ea-目录包验收)记录工作表逐格比对、GIF 帧数、预扫描、合并恢复与当前边界。
 
 2026-12-29 [TASK-002 批量合并状态查询](ACTIVE_TASKS/TASK-002-migration.md#批量合并状态查询)覆盖保存中的查询、失败保护及重启。

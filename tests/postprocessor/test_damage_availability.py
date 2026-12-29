@@ -219,6 +219,7 @@ def test_scanner_selects_fields_on_a_supported_frame_and_reports_coverage(partia
     scope = functions(
         "scan_legend_limits.py",
         {"scan", "scan_open_odb", "available_field"},
+        VIEWPORT="Legend Limit Scanner",
         report=messages.append,
         time=SimpleNamespace(perf_counter=count(1, 1.5).__next__),
         os=os,

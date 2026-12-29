@@ -64,6 +64,7 @@ from .runner_parallel import (
     run_job,
     scan_field_ranges,
 )
+from .scan_sessions import PrescanSessions
 from .source_identity import (
     OdbSourceIdentity,
     capture_odb_identity,
@@ -464,7 +465,7 @@ def _execute_group(
     members = tuple(Path(path).resolve() for path in group.members)
     # Same-named ODBs in different source directories share this scratch root.
     # A batch-local ordinal isolates both config and report writes per input.
-    prescan_names = {path: f"{index:04d}_{safe_folder_name(path.stem)}" for index, path in enumerate(members)}
+    prescan_names = {path: f"{index:04d}" for index, path in enumerate(members)}
     workers = min(plan.options.parallel_workers, max(1, len(members)))
     activity = getattr(controller, "activity", None)
 
@@ -503,6 +504,7 @@ def _execute_group(
                 scan_dir / "frame_catalog_and_ranges.json",
                 (lambda line: log(f"[{path.name}] {line}")) if log else None,
                 controller,
+                sessions,
             )
 
         range_scan, cached = prepare_prescan(
@@ -552,13 +554,24 @@ def _execute_group(
 
     def receive_prescan(path, future):
         _, prepared[path] = future.result()
+        if sessions is not None:
+            sessions.retire_excess()
         progress(
             round(45 * len(prepared) / len(members)),
             f"对比组 {group.name} · 预扫描 {len(prepared)}/{len(members)} · {path.name}",
         )
 
-    dispatch(members, workers, controller, "odb-prescan", lambda _, path: prepare_one(path), receive_prescan)
+    sessions = None
+    if len(members) > workers and isinstance(controller, MultiProcessController):
+        sessions = PrescanSessions(plan.options.abaqus_command, scratch_root / "prescan", controller)
+    try:
+        dispatch(members, workers, controller, "odb-prescan", lambda _, path: prepare_one(path), receive_prescan)
+    finally:
+        if sessions is not None:
+            sessions.close()
     check_cancelled()
+    if sessions is not None and sessions.files and log:
+        log(f"范围预扫描 · CAE 实际读取 {sessions.files} 份 ODB · 启动 {sessions.launches} 次")
 
     jobs = [
         {

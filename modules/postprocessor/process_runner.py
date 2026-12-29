@@ -8,9 +8,12 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .config import abaqus_script
+
+if TYPE_CHECKING:
+    from .scan_sessions import PrescanSessions
 
 LogCallback = Callable[[str], None]
 
@@ -193,6 +196,7 @@ def scan_field_ranges(
     output_path: Path,
     log: LogCallback | None = None,
     controller: ProcessTracker | None = None,
+    sessions: PrescanSessions | None = None,
 ) -> dict:
     """Publish only a new, complete response from this invocation of CAE or Python."""
     job = job_config_path.resolve(strict=True)
@@ -203,11 +207,6 @@ def scan_field_ranges(
     # run's file, including when retrying in an existing group scratch folder.
     with TemporaryDirectory(dir=output_path.parent.resolve(), prefix=".scan-") as work:
         reply = Path(work) / "result.json"
-        if config.get("scan_fields") == []:
-            args = [abaqus_command, "python", str(abaqus_script("selected_values.py")), str(job), str(reply)]
-        else:
-            args = [abaqus_command, "cae", f"noGUI={abaqus_script('scan_legend_worker.py')}",
-                    "--", "--config", str(job), "--output", str(reply)]
         diagnostic = ""
 
         def on_log(line):
@@ -225,7 +224,21 @@ def scan_field_ranges(
                 log(line)
 
         try:
-            run_process(args, job.parent, on_log, controller)
+            if config.get("scan_fields") == []:
+                if sessions is not None:
+                    sessions.release_for_python()
+                run_process(
+                    [abaqus_command, "python", str(abaqus_script("selected_values.py")), str(job), str(reply)],
+                    job.parent, on_log, controller,
+                )
+            elif sessions is not None:
+                sessions.run(job, reply, on_log)
+            else:
+                run_process(
+                    [abaqus_command, "cae", f"noGUI={abaqus_script('scan_legend_worker.py')}",
+                     "--", "--config", str(job), "--output", str(reply)],
+                    job.parent, on_log, controller,
+                )
         except ProcessCancelled:
             raise
         except RuntimeError as exc:

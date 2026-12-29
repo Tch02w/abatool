@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 [同组范围预扫描进程复用](POSTPROCESSING.md#同组范围预扫描进程复用)由 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 调用 `modules/postprocessor/process_runner.py` 的 `scan_field_ranges`。进程管理在 `modules/postprocessor/scan_sessions.py` 的 `_ScanPool`、`PrescanSessions`，工作进程入口在 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `serve`、`write_scan`。提示见 `winui/AbaqusTools.WinUI/Services/ParameterHelpText.cs`，测试在 `tests/postprocessor/test_prescan_sessions.py`、`tests/postprocessor/test_damage_availability.py`。
+
 F012、F017、F022、F026 的 27b66ea 目录版验收见[合并与恢复](../06-testing/VALIDATION.md#27b66ea-三级链与冷启动)和[按变量输出](../06-testing/VALIDATION.md#27b66ea-自选输出与重复预扫描)。客户端入口为 `tests/winui_host/Program.cs` 的 `--batch-api` 与 `--batch-recover-api`，中断检查为 `packaging/verify_batch_interruption.py`。
 
 F012 [批次进度读取](ODB_RESULT_BATCH.md#批次进度读取)见 `modules/control_plane/odb_result_batches.py` 的 `OdbResultBatchManager._publish`、`_save`、`get`、`list_snapshots`。阻塞回归见 `tests/control_plane/test_odb_result_batches.py` 的 `test_batch_readers_during_final_commit`。

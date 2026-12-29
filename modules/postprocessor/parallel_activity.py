@@ -13,6 +13,32 @@ import psutil
 from .process_runner import ProcessCancelled
 
 
+def run_timing_lines(snapshot):
+    """Keep elapsed time separate from work that can overlap across models."""
+    phases = Counter()
+    tasks = Counter()
+    for stage in snapshot["stages"]:
+        phases[stage["phase"]] += stage["elapsedMs"]
+        tasks.update(stage["taskMs"])
+    if not phases:
+        return
+    parts = [f"后处理用时 {snapshot['elapsedMs'] / 1000:.2f} 秒"]
+    parts.extend(f"{name} {ms / 1000:.2f} 秒" for name, ms in phases.items())
+    yield " · ".join(parts)
+    work = [
+        f"{label} {tasks[key] / 1000:.2f} 秒"
+        for key, label in (
+            ("numericWorker", "提取数值"), ("derive", "计算工程表"),
+            ("numericFinalize", "整理数据"), ("renderLookup", "核对已有图像"),
+            ("renderWorker", "CAE 绘图"), ("gifDrain", "等待 GIF 编码"),
+            ("renderFinalize", "整理图像"), ("finalizeWait", "等待整理"),
+        )
+        if tasks[key] > 0
+    ]
+    if work:
+        yield "各模型累计用时（并行时段有重叠） · " + " · ".join(work)
+
+
 class ParallelActivity:
     """The request remains immutable. A separate revision protects live edits."""
 
@@ -197,6 +223,8 @@ class ParallelActivity:
                 reason = f"{tasks['finalizeWait']} 个模型等待整理结果"
             elif tasks.get("gifDrain"):
                 reason = "正在完成 GIF 编码"
+            elif tasks.get("renderFinalize", 0) > 1:
+                reason = f"{tasks['renderFinalize']} 个模型正在并行整理图像"
             elif tasks.get("renderFinalize"):
                 reason = "正在校验并整理图像"
             elif tasks.get("numericFinalize") or tasks.get("derive"):

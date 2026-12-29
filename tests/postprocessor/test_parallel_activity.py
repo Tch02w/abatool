@@ -9,10 +9,27 @@ import weakref
 import psutil
 import pytest
 
-from modules.postprocessor.parallel_activity import ParallelActivity, dispatch
+from modules.postprocessor.parallel_activity import ParallelActivity, dispatch, run_timing_lines
 from modules.postprocessor.postprocess_execution import _finalize_slot
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.runner_parallel import MultiProcessController
+
+
+def test_elapsed_and_overlapping_model_work_are_reported_separately():
+    sample = dict(elapsedMs=7500, stages=[
+        dict(phase="结构读取", elapsedMs=1000, taskMs={"scanWorker": 1600}),
+        dict(phase="预扫描", elapsedMs=500, taskMs={}),
+        dict(phase="提取与渲染", elapsedMs=4000, taskMs={"renderWorker": 7300, "finalizeWait": 120}),
+        dict(phase="预扫描", elapsedMs=200, taskMs={}),
+        dict(phase="提取与渲染", elapsedMs=1700, taskMs={"renderWorker": 2000, "gifDrain": 260}),
+    ])
+    elapsed, work = run_timing_lines(sample)
+    assert elapsed == "后处理用时 7.50 秒 · 结构读取 1.00 秒 · 预扫描 0.70 秒 · 提取与渲染 5.70 秒"
+    assert "CAE 绘图 9.30 秒" in work and "等待整理 0.12 秒" in work and "等待 GIF 编码 0.26 秒" in work
+    assert "整理图像" not in work
+    assert list(run_timing_lines({"stages": []})) == []
+    only_cached = dict(elapsedMs=25, stages=[dict(phase="提取与渲染", elapsedMs=23, taskMs={})])
+    assert len(list(run_timing_lines(only_cached))) == 1
 
 
 @pytest.mark.parametrize("cancel_while_waiting", [True, False])

@@ -31,6 +31,7 @@ from .file_attributes import ensure_windows_hidden
 from .frame_selection import describe_selection
 from .load_sharing import sharing_warning
 from .gif_playback import validate_duration
+from .image_tasks import can_overlap_image_checks
 from .legends import (
     aggregate_group_animation_ranges,
     aggregate_group_ranges,
@@ -51,7 +52,7 @@ from .output_selection import (
     sharing_only,
     write_selected,
 )
-from .parallel_activity import dispatch
+from .parallel_activity import dispatch, run_timing_lines
 from .paths import batch_temp_dir, result_root_for_odb, scan_cache_dir
 from .postprocess import finalize_numeric_output, finalize_render_output
 from .preflight import job_scan_issues
@@ -452,6 +453,10 @@ def execute_postprocess_plan(
         {str(result_root_for_odb(Path(path))) for group in groups for path in group.members},
         key=natural_sort_key,
     )
+    activity = getattr(controller, "activity", None)
+    if log and activity:
+        for line in run_timing_lines(activity.snapshot()):
+            log(line)
     emit(100, f"ODB 后处理完成 · {len(outputs)} 个结果")
     return {
         "batchId": plan.batch_id,
@@ -476,6 +481,25 @@ def _finalize_slot(lock, check_cancelled, timed):
         lock.release()
 
 
+@contextmanager
+def _render_slot(lock, extra, prepared, check_cancelled, timed):
+    # render_frames still owns the memory and thread reservation for an
+    # already encoded GIF. The encoder and its assistant have both stopped.
+    # Use at most one such reservation, leaving three image workers for the
+    # ordinary finalizer. Numeric processing always keeps its exclusive lock.
+    if extra is not None and prepared and prepared.fields:
+        size = max((field.size for field in prepared.fields.values()), key=lambda s: s[0] * s[1])
+        if can_overlap_image_checks(size) and extra.acquire(blocking=False):
+            try:
+                check_cancelled()
+                yield 1
+            finally:
+                extra.release()
+            return
+    with _finalize_slot(lock, check_cancelled, timed):
+        yield 3 if extra is not None else 4
+
+
 def _execute_group(
     plan: PostprocessPlan,
     group: PostprocessGroup,
@@ -487,6 +511,11 @@ def _execute_group(
     identities: Mapping[Path, OdbSourceIdentity] | None = None,
 ) -> list[str]:
     members = tuple(Path(path).resolve() for path in group.members)
+    # Each member needs an independent destination, including after Windows
+    # filename cleanup. Refuse collisions before writing any request or marker.
+    destinations = {(path.parent, safe_folder_name(path.stem).casefold()) for path in members}
+    if len(destinations) != len(members):
+        raise ValueError("同组内有模型的输出目录重名，请检查 ODB 文件名或移除重复项")
     # Same-named ODBs in different source directories share this scratch root.
     # A batch-local ordinal isolates both config and report writes per input.
     prescan_names = {path: f"{index:04d}" for index, path in enumerate(members)}
@@ -613,6 +642,14 @@ def _execute_group(
     if selection is not None:
         group_ranges = {k: v for k, v in group_ranges.items() if k in selection["staticFields"]}
         animation_ranges = {k: v for k, v in animation_ranges.items() if k in selection["animationFields"]}
+    # A live limit may rise during this group. Leave the normal four-worker
+    # path intact for single members, stills, mm sizes and serial dispatchers.
+    may_overlap = (
+        len(members) > 1 and (activity.maximum if activity else workers) > 1
+        and (selection is None or selection["animationFields"])
+        and plan.options.settings.get("image_size_unit", "px") == "px"
+    )
+    extra_finalizer = threading.Lock() if may_overlap else None
     result_roots = {result_root_for_odb(path) for path in members}
     for result_root in result_roots:
         legends_path = (
@@ -781,7 +818,9 @@ def _execute_group(
             ) as prepared_gifs:
                 check_cancelled()
                 require_odb_identity(Path(path), source)
-                with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("renderFinalize"):
+                with _render_slot(
+                    finalizer_lock, extra_finalizer, prepared_gifs, check_cancelled, timed
+                ) as worker_cap, timed("renderFinalize"):
                     return finalize_render_output(
                         output_dir, int(settings.get("animation_fps", 5)), render_config=request,
                         check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
@@ -789,6 +828,7 @@ def _execute_group(
                         export_white_background_png=bool(settings.get("export_white_background_png", True)),
                         export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
                         prepared=prepared_gifs,
+                        worker_cap=worker_cap,
                         **({"keep_animation_frames": True} if selection is None and chosen else {}),
                     )
 

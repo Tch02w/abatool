@@ -818,6 +818,7 @@ def finalize_render_output(
     log: Callable[[str], None] | None = None,
     prepared=None,
     keep_animation_frames: bool = False,
+    worker_cap: int = 4,
 ) -> dict:
     selection = (render_config or {}).get("output_selection")
     # A partial draw for a full export uses a reduced CAE request, but still
@@ -836,7 +837,7 @@ def finalize_render_output(
         check_cancelled=check_cancelled,
         encoded_sources=encoded_sources,
     )
-    workers = image_worker_limit(output_dir, originals, check_cancelled)
+    workers = min(worker_cap, image_worker_limit(output_dir, originals, check_cancelled))
     if log:
         log(f"正在整理 {len(originals)} 张原图 · 图像处理线程上限 {workers}")
     white_png_count = sum(keep_frames or name.startswith("contours/") for name in originals)

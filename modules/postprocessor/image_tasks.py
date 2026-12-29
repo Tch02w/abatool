@@ -18,6 +18,19 @@ def no_check() -> None:
     """Standalone exporters have no batch controller."""
 
 
+def can_overlap_image_checks(size: tuple[int, int]) -> bool:
+    """Recheck capacity before reusing a finished encoder for validation."""
+    if (os.process_cpu_count() or 1) < 4:
+        return False
+    try:
+        # Two members can be processing PNGs. Retain a full image allowance
+        # for validation even when encoding needed smaller comparison buffers.
+        required = (16 << 20) + 32 * size[0] * size[1]
+        return required <= psutil.virtual_memory().available // 16
+    except (OSError, psutil.Error):
+        return False
+
+
 def image_worker_limit(root: Path, originals: set[str], check_cancelled: Callable[[], None]) -> int:
     """Estimate from actual PNG dimensions, including exports requested in mm."""
     cpus = os.process_cpu_count() or 1

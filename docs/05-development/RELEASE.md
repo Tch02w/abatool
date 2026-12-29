@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 819e884
+
+2026-12-29。干净提交 `819e88460f2d2500dc9d67d628026cb1c41a209a`，使用项目 Python 运行 `packaging/build_release.py --no-restore`。免安装程序位于 `GPTWork/release-win-x64-388f3d2dbe87/AbaqusTools/AbaqusTools.WinUI.exe`。清单 SHA-256 为 `0081241eff0d998159625c41b08bba33e188f03d32d61f46fb6a4eea2302e709`。随包自检在开发机核对 1,704 份文件、7 项后台依赖、8 页启动、前后台退出和连接描述文件移除。回执在 `GPTWork/engineering-1229/barcheck/run-159e9e8`。独立净机仍为 `not-assessed`。本次未构建安装器或签名。[窗口验收](../06-testing/VALIDATION.md#原求解未完成时的原生窗口验收)
+
 ## 开发机候选包 6b1039f
 
 2026-12-29。Windows x64 免安装目录 `GPTWork/release-win-x64-e5ded093dbe0/AbaqusTools`，程序入口为 `AbaqusTools.WinUI.exe`。源码提交 `6b1039f92f9986e550539abaec0fdac5faa28ecc`，工作树干净。清单 SHA-256 为 `16709740cb442946868f7c7fb50ed246caa489c50274135912bcf1593899438f`。开发机随包自检核对 1,704 份文件、7 项后台依赖、8 个原生页面、前后台退出和连接描述文件清理，见 `GPTWork/prefracture-1229/barcheck/run-324bf0b`。包内 22 份后处理 worker 脚本与 4b2ec34 的 SHA-256 逐项相同。配筋校验的改动位于 WinUI 和控制面。独立净机为 `not-assessed`。未重建安装器或签名。[任务记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#自选输出与空纵筋集合)

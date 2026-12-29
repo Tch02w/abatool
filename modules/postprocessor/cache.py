@@ -614,6 +614,10 @@ def numeric_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     data = (payload.get("output_selection") or {}).get("data", ["FULL"])
     return {
         "numeric_pipeline_version": NUMERIC_PIPELINE_VERSION,
+        # The old element-set lookup missed nodal displacement even when the
+        # instance supplied it. Only reinforced section products depend on it.
+        **({"rebar_node_lookup_version": 2} if payload.get("reinforcement_mode", "required") == "required"
+           and {"FULL", "AXIAL", "MOMENT"}.intersection(data) else {}),
         **({"load_sharing_version": SHARING_VERSION} if "FULL" in data or "LOAD_SHARING" in data else {}),
         **{key: payload.get(key) for key in keys},
         **({"selected_data_v1": payload["output_selection"]["data"]}

@@ -48,6 +48,10 @@ dev = [
 [tool.setuptools]
 py-modules = ["main"]
 
+# The worker files are executed by Abaqus 2025, independently of the host.
+[tool.ruff.per-file-target-version]
+"modules/postprocessor/abaqus_scripts/*.py" = "py310"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 norecursedirs = ["GPTWork", ".venv", "bin", "obj", ".git"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import shutil
 import subprocess
@@ -41,6 +42,9 @@ def main() -> None:
     args = parser.parse_args()
     if os.name != "nt" or Path(sys.executable).resolve() != (ROOT / ".venv/Scripts/python.exe").resolve():
         raise RuntimeError("Use this project's .venv/Scripts/python.exe on Windows.")
+    # The control plane runs 3.14 but Abaqus 2025 parses the shipped source with 3.10.
+    for script in (ROOT / "modules/postprocessor/abaqus_scripts").glob("*.py"):
+        ast.parse(script.read_bytes(), filename=str(script), feature_version=(3, 10))
     work = ROOT / "GPTWork"
     work.mkdir(exist_ok=True)
     # A distributable directory must inherit the workspace's normal access.
@@ -73,6 +77,7 @@ def main() -> None:
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_limits.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/selected_values.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/damage_blocks.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/rebar_fields.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/extract_job_worker_base.py",

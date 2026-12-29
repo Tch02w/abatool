@@ -12,6 +12,33 @@ from .postprocess_core import (
 )
 
 
+def _bar_components(path: Path, target_sequences: set[int]):
+    """Stream selected cuts in source order without retaining full element histories."""
+    by_level: dict[int, dict[float, list[float]]] = defaultdict(dict)
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream)
+        columns = next(rows, [])
+        sequence_index, x_index, y_index, z_index, force_index = (
+            columns.index(name) for name in (
+                "SequenceIndex", "CentroidX_mm", "CentroidY_mm", "CentroidZ_mm",
+                "ElementAxialForce_TensionPositive_N",
+            )
+        )
+        for row in rows:
+            if not row:
+                continue
+            sequence = int(float(row[sequence_index]))
+            if sequence not in target_sequences:
+                continue
+            z = round(float(row[z_index]), 8)
+            force = float(row[force_index])
+            current = by_level[sequence].setdefault(z, [0.0, 0.0, 0.0])
+            current[0] += force
+            current[1] += float(row[y_index]) * force
+            current[2] -= float(row[x_index]) * force
+    return by_level
+
+
 def build_pile_force_moment(output_dir: Path) -> tuple[Path | None, Path | None]:
     """Combine FreeBody and rebar using one consistent tension-positive cut sign.
 
@@ -30,17 +57,7 @@ def build_pile_force_moment(output_dir: Path) -> tuple[Path | None, Path | None]
     axial_rows = read_csv(axial_path)
     if not axial_rows: return None, None
     target_sequences = {int(float(row["SequenceIndex"])) for row in axial_rows}
-    by_level: dict[int, dict[float, list[float]]] = defaultdict(dict)
-    if not unreinforced:
-        for row in read_csv(rebar_path):
-            sequence = int(float(row["SequenceIndex"]))
-            if sequence not in target_sequences: continue
-            z = round(float(row["CentroidZ_mm"]), 8); x = float(row["CentroidX_mm"]); y = float(row["CentroidY_mm"])
-            tension_force = float(row["ElementAxialForce_TensionPositive_N"])
-            current = by_level[sequence].setdefault(z, [0.0, 0.0, 0.0])
-            current[0] += tension_force
-            current[1] += y*tension_force
-            current[2] += -x*tension_force
+    by_level = {} if unreinforced else _bar_components(rebar_path, target_sequences)
     z_min, z_max = (0.0, 0.0) if unreinforced else map(float, metadata["rebar_z_extent_mm"])
     points_by_sequence = {sequence: [(z, values[0], values[1], values[2]) for z, values in sorted(levels.items())]
                           for sequence, levels in by_level.items()}

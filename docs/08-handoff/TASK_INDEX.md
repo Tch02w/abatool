@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 纵筋读取和截面方向](ACTIVE_TASKS/TASK-002-migration.md#纵筋逐帧读取与截面方向)完成[分块读取、按节点核对方向与弯矩整理](../06-testing/VALIDATION.md#纵筋全程截面复算)。目录包待验。
+
 2026-12-30 [TASK-002 自选变量顺序](ACTIVE_TASKS/TASK-002-migration.md#自选变量顺序与混合输出)已完成[直接计划与应用顺序对照](../06-testing/VALIDATION.md#纵筋静图与位移动画混合输出)、[原生五批](../06-testing/VALIDATION.md#1d0a5ee-原生混合输出切换)和[安装升级](../05-development/INSTALLATION.md#开发机候选包-1d0a5ee)。
 
 2026-12-30 [TASK-002 完整提取与损伤峰值](ACTIVE_TASKS/TASK-002-migration.md#完整提取与损伤峰值)已完成[两种分析步布局和实际图像对照](../06-testing/VALIDATION.md#完整提取与损伤分块对照)。开发机已验证工程数值、损伤样例和旧图对照，外部环境见[交付核对](../06-testing/COMPLETION_AUDIT.md)。

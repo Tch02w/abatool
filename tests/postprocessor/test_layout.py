@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import stat
 import tempfile
@@ -21,6 +22,12 @@ from modules.postprocessor.paths import (
 )
 
 
+def test_worker_syntax_supports_abaqus_2025() -> None:
+    folder = abaqus_script("extract_job.py").parent
+    for script in folder.glob("*.py"):
+        ast.parse(script.read_bytes(), filename=str(script), feature_version=(3, 10))
+
+
 def test_runtime_scripts_are_single_current_entries() -> None:
     for name in (
         "scan_odb.py",
@@ -29,6 +36,7 @@ def test_runtime_scripts_are_single_current_entries() -> None:
         "scan_legend_limits.py",
         "selected_values.py",
         "damage_blocks.py",
+        "rebar_fields.py",
         "extract_job.py",
         "extract_job_worker_base.py",
         "extract_job_worker.py",

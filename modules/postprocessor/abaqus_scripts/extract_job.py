@@ -32,14 +32,6 @@ def write_csv(path, headers, rows):
         writer.writerows(rows)
 
 
-def scalar(value):
-    data = value.data
-    try:
-        return float(data)
-    except (TypeError, ValueError):
-        return float(data[0])
-
-
 def concrete_damage_field(outputs, variable, region):
     if variable not in outputs:
         return None, "field_absent"
@@ -301,6 +293,7 @@ end_step_index = step_names.index(end_step_name)
 sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
 try:
     from damage_blocks import damage_peak
+    from rebar_fields import longitudinal_stresses, nodal_vectors
     from extract_job_worker_base import processing_frames, section_targets
     from selected_values import (
         TIME,
@@ -648,39 +641,18 @@ def merge_rebar_node_coordinates(reference, coordinate_values, displacement_valu
     return resolved, source, counts
 
 
-def nodal_vector_values(outputs, variable_name):
-    """Read one nodal vector field for the configured rebar region."""
-
-    if not reinforcement_enabled or variable_name not in outputs:
-        return {}
-    try:
-        subset = outputs[variable_name].getSubset(
-            region=rebar_region, position=NODAL
-        )
-        values = {}
-        for value in subset.values:
-            values[(value.instance.name, value.nodeLabel)] = tuple(
-                float(component) for component in value.data
-            )
-        return values
-    except Exception as error:
-        log("{0} nodal read failed: {1}".format(variable_name, error))
-        return {}
-
-
 def current_rebar_node_coordinates(outputs):
-    """Read current nodes with an explicit, per-node fallback chain."""
-
-    coordinate_values = nodal_vector_values(outputs, "COORD")
-    needs_fallback = any(
-        key not in coordinate_values for key in reference_rebar_nodes
-    )
-    displacement_values = (
-        nodal_vector_values(outputs, "U") if needs_fallback else {}
-    )
-    return merge_rebar_node_coordinates(
-        reference_rebar_nodes, coordinate_values, displacement_values
-    )
+    """Read only nodes of longitudinal bars, preserving the per-node priority."""
+    coordinates = {}
+    displacements = {}
+    if reference_rebar_nodes and "COORD" in outputs:
+        coordinates = nodal_vectors(
+            outputs["COORD"], assembly.instances, NODAL, "COORD", reference_rebar_nodes
+        )
+    if len(coordinates) < len(reference_rebar_nodes) and "U" in outputs:
+        missing = reference_rebar_nodes.keys() - coordinates.keys()
+        displacements = nodal_vectors(outputs["U"], assembly.instances, NODAL, "U", missing)
+    return merge_rebar_node_coordinates(reference_rebar_nodes, coordinates, displacements)
 
 
 def owns_cut(first, last, elevation):
@@ -781,61 +753,52 @@ rebar_level_headers = timeline_headers + [
     "SteelForce_TensionPositive_N",
     "SteelForce_CompressionPositive_N",
 ]
+targets = section_targets(timeline, frame_mode, full_freebody, prefracture_index) if need_sections else []
+section_sequences = {item["SequenceIndex"] for _, item in targets}
+# The detail CSV repeats identical geometry for each selected frame. Format
+# only these invariant cells once, leaving quoting and escaping to csv.writer.
+detail_geometry = {}
+if need_sections:
+    for key, geometry in element_geometry.items():
+        detail_geometry[key] = (
+            tuple(map(str, (geometry["bar_id"], *key, *geometry["centroid"],
+                            geometry["length"], geometry["ratio"]))),
+            tuple(map(str, (geometry["equivalent_diameter_mm"], geometry["area_mm2"],
+                            geometry["area_source"], geometry["section_name"], geometry["section_material"]))),
+        )
 rebar_level_rows = []
 rebar_force_by_sequence = {}
 rebar_section_by_sequence = {}
 with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
-    writer = csv.DictWriter(stream, fieldnames=rebar_headers)
-    writer.writeheader()
+    writer = csv.writer(stream)
+    writer.writerow(rebar_headers)
     for item in timeline if need_sections or reinforcement_enabled else ():
         outputs = item["frame"].fieldOutputs if reinforcement_enabled else None
+        sequence = item["SequenceIndex"]
+        for_section = sequence in section_sequences
         element_stresses = {}
-        if need_sections:
+        if for_section:
             current_nodes, coordinate_source, coordinate_source_counts = (
                 current_rebar_node_coordinates(outputs)
             )
         if reinforcement_enabled and "S" in outputs:
             subset = outputs["S"].getSubset(region=rebar_region, position=INTEGRATION_POINT)
-            for value in subset.values:
-                key = (value.instance.name, value.elementLabel)
-                if key in element_geometry:
-                    element_stresses.setdefault(key, []).append(scalar(value))
+            element_stresses = longitudinal_stresses(subset, INTEGRATION_POINT, element_geometry)
         if "REBAR" in table_request and len(element_stresses) != len(element_geometry):
             raise ValueError("Incomplete longitudinal S11 at sequence " + str(item["SequenceIndex"]))
         by_z = {}
         tension_force_by_element = {}
-        for key, stresses in element_stresses.items():
-            stress = builtins.sum(stresses) / float(len(stresses))
+        time_cells = tuple(item[name] for name in timeline_headers)
+        for key, stress in element_stresses.items():
             geometry = element_geometry[key]
-            x, y, z = geometry["centroid"]
-            row = dict((name, item[name]) for name in timeline_headers)
-            row.update(
-                {
-                    "BarID": geometry["bar_id"],
-                    "InstanceName": key[0],
-                    "ElementLabel": key[1],
-                    "CentroidX_mm": x,
-                    "CentroidY_mm": y,
-                    "CentroidZ_mm": z,
-                    "ElementLength_mm": geometry["length"],
-                    "AbsDzOverLength": geometry["ratio"],
-                    "S11_MPa": stress,
-                    "S_Mises_MPa": abs(stress),
-                    "BarDiameter_mm": geometry["equivalent_diameter_mm"],
-                    "BarArea_mm2": geometry["area_mm2"],
-                    "BarAreaSource": geometry["area_source"],
-                    "SectionName": geometry["section_name"],
-                    "SectionMaterial": geometry["section_material"],
-                    "ElementAxialForce_TensionPositive_N": stress * geometry["area_mm2"],
-                    "ElementAxialForce_CompressionPositive_N": -stress * geometry["area_mm2"],
-                }
-            )
+            area = geometry["area_mm2"]
             if need_sections:
-                writer.writerow(row)
-            tension_force_by_element[key] = stress * geometry["area_mm2"]
-            by_z.setdefault(round(z, 8), []).append(
-                (stress, geometry["area_mm2"])
-            )
+                before, after = detail_geometry[key]
+                force = stress * area
+                writer.writerow(time_cells + before + (stress, abs(stress)) + after + (force, -force))
+                if for_section:
+                    tension_force_by_element[key] = force
+            by_z.setdefault(round(geometry["centroid"][2], 8), []).append((stress, area))
         sequence_points = []
         for z in sorted(by_z):
             stress_areas = by_z[z]
@@ -858,11 +821,12 @@ with open(rebar_detailed_path, "w", newline="", encoding="utf-8-sig") as stream:
                 }
             )
             rebar_level_rows.append(level_row)
-            sequence_points.append((z, force_compression))
-        if not need_sections:
+            if for_section:
+                sequence_points.append((z, force_compression))
+        if not for_section:
             continue
-        rebar_force_by_sequence[item["SequenceIndex"]] = sequence_points
-        rebar_section_by_sequence[item["SequenceIndex"]] = {
+        rebar_force_by_sequence[sequence] = sequence_points
+        rebar_section_by_sequence[sequence] = {
             "tension_force": tension_force_by_element,
             "current_nodes": current_nodes,
             "coordinate_source": coordinate_source,
@@ -954,9 +918,7 @@ if need_sections:
     ground_z = pile_z_max - float(settings["pile_head_above_ground_mm"])
 record_stage("concreteGeometry")
 
-targets = []
 if need_sections:
-    targets = section_targets(timeline, frame_mode, full_freebody, prefracture_index)
     sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
     try:
         from freebody_reports import write_section_report

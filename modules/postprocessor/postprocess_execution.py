@@ -30,7 +30,6 @@ from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .frame_selection import describe_selection
 from .gif_playback import validate_duration
-from .gif_stream import stream_animations
 from .legends import (
     aggregate_group_animation_ranges,
     aggregate_group_ranges,
@@ -56,6 +55,7 @@ from .preflight import job_scan_issues
 from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
 from .render_fields import render_by_field
+from .render_parallel_fields import can_share_model, render_frames
 from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
 from .runner import ScanEvent, analysis_warning, scan_folder
@@ -125,6 +125,7 @@ class PostprocessOptions:
     settings: Mapping[str, Any]
     selection: dict[str, list[str]] | None = None
     reuse_matching_group_images: bool = False
+    parallel_field_rendering: bool = False
 
 
 @dataclass(frozen=True)
@@ -740,17 +741,18 @@ def _execute_group(
                        + " · 动画 " + ("、".join(chosen["animationFields"]) or "无"))
             else:
                 tagged(path, f"按对比组渲染所选图像，组={group.name}")
-            with stream_animations(
-                request, check_cancelled, lambda text: tagged(path, text), parallelism=workers,
-            ) as stream:
-                with timed("renderWorker"):
-                    render_group_contours(
-                        plan.options.abaqus_command, request_path, stream.receive, controller,
-                        notify_frames=stream.future is not None,
-                    )
+            def run_render(config_file, stream):
+                render_group_contours(
+                    plan.options.abaqus_command, config_file, stream.receive, controller,
+                    notify_frames=stream.future is not None,
+                )
+
+            with render_frames(
+                request_path, request, run_render, check_cancelled, lambda text: tagged(path, text),
+                timed, parallelism=workers, can_split=lambda: can_share_model(plan.options, members, activity),
+            ) as prepared_gifs:
                 check_cancelled()
                 require_odb_identity(Path(path), source)
-                prepared_gifs = stream.finish()
                 with finalizer_lock, timed("renderFinalize"):
                     return finalize_render_output(
                         output_dir, int(settings.get("animation_fps", 5)), render_config=request,

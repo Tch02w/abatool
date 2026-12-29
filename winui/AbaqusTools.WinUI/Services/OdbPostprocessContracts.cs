@@ -139,6 +139,10 @@ public sealed record OdbPostprocessRunCreateRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReuseMatchingGroupImages { get; init; }
 
+    [JsonPropertyName("parallelFieldRendering")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ParallelFieldRendering { get; init; }
+
     [JsonPropertyName("exportTransparentBackgroundPng")]
     public bool ExportTransparentBackgroundPng { get; init; } = true;
 

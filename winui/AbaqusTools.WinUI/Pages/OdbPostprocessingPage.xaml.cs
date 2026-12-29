@@ -803,6 +803,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         WhiteBackground = WhiteBackgroundCheckBox.IsChecked is true,
         TransparentBackground = TransparentBackgroundCheckBox.IsChecked is true,
         ReuseMatchingGroupImages = ReuseMatchingGroupImagesCheckBox.IsChecked is true,
+        ParallelFieldRendering = ParallelFieldRenderingCheckBox.IsChecked is true,
     };
 
     private void RestoreOutputOptions(OdbPostprocessOutputOptions options)
@@ -822,6 +823,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         WhiteBackgroundCheckBox.IsChecked = options.WhiteBackground;
         TransparentBackgroundCheckBox.IsChecked = options.TransparentBackground;
         ReuseMatchingGroupImagesCheckBox.IsChecked = options.ReuseMatchingGroupImages;
+        ParallelFieldRenderingCheckBox.IsChecked = options.ParallelFieldRendering;
     }
 
     private void OnSelectAllClicked(object sender, RoutedEventArgs e)
@@ -2288,6 +2290,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         WhiteBackgroundCheckBox.IsEnabled = idle && HasStaticImages;
         TransparentBackgroundCheckBox.IsEnabled = idle && HasStaticImages;
         ReuseMatchingGroupImagesCheckBox.IsEnabled = idle && HasImages;
+        ParallelFieldRenderingCheckBox.IsEnabled =
+            idle && (_outputSelection is null || _outputSelection.AnimationFields.Length >= 2);
         CancelCompatibilityButton.IsEnabled =
             _compatibilityBusy
             && !_compatibilityNeedsLookup

@@ -369,6 +369,7 @@ class PostprocessRunRequest:
             "parallelWorkers": options.parallel_workers,
             "forceRescan": options.force_rescan,
             **({"reuseMatchingGroupImages": True} if options.reuse_matching_group_images else {}),
+            **({"parallelFieldRendering": True} if options.parallel_field_rendering else {}),
             "batchId": self.plan.batch_id,
             **({"outputSelection": options.selection} if options.selection else {}),
         }
@@ -399,11 +400,12 @@ class PostprocessRunRequest:
             "animationDurationSeconds",
             "outputSelection",
             "reuseMatchingGroupImages",
+            "parallelFieldRendering",
             "rebarCutToleranceMm",
             "jobs",
             "groups",
         }
-        optional = {"animationDurationSeconds", "outputSelection", "reuseMatchingGroupImages"}
+        optional = {"animationDurationSeconds", "outputSelection", "reuseMatchingGroupImages", "parallelFieldRendering"}
         _validate_fields(payload, allowed, required=allowed - optional)
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
@@ -514,6 +516,9 @@ class PostprocessRunRequest:
             selection=selection,
             reuse_matching_group_images=(
                 _flag(payload, "reuseMatchingGroupImages") if "reuseMatchingGroupImages" in payload else False
+            ),
+            parallel_field_rendering=(
+                _flag(payload, "parallelFieldRendering") if "parallelFieldRendering" in payload else False
             ),
         )
         return cls(

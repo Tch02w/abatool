@@ -190,7 +190,7 @@ class ParallelActivity:
             last = stages[-1] if stages else {}
             active, waiting = last.get("active", 0), last.get("waiting", 0)
             reason = ""
-            if active > self._limit:
+            if max(active, len(self._roots)) > self._limit:
                 reason = "已调低上限，等待在途任务自然结束"
             elif waiting and active >= self._limit:
                 reason = "已达并发上限"

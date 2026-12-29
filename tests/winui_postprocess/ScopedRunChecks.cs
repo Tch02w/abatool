@@ -44,11 +44,13 @@ internal static class ScopedRunChecks
         Check(subset.Summary.Contains("1 / 2"), "Partial group preview lost denominator.");
         var selectedGroup = Request(subset);
         Check(!JsonSerializer.Serialize(selectedGroup).Contains("outputSelection")
-              && !JsonSerializer.Serialize(selectedGroup).Contains("reuseMatchingGroupImages"),
+              && !JsonSerializer.Serialize(selectedGroup).Contains("reuseMatchingGroupImages")
+              && !JsonSerializer.Serialize(selectedGroup).Contains("parallelFieldRendering"),
             "A previous workspace must send an unchanged full-output request.");
         var output = new OdbPostprocessOutputOptions
         {
             ReuseMatchingGroupImages = true,
+            ParallelFieldRendering = true,
             OutputSelection = new() { Data = ["U3", "H_CFN3", "PILE_U_MAG"], StaticFields = ["PILE_U_MAG"],
                 AnimationFields = ["PILE_CON_S_MISES"] },
         };
@@ -58,6 +60,8 @@ internal static class ScopedRunChecks
         var custom = OdbScopedRunPlan.BuildRequest(root, subset.Rows, subset.Groups, restored, false, order, namedLegends);
         var plan = JsonSerializer.SerializeToElement(custom).GetProperty("outputSelection");
         Check(restored.ReuseMatchingGroupImages &&
+              restored.ParallelFieldRendering &&
+              JsonSerializer.SerializeToElement(custom).GetProperty("parallelFieldRendering").GetBoolean() &&
               JsonSerializer.SerializeToElement(custom).GetProperty("reuseMatchingGroupImages").GetBoolean() &&
               plan.GetProperty("data").GetArrayLength() == 3 &&
               plan.GetProperty("staticFields")[0].GetString() == "PILE_U_MAG" &&

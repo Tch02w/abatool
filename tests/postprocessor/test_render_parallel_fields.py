@@ -1,0 +1,240 @@
+"""Exercise the real field dispatcher, streamed encoding and finalizer without CAE."""
+
+import json
+import threading
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from modules.postprocessor import gif_stream
+from modules.postprocessor.parallel_activity import ParallelActivity
+from modules.postprocessor.postprocess_core import finalize_render_output
+from modules.postprocessor.process_runner import ProcessCancelled
+from modules.postprocessor.render_integrity import image_plan, verify_render_manifest
+from modules.postprocessor.render_parallel_fields import (
+    can_share_model,
+    field_batches,
+    render_frames,
+)
+
+U = "PILE_U_MAG"
+S = "PILE_CON_S_MISES"
+SOIL = "SOIL_PEEQ_XZ"
+SOIL_S = "SOIL_S33_XZ"
+
+
+@pytest.fixture
+def request_data(tmp_path):
+    root = tmp_path / "out"
+    root.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "timeline_alignment.csv").write_text(
+        "SequenceIndex,StepName,FrameIndex\n"
+        + "".join(f"{i},Step,{i}\n" for i in range(13)),
+        encoding="utf8",
+    )
+    fields = [U, S, SOIL, SOIL_S]
+    ranges = {f: {"min": -1, "max": 2} for f in fields}
+    return {
+        "render_request_id": "parent",
+        "source_output_dir": str(tmp_path),
+        "output_dir": str(root),
+        "comparison_group": "A",
+        "require_fixed_legends": True,
+        "reinforcement_mode": "none",
+        "settings": {"image_width": 24, "image_height": 14, "animation_fps": 25},
+        "pile_display_set": "PILE",
+        "pile_concrete_set": "C",
+        "soil_set": "SOIL",
+        "unavailable_fields": {S: {"field_absent": [1]}},
+        "animation_legend_ranges": ranges,
+        "legend_ranges": {U: ranges[U]},
+        "output_selection": {
+            "data": [],
+            "staticFields": [U],
+            "animationFields": fields,
+        },
+    }
+
+
+def test_live_gate_respects_sole_member_and_worker_budget():
+    a = ParallelActivity(1, 4)
+    a.begin("draw", 1)
+    options = SimpleNamespace(parallel_workers=3, parallel_field_rendering=True)
+    assert not can_share_model(options, ["A"], a)
+    assert can_share_model(options, ["A"], None)
+    assert a.resize(1, 2)
+    assert can_share_model(options, ["A"], a)
+    assert not can_share_model(options, ["A", "B"], a)
+    options.parallel_field_rendering = False
+    assert not can_share_model(options, ["A"], a)
+    a.finish()
+
+
+def test_plan_preserves_static_and_all_animation_frames_and_gaps(request_data):
+    plan, [left, right] = field_batches(request_data)
+    assert set(left) == {("animation", S), ("animation", SOIL)}
+    assert set(right) == {("animation", U), ("static", U), ("animation", SOIL_S)}
+    assert len(plan["animation", S]) == 12
+    assert len(plan["animation", U]) == 13
+    assert plan["animation", S][1].endswith("0002_Step_F0002.png")
+
+
+@pytest.mark.parametrize(
+    "case", ["single", "soil", "short", "stills", "missing_limit", "limit_lowered"]
+)
+def test_serial_fallback(request_data, case):
+    job = request_data
+    sel = job["output_selection"]
+    if case == "single":
+        sel["animationFields"] = [U]
+    elif case == "soil":
+        sel.update(animationFields=[SOIL, SOIL_S], staticFields=[])
+    elif case == "short":
+        sel["animationFields"] = [U, S]
+        job["unavailable_fields"][S]["field_absent"].append(3)
+    elif case == "stills":
+        sel["animationFields"] = []
+    elif case == "missing_limit":
+        job["animation_legend_ranges"].pop(S)
+    limits = iter([True, False] if case == "limit_lowered" else [True, True])
+    calls = []
+    path = Path(job["output_dir"]) / "original.json"
+    with render_frames(
+        path,
+        job,
+        lambda p, _: calls.append(p),
+        lambda: None,
+        lambda _: None,
+        lambda _: nullcontext(),
+        parallelism=1,
+        can_split=lambda: next(limits),
+    ):
+        assert calls == [path]
+
+
+def worker(path, stream, error):
+    job = json.loads(path.read_bytes())
+    root = Path(job["output_dir"])
+    assert path.parent == root
+    plan = image_plan(job, job["unavailable_fields"])
+    actual = {"animation": {}, "static": {}}
+    for (kind, field), names in plan.items():
+        actual[kind][field] = {"mode": "fixed", "min": -1, "max": 2}
+        for n, name in enumerate(names, 1):
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (24, 14), (n * 10, 0, 0)).save(target)
+            if kind == "animation":
+                stream.receive(
+                    f"GIF_READY|{job['render_request_id']}|{field}|{n}|{len(names)}"
+                )
+    meta = {
+        "comparison_group": job["comparison_group"],
+        "numeric_cache_source": job["source_output_dir"],
+        "applied_legend_ranges": actual,
+        "contour_sequences": list(actual["animation"]),
+        "unavailable_fields": job["unavailable_fields"],
+        "reinforcement_mode": "none",
+        "requested_image_size": [24, 14],
+        "image_size_unit": "px",
+        "render_viewport_mm": [30, 40],
+        "soil_view_vector": [0, 1, 0],
+        "soil_camera_up_vector": [0, 0, 1],
+        "cae_render_ms": {"fields": 10},
+        "group_render_receipt": {
+            "request_id": job["render_request_id"],
+            "status": "succeeded",
+        },
+    }
+    if S in actual["animation"]:
+        if error == "missing":
+            (root / plan["animation", S][0]).unlink()
+        elif error == "receipt":
+            meta["group_render_receipt"]["request_id"] = "other"
+        elif error == "viewport":
+            meta["render_viewport_mm"] = [42, 54]
+        elif error == "legend":
+            actual["animation"][S]["max"] = 99
+        elif error == "sequences":
+            meta["contour_sequences"] = []
+        elif error == "cancel":
+            raise ProcessCancelled("cancel")
+        elif error == "crash":
+            raise RuntimeError("no CAE license")
+    (root / "metadata.json").write_text(json.dumps(meta), encoding="utf8")
+
+
+def begin(job, error=None):
+    barrier = threading.Barrier(2, timeout=10)
+
+    def run(path, stream):
+        barrier.wait()
+        worker(path, stream, error)
+
+    return render_frames(
+        Path(job["output_dir"]) / "job_config.json",
+        job,
+        run,
+        lambda: None,
+        lambda _: None,
+        lambda _: nullcontext(),
+        parallelism=1,
+        can_split=lambda: True,
+    )
+
+
+@pytest.mark.parametrize("mode", ["selected", "full", "low_memory"])
+def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatch):
+    job = request_data
+    out = Path(job["output_dir"])
+    if mode == "full":
+        job.pop("output_selection")
+        job["legend_ranges"] = job["animation_legend_ranges"]
+        # The full renderer normally also includes damage and other soil fields.
+        job["unavailable_fields"].update(
+            {
+                k: {"field_absent": list(range(13))}
+                for k in gif_stream.FIELD_SETS
+                if k not in job["legend_ranges"]
+            }
+        )
+    monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(
+        gif_stream.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(available=1 if mode == "low_memory" else 4 << 30),
+    )
+    with begin(job) as prepared:
+        assert (prepared is None) == (mode == "low_memory")
+        if prepared is not None:
+            assert len(prepared.sources) == 51
+        result = finalize_render_output(
+            out,
+            25,
+            render_config=job,
+            prepared=prepared,
+            export_transparent_background_png=False,
+        )
+    assert result["animations"] == {S: 12, U: 13, SOIL: 13, SOIL_S: 13}
+    assert len(result["files"]) == (59 if mode == "full" else 5)
+    verify_render_manifest(out, selection=job.get("output_selection"))
+    merged = json.loads((out / "metadata.json").read_bytes())
+    assert merged["group_render_receipt"]["request_id"] == "parent"
+    assert len({p["requestId"] for p in merged["group_render_receipt"]["parts"]}) == 2
+    assert not list(out.glob(".draw-*"))
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["missing", "viewport", "legend", "receipt", "sequences", "cancel", "crash"],
+)
+def test_failed_half_never_publishes(request_data, error):
+    exc = {"cancel": ProcessCancelled, "crash": RuntimeError}.get(error, ValueError)
+    with pytest.raises(exc), begin(request_data, error):
+        pytest.fail("invalid render was exposed to the finalizer")
+    assert not list(Path(request_data["output_dir"]).iterdir())

@@ -27,6 +27,7 @@ public sealed partial class OdbPostprocessingPage
         ["GIF时长"] = AnimationDurationNumberBox, ["纵筋容差"] = RebarToleranceNumberBox,
         ["白底"] = WhiteBackgroundCheckBox, ["透明底"] = TransparentBackgroundCheckBox,
         ["跨组复用"] = ReuseMatchingGroupImagesCheckBox,
+        ["并行绘图"] = ParallelFieldRenderingCheckBox,
     };
 
     private static string ChoiceValue(object? item) => item is ComboBoxItem option
@@ -172,8 +173,9 @@ public sealed partial class OdbPostprocessingPage
         if (inputs is not null)
         {
             var fields = OutputDraftFields();
-            // Older recovery drafts predate this option. Keep their workspace default.
+            // Older recovery drafts predate these options. Keep their workspace defaults.
             if (!inputs.ContainsKey("跨组复用")) fields.Remove("跨组复用");
+            if (!inputs.ContainsKey("并行绘图")) fields.Remove("并行绘图");
             RestoreInputs(fields, inputs);
         }
         _unavailableRows = workspace.UnavailableRows ?? [];

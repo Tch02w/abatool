@@ -134,6 +134,8 @@ public static class OdbPostprocessDraftRecovery
         };
         if (raw.ContainsKey("跨组复用") || value.ReuseMatchingGroupImages)
             expected["跨组复用"] = value.ReuseMatchingGroupImages;
+        if (raw.ContainsKey("并行绘图") || value.ParallelFieldRendering)
+            expected["并行绘图"] = value.ParallelFieldRendering;
         return expected.Any(pair => !raw.TryGetValue(pair.Key, out var text) || (pair.Value switch
         {
             bool flag => text != (flag ? "true" : "false"),

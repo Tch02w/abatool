@@ -60,6 +60,8 @@ public sealed class OdbPostprocessOutputOptions
     public bool TransparentBackground { get; set; } = true;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReuseMatchingGroupImages { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ParallelFieldRendering { get; set; }
 
     internal static (int Minimum, int Maximum) ImageLimits(string unit) =>
         unit == "mm" ? (30, 500) : (320, 4096);

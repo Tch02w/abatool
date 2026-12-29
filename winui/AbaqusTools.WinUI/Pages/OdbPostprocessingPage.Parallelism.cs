@@ -50,9 +50,9 @@ public sealed partial class OdbPostprocessingPage
             if (_liveParallelism.Busy || draft == previous.Parallelism.Limit) LiveParallelNumberBox.Value = sample.Limit;
         }
 
-        LiveParallelUsage.Text = $"并行上限 {sample.Limit} · 处理中 {sample.Active} · 等待 {sample.Waiting}";
+        LiveParallelUsage.Text = $"进程 {sample.Processes} / {sample.Limit} · 处理模型 {sample.Active} · 等待 {sample.Waiting}";
         var reason = string.IsNullOrWhiteSpace(sample.WaitReason) ? "" : $" · {sample.WaitReason}";
-        LiveParallelReason.Text = $"{sample.Phase} · 进程 {sample.Processes}{reason}";
+        LiveParallelReason.Text = $"{sample.Phase}{reason}";
         LiveParallelScope.Text = snapshot.Kind == "odb.postprocess.scan"
             ? $"仅本次结构读取生效，最多 {sample.Maximum}。调低时已启动的任务继续执行。"
             : $"仅本组生效，最多 {sample.Maximum}。后续组保留各自的入队设置。";

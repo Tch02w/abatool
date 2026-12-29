@@ -73,6 +73,10 @@ static class PostprocessDraftChecks
         Check(OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Changed group reuse option was lost");
         raw["跨组复用"] = "false";
         Check(!OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Default group reuse changed an old draft");
+        raw["并行绘图"] = "true";
+        Check(OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Parallel drawing draft was lost");
+        raw["并行绘图"] = "false";
+        Check(!OdbPostprocessDraftRecovery.OutputChanged(workspace.Output, raw), "Old workspace enabled parallel drawing");
         foreach (var unfinished in new[] { "", "1e" })
         {
             raw["GIF时长"] = unfinished;

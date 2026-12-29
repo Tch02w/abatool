@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 97df377
+
+2026-12-30。由[目录版](RELEASE.md#开发机候选包-97df377)生成未签名候选 `GPTWork/installer-win-x64-7a3ea85224d7/AbaqusTools-0.1.0-win-x64-setup.exe`，127,396,839 字节，SHA-256 为 `2dbb03d1c94828ff7616013320b3092784d5933812e21e68680c71750b9ffa94`。未安装或对外发布正式标识。
+
+以 `GPTWork/installer-win-x64-f058b4f0e1ea` 和 `GPTWork/installer-win-x64-9653db7e4c7f` 的专用测试报告运行 `packaging/verify_installer.py`，启用 `--check-desktop`。从 feab37e 升级到 97df377 的九项检查通过，含运行中保护、后台、原生八页、卸载和数据保留。升级前 2 份和卸载前 15 份测试文件摘要未变，无强制清退和残留的本次进程或注册。未启动求解。回执见 `GPTWork/installer-lifecycle-5afa442cd4f4/verification.json`。仍需无 Python 和 .NET SDK 的独立环境验证。
+
 ## 开发机候选包 feab37e
 
 2026-12-30。由[目录包](RELEASE.md#开发机候选包-feab37e)生成未签名候选 `GPTWork/installer-win-x64-5dfd3f19ca6e/AbaqusTools-0.1.0-win-x64-setup.exe`，127,395,425 字节，SHA-256 为 `0753460a5f1b3817b8a446b814f69f18ed62eb5b0a3a1ba360c366b412fb73df`。未安装正式标识，未发布安装包。

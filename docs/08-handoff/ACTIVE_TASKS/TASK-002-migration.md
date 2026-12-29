@@ -6,8 +6,14 @@
 
 - `GPTWork/scan-timing-1230` 中 `damage/result.xml` 的 64 项专项通过，已包含在 `post-tests/result.xml` 的 978 项中。项目解释器执行 `-B -X utf8 -m pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py --tb=short -q`，缓存和临时目录均位于测试区。
 - [分段与成对扫描](../../06-testing/VALIDATION.md#混凝土损伤积分点读取对照)在测试区用 Abaqus 2025 执行 `cae noGUI=profile_scan.py --` 后接任务名。首次找不到分隔符，见 `errors.log` 与 `profile.log`。改为读取任务参数后通过，见 `timings.jsonl`、`pairs.log` 和 `more.log`。按 `pass0` 至 `pass9` 对应旧、新、新、旧、旧、新、新、旧、旧、新，使用 `gjb.json`。补验用 `m12.json` 和 `m13.json`，分别旧后新、新后旧。受限进程不能读历史 `ranges.json`，授权只读比对后 `same-frame-check.json` 核对 14 份回执与 82 个独立计数。三个模型均使用已有 G 盘副本。
-- 项目解释器执行 `-B -X utf8 tests/abaqus/verify_damage_fixture.py --abaqus D:\SIMULIA\Commands\abaqus.bat` 通过。见 `damage-ring.log` 和 `GPTWork/damage-ring-wzevo_c8/verified.json`。各测试进程已正常结束。下一项核对目录版的无缓存选帧与工作簿，独立电脑等缺口见[迁移清单](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+- 项目解释器执行 `-B -X utf8 tests/abaqus/verify_damage_fixture.py --abaqus D:\SIMULIA\Commands\abaqus.bat` 通过。见 `damage-ring.log` 和 `GPTWork/damage-ring-wzevo_c8/verified.json`。各测试进程已正常结束。目录版核对见下文。独立电脑等缺口见[迁移清单](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 - 首次文档检查将以脚本路径开头的整条命令当成文件名，见 `docs-before/test.log`。补齐实际执行的解释器参数，复测记录见 `docs-code/result.xml`。
+
+### 97df377 准确续接点
+
+[目录版验收](../../06-testing/VALIDATION.md#97df377-按变量追加图像)已通过。项目解释器以 `-B -X utf8` 依次运行 `cold.py` 和 `choice.py`，第一轮在 G 盘测试区新建隔离副本，第二轮使用该副本。回执位于 `GPTWork/scan-timing-1230` 的 `native-new-7043fb05`、`native-ui-1eea814d`，参见各自的 `verified.json`、`ui.log`、`resource-rows.json` 和各批次的 `*-child.json`。数值核对在 `output-check.json`、`mix-check.json`，逐帧比对见 `image-check.json`。[安装升级记录](../../05-development/INSTALLATION.md#开发机候选包-97df377)对应 `lifecycle.log`。两次前后台均关闭，未残留运行描述。十个过程脚本按摘要归档至 `GPTWork/Temp/scan-timing-1230-tools`，按 `test-tools.json` 还原时使用新测试目录，避免覆盖已有回执。
+
+现场仍缺少无开发环境的独立 Windows、跨显示器缩放和真实网络中断等记录。后续性能复验可选取混凝土集合只覆盖部分损伤单元的已授权工程副本，核对回退时的逐帧结果和耗时。本次该分支由模拟测试覆盖，不能据此报告该类模型提速。未动原始 ODB，未发布安装器。
 
 ## 输出选择与长表对照
 

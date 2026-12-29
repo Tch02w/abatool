@@ -55,6 +55,8 @@ Content-Type: application/json
 
 ## 图像复用回执
 
+分变量复用仍使用既有请求。成员的 `metadata.json` 在 `group_render_receipt` 中记录 `method`。部分重绘为 `partial`，全部从原图组合为 `assembled`。`drawn.staticFields`、`drawn.animationFields` 是本次实际重绘的变量。`sources[]` 的每一项含原始 `group`、`batch`、`request_id` 和取用的 `staticFields`、`animationFields`，有 GIF 改速时还列出 `retimed`。成员清单继续覆盖本次完整选择。`processing_ms.fieldReuse` 记录查找、核验及暂存耗时。以下单批复用回执仍保留。
+
 运行和分组队列请求可传布尔值 `reuseMatchingGroupImages`。省略时为关闭。WinUI 默认省略关闭值，打开时请求和运行摘要携带 `true`。与旧版服务通信时省略此字段。它不参与数值或图像指纹。强制重扫优先，纯数据请求不查图片。跨组命中时，新成员的 `metadata.json` 在 `group_render_receipt` 中另记 `source_group`，与 `source_batch`、`source_request_id` 一起定位原始绘图。当前组名、静图和动画图例仍记录本次组。
 
 沿用已有的分组请求和动画参数。运行后处理时，`forceRescan=true` 同时跳过图像复用，公共数值资产仍按自身规则核查。提取阶段的 `taskMs.renderLookup` 包含索引核对、图像复制、改速与复核。新绘图才会有 `renderWorker` 和 `renderFinalize`。这些分项按成员累加，不能相加作为墙钟时间。最后阶段的 `cacheHits` 仅统计公共数值资产。

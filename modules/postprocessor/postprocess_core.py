@@ -7,9 +7,9 @@ import re
 import shutil
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from time import perf_counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import BinaryIO
 
 from PIL import GifImagePlugin, Image, ImageChops
@@ -960,10 +960,13 @@ def finalize_render_output(
     check_cancelled: Callable[[], None] = no_check,
     log: Callable[[str], None] | None = None,
     prepared=None,
+    keep_animation_frames: bool = False,
 ) -> dict:
     selection = (render_config or {}).get("output_selection")
-    keep_frames = selection is None
-    if selection and not selection["staticFields"]:
+    # A partial draw for a full export uses a reduced CAE request, but still
+    # owes the caller every frame PNG in the selected background formats.
+    keep_frames = selection is None or keep_animation_frames
+    if not keep_frames and not selection["staticFields"]:
         export_white_background_png = export_transparent_background_png = False
     elif not export_white_background_png and not export_transparent_background_png:
         raise ValueError("At least one PNG background output must be enabled")
@@ -1027,7 +1030,7 @@ def finalize_render_output(
         "export_transparent_background_png": bool(export_transparent_background_png),
         "animations": animations,
         "animation_timing": playback, "gif_layouts": layouts, "processing_ms": costs}
-    if selection:
+    if not keep_frames:
         manifest["outputSelection"] = selection
     manifest["files"] = render_files(output_dir, originals, manifest, check_cancelled=check_cancelled)
     check_cancelled()

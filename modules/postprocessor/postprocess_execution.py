@@ -55,6 +55,7 @@ from .postprocess import finalize_numeric_output, finalize_render_output
 from .preflight import job_scan_issues
 from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
+from .render_fields import render_by_field
 from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
 from .runner import ScanEvent, analysis_warning, scan_folder
@@ -728,26 +729,45 @@ def _execute_group(
                     manifest = renderer.restore(
                         check_cancelled, reuse_matching_groups=plan.options.reuse_matching_group_images,
                     )
-        fresh_render = render_requested and manifest is None
-        if fresh_render:
-            tagged(path, f"按对比组渲染所选图像，组={group.name}")
-            with stream_animations(payload, check_cancelled, lambda text: tagged(path, text)) as stream:
+        def draw(request_path, request):
+            chosen = request.get("output_selection")
+            if request_path != config_path:
+                tagged(path, "本次重绘 · 静图 " + ("、".join(chosen["staticFields"]) or "无")
+                       + " · 动画 " + ("、".join(chosen["animationFields"]) or "无"))
+            else:
+                tagged(path, f"按对比组渲染所选图像，组={group.name}")
+            with stream_animations(request, check_cancelled, lambda text: tagged(path, text)) as stream:
                 with timed("renderWorker"):
                     render_group_contours(
-                        plan.options.abaqus_command, config_path, stream.receive, controller,
+                        plan.options.abaqus_command, request_path, stream.receive, controller,
                     )
                 check_cancelled()
                 require_odb_identity(Path(path), source)
                 prepared_gifs = stream.finish()
                 with finalizer_lock, timed("renderFinalize"):
-                    manifest = finalize_render_output(
-                        output_dir, int(settings.get("animation_fps", 5)), render_config=payload,
+                    return finalize_render_output(
+                        output_dir, int(settings.get("animation_fps", 5)), render_config=request,
                         check_cancelled=check_cancelled, log=lambda text: tagged(path, text),
                         duration_seconds=settings.get("animation_duration_seconds"),
                         export_white_background_png=bool(settings.get("export_white_background_png", True)),
                         export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
                         prepared=prepared_gifs,
+                        **({"keep_animation_frames": True} if selection is None and chosen else {}),
                     )
+
+        fresh_render = render_requested and manifest is None
+        drawn = None
+        if fresh_render:
+            mixed = None
+            if not plan.options.force_rescan:
+                mixed = render_by_field(
+                    renderer, draw, check_cancelled, timed, include_peers=plan.options.reuse_matching_group_images,
+                )
+            if mixed is None:
+                manifest = draw(config_path, payload)
+            else:
+                manifest, drawn = mixed
+                fresh_render = drawn is not None
         elif not render_requested:
             tagged(path, "只输出数据，跳过图像渲染和 GIF 编码")
             save_json(output_dir / "render_postprocess_manifest.json",
@@ -780,7 +800,7 @@ def _execute_group(
         check_cancelled()
         require_odb_identity(path, source)
         if fresh_render and manifest:
-            renderer.remember()
+            renderer.remember(drawn)
             check_cancelled()
             require_odb_identity(path, source)
         pending_marker.unlink()

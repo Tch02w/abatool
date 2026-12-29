@@ -50,6 +50,16 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
     absent = metadata["unavailable_fields"]
     if "unavailable_fields" in config and config["unavailable_fields"] != absent:
         raise ValueError("云图缺失场记录与预扫描不一致")
+    plan = image_plan(config, absent)
+    applied = metadata["applied_legend_ranges"]
+    for kind in ("animation", "static"):
+        if {field for role, field in plan if role == kind} != set(applied[kind]):
+            raise ValueError("云图实际渲染场量与请求不一致")
+    return {name for files in plan.values() for name in files}
+
+
+def image_plan(config, absent):
+    """Map each still or animation to its actual CAE outputs, including gaps."""
     data = Path(config["source_output_dir"]) / "data"
     with (data / "timeline_alignment.csv").open(encoding="utf-8-sig", newline="") as stream:
         timeline = list(csv.DictReader(stream))
@@ -65,9 +75,7 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
         with selected_file.open(encoding="utf-8-sig", newline="") as stream:
             if list(csv.DictReader(stream)) != [row for row, i in zip(timeline, indices) if i in requested]:
                 raise ValueError("静态云图选帧与请求不一致")
-    frames = set()
-    static = set()
-    result = set()
+    result = {}
     selection = config.get("output_selection")
     for field, role in FIELD_SETS.items():
         enabled = config.get(role) if role else config.get("reinforcement_mode", "required") != "none"
@@ -75,15 +83,11 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
             continue
         skipped = {int(i) for missing in absent.get(field, {}).values() for i in missing}
         if not selection or field in selection["animationFields"]:
-            for name in animation_paths(timeline, field, skipped):
-                frames.add(field)
-                result.add(name)
+            frames = list(animation_paths(timeline, field, skipped))
+            if frames:
+                result["animation", field] = frames
         if selected[-1] not in skipped and (not selection or field in selection["staticFields"]):
-            static.add(field)
-            result.add(f"contours/{field}_LAST.png")
-    applied = metadata["applied_legend_ranges"]
-    if frames != set(applied["animation"]) or static != set(applied["static"]):
-        raise ValueError("云图实际渲染场量与请求不一致")
+            result["static", field] = [f"contours/{field}_LAST.png"]
     return result
 
 

@@ -20,7 +20,11 @@ from .output_selection import normalize_selection
 from .paths import APP_NAME
 from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
 from .render_subset import narrow_output, projected_config
-from .result_assets import GROUP_MEMBER_MANIFEST_NAME, INCOMPLETE_OUTPUT_MARKER, SHARED_DATA_ROOT_NAME
+from .result_assets import (
+    GROUP_MEMBER_MANIFEST_NAME,
+    INCOMPLETE_OUTPUT_MARKER,
+    SHARED_DATA_ROOT_NAME,
+)
 
 _INVALID = (
     OSError,
@@ -104,7 +108,7 @@ def _load_checked(path, digest):
     return json.loads(raw)
 
 
-def _original(out, ref, *, group_dir=None):
+def _original(out, ref, *, group_dir=None, allow_partial=False):
     # The caller may supply an enumerated sibling group, never a cached path.
     batch = ref["batch"]
     if not _BATCH.fullmatch(batch) or batch == out.parent.name:
@@ -119,7 +123,10 @@ def _original(out, ref, *, group_dir=None):
     if (
         origin["status"] != "succeeded"
         or origin["request_id"] != ref["request"]
-        or "method" in origin
+        or ("method" in origin and not (
+            allow_partial and origin["method"] == "partial"
+            and ref.get("drawn") and ref["drawn"] == origin["drawn"]
+        ))
     ):
         raise ValueError("原批次渲染回执不一致")
     return src, manifest, meta, receipt
@@ -136,12 +143,17 @@ def _with_group_name(config, name):
     return result
 
 
-def _verify_group_origin(src, receipt, meta, config, source):
-    name = src.parent.parent.name
+def _original_config(src):
     job = src / "job_config.json"
     if job.is_symlink() or not job.is_file():
         raise ValueError("原组任务记录不可用")
-    original = json.loads(job.read_bytes())
+    return json.loads(job.read_bytes())
+
+
+def _verify_group_origin(src, receipt, meta, config, source, *, original=None):
+    name = src.parent.parent.name
+    if original is None:
+        original = _original_config(src)
     expected = _with_group_name(config, name)
     visual_only = bool(config.get("output_selection"))
     if (
@@ -270,8 +282,8 @@ class RenderCache:
         except _INVALID:
             self.key = None
 
-    def _lookup(self, key):
-        return load_json_cache(
+    def _lookup(self, key, *, allow_partial=False):
+        ref = load_json_cache(
             self.root,
             "render",
             self.source.fingerprint,
@@ -280,6 +292,10 @@ class RenderCache:
             source_identity=self.source,
             verify_snapshot=True,
         )
+        # A mixed batch is only a source for the fields actually drawn in it.
+        if ref and "drawn" in ref and not allow_partial:
+            return None
+        return ref
 
     def _larger_original(self, check_cancelled):
         """Look up a strict superset only after both exact keys miss.
@@ -322,8 +338,7 @@ class RenderCache:
                 continue
         return None
 
-    def _matching_group(self, check_cancelled):
-        """Probe the existing exact visual key for each local peer group."""
+    def _groups(self, check_cancelled, *, include_peers):
         group = self.out.parent.parent
         root = group.parent
         reserved = {"未分组", "_批次记录", SHARED_DATA_ROOT_NAME}
@@ -333,10 +348,20 @@ class RenderCache:
             or root != self.source.path.parent / f"{APP_NAME}_Results"
             or self.out.resolve(strict=True) != self.out
         ):
-            return None, None
+            return
+        yield group
+        if not include_peers:
+            return
         for peer in root.iterdir():
             check_cancelled()
             if peer == group or peer.name in reserved or peer.is_symlink() or peer.is_junction() or not peer.is_dir():
+                continue
+            yield peer
+
+    def _matching_group(self, check_cancelled):
+        """Probe the existing exact visual key for each local peer group."""
+        for peer in self._groups(check_cancelled, include_peers=True):
+            if peer == self.out.parent.parent:
                 continue
             projected = _with_group_name(self.config, peer.name)
             inputs = _input_hash(projected, visual_only=self.snapshot["render_pipeline_version"] == 2)
@@ -345,6 +370,44 @@ class RenderCache:
             if ref is not None:
                 return peer, ref
         return None, None
+
+    def field_sources(self, check_cancelled, *, include_peers):
+        """Read published inputs locally. Never follow a stored directory path."""
+        if not self.key:
+            return
+        groups = list(self._groups(check_cancelled, include_peers=include_peers))
+        directory = cache_entry_dir(self.root, "render", self.source.fingerprint)
+        if not groups or not directory.is_dir() or directory.is_symlink() or directory.is_junction():
+            return
+        for entry in directory.iterdir():
+            check_cancelled()
+            if not re.fullmatch("[0-9a-f]{64}", entry.name) or entry.is_symlink() or entry.is_junction():
+                continue
+            ref = self._lookup(entry.name, allow_partial=True)
+            if not ref:
+                continue
+            for group in groups:
+                if ref.get("group", group.name) != group.name:
+                    continue
+                check_cancelled()
+                try:
+                    src, manifest, meta, receipt = _original(self.out, ref, group_dir=group, allow_partial=True)
+                    old = _original_config(src)
+                    if old.get("output_selection") != manifest.get("outputSelection"):
+                        continue
+                    selective = self.snapshot["render_pipeline_version"] == 2
+                    if selective != bool(old.get("output_selection")):
+                        continue
+                    key = stable_config_hash(dict(self.snapshot, inputs=_input_hash(old, visual_only=selective)))
+                    if key != entry.name:
+                        continue
+                    _verify_group_origin(src, receipt, meta, old, self.source, original=old)
+                    if old.get("unavailable_fields") != meta["unavailable_fields"]:
+                        continue
+                    yield src, manifest, meta, old
+                    break
+                except _INVALID:
+                    continue
 
     def restore(self, check_cancelled, *, reuse_matching_groups=False):
         if self.key is None:
@@ -397,17 +460,20 @@ class RenderCache:
         self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")
         return manifest
 
-    def remember(self):
+    def remember(self, drawn=None):
         if self.key is None:
             return
         out = self.out
         try:
             ref = {
                 "batch": out.parent.name,
+                "group": out.parent.parent.name,
                 "request": self.config["render_request_id"],
                 "member": file_digest(out / GROUP_MEMBER_MANIFEST_NAME),
                 "metadata": file_digest(out / "metadata.json"),
             }
+            if drawn is not None:
+                ref["drawn"] = drawn
             self._store(ref)
         except _INVALID as error:
             self.log(f"图像复用索引无法更新：{error}")

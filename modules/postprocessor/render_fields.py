@@ -1,0 +1,322 @@
+"""Assemble a named group's images from verified original fields and a single partial CAE run."""
+
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from .config import save_json, write_worker_request
+from .file_attributes import hide_internal_result_json_files
+from .gif_playback import Playback, retime_copy, timing
+from .numeric_integrity import file_digest
+from .render_integrity import MANIFEST, image_plan, verify_render_manifest
+from .render_reuse import _INVALID, _input_hash, _with_group_name
+
+_ROLES = {
+    "static": ("staticFields", "legend_ranges", "static_contour_legend_mode"),
+    "animation": (
+        "animationFields",
+        "animation_legend_ranges",
+        "animation_legend_mode",
+    ),
+}
+
+
+def _selection(slots):
+    return {
+        key: sorted(f for kind, f in slots if kind == role)
+        for role, (key, _, _) in _ROLES.items()
+    }
+
+
+def _restrict(config, slots):
+    selection = _selection(slots)
+    result = dict(config)
+    if config.get("output_selection"):
+        result["output_selection"] = dict(config["output_selection"], **selection)
+        if not any(field.startswith("REBAR_") for _, field in slots):
+            result.pop("longitudinal_labels", None)
+    for key, ranges, _ in _ROLES.values():
+        result[ranges] = {f: config[ranges][f] for f in selection[key]}
+    return result
+
+
+def _worker_config(config, slots, check):
+    job = _restrict(config, slots)
+    if not config.get("output_selection"):
+        # The CAE script reads the rebar table only for an unrestricted job.
+        # Supply the exact same labels when requesting fewer full-export fields.
+        job["output_selection"] = dict(data=[], **_selection(slots))
+        if any(field.startswith("REBAR_") for _, field in slots):
+            labels = {k: set(v) for k, v in job.get("longitudinal_labels", {}).items()}
+            path = (
+                Path(config["source_output_dir"])
+                / "rebar/rebar_element_stress_force_timehistory.csv"
+            )
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    check()
+                    labels.setdefault(row["InstanceName"], set()).add(
+                        int(row["ElementLabel"])
+                    )
+            job["longitudinal_labels"] = {k: sorted(v) for k, v in labels.items()}
+    return job
+
+
+def _signature(config, slot):
+    return _input_hash(
+        _restrict(config, [slot]), visual_only=bool(config.get("output_selection"))
+    )
+
+
+def _matching(cache, plan, check, include_peers):
+    config = cache.config
+    current = {slot: _signature(config, slot) for slot in plan}
+    candidates = []
+    for src, manifest, meta, old in cache.field_sources(
+        check, include_peers=include_peers
+    ):
+        drawn = meta["group_render_receipt"].get("drawn")
+        projected = _with_group_name(old, config["comparison_group"])
+        fields = set()
+        for slot, signature in current.items():
+            role, field = slot
+            key, ranges, _ = _ROLES[role]
+            if drawn is not None and field not in drawn[key]:
+                continue
+            if field in projected[ranges] and _signature(projected, slot) == signature:
+                fields.add(slot)
+        if fields:
+            candidates.append((fields, src, manifest, meta))
+    # Prefer the largest overlap. Every selected field must be freshly drawn
+    # in its own source. A copied field can never become an indirect source.
+    remaining = set(plan)
+    chosen = []
+    for fields, src, manifest, meta in sorted(candidates, key=lambda c: -len(c[0])):
+        matches = fields & remaining
+        if not matches:
+            continue
+        verify_render_manifest(
+            src, selection=manifest.get("outputSelection"), check_cancelled=check
+        )
+        chosen.append((matches, src, manifest, meta))
+        remaining -= matches
+        if not remaining:
+            break
+    return chosen, remaining
+
+
+def _files(config, slot, originals):
+    role, field = slot
+    if role == "animation":
+        yield "animations/" + field + ".gif"
+        if config.get("output_selection"):
+            return
+    settings = config["settings"]
+    for name in originals:
+        if settings.get("export_white_background_png", True):
+            yield name
+        if settings.get("export_transparent_background_png", True):
+            yield name.replace("/", "_transparent/", 1)
+
+
+def _stage_images(stage, config, plan, sources, check):
+    settings = config["settings"]
+    fps = int(settings.get("animation_fps", 5))
+    duration = settings.get("animation_duration_seconds")
+    files, animations, layouts, origins = {}, {}, {}, []
+    applied = {kind: {} for kind in _ROLES}
+    for slots, src, manifest, meta in sources:
+        check()
+        origin = dict(
+            group=src.parent.parent.name,
+            batch=src.parent.name,
+            request_id=meta["group_render_receipt"]["request_id"],
+            **_selection(slots),
+        )
+        origins.append(origin)
+        for slot in sorted(slots):
+            role, field = slot
+            applied[role][field] = meta["applied_legend_ranges"][role][field]
+            for name in _files(config, slot, plan[slot]):
+                check()
+                # Generated from the timeline, never interpret a stored path.
+                source, target = src / name, stage / name
+                record = manifest["files"][name]
+                if source.resolve(strict=True) != source or not source.is_relative_to(
+                    src
+                ):
+                    raise ValueError("原图路径不合法")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                if record != {
+                    "bytes": target.stat().st_size,
+                    "sha256": file_digest(target),
+                }:
+                    raise ValueError("复制期间原图已更改")
+                files[name] = record
+            if role != "animation":
+                continue
+            count = animations[field] = manifest["animations"][field]
+            if count != len(plan[slot]):
+                raise ValueError("动画帧数与当前时间轴不符")
+            layouts[field] = manifest["gif_layouts"][field]
+            playback = Playback(count, fps, duration)
+            previous = manifest["animation_timing"]
+            requested = timing({field: count}, fps, duration)
+            if previous["fields"][field] != playback.summary() or any(
+                previous[k] != requested[k]
+                for k in ("mode", "target_fps", "target_seconds")
+            ):
+                name = f"animations/{field}.gif"
+                target = stage / name
+                retime_copy(target, layouts[field], playback, check)
+                files[name] = {
+                    "bytes": target.stat().st_size,
+                    "sha256": file_digest(target),
+                }
+                origin.setdefault("retimed", []).append(field)
+    return files, animations, layouts, applied, origins
+
+
+def _combine(out, stage, plan, config, fresh, drawn, sources, staged, elapsed, check):
+    files, animations, layouts, applied, origins = staged
+    if fresh is not None:
+        meta = json.loads((out / "metadata.json").read_bytes())
+        for kind in _ROLES:
+            applied[kind].update(meta["applied_legend_ranges"][kind])
+        animations.update(fresh["animations"])
+        layouts.update(fresh["gif_layouts"])
+        costs = fresh["processing_ms"]
+    else:
+        meta = dict(sources[0][3])
+        meta.pop("cae_render_ms", None)
+        costs = {}
+    for _, _, _, old in sources:
+        if old.get("render_viewport_mm") != meta.get("render_viewport_mm"):
+            raise ValueError("原图与本次绘图区尺寸不一致")
+    for kind, (_, ranges, mode) in _ROLES.items():
+        if set(applied[kind]) != {field for role, field in plan if role == kind}:
+            raise ValueError("实际绘制的变量不完整")
+        meta[ranges] = config[ranges]
+        if not applied[kind]:
+            meta[mode] = "not_rendered"
+        elif kind == "static":
+            meta[mode] = "comparison_group_fixed_selected_frames"
+        else:
+            meta[mode] = "comparison_group_full_timeline_fixed"
+    meta.update(
+        comparison_group=config["comparison_group"],
+        numeric_cache_source=config["source_output_dir"],
+        applied_legend_ranges=applied,
+        unavailable_fields=config["unavailable_fields"],
+        contour_sequences=[field for kind, field in plan if kind == "animation"],
+        group_render_receipt={
+            "request_id": config["render_request_id"],
+            "status": "succeeded",
+            "method": "partial" if drawn else "assembled",
+            "drawn": _selection(drawn),
+            "sources": origins,
+        },
+    )
+    for name in files:
+        check()
+        target = out / name
+        if target.exists() or target.resolve() != target:
+            raise ValueError("已有同名图像或重定向路径")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (stage / name).rename(target)
+    if fresh:
+        files.update(fresh["files"])
+    settings = config["settings"]
+    if set(files) != {
+        name for slot, seq in plan.items() for name in _files(config, slot, seq)
+    }:
+        raise ValueError("合并后的图像与预期清单不一致")
+    costs["fieldReuse"] = elapsed
+    manifest = {
+        "files": files,
+        "animations": animations,
+        "gif_layouts": layouts,
+        "processing_ms": costs,
+        "animation_timing": timing(
+            animations,
+            int(settings.get("animation_fps", 5)),
+            settings.get("animation_duration_seconds"),
+        ),
+    }
+    if config.get("output_selection"):
+        manifest["outputSelection"] = config["output_selection"]
+    for label, roots in (
+        ("white", ("contours/", "frames/")),
+        ("transparent", ("contours_transparent/", "frames_transparent/")),
+    ):
+        count = sum(path.startswith(roots) for path in files)
+        manifest[label + "_png_count"] = count
+        manifest["export_" + label + "_background_png"] = bool(count)
+    manifest["original_pngs_preserved"] = manifest["export_white_background_png"]
+    save_json(out / "metadata.json", meta)
+    save_json(out / MANIFEST, manifest)
+    verify_render_manifest(
+        out, selection=config.get("output_selection"), check_cancelled=check
+    )
+    hide_internal_result_json_files(out)
+    return manifest
+
+
+def render_by_field(cache, draw, check, timed, *, include_peers):
+    """Return None only before starting CAE or publishing files to the member."""
+    config = cache.config
+    if not cache.key or not config.get("require_fixed_legends"):
+        return None
+    with TemporaryDirectory(dir=cache.out, prefix=".reuse-") as raw:
+        stage = Path(raw)
+        with timed("renderLookup"):
+            start = perf_counter()
+            try:
+                plan = image_plan(config, config["unavailable_fields"])
+                if not plan:
+                    return None
+                sources, drawn = _matching(cache, plan, check, include_peers)
+                if not sources:
+                    return None
+                staged = _stage_images(stage, config, plan, sources, check)
+                if drawn:
+                    job = _worker_config(config, drawn, check)
+                    write_worker_request(stage / "job_config.json", job)
+            except _INVALID as exc:
+                cache.log(f"分变量复用条件未通过，重新绘图：{exc}")
+                return None
+            elapsed = round((perf_counter() - start) * 1000)
+        check()
+        for origin in staged[-1]:
+            cache.log(
+                "分变量复用 · 静图 "
+                + ("、".join(origin["staticFields"]) or "无")
+                + " · 动画 "
+                + ("、".join(origin["animationFields"]) or "无")
+                + "，"
+                f"来源对比组 {origin['group']}，来源批次 {origin['batch']}"
+            )
+        fresh = None
+        if drawn:
+            fresh = draw(stage / "job_config.json", job)
+        check()
+        with timed("renderFinalize" if fresh else "renderLookup"):
+            manifest = _combine(
+                cache.out,
+                stage,
+                plan,
+                config,
+                fresh,
+                drawn,
+                sources,
+                staged,
+                elapsed,
+                check,
+            )
+        return manifest, _selection(drawn) if drawn else None

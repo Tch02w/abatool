@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F020、F022、F030 [分变量重绘](POSTPROCESSING.md#跨组复用相同云图)从 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 进入 `render_fields.py` 的 `render_by_field`。同目录 `render_integrity.py` 的 `image_plan` 统一选帧，`render_reuse.py` 的 `RenderCache.field_sources` 仅允许原始绘图项，`postprocess_core.py` 的 `finalize_render_output` 保留完整模式逐帧图。测试见 `tests/postprocessor/test_render_fields.py`、`test_render_integrity.py`、`test_render_reuse.py`、`test_gif_stream.py`。
+
 F020、F022、F030 [跨组复用相同云图](POSTPROCESSING.md#跨组复用相同云图)由 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml` 的 `ReuseMatchingGroupImagesCheckBox` 及同页草稿保存，经过 `Services/OdbScopedRunPlan.cs`、`modules/control_plane/postprocessing.py` 和 `modules/postprocessor/postprocess_execution.py` 传递。`modules/postprocessor/render_reuse.py` 的 `RenderCache._matching_group`、`_verify_group_origin` 和 `_prepare` 核验并复制原图。测试见 `tests/postprocessor/test_render_reuse.py`、`tests/control_plane/test_postprocessing_api.py` 以及 `tests/winui_postprocess/` 下的 `PostprocessDraftChecks.cs`、`ScopedRunChecks.cs`。 [0ca8d73 六模型对照](../06-testing/VALIDATION.md#0ca8d73-跨组复用与色标变化)。
 
 F008、F017、F020、F022、F023、F026 的 [93bb131 目录版验收](../06-testing/VALIDATION.md#93bb131-分组查询与输出核对)覆盖 108 次配对计时、两组六模型以及 WinUI 资源刷新和按变量导出。复验入口为 `packaging/Check-Workbench.ps1`、`tests/winui_host/PostprocessGroupQueueChecks.cs` 及 [TASK-002 的原生与模型记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#93bb131-目录包与连续查询)。

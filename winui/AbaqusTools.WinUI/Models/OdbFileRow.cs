@@ -11,6 +11,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _compatibilityMessage = "尚未运行兼容性检查。";
     private string _postprocessStatusDisplay = "未分析";
     private string _postprocessSummary = "读取结构后可配置提取参数";
+    private OdbPostprocessScanItem? _scanDetails;
     private string _comparisonGroup = "";
     private IReadOnlyList<string> _comparisonGroups = [];
     private bool _hasPostprocessConfiguration;
@@ -49,7 +50,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             refreshed.NeedsStructureRetry = NeedsStructureRetry;
             refreshed.HasPostprocessConfiguration = HasPostprocessConfiguration;
             refreshed.PostprocessStatusDisplay = PostprocessStatusDisplay;
-            refreshed.PostprocessSummary = PostprocessSummary;
+            refreshed.PostprocessSummary = _postprocessSummary;
             refreshed.CompatibilityStatus = CompatibilityStatus;
             refreshed.CompatibilityStatusDisplay = CompatibilityStatusDisplay;
             refreshed.CompatibilityMessage = CompatibilityMessage;
@@ -88,7 +89,17 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         }
     }
 
-    public OdbPostprocessScanItem? ScanDetails { get; private set; }
+    public OdbPostprocessScanItem? ScanDetails
+    {
+        get => _scanDetails;
+        private set
+        {
+            var previous = _scanDetails?.AnalysisWarning;
+            _scanDetails = value;
+            if (previous != value?.AnalysisWarning)
+                PropertyChanged?.Invoke(this, new(nameof(PostprocessSummary)));
+        }
+    }
     public bool NeedsStructureRetry { get; private set; }
 
     public OdbPostprocessJobDraft? PostprocessJob { get; private set; }
@@ -122,7 +133,8 @@ public sealed class OdbFileRow : INotifyPropertyChanged
 
     public string PostprocessSummary
     {
-        get => _postprocessSummary;
+        get => string.IsNullOrWhiteSpace(ScanDetails?.AnalysisWarning)
+            ? _postprocessSummary : $"{ScanDetails.AnalysisWarning} · {_postprocessSummary}";
         private set => SetField(ref _postprocessSummary, value);
     }
 
@@ -215,7 +227,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         draft.Path = Path;
         PostprocessJob = draft;
         RefreshConfigurationState();
-        if (cached) PostprocessSummary = $"缓存命中 · {PostprocessSummary}";
+        if (cached) PostprocessSummary = $"缓存命中 · {_postprocessSummary}";
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PostprocessJob)));
     }
 

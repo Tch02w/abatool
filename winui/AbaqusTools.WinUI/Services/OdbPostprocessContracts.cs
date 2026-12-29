@@ -457,6 +457,9 @@ public sealed class OdbPostprocessResult
 
 public sealed class OdbPostprocessScanItem
 {
+    [JsonPropertyName("analysisWarning")]
+    public string AnalysisWarning { get; init; } = "";
+
     [JsonPropertyName("path")]
     public string Path { get; init; } = string.Empty;
 

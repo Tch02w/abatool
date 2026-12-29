@@ -170,6 +170,12 @@ def inspect_odb(path, *, parameters_only=False, counts_only=False):
         odb = openOdb(path, readOnly=True)
         assembly = odb.rootAssembly
         catalog = structure_catalog(odb, parameters_only=parameters_only, counts_only=counts_only)
+        # Diagnostic metadata can be absent on imported or programmatically created ODBs.
+        # A final step name or last available frame cannot establish solver completion.
+        try:
+            catalog["jobStatus"] = str(odb.diagnosticData.jobStatus)
+        except Exception:  # noqa: BLE001 - optional diagnostics can raise vendor-specific exceptions.
+            catalog["jobStatus"] = "JOB_STATUS_UNKNOWN"
         step_names = [entry["name"] for entry in catalog["steps"]]
         field_outputs = set()
         step_details = []

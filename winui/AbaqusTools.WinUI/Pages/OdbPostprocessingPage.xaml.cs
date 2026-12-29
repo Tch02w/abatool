@@ -660,6 +660,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     {
         var badge = row.CompatibilityStatus is "pending" or "running" || row.PostprocessStatusDisplay == "未分析"
             ? row.CompatibilityStatusDisplay : row.PostprocessStatusDisplay;
+        if (!string.IsNullOrWhiteSpace(row.ScanDetails?.AnalysisWarning))
+            badge = "求解未完成";
         node.UpdateDetails($"兼容性 {row.CompatibilityStatusDisplay} · {row.PostprocessStatusDisplay}",
             row.PostprocessSummary, badge);
     }

@@ -19,8 +19,9 @@ foreach (var input in new[] { "", "NaN", "Infinity", "-2E30", "1E31", "value" })
     Check(!OdbComparisonGroups.TryParseLegendBound(input, out _), "Unexpected legend bound " + input);
 Console.WriteLine("10 legend editor numeric checks passed");
 
-static OdbPostprocessScanItem Scan(string error = "", bool removePile = false) => new()
+static OdbPostprocessScanItem Scan(string error = "", bool removePile = false, string warning = "") => new()
 {
+    AnalysisWarning = warning,
     Path = "case.odb", Error = error, Steps = ["Load"], AssemblyNodeSets = ["LoadSet"],
     AssemblyElementSets = removePile ? ["Concrete", "Soil", "Rebar"] : ["Pile", "Concrete", "Soil", "Rebar"],
     Suggested = new()
@@ -78,6 +79,20 @@ Check(structureScan.StructureCatalog.Steps[0].Frames[0].Fields.Count == 0, "Empt
 Check(structureScan.StructureCatalog.Steps[0].Frames[1].Fields[0].Components[0] == "S11", "Output components must survive deserialization");
 Check(structureScan.StructureCatalog.Regions[0].DisplayName != structureScan.StructureCatalog.Regions[1].DisplayName, "Region labels must distinguish kinds");
 Console.WriteLine("5 structure catalog contract checks passed");
+var partialModel = new OdbDiscoveryItem { Path = "case.odb", Name = "case.odb" };
+var partialRow = new OdbFileRow(partialModel);
+const string partialNotice = "原求解未完成（外部终止），仅提取已有帧";
+partialRow.ApplyPostprocessScan(Scan(warning: partialNotice), cached: true);
+Check(partialRow.HasPostprocessConfiguration && partialRow.PostprocessSummary.StartsWith(partialNotice)
+    && partialRow.PostprocessSummary.Contains("缓存命中"), "A partial analysis still has readable frames");
+partialRow.MarkProcessing("已完成", "提取完成");
+var sameSource = partialRow.WithDiscovery(partialModel);
+Check(sameSource.PostprocessSummary == $"{partialNotice} · 提取完成", "Keep the solver warning exactly once after refresh");
+sameSource.ApplyPostprocessScan(Scan());
+Check(!sameSource.PostprocessSummary.Contains(partialNotice), "A new scan must replace an earlier warning");
+partialRow.MarkStructureAnalysisPending();
+Check(!partialRow.PostprocessSummary.Contains(partialNotice), "A pending read must clear old solver status");
+Console.WriteLine("4 source solver status checks passed");
 var row = new OdbFileRow(new OdbDiscoveryItem { Path = "case.odb", Name = "case.odb" });
 Check(row.SingleSelectionSummary.Contains("文件大小与修改时间不可用")
     && !row.SingleSelectionSummary.Contains("0001-"), "Unknown file metadata must not appear as a file timestamp");

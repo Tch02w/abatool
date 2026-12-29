@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 [TASK-002 同批快速读取和原求解状态](ACTIVE_TASKS/TASK-002-migration.md#同批快速读取和原求解状态)已核验六模型十二组及动态并发、取消，原生版复测进度见任务记录。
+
 2026-12-29 [TASK-002 自选输出与空纵筋集合](ACTIVE_TASKS/TASK-002-migration.md#自选输出与空纵筋集合)已通过[新版原生窗口和双模型复测](../06-testing/VALIDATION.md#自选输出的原生窗口复测)。[工程损伤选帧与同条件重绘](../06-testing/VALIDATION.md#免安装版双模型重绘对照)已核验。
 
 2026-12-29 [TASK-002 工程损伤判断与单次读取](ACTIVE_TASKS/TASK-002-migration.md#工程损伤判断与单次读取)已完成开发机预扫对照和免安装包分组发布。

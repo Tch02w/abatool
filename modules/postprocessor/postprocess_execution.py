@@ -57,7 +57,7 @@ from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
 from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
-from .runner import ScanEvent, scan_folder
+from .runner import ScanEvent, analysis_warning, scan_folder
 from .runner_parallel import (
     MultiProcessController,
     render_group_contours,
@@ -171,6 +171,7 @@ def suggested_job_from_scan(scan_payload: Mapping[str, Any], defaults: Mapping[s
         "historyOutputDetails": list(scan.history_output_details),
         "setDetails": dict(scan.set_details),
         "structureCatalog": dict(scan.structure_catalog),
+        "analysisWarning": analysis_warning(scan.structure_catalog),
         "contentFingerprint": scan.content_fingerprint,
         "suggested": {
             "startStep": useful_steps[0] if useful_steps else (scan.steps[0] if scan.steps else ""),

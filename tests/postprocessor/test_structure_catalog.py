@@ -71,6 +71,31 @@ def test_scan_read_only_and_catalog_reaches_api(scanner, tmp_path):
     assert scan["set_details"]["SAME"]["bbox"]["z"] == [0., 0.]
     api = suggested_job_from_scan(scan, {})
     assert api["structureCatalog"] == scan["structure_catalog"]
+    assert api["structureCatalog"]["jobStatus"] == "JOB_STATUS_UNKNOWN"
+    assert api["analysisWarning"] == ""
+
+
+@pytest.mark.parametrize("parameters,counts", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("status,notice", [
+    ("JOB_STATUS_COMPLETED_SUCCESSFULLY", ""),
+    ("JOB_STATUS_TERMINATED_BY_EXTERNAL_REQUEST", "外部终止"),
+    ("JOB_STATUS_EXITED_WITH_ERROR", "出错退出"),
+    ("JOB_STATUS_UNKNOWN", ""),
+])
+def test_solver_status_is_distinct_from_extraction(scanner, tmp_path, parameters, counts, status, notice):
+    path = tmp_path / "partial.odb"
+    path.write_bytes(b"data")
+    odb = fake_odb()
+    odb.diagnosticData = NS(jobStatus=status)
+    scanner.openOdb = lambda *args, **kwargs: odb
+    scan = scanner.inspect_odb(str(path), parameters_only=parameters, counts_only=counts)
+    api = suggested_job_from_scan(scan, {})
+    assert api["structureCatalog"]["jobStatus"] == status
+    assert not api["error"] and api["steps"] == ["Load"]
+    if notice:
+        assert notice in api["analysisWarning"] and "仅提取已有帧" in api["analysisWarning"]
+    else:
+        assert not api["analysisWarning"]
 
 
 def test_scan_closes_on_metadata_error(scanner, tmp_path):

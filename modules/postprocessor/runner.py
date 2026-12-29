@@ -43,6 +43,7 @@ from .process_runner import (
     scan_field_ranges as scan_field_ranges,
 )
 from .runner_parallel import MultiProcessController
+from .scan_sessions import ScanSessions
 from .source_identity import (
     OdbSourceChangedError,
     OdbSourceIdentity,
@@ -51,6 +52,14 @@ from .source_identity import (
 )
 
 ScanEvent = Callable[[Path, str, str, dict | None], None]
+
+
+def analysis_warning(catalog: Mapping[str, Any]) -> str:
+    """Only explicit Abaqus termination codes warrant a partial-analysis warning."""
+    return {
+        "JOB_STATUS_TERMINATED_BY_EXTERNAL_REQUEST": "原求解未完成（外部终止），仅提取已有帧",
+        "JOB_STATUS_EXITED_WITH_ERROR": "原求解未完成（出错退出），仅提取已有帧",
+    }.get(catalog.get("jobStatus"), "")
 
 
 def _load_json_report(path: Path) -> dict:
@@ -238,6 +247,10 @@ def scan_folder(
             if not payload.get("cancelled"):
                 report.replace(output)
     if selected_paths is not None and log:
+        for row in rows:
+            warning = analysis_warning(row.get("structure_catalog") or {})
+            if warning:
+                log(f"[{Path(row['path']).name}] {warning}")
         log(f"SCAN_FINISHED|{len(rows)}|{len(selected)}")
     return payload
 
@@ -286,7 +299,7 @@ def _scan_selected_paths_parallel(
     total = len(selected_paths)
     scan_snapshot = {
         "scanner": "scan_odb",
-        "structure_catalog_version": 1,
+        "structure_catalog_version": 2,  # Includes the source solver status.
         "schema_version": CACHE_SCHEMA_VERSION,
     }
     scopes = [(stable_config_hash(scan_snapshot), "full")]
@@ -371,16 +384,19 @@ def _scan_selected_paths_parallel(
 
         identity = identities[path]
         require_odb_identity(path, identity)
-        run_process(
-            [
-                abaqus_command, "python", str(abaqus_script("scan_odb.py")),
-                "--folder", str(odb_folder), "--output", str(result_path),
-                "--selection", str(selection_path),
-                *(["--parameters-only"] if parameters_only else []),
-                *(["--frame-counts"] if counts_only else []),
-            ],
-            job_dir, child_log, controller,
-        )
+        if sessions is not None:
+            sessions.run(job_dir, child_log)
+        else:
+            run_process(
+                [
+                    abaqus_command, "python", str(abaqus_script("scan_odb.py")),
+                    "--folder", str(odb_folder), "--output", str(result_path),
+                    "--selection", str(selection_path),
+                    *(["--parameters-only"] if parameters_only else []),
+                    *(["--frame-counts"] if counts_only else []),
+                ],
+                job_dir, child_log, controller,
+            )
         require_odb_identity(path, identity)
         odbs = _load_json_report(result_path).get("odbs", [])
         if (not isinstance(odbs, list) or len(odbs) != 1 or not isinstance(odbs[0], dict)
@@ -429,8 +445,17 @@ def _scan_selected_paths_parallel(
             scan_event(path, "failed" if error_text else "succeeded", error_text or "已读取结构", item)
         if log:
             log(f"SCAN_DONE|{len(results)}|{total}|{path.name}")
+        if sessions is not None:
+            sessions.retire_excess()
 
-    dispatch(misses, workers, controller, "odb-initial-scan", scan_one, received, on_start=started)
+    sessions = None
+    if counts_only and len(misses) > workers and isinstance(controller, MultiProcessController):
+        sessions = ScanSessions(abaqus_command, odb_folder, scratch, controller)
+    try:
+        dispatch(misses, workers, controller, "odb-initial-scan", scan_one, received, on_start=started)
+    finally:
+        if sessions is not None:
+            sessions.close()
     if failures or hard_error is not None:
         if scan_event:
             failures.extend(_scan_source_errors(results, identities, scan_event))

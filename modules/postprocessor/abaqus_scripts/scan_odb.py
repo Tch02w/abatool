@@ -27,21 +27,19 @@ if "--" in arguments:
     arguments = arguments[arguments.index("--") + 1:]
 parser = argparse.ArgumentParser()
 parser.add_argument("--folder", required=True)
-parser.add_argument("--output", required=True)
+destination = parser.add_mutually_exclusive_group(required=True)
+destination.add_argument("--output")
+destination.add_argument("--session")
 parser.add_argument("--selection")
 parser.add_argument("--parameters-only", action="store_true")
 parser.add_argument("--frame-counts", action="store_true")
 args = parser.parse_args(arguments)
 
 folder = os.path.abspath(args.folder)
-output = os.path.abspath(args.output)
-all_paths = [
-    os.path.join(folder, name)
-    for name in sorted(os.listdir(folder))
-    if name.lower().endswith(".odb") and os.path.isfile(os.path.join(folder, name))
-]
-if args.selection:
-    with open(os.path.abspath(args.selection), "r", encoding="utf-8") as stream:
+
+
+def selected_paths(selection):
+    with open(os.path.abspath(selection), "r", encoding="utf-8") as stream:
         requested = json.load(stream).get("paths", [])
     paths = []
     for value in requested:
@@ -61,8 +59,39 @@ if args.selection:
             and path not in paths
         ):
             paths.append(path)
-else:
-    paths = all_paths
+    return paths
+
+
+def serve(directory):
+    """Accept one admitted job number at a time, never prefetch another ODB."""
+    for line in sys.stdin:
+        ticket = line.strip()
+        if not ticket.isascii() or not ticket.isdecimal():
+            raise ValueError("Invalid scan ticket")
+        job = os.path.join(directory, ticket)
+        path, = selected_paths(os.path.join(job, "scan_selection.json"))
+        item = namespace["inspect_odb"](path, parameters_only=True, counts_only=True)
+        # inspect_odb closes the handle before returning, even on a model error.
+        result = os.path.join(job, "scan_report.json")
+        with open(result + ".tmp", "x", encoding="utf-8") as stream:
+            json.dump({"odbs": [item]}, stream, ensure_ascii=False)
+        os.replace(result + ".tmp", result)
+        print("SCAN_RESULT|" + ticket, flush=True)
+
+
+if args.session:
+    if args.selection or not (args.parameters_only and args.frame_counts):
+        parser.error("Sessions require independent frame-count requests")
+    serve(os.path.abspath(args.session))
+    sys.exit(0)
+
+output = os.path.abspath(args.output)
+all_paths = [
+    os.path.join(folder, name)
+    for name in sorted(os.listdir(folder))
+    if name.lower().endswith(".odb") and os.path.isfile(os.path.join(folder, name))
+]
+paths = selected_paths(args.selection) if args.selection else all_paths
 
 report = {
     "folder": folder,

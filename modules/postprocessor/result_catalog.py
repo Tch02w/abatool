@@ -7,12 +7,14 @@ import csv
 import os
 import posixpath
 import zipfile
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import TextIOWrapper
 from itertools import islice
+from operator import itemgetter
 from pathlib import Path
 from typing import BinaryIO
 from xml.etree import ElementTree
@@ -368,18 +370,54 @@ def _bom_encoding(prefix: bytes) -> str | None:
     return None
 
 
+@dataclass
+class CsvRowIndex:
+    """Sparse data-record boundaries for one file revision and decoder."""
+
+    marks: list[tuple[int, int]] = field(default_factory=list)
+    interval: int = 512
+
+    def resume(self, stream: TextIOWrapper, offset: int) -> int:
+        end = bisect_right(self.marks, offset, key=itemgetter(0))
+        if not end:
+            return 0
+        row, cookie = self.marks[end - 1]
+        stream.seek(cookie)
+        return row
+
+    def sample(self, stream: TextIOWrapper, row: int) -> None:
+        if row - (self.marks[-1][0] if self.marks else 0) < self.interval:
+            return
+        # Use opaque text cookies, never offsets computed from physical line lengths.
+        if len(self.marks) >= 1024:
+            self.marks = self.marks[1::2]
+            self.interval *= 2
+            return
+        self.marks.append((row, stream.tell()))
+
+
 def _csv_rows(
     lines: Iterable[str], max_rows: int, offset: int | None,
     preceding: deque[tuple[int, list[list[str]]]] | None = None,
+    *, stream: TextIOWrapper, index: CsvRowIndex | None = None,
 ) -> tuple[list[str], list[list[str]], int]:
     reader = csv.reader(lines)
     headers = next(reader, [])
     if offset is not None:
-        return headers, list(islice(reader, offset, offset + max_rows)), offset
+        start = index.resume(stream, offset) if index and offset else 0
+        while index and offset - start >= index.interval:
+            if next(islice(reader, index.interval - 1, index.interval), None) is None:
+                return headers, [], offset
+            start += index.interval
+            index.sample(stream, start)
+        skip = offset - start
+        return headers, list(islice(reader, skip, skip + max_rows)), offset
     # Advance in logical records, including quoted line breaks.
     rows = list(islice(reader, max_rows))
     start = 0
     while rows and len(rows) == max_rows:
+        if index:
+            index.sample(stream, start + max_rows)
         following = list(islice(reader, max_rows))
         if not following:
             break
@@ -398,30 +436,37 @@ def read_csv_preview(path: Path, max_rows: int = 50) -> tuple[list[str], list[li
 def read_csv_page(
     path: Path, max_rows: int, offset: int | None,
     preceding: deque[tuple[int, list[list[str]]]] | None = None,
+    indexes: dict[str, CsvRowIndex] | None = None,
 ) -> tuple[list[str], list[list[str]], int]:
     """Offset counts data records, excluding the header. None seeks the last page."""
+    def read(stream: TextIOWrapper, codec: str, *, transcode: bool = False):
+        index = indexes.setdefault(codec, CsvRowIndex()) if indexes is not None else None
+        # TextIOWrapper.__next__ disables tell(). readline keeps the decoder
+        # state available at each complete csv.reader record, even across CR/LF.
+        lines = iter(stream.readline, "") if index else stream
+        decoded = (line.encode("latin-1").decode(codec) for line in lines) if transcode else lines
+        return _csv_rows(decoded, max_rows, offset, preceding if codec != "gb18030" else None,
+                         stream=stream, index=index)
+
     with path.open("rb") as raw:
         encoding = _bom_encoding(raw.peek(4)[:4])
         if encoding:
             with TextIOWrapper(raw, encoding=encoding, newline="") as stream:
-                return _csv_rows(stream, max_rows, offset, preceding)
+                return read(stream, encoding)
 
         # Latin-1 maps bytes one-to-one. Split only at CR/LF and decode the
         # physical lines that csv.reader actually requests, including quoted
         # multiline fields. Bytes beyond the preview cannot change its encoding.
         with TextIOWrapper(raw, encoding="latin-1", newline="") as lines:
-            def decoded(codec: str) -> Iterable[str]:
-                return (line.encode("latin-1").decode(codec) for line in lines)
-
             try:
-                return _csv_rows(decoded("utf-8"), max_rows, offset, preceding)
+                return read(lines, "utf-8", transcode=True)
             except UnicodeDecodeError:
                 # An earlier page without a BOM can be valid UTF-8 even if a
                 # later record forces GB18030. Never reuse a speculative decode.
                 if preceding is not None:
                     preceding.clear()
                 lines.seek(0)
-                return _csv_rows(decoded("gb18030"), max_rows, offset)
+                return read(lines, "gb18030", transcode=True)
 
 
 def read_text_preview(path: Path, max_bytes: int) -> tuple[str, bool]:

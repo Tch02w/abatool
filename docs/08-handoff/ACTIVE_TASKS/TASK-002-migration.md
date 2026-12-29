@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## CSV 深页定位
+
+2026-12-30，F021。原来从末页退过相邻三页后，每个未缓存页都要重新解析长 CSV 的前缀。现在按[逻辑记录保存文本位置](../../03-features/POSTPROCESSING.md#预览长表的首末页f021)，保留文件访问、版本复核和页面错误处理。测试由 `tests/control_plane/test_result_preview_cache.py` 覆盖读取字节量、多种编码、字段内换行、极深空页、重新选择和并发读取。
+
+项目解释器以 G 盘 `GPTWork/csv-nav-1230` 为临时根目录。`base-tests/result.xml` 的 54 项结果预览与客户端测试通过。补充新用例后，`deep-case/result.xml` 的 22 项通过，包含同一张 1,100,034 条记录表的并发读取。下一步对照旧版 cc4e485 与新包的 HTTP 响应及原生翻页。
+
 ## 轮询回归与接续点
 
 2026-12-30，F004、F005、F010。主套件从 cc4e485 启动，项目解释器运行 `-m pytest tests --ignore=tests/common/test_workbench_check.py --ignore=tests/submitter/test_native_window_startup.py --tb=short --durations=18 -q`。临时目录、输出及 basetemp 均在 G 盘项目 GPTWork。两组单列的 Windows 测试在修正安装验收器后另跑。[分项结果及 XML 路径](../../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。

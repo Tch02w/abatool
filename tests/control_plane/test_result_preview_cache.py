@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -96,6 +97,103 @@ def test_late_gb_fallback_does_not_replace_a_utf8_compatible_prefix(tmp_path):
     cache = TablePreviewCache()
     results.preview_result(query | {"lastPage": True}, cache=cache)
     assert results.preview_result(query | {"rowOffset": 2}, cache=cache) == results.preview_result(query | {"rowOffset": 2})
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32", "gb18030", "utf-16-be", "utf-32-be"])
+def test_uncached_deep_page_seeks_to_a_logical_record(tmp_path, encoding, monkeypatch):
+    path = data_csv(tmp_path / "长表.csv", 5017, encoding)
+    if encoding.endswith("-be"):
+        path.write_bytes("\ufeff".encode(encoding) + path.read_bytes())
+    cache = TablePreviewCache()
+    query = request(path, 12)
+    query["fileRevision"] = results.preview_result(query, cache=cache)["fileRevision"]
+    tail = results.preview_result(query | {"lastPage": True}, cache=cache)
+    assert tail["rows"][-1][0] == "5016"
+    # A different page size bypasses the page cache. Each data record spans
+    # two physical lines. A byte count detects a silent full scan.
+    target = query | {"maxRows": 17, "rowOffset": 17 * 281}
+    reference = results.preview_result(target)
+    original = Path.open
+    reads = []
+
+    class CountingReader(io.BufferedReader):
+        def read1(self, *args):
+            data = super().read1(*args)
+            reads.append(len(data))
+            return data
+
+    def counted(item, *args, **kwargs):
+        if item == path:
+            return CountingReader(original(item, "rb", buffering=0))
+        return original(item, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counted)
+    assert results.preview_result(target, cache=cache) == reference
+    assert 0 < sum(reads) < path.stat().st_size // 3
+    assert reference["rows"][0] == ["4777", '工况 "4777"\r\n力，4777']
+
+
+def test_deep_csv_mixed_decoders_forward_seek_and_end_of_file(tmp_path):
+    path = tmp_path / "无标记.csv"
+    # Both decoders accept the prefix but produce different Chinese text.
+    path.write_bytes("a\r\n".encode() + "中文\r\n".encode() * 1600 + "中文\r\n".encode("gb18030") * 1600)
+    cache = TablePreviewCache()
+    query = request(path, 16)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    for opts in ({"rowOffset": 1088}, {"lastPage": True}, {"rowOffset": 1216},
+                 {"rowOffset": 1584}, {"rowOffset": 1600}, {"rowOffset": 2272}, {"rowOffset": 3168}):
+        assert results.preview_result(query | opts, cache=cache) == results.preview_result(query | opts)
+    for start in (3200, 1 << 40):
+        with pytest.raises(results.ApiProblem) as error:
+            results.preview_result(query | {"rowOffset": start}, cache=cache)
+        assert error.value.code == "RESULT_PAGE_UNAVAILABLE"
+
+
+def test_csv_index_thins_and_deep_readers_share_only_complete_records(tmp_path):
+    path = tmp_path / "long.csv"
+    count = 1_100_032
+    path.write_bytes(b"id\r" + b"\r" * count + b'"a\r\nb"\rfinal')
+    cache = TablePreviewCache(max_pages=1)
+    query = request(path, 64)
+    revision = results.preview_result(query)["fileRevision"]
+    query["fileRevision"] = revision
+    tail = results.preview_result(query | {"lastPage": True}, cache=cache)
+    assert tail["rows"][-2:] == [["a\r\nb"], ["final"]]
+    index = cache.csv_indexes(revision)[1]["utf-8"]
+    assert index.interval > 512 and 0 < len(index.marks) <= 1024
+    index.marks.clear()
+    assert cache.csv_indexes(revision)[1]["utf-8"].marks
+
+    def check(start):
+        result = results.preview_result(query | {"rowOffset": start}, cache=cache)
+        assert result["rowOffset"] == start
+        assert result["rows"] == ([[]] * 64 if start < count else tail["rows"])
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(check, range(count - 64 * 32, count + 1, 64)))
+
+
+def test_csv_reselection_discards_inflight_offsets_and_pages(tmp_path, monkeypatch):
+    path = data_csv(tmp_path / "曲线.csv", 3000)
+    cache = TablePreviewCache()
+    query = request(path, 12)
+    monkeypatch.setattr(results, "_preview_revision", lambda *args: "same-revision")
+    target = query | {"fileRevision": "same-revision", "lastPage": True}
+    original = results.read_csv_page
+
+    def reselect(*args, **kwargs):
+        response = original(*args, **kwargs)
+        path.write_text("编号\n" + "".join(f"{i}\n" for i in range(4000)), encoding="utf-8-sig")
+        with monkeypatch.context() as current:
+            current.setattr(results, "read_csv_page", original)
+            results.preview_result(query, cache=cache)
+        return response
+
+    with monkeypatch.context() as patch:
+        patch.setattr(results, "read_csv_page", reselect)
+        results.preview_result(target, cache=cache)
+    assert not cache.csv_indexes("same-revision")[1]
+    assert results.preview_result(target, cache=cache)["rows"][-1] == ["3999"]
 
 
 def test_xlsx_sheets_and_page_sizes_do_not_share_rows(tmp_path, monkeypatch):

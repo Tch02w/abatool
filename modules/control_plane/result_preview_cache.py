@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import threading
 from collections import OrderedDict
+from dataclasses import replace
 from typing import Any
+
+from modules.postprocessor.result_catalog import CsvRowIndex
 
 
 class TablePreviewCache:
@@ -17,14 +20,38 @@ class TablePreviewCache:
         self._max_pages = max_pages
         self._max_bytes = max_bytes
         self._bytes = 0
+        self._csv: OrderedDict[str, dict[str, CsvRowIndex]] = OrderedDict()
+        self._selection = 0
 
     def forget(self, revision: str) -> None:
         # A fresh selection is an explicit re-read, even on file systems where
         # a replacement might preserve size and all available timestamps.
         with self._lock:
+            self._selection += 1
+            self._csv.pop(revision, None)
             for key in list(self._pages):
                 if key[0] == revision:
                     self._bytes -= len(self._pages.pop(key)[0])
+
+    def csv_indexes(self, revision: str) -> tuple[int, dict[str, CsvRowIndex]]:
+        """Give the reader its own working copies. Never hold a lock during file I/O."""
+        with self._lock:
+            indexes = self._csv.get(revision, {})
+            return self._selection, {k: replace(v, marks=v.marks.copy()) for k, v in indexes.items()}
+
+    def remember_csv(self, revision: str, selection: int, indexes: dict[str, CsvRowIndex]) -> None:
+        with self._lock:
+            if selection != self._selection:
+                return
+            for codec, index in indexes.items():
+                if not index.marks:
+                    continue
+                stored = self._csv.setdefault(revision, {})
+                self._csv.move_to_end(revision)
+                if codec not in stored or index.marks[-1][0] > stored[codec].marks[-1][0]:
+                    stored[codec] = replace(index, marks=index.marks.copy())
+            while len(self._csv) > 4:
+                self._csv.popitem(last=False)
 
     def get(self, revision: str, worksheet: str | None, size: int, offset: int | None) -> dict[str, Any] | None:
         with self._lock:
@@ -41,7 +68,7 @@ class TablePreviewCache:
             raw, _ = self._pages[key]
         return json.loads(raw)
 
-    def put(self, worksheet: str | None, page: dict[str, Any]) -> None:
+    def put(self, worksheet: str | None, page: dict[str, Any], *, selection: int | None = None) -> None:
         # Opening a file or switching sheets always reads the bounded first page.
         if not page["rowOffset"]:
             return
@@ -56,6 +83,8 @@ class TablePreviewCache:
             return
         key = (page["fileRevision"], worksheet, page["pageSize"], page["rowOffset"])
         with self._lock:
+            if selection is not None and selection != self._selection:
+                return
             old = self._pages.pop(key, None)
             if old:
                 self._bytes -= len(old[0])

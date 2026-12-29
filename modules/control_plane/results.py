@@ -773,6 +773,7 @@ def preview_result(
             limit = max_rows if offset is None else max_rows + 1
             previous = []
             collect = cache is not None and offset is None
+            selection = indexes = None
             if suffix == ".xlsx":
                 books = [] if collect else None
                 book = read_workbook_preview(path, limit, worksheet, row_offset=offset, preceding=books)
@@ -781,7 +782,9 @@ def preview_result(
                     previous = [(item.row_offset, item.headers, item.rows) for item in books]
             else:
                 records = deque(maxlen=3) if collect else None
-                headers, rows, start = read_csv_page(path, limit, offset, records)
+                if cache is not None and offset != 0:
+                    selection, indexes = cache.csv_indexes(revision)
+                headers, rows, start = read_csv_page(path, limit, offset, records, indexes)
                 if records:
                     previous = [(number, headers, page) for number, page in records]
             if _preview_revision(path, path.stat()) != revision:
@@ -796,9 +799,12 @@ def preview_result(
             if suffix == ".xlsx":
                 table.update(worksheets=book.worksheets, selectedWorksheet=book.selected)
             if cache is not None:
+                if indexes is not None:
+                    cache.remember_csv(revision, selection, indexes)
                 for number, names, data in previous:
-                    cache.put(worksheet, table | {"headers": names, "rows": data, "rowOffset": number, "truncated": True})
-                cache.put(worksheet, table)
+                    page = table | {"headers": names, "rows": data, "rowOffset": number, "truncated": True}
+                    cache.put(worksheet, page, selection=selection)
+                cache.put(worksheet, table, selection=selection)
             return base | table
         if suffix in TEXT_SUFFIXES:
             text, truncated = read_text_preview(path, MAX_TEXT_PREVIEW_BYTES)

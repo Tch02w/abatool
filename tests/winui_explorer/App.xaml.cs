@@ -41,6 +41,7 @@ public sealed partial class TestApp : Application
             _root.Loaded += (_, _) => loaded.TrySetResult();
             _window.Activate();
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await CheckResultCellsAsync();
             await CheckInfoBarLayoutAsync();
             await CheckFeedbackHostAsync();
             await CheckHeaderAlignmentAsync();

@@ -33,6 +33,8 @@
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/JobDraftContracts.cs" Link="JobDraftContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/QueueListUpdates.cs" Link="QueueListUpdates.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/QueueTableRow.cs" Link="Controls/QueueTableRow.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ResultTableCells.cs" Link="Controls/ResultTableCells.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultTablePreview.cs" Link="Services/ResultTablePreview.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/OdbParameterComparisonEditor.cs" Link="Controls/OdbParameterComparisonEditor.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchNumberBox.cs" Link="Controls/WorkbenchNumberBox.cs" />
     <Page Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchNumberBoxResources.xaml" Link="Controls/WorkbenchNumberBoxResources.xaml" />

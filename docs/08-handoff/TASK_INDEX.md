@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 CSV 深页定位](ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)已完成首版实窗与首次读取优化测试，待修订版复核。
+2026-12-30 [TASK-002 CSV 深页定位](ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)已完成后台对照与原生表格控件测试，待成品复核。
 
 2026-12-30 [TASK-002 轮询回归与接续点](ACTIVE_TASKS/TASK-002-migration.md#轮询回归与接续点)完成主套件、Windows 专项和失败用例复测。[分项记录](../06-testing/VALIDATION.md#2026-12-30-迁移回归与轮询复测)。
 

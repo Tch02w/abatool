@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 b96d9ce
+
+由[目录版](RELEASE.md#开发机候选包-b96d9ce)生成未签名候选安装程序 `GPTWork/installer-win-x64-a50ec69b9914/AbaqusTools-0.1.0-win-x64-setup.exe`，127,389,444 字节，SHA-256 为 `3e8bc8d3db4f4854284a5f05944bb35ce2f82beaebab159d21091ac65f96fc30`。未安装或发布正式标识。
+
+2026-12-30 使用 `packaging/verify_installer.py --check-desktop` 验证独立标识从 cc4e485 到 b96d9ce。输入为 `GPTWork/installer-win-x64-9c98d55bb425` 和 `GPTWork/installer-win-x64-11952b06b6de` 的构建报告及测试宿主。目录、链接、安装、运行中保护、升级、后台、八页、卸载、数据保留九项通过。实测加载随包 CoreCLR、WinUI、Python 和 27 个 Python 扩展。升级前 2 份和卸载前 15 份数据摘要一致，未强制结束进程，未残留自有进程或测试注册。见 `GPTWork/installer-lifecycle-4bc34935fc29/verification.json`。
+
 ## 开发机候选包 cc4e485
 
 由[目录版](RELEASE.md#开发机候选包-cc4e485)生成未签名候选包 `GPTWork/installer-win-x64-c9211cfcfc70/AbaqusTools-0.1.0-win-x64-setup.exe`，127,381,046 字节，SHA-256 为 `113ab7970a3a367a4deb7ac3610ebc845fd3017915dad368682c4c41df63dcb0`。正式标识未安装、未发布。

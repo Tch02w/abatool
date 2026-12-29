@@ -8,7 +8,11 @@
 
 首版 48aa7cf 与 cc4e485 对照时，未缓存页请求中位耗时从 288.22 降至 4.09 毫秒，首次末页从 296.47 增至 345.99 毫秒，见 `compare.json`。首版实窗在 `native-e988ea00/verified.json` 完成 96 次连续翻页和文件变更恢复。为降低首次扫描成本，普通短行延后拆列，增加 16 项边界和长字段测试。`plain-check/result.xml` 共 220 项通过。
 
-修订版 8fb3527 用两版共 456 个请求核对，见 `final-compare.json`。自动化在 `native-c7c1d14b` 前翻第 36 页，读取新摘要后没有立即取得第 499560 行的单元格，`failure-tree.txt` 随后显示 ID 为 0499560，RF3 为 499560，进程已正常退出。现改为先更新单元格再发布摘要，同一布局复用实际控件。原生 `Explorer.Tests` 离屏窗口 173 项检查通过，包括新增的 9 项，见 `explorer/verification.json`。下一步保留原抽查条件重新验证 96 次翻页和独立标识升级。
+修订版 8fb3527 用两版共 456 个请求核对，见 `final-compare.json`。自动化在 `native-c7c1d14b` 前翻第 36 页，读取新摘要后没有立即取得第 499560 行的单元格，`failure-tree.txt` 随后显示 ID 为 0499560，RF3 为 499560，进程已正常退出。现改为先更新单元格再发布摘要，同一布局复用实际控件。原生 `Explorer.Tests` 离屏窗口 173 项检查通过，包括新增的 9 项，见 `explorer/verification.json`。
+
+b96d9ce 的 Release 构建无警告、无错误，`native-source/result.xml` 的 220 项和 `legacy/result.xml` 的 57 项通过。前者覆盖控制面、客户端、分页、WinUI 约定和导航，后者补测 PySide 浏览、结果索引及发布清单。通过[长表对照](../../06-testing/VALIDATION.md#b96d9ce-长表预览)和[独立标识安装升级](../../05-development/INSTALLATION.md#开发机候选包-b96d9ce)九项检查。原生目录包 `native-3125cc42` 和静置对照 `native-99f3ae2f` 的 `verified.json` 均通过，窗口、后台和运行描述已退出或清除。
+
+接续点。`native-3125cc42/samples.json` 中自动点击 96 次后前台句柄增加 158，静置 220 秒未复现。`probe/AbaqusTools.WinUI/Pages/PageProbe.cs` 是隔离源码副本中的测试入口，没有编入候选包。以项目解释器运行 `probe.py` 后，`native-666a0125/measure.csv` 记录了 113 次采样，无 UI 自动化客户端的 768 次完整翻页未复现持续增长，窗口、后台均已退出。十个过程脚本按摘要归档到 `GPTWork/Temp/csv-nav-1230-tools`，如需复跑，按其中 `test-tools.json` 核对并复制回原测试目录。下一项用相同构建和间隔对比人工翻页、自动点击及仅查询 UI 元素，观察停止操作后是否回落。另需继续[现场验收](../../06-testing/COMPLETION_AUDIT.md)。
 
 ## 轮询回归与接续点
 

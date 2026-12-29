@@ -2,7 +2,7 @@
 
 ## 损伤积分点读取
 
-[自动选帧](../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录)通过[三份工程模型逐帧对照](../06-testing/VALIDATION.md#混凝土损伤积分点读取对照)和已知损伤场验收。GJB-10 五轮预扫中位耗时减少 24.8%。[97df377 按变量追加图像](../06-testing/VALIDATION.md#97df377-按变量追加图像)及[开发机升级九项](../05-development/INSTALLATION.md#开发机候选包-97df377)通过。[续接记录](ACTIVE_TASKS/TASK-002-migration.md#混凝土损伤积分点读取)列出应用复测和现场缺口。
+[自动选帧](../03-features/POSTPROCESSING.md#损伤预扫描与选帧记录)通过[三份工程模型逐帧对照](../06-testing/VALIDATION.md#混凝土损伤积分点读取对照)和[已知损伤场完整及部分集合验收](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)。GJB-10 五轮预扫中位耗时减少 24.8%。[97df377 按变量追加图像](../06-testing/VALIDATION.md#97df377-按变量追加图像)及[开发机升级九项](../05-development/INSTALLATION.md#开发机候选包-97df377)通过。[续接记录](ACTIVE_TASKS/TASK-002-migration.md#混凝土损伤积分点读取)列出应用复测和现场缺口。
 
 ## 保留数据与取消绘图
 

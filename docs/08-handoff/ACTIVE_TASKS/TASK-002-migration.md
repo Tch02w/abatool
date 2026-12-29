@@ -13,7 +13,9 @@
 
 [目录版验收](../../06-testing/VALIDATION.md#97df377-按变量追加图像)已通过。项目解释器以 `-B -X utf8` 依次运行 `cold.py` 和 `choice.py`，第一轮在 G 盘测试区新建隔离副本，第二轮使用该副本。回执位于 `GPTWork/scan-timing-1230` 的 `native-new-7043fb05`、`native-ui-1eea814d`，参见各自的 `verified.json`、`ui.log`、`resource-rows.json` 和各批次的 `*-child.json`。数值核对在 `output-check.json`、`mix-check.json`，逐帧比对见 `image-check.json`。[安装升级记录](../../05-development/INSTALLATION.md#开发机候选包-97df377)对应 `lifecycle.log`。两次前后台均关闭，未残留运行描述。十个过程脚本按摘要归档至 `GPTWork/Temp/scan-timing-1230-tools`，按 `test-tools.json` 还原时使用新测试目录，避免覆盖已有回执。
 
-现场仍缺少无开发环境的独立 Windows、跨显示器缩放和真实网络中断等记录。后续性能复验可选取混凝土集合只覆盖部分损伤单元的已授权工程副本，核对回退时的逐帧结果和耗时。本次该分支由模拟测试覆盖，不能据此报告该类模型提速。未动原始 ODB，未发布安装器。
+2026-12-30 补验部分集合。运行[已知场命令](../../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)，`GPTWork/scan-timing-1230/partial-field.log` 和 `GPTWork/damage-ring-w2odncc2/verified.json` 已核对。五帧覆盖率、选帧、跨步缺场、静图定标、追加全程范围与源文件摘要全部通过。进程已退出。只扩展了测试脚本，97df377 的应用构建不变。
+
+现场仍缺少无开发环境的独立 Windows、跨显示器缩放和真实网络中断等记录。后续性能复验可选取混凝土集合只覆盖部分损伤单元的已授权工程副本，核对回退时的逐帧结果和耗时。人工场样例没有测量工程模型的回退耗时。未动原始 ODB，未发布安装器。
 
 ## 输出选择与长表对照
 

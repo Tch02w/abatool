@@ -38,6 +38,32 @@ def create_run(repo):
     return folder
 
 
+def verify_partial_damage(folder, config, command):
+    """Excluding four damaged sectors must suppress the early fracture candidate."""
+    from modules.postprocessor.legends import choose_sequences
+    from modules.postprocessor.process_runner import scan_field_ranges
+
+    field = "PILE_CON_DAMAGET"
+    request = dict(config, pile_concrete_set="PARTIAL", scan_fields=[field],
+                   output_selection={"data": [field], "staticFields": [], "animationFields": []})
+    request.pop("static_ranges_v1", None)
+    job = folder / "partial-damage.json"
+    job.write_text(json.dumps(request), encoding="utf-8")
+    scan = scan_field_ranges(command, job, folder / "partial-damage-reply.json", print)
+    assert not scan["unavailable_fields"]
+    counts = [0, 29, 29, 31, 32]
+    for row, count in zip(scan["frame_catalog"], counts, strict=True):
+        assert math.isclose(row["MaxDAMAGET"], 0.97 if count else 0.1, rel_tol=1e-5)
+        assert math.isclose(row["DamageAngularCoverage"], count / 36)
+        assert row["FractureCandidate"] is False
+    assert scan["auto_detection"]["evaluated_frames"] == len(counts)
+    assert scan["auto_detection"]["first_observed_candidate_sequence_index"] is None
+    assert scan["auto_detection"]["prefracture_sequence_index"] is None
+    selected = choose_sequences(scan, "auto")
+    assert selected == [4]
+    return {"selected": selected, "sectors": counts}
+
+
 def verify_missing_stress(folder, config, command, prior):
     """Check a view-only scan against raw field names and known values."""
     from modules.postprocessor.abaqus_scripts.selected_values import TIME
@@ -215,8 +241,10 @@ def verify(folder, files, command):
             "limits": config["legend_ranges"][field],
         }
         if name == "early":
+            initial = json.loads((entry.parent / "job_config.json").read_bytes())
+            report[name]["partial_damage"] = verify_partial_damage(folder, initial, command)
             report[name]["missing_stress"] = verify_missing_stress(
-                folder, json.loads((entry.parent / "job_config.json").read_bytes()), command, scan
+                folder, initial, command, scan
             )
     assert set(report) == {"early", "late"}
     return report

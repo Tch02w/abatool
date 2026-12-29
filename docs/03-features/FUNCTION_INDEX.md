@@ -74,7 +74,7 @@ F017、F020、F022 [补读普通场时复用时间轴](POSTPROCESSING.md#补读�
 
 F017、F020 [帧目录核对](POSTPROCESSING.md#逐帧读取与重试)由 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `timeline` 和 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `view_confirms_fields`、`scan_open_odb` 处理。回归定位在 `tests/postprocessor/test_unreinforced_prescan.py`、`tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_output_selection.py`。
 
-F017、F020 [断裂前帧和静图色标实测](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)使用 `tests/abaqus/create_damage_fixture.py` 和 `tests/abaqus/verify_damage_fixture.py`。其中 `verify_missing_stress` 另查跨步应力缺场。生产逻辑见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `ring_coverage`、`scan_open_odb` 及下项选帧说明。
+F017、F020 [断裂前帧和静图色标实测](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)使用 `tests/abaqus/create_damage_fixture.py` 和 `tests/abaqus/verify_damage_fixture.py`。其中 `verify_partial_damage` 验证集合只覆盖部分损伤单元时的覆盖率和自动选帧，`verify_missing_stress` 另查跨步应力缺场。生产逻辑见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `ring_coverage`、`scan_open_odb` 及下项选帧说明。
 
 F017、F020、F022、F030 [静图变量的选帧预扫描](POSTPROCESSING.md#静图变量的选帧预扫描)在 `modules/postprocessor/cache.py` 的 `_static_range_plan` 和 `prescan_config_snapshot`。手动表达式及自动选帧由 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `parse_sequence_expression`、`choose_sequences`、`static_sequences` 统一处理，`modules/postprocessor/legends.py` 保留原导入路径。范围读取见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb`。按帧复用见 `modules/postprocessor/prescan_reuse.py` 的 `_still_portions`、`_reuse` 和 `_merge`，静图复用见 `modules/postprocessor/render_reuse.py`。回归见 `tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_prescan_reuse.py`、`tests/postprocessor/test_render_reuse.py`。
 

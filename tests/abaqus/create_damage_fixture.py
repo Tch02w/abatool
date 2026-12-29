@@ -70,6 +70,11 @@ def mesh(odb):
         assembly.ElementSetFromElementLabels(
             name=name, elementLabels=(("RING-1", labels),)
         )
+    # Drop the first four sectors only at the lower depth. The field still
+    # contains all 72 values, including those outside this concrete set.
+    assembly.ElementSetFromElementLabels(
+        name="PARTIAL", elementLabels=(("RING-1", labels[4:]),)
+    )
     assembly.NodeSetFromNodeLabels(name="TOP", nodeLabels=(("RING-1", (nodes[-1],)),))
     return instance, nodes, coordinates, labels
 

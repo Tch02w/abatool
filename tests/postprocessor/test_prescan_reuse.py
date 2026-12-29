@@ -436,6 +436,55 @@ def test_different_missing_frames_share_one_supplement_and_publish_full_result(c
     assert "remaining" not in calls[-1]["static_ranges_v1"]
 
 
+@pytest.mark.parametrize("request_kind", ["extra", "more", "disjoint", "animation"])
+def test_only_verified_frame_metadata_reaches_the_cae_supplement(cache, request_kind):
+    seed, invoke, calls, _, source = cache
+    initial = still("0,1")
+    scan = sample(initial)
+    scan["odb_path"] = str(source.path)
+    seed(initial, scan)
+    target = {
+        "extra": still("0,1", [S, U]),
+        "more": still("1,2"),
+        "disjoint": still("0,1", [U]),
+        "animation": job(animated=[S]),
+    }[request_kind]
+    result, hit = invoke(target, worker=limited_sample)
+    assert not hit and len(calls) == 1
+    assert calls[0]["verified_timeline"] == [
+        (i, 1, "Load", i, i, float(i), float(i + 1)) for i in range(3)
+    ]
+    assert "verified_timeline" not in target
+    if request_kind == "animation":
+        assert all(S in row["ranges"] for row in result["frame_catalog"])
+    if request_kind == "disjoint":
+        assert not any(S in row["ranges"] for row in result["frame_catalog"])
+    assert invoke(target)[1] and len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["path", "damage", "compression", "loads", "force", "digest"]
+)
+def test_no_cached_timeline_for_other_sources_or_raw_reads(cache, change):
+    seed, invoke, calls, _, source = cache
+    initial = still("0,1")
+    scan = sample(initial)
+    scan["odb_path"] = str(
+        source.path if change != "path" else source.path.with_name("copy.odb")
+    )
+    directory = seed(initial, scan)
+    if change == "digest":
+        with (directory / "payload.json").open("ab") as stream:
+            stream.write(b" ")
+    request = {
+        "damage": job(animated=[D]),
+        "compression": job(animated=["PILE_CON_DAMAGEC"]),
+        "loads": job(["U1"], [S, U], manual_sequence_expression="0,1"),
+    }.get(change, still("0,1", [S, U]))
+    assert not invoke(request, force=change == "force")[1]
+    assert len(calls) == 1 and "verified_timeline" not in calls[0]
+
+
 def test_auto_reuse_requires_verified_damage_or_explicit_override(cache):
     _, invoke, calls, _, _ = cache
     invoke(still("0,2"), worker=limited_sample)

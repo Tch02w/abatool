@@ -52,6 +52,8 @@ N04、F005 [资源表头与行位置](UI_INTERACTION.md#资源列表横向滚动
 
 F020、F022、F030 [减少出图变量](../repowiki/postprocessor.md#减少出图变量)沿用自选输出入口。[匹配规则](POSTPROCESSING.md#图像复用与-gif-改速)在 `modules/postprocessor/render_reuse.py` 的 `RenderCache._larger_original`、`restore` 和 `_prepare`，筛选配置和清单见 `modules/postprocessor/render_subset.py` 的 `projected_config`、`narrow_output`。回归在 `tests/postprocessor/test_render_reuse.py`，覆盖两类图独立缩减、改速、失配及取消。
 
+F017、F020、F022 [补读普通场时复用时间轴](POSTPROCESSING.md#补读普通场时复用时间轴)的同源检查在 `modules/postprocessor/prescan_reuse.py` 的 `_candidates` 和 `_reuse`。时间轴列 `TIME`、结构核对 `_verified_timeline` 由 `modules/postprocessor/abaqus_scripts/selected_values.py` 定义，`modules/postprocessor/output_selection.py` 使用同一定义。视口和原始场核对在 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb`。测试见 `tests/postprocessor/test_prescan_reuse.py`、`tests/postprocessor/test_output_selection.py`、`tests/postprocessor/test_unreinforced_prescan.py`，跨步实测见 `tests/abaqus/verify_damage_fixture.py` 的 `verify_missing_stress`。
+
 F017、F020 [帧目录核对](POSTPROCESSING.md#逐帧读取与重试)由 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `timeline` 和 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `view_confirms_fields`、`scan_open_odb` 处理。回归定位在 `tests/postprocessor/test_unreinforced_prescan.py`、`tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_output_selection.py`。
 
 F017、F020 [断裂前帧和静图色标实测](../06-testing/VALIDATION.md#已知损伤场的断裂前帧与静图色标)使用 `tests/abaqus/create_damage_fixture.py` 和 `tests/abaqus/verify_damage_fixture.py`。其中 `verify_missing_stress` 另查跨步应力缺场。生产逻辑见 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `ring_coverage`、`scan_open_odb` 及下项选帧说明。

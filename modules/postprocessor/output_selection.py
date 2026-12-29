@@ -9,6 +9,7 @@ import shutil
 from contextlib import closing
 from pathlib import Path
 
+from .abaqus_scripts.selected_values import TIME
 from .render_integrity import FIELD_SETS
 
 UNITS = {"U": "mm", "UR": "rad", "RF": "N", "RM": "Nmm"}
@@ -23,15 +24,6 @@ ENGINEERING = {
     "LOAD_SHARING": ("Load_Sharing", "History_Output/load_resistance_processed.csv"),
 }
 DATA = set(COMPONENTS) | HISTORIES | set(ENGINEERING) | set(FIELD_SETS) | {"FULL"}
-TIME = (
-    "SequenceIndex",
-    "StepIndex",
-    "StepName",
-    "FrameIndex",
-    "IncrementNumber",
-    "StepTime",
-    "TotalTime",
-)
 
 
 def normalize_selection(value):

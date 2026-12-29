@@ -19,6 +19,7 @@ from .output_selection import COMPONENTS, FIELD_SETS, HISTORIES, TIME
 from .source_identity import OdbSourceIdentity, require_odb_identity, source_matches
 
 _DAMAGE = "PILE_CON_DAMAGET"
+_VIEW_FIELDS = FIELD_SETS.keys() - {_DAMAGE, "PILE_CON_DAMAGEC"}
 _SELECTION = {"scan_fields_v1", "load_set", "read_values", "static_ranges_v1"}
 _INVALID_CACHE = (
     ValueError,
@@ -79,7 +80,10 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             if snapshot.get("load_set") == target["load_set"]:
                 available.update(values & COMPONENTS.keys())
             useful = available & wanted
-            if useful:
+            # Even a different output selection can provide a time axis,
+            # but never take that shortcut across renamed or copied files.
+            same_path = meta["odb_path"] == str(source.path)
+            if useful or (same_path and wanted <= _VIEW_FIELDS):
                 candidates.append(
                     (
                         _DAMAGE in useful,
@@ -88,13 +92,14 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                         entry.name,
                         useful,
                         partial,
+                        same_path,
                     )
                 )
         except (OSError, *_INVALID_CACHE):
             continue
-    for _, _, _, key, useful, partial in sorted(candidates, reverse=True):
+    for _, _, _, key, useful, partial, same_path in sorted(candidates, reverse=True):
         check_cancelled()
-        if useful & wanted:
+        if not useful or useful & wanted:
             scan = load_json_cache(
                 root,
                 "prescan",
@@ -105,7 +110,9 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 verify_snapshot=True,
             )
             if scan is not None:
-                yield scan, useful & wanted, partial
+                same_file = same_path and scan.get("odb_path") == str(source.path)
+                if useful or same_file:
+                    yield scan, useful & wanted, partial, same_file
 
 
 def _timeline(scan):
@@ -252,12 +259,16 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     wanted.update(set(snapshot["read_values"]) & (COMPONENTS.keys() | HISTORIES))
     missing = wanted.copy()
     gaps = {}
-    result = timeline = None
+    result = timeline = verified = None
     if not wanted:
         return None, False
-    for cached, names, original in _candidates(
+    for cached, names, original, same_file in _candidates(
         root, source, version, snapshot, key, missing, check_cancelled
     ):
+        # Timeline-only candidates come last. Stop after the first valid one.
+        timeline_only = not names
+        if timeline_only and result is not None:
+            break
         try:
             times = _timeline(cached)
             if result is not None and times != timeline:
@@ -273,7 +284,7 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
                     name in gaps and not gaps[name].intersection(indices)
                 ):
                     names.discard(name)
-            if not names:
+            if not names and not timeline_only:
                 continue
         except _INVALID_CACHE:
             continue
@@ -287,6 +298,10 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
                     dict(zip(TIME, t, strict=True), ranges={}) for t in timeline
                 ],
             }
+        if same_file:
+            verified = times
+        if timeline_only:
+            break
         _merge(result, cached, names, portions=portions, continuing=gaps)
         missing.difference_update(names)
         for name in names:
@@ -313,7 +328,7 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     if other := missing - gaps.keys():
         prefix = f"按变量复用 {reused}，仅补读" if reused else "另需读取"
         log(f"{prefix} {'、'.join(sorted(other))}")
-    extra = run(missing, result["auto_detection"], gaps)
+    extra = run(missing, result["auto_detection"], gaps, verified)
     if _timeline(extra) != timeline:
         raise ValueError("补读帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
     detection = None if _DAMAGE in missing else result["auto_detection"]
@@ -342,7 +357,7 @@ def prepare_prescan(
 
     plan = snapshot.get("static_ranges_v1")
 
-    def run(missing=None, detection=None, gaps=None):
+    def run(missing=None, detection=None, gaps=None, verified=None):
         check_cancelled()
         require_odb_identity(source.path, source)
         request = payload
@@ -363,6 +378,8 @@ def prepare_prescan(
                 request = dict(payload, static_ranges_v1=policy)
         if missing is None:
             return worker(request)
+        if verified and missing <= _VIEW_FIELDS:
+            request = dict(request, verified_timeline=verified)
         # The worker reads only raw channels from data, and CAE fields from scan_fields.
         # A channels-only supplement runs Abaqus Python without starting CAE.
         fields = sorted(missing & FIELD_SETS.keys())

@@ -12,6 +12,16 @@ import sys
 from collections.abc import Iterable
 from typing import Any
 
+TIME = (
+    "SequenceIndex",
+    "StepIndex",
+    "StepName",
+    "FrameIndex",
+    "IncrementNumber",
+    "StepTime",
+    "TotalTime",
+)
+
 
 # The control plane and isolated CAE scanner use the very same frame policy.
 def parse_sequence_expression(text: str, available: Iterable[int]) -> list[int]:
@@ -106,7 +116,34 @@ def _load_components(row, outputs, vectors, region, load_set):
     row["load"] = components
 
 
-def timeline(odb, config, observe=None):
+def _verified_timeline(steps, names, start, end, verified, observe):
+    """Recheck the live step layout, without opening every ODB frame object."""
+    rows = []
+    mismatch = "缓存时间轴与当前分析步或帧号不一致，请勾选“本次强制重扫”重新读取"
+    for step_index in range(start, end + 1):
+        name = names[step_index]
+        count = len(steps[name].frames)
+        for index in range(1 if step_index > start else 0, count):
+            seq = len(rows)
+            if seq >= len(verified):
+                raise ValueError(mismatch)
+            values = verified[seq]
+            if (
+                len(values) != len(TIME)
+                or tuple(values[:4]) != (seq, step_index, name, index)
+                or any(type(values[i]) is not int for i in (0, 1, 3, 4))
+                or not all(math.isfinite(t) for t in values[5:])
+            ):
+                raise ValueError(mismatch)
+            row = dict(zip(TIME, values), ranges={})
+            observe(row, None, None)
+            rows.append(row)
+    if not rows or len(rows) != len(verified):
+        raise ValueError(mismatch)
+    return rows
+
+
+def timeline(odb, config, observe=None, *, verified=None):
     """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
     names = list(steps.keys())
@@ -122,6 +159,8 @@ def timeline(odb, config, observe=None):
             vectors.setdefault(key[:-1], []).append(key)
     if vectors:
         region = odb.rootAssembly.nodeSets[config["load_set"]]
+    elif verified is not None and observe is not None:
+        return _verified_timeline(steps, names, start, end, verified, observe)
     catalog = []
     offset = 0.0
     for step_index, name in enumerate(names[: end + 1]):

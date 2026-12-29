@@ -292,6 +292,13 @@ def scan_open_odb(odb, config, reader, log):
             view_hits += 1
         else:
             if outputs is None:
+                if frame is None:
+                    # A cached timestamp cannot establish field availability.
+                    # Check the actual raw frame whenever the view is inconclusive.
+                    frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
+                    if (float(frame.frameValue) != row["StepTime"]
+                            or int(frame.incrementNumber) != row["IncrementNumber"]):
+                        raise ValueError("原始帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
                 outputs = frame.fieldOutputs
             fields = frozenset(outputs.keys())
             for variable in variables:
@@ -305,7 +312,10 @@ def scan_open_odb(odb, config, reader, log):
             log("帧目录已检查 {} 帧".format(index + 1))
             last_update = now
 
-    catalog = reader.timeline(odb, config, observe)
+    verified = config.get("verified_timeline") if use_view else None
+    if verified is not None:
+        log(f"复用时间轴 · 逐帧核对 {len(verified)} 帧的场输出")
+    catalog = reader.timeline(odb, config, observe, verified=verified)
     total = len(catalog)
     log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
         total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))

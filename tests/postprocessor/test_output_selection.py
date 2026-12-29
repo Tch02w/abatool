@@ -4,7 +4,11 @@ from types import SimpleNamespace as Obj
 import pytest
 from openpyxl import load_workbook
 
-from modules.postprocessor.abaqus_scripts.selected_values import add_history, timeline
+from modules.postprocessor.abaqus_scripts.selected_values import (
+    TIME,
+    add_history,
+    timeline,
+)
 from modules.postprocessor.cache import (
     numeric_config_snapshot,
     numeric_payload_validation_errors,
@@ -180,11 +184,83 @@ def test_read_all_load_components_with_one_frame_repository_access():
     odb = Obj(
         steps={"Step": Obj(frames=[Frame()])}, rootAssembly=Obj(nodeSets={"N": "n"})
     )
-    config = dict(load_set="N", output_selection=plan(COMPONENTS), start_step="Step", end_step="Step")
+    config = dict(
+        load_set="N",
+        output_selection=plan(COMPONENTS),
+        start_step="Step",
+        end_step="Step",
+    )
     observed = []
-    row, = timeline(odb, config, lambda row, frame, outputs: observed.append(set(outputs)))
+    (row,) = timeline(
+        odb,
+        config,
+        lambda row, frame, outputs: observed.append(set(outputs)),
+        verified=[],
+    )
     assert observed == [{"U", "UR", "RF", "RM"}]
     assert reads == [1] and set(row["load"]) == set(COMPONENTS)
+
+
+def test_verified_timeline_observes_every_kept_frame_without_opening_raw_frames():
+    class Frames:
+        def __init__(self, count):
+            self.count = count
+
+        def __len__(self):
+            return self.count
+
+        def __getitem__(self, i):
+            raise AssertionError("unexpected ODB frame lookup")
+
+    steps = {
+        k: Obj(frames=Frames(n))
+        for k, n in [
+            ("Gravity", 4),
+            ("First", 2),
+            ("Empty", 0),
+            ("Single", 1),
+            ("Last", 3),
+        ]
+    }
+    axis = [
+        [0, 1, "First", 0, 0, 0.0, 2.0],
+        [1, 1, "First", 1, 5, 1.0, 3.0],
+        [2, 4, "Last", 1, 1, 0.25, 3.5],
+        [3, 4, "Last", 2, 9, 1.25, 4.5],
+    ]
+    cfg = {"start_step": "First", "end_step": "Last"}
+    seen = []
+
+    def observe(row, frame, outputs):
+        assert frame is outputs is None
+        seen.append(row["SequenceIndex"])
+
+    rows = timeline(Obj(steps=steps), cfg, observe, verified=axis)
+    assert [[row[k] for k in TIME] for row in rows] == axis
+    assert seen == [0, 1, 2, 3]
+    assert all(row["ranges"] == {} for row in rows)
+    steps["Last"].frames.count = 4
+    with pytest.raises(ValueError, match="缓存时间轴"):
+        timeline(Obj(steps=steps), cfg, observe, verified=axis)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        [],
+        [[0, 0, "Other", 0, 0, 0, 0]],
+        [[0, 0, "Step", 1, 0, 0, 0]],
+        [[0, 1, "Step", 0, 0, 0, 0]],
+        [[0, 0, "Step", 0, 0, float("nan"), 0]],
+        [[0, 0, "Step", 0, 0, 0, 0]] * 2,
+        [[False, 0, "Step", 0, 0, 0, 0]],
+    ],
+)
+def test_verified_timeline_rejects_incompatible_or_invalid_axes(invalid):
+    odb = Obj(steps={"Step": Obj(frames=[None])})
+    config = {"start_step": "Step", "end_step": "Step"}
+    with pytest.raises(ValueError, match="缓存时间轴"):
+        timeline(odb, config, lambda *_: None, verified=invalid)
 
 
 def test_selected_asset_contains_only_requested_values(tmp_path):

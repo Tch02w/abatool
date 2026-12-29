@@ -38,8 +38,9 @@ def create_run(repo):
     return folder
 
 
-def verify_missing_stress(folder, config, command):
+def verify_missing_stress(folder, config, command, prior):
     """Check a view-only scan against raw field names and known values."""
+    from modules.postprocessor.abaqus_scripts.selected_values import TIME
     from modules.postprocessor.process_runner import scan_field_ranges
 
     field = "PILE_CON_S_MISES"
@@ -58,6 +59,15 @@ def verify_missing_stress(folder, config, command):
         else:
             for limit in ("min", "max"):
                 assert math.isclose(row["ranges"][field][limit], value, rel_tol=1e-5)
+    # Use the independently scanned damage/loads axis across both steps.
+    # The view must not silently turn an absent S into the previous value.
+    config["verified_timeline"] = [
+        [row[k] for k in TIME] for row in prior["frame_catalog"]
+    ]
+    repeat = folder / "missing-stress-with-axis.json"
+    repeat.write_text(json.dumps(config), encoding="utf-8")
+    replay = scan_field_ranges(command, repeat, folder / "stress-with-axis.json", print)
+    assert replay == scan
     return scan["unavailable_fields"]
 
 
@@ -101,12 +111,22 @@ def verify(folder, files, command):
     result = execute_postprocess_plan(plan, log=lambda line: print(line, flush=True))
     assert len(result["outputs"]) == 2
     prescan = batch_temp_dir(plan.batch_id + "_01") / "prescan"
+    # Work directories are numbered and need not follow publication order.
+    scans = {}
+    for entry in prescan.glob("*/frame_catalog_and_ranges.json"):
+        scan = json.loads(entry.read_bytes())
+        path = Path(scan["odb_path"]).resolve(strict=True)
+        assert path in jobs and path not in scans
+        scans[path] = (entry, scan)
+    assert scans.keys() == jobs.keys()
     report = {}
     for value in result["outputs"]:
         output = Path(value)
         name = output.name
-        (entry,) = prescan.glob("*_" + name + "/frame_catalog_and_ranges.json")
-        scan = json.loads(entry.read_bytes())
+        config = json.loads((output / "job_config.json").read_bytes())
+        source = Path(config["odb_path"]).resolve(strict=True)
+        assert name == source.stem
+        entry, scan = scans[source]
         auto = scan["auto_detection"]
         index, count = {
             "late": (2, [0, 12, 32, 33, 36]),
@@ -123,7 +143,6 @@ def verify(folder, files, command):
             assert math.isclose(row["DamageAngularCoverage"], sectors / 36)
             assert row["FractureCandidate"] == (sectors >= 33)
             assert (field in row["ranges"]) == (row["SequenceIndex"] in expected)
-        config = json.loads((output / "job_config.json").read_bytes())
         assert config["selected_sequence_indices"] == expected
         assert config["legend_ranges"][field]["observed_max"] == 31
         metadata = json.loads((output / "metadata.json").read_bytes())
@@ -147,7 +166,7 @@ def verify(folder, files, command):
         }
         if name == "early":
             report[name]["missing_stress"] = verify_missing_stress(
-                folder, json.loads((entry.parent / "job_config.json").read_bytes()), command
+                folder, json.loads((entry.parent / "job_config.json").read_bytes()), command, scan
             )
     assert set(report) == {"early", "late"}
     return report

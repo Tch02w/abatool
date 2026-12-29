@@ -119,6 +119,21 @@ def test_worker_loads_scanner_and_reader_from_its_own_directory(monkeypatch, tmp
         runpy.run_path(str(path))
     assert closed == [1] * 5
 
+    cfg.update(start_step="Load", verified_timeline=[[0, 0, "Load", 0, 0, 0, 0]])
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    display.fieldFrame = (0, 0)
+    runpy.run_path(str(path))
+    assert json.loads(output.read_bytes()) == result and len(reads) == 3
+    # Inconclusive viewport: verify raw time, then inspect the actual field.
+    display.fieldFrame = (0, 1)
+    runpy.run_path(str(path))
+    assert json.loads(output.read_bytes()) == result and len(reads) == 4
+    cfg["verified_timeline"][0][4] = 10
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="原始帧与缓存时间轴不一致"):
+        runpy.run_path(str(path))
+    assert closed == [1] * 8
+
 
 def test_reinforcement_mode_changes_both_cache_identities():
     from modules.postprocessor.cache import (

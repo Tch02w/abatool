@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 补读普通场复用时间轴
+
+F017、F020、F022。控制面只对同路径、同源身份的有效预扫描提供时间轴。工作进程核对步和序号，逐帧查视口，未确认的帧回查原始仓库。时间轴列由 `selected_values.py` 统一定义。详见[功能边界](../../03-features/POSTPROCESSING.md#补读普通场时复用时间轴)和[分段实测](../../06-testing/VALIDATION.md#分离时间轴和场输出的开销)。
+
+### 时间轴开发验证
+
+`GPTWork/timeline-1229` 的 `profile.log` 和 `trial.log` 为旧版计时与隔离实验，`candidate` 保存开发版五组对照，`focus` 有 231 项通过。首次执行 `tests/abaqus/verify_damage_fixture.py` 并传入 `--abaqus D:\SIMULIA\Commands\abaqus.bat` 时，脚本按模型名匹配已改为数字编号的工作目录，无法找到扫描结果。原始记录在 `fixture.log` 和 `GPTWork/damage-ring-9jvwdhll`。现通过实际 ODB 路径和成员对应，拒绝重复、缺失或未知成员。复测在 `fixture-fixed.log` 和 `GPTWork/damage-ring-dg3jjnlc/verified.json`，两份样例通过且源文件 SHA-256 不变。以上进程已退出。同版本八次交替计时已退出，记录在 `paired/summary.json`。初次文档测试把命令行参数连同脚本名识别为路径，已将两者分开。下一步核对目录包输出和原生窗口。
+
 ## 按静图实际帧复用范围
 
 F017、F020、F022、F030。原先只有表达式、模式和断裂前帧设置相同的静图才能复用局部范围。用同一模型依次选择 `0-20`、`10-5，10`、`10-30`、`0-30`，最后增加应力动画可复现重复读取。现由控制面核验来源并计算每个静图变量的缺帧清单，扫描进程只在相应帧测量该变量。[用法和一致性检查](../../03-features/POSTPROCESSING.md#静图变量的选帧预扫描) · [实测](../../06-testing/VALIDATION.md#改选静图帧的预扫描对照)

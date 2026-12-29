@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-29 [TASK-002 补读普通场复用时间轴](ACTIVE_TASKS/TASK-002-migration.md#补读普通场复用时间轴)已完成[原始帧读取计时与缺场验证](../06-testing/VALIDATION.md#分离时间轴和场输出的开销)，目录包待验。
+
 2026-12-29 [TASK-002 按静图实际帧复用范围](ACTIVE_TASKS/TASK-002-migration.md#按静图实际帧复用范围)已通过[五组预扫描、前后两版出图及原生自选导出](../06-testing/VALIDATION.md#c4a914a-改选静图和动画)。[组合回归与续接](ACTIVE_TASKS/TASK-002-migration.md#c4a914a-准确续接点)
 
 2026-12-29 [TASK-002 提前核对动画与制作透明帧](ACTIVE_TASKS/TASK-002-migration.md#出图期间校验-gif-和制作透明帧)完成同一批图像的交替对照，另通过[3c15b8a 目录包自选和完整导出](../06-testing/VALIDATION.md#3c15b8a-目录包复验)。[测试与接续](ACTIVE_TASKS/TASK-002-migration.md#3c15b8a-准确续接点)

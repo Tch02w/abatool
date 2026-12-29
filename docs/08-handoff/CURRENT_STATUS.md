@@ -2,7 +2,7 @@
 
 ## 分变量重绘
 
-[分变量重绘](../03-features/POSTPROCESSING.md#跨组复用相同云图)已通过开发机八页、原生操作和[六模型四组自选输出](../06-testing/VALIDATION.md#c222e9a-六模型分变量重绘实测)。[完整模式](../06-testing/VALIDATION.md#c222e9a-完整模式与磁盘开销)图像一致，但在本次重负载测试中复用更慢。已改为按变量移动逐帧图目录，待验证新版目录包，见[续接点](ACTIVE_TASKS/TASK-002-migration.md#c222e9a-准确续接点)。
+[分变量重绘](../03-features/POSTPROCESSING.md#跨组复用相同云图)已通过开发机[六模型四组自选输出和原生操作](../06-testing/VALIDATION.md#c222e9a-六模型分变量重绘实测)。[11d0a46 目录包](../05-development/RELEASE.md#开发机候选包-11d0a46)通过八页启动和退出。[完整输出复验](../06-testing/VALIDATION.md#11d0a46-完整输出复验)中只重画位移图，复用其余 344 份文件。两组图像逐一相同。参见[准确续接点](ACTIVE_TASKS/TASK-002-migration.md#11d0a46-准确续接点)和[待验范围](../06-testing/COMPLETION_AUDIT.md)。 关联回归 1,078/1,079，参数扫描等待超时，保留原阈值复测该文件 16/16。
 
 ## 跨组复用相同云图
 

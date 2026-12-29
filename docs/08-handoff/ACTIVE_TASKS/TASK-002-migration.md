@@ -1,5 +1,11 @@
 # TASK-002：后续迁移、完善与整理
 
+## 11d0a46 准确续接点
+
+本次只调整逐帧图的准备与移入方式。包内八页和退出检查见 `GPTWork/transfer-1229/pages/run-5998bbc`。沿用 [c222e9a 版实测](#分变量重绘)的 WinUI 界面，未重复全套鼠标和输入操作。GJB-15 V40D [完整输出对照](../../06-testing/VALIDATION.md#11d0a46-完整输出复验)记录在 `GPTWork/field-models-1229/Fast-current`。两轮均已结束。开启、关闭跨组复用分别为 15.956 秒、49.873 秒。同名图像与动画的 387 组 SHA-256 全部一致。复查 `GPTWork/field-cache-1229/verified-fast.json`、`verified-full.json`、`field-verified.json`、`tables-verified.json` 和 `GPTWork/native-fields-1229/native-proof.json` 可区分三组验收及原生交互。已将 24 份本轮临时脚本核验转存到 `GPTWork/Temp/field-cache-1229-tools`，清单为 `test-tools.json`。未移动用户模型，未启动求解。
+
+11d0a46 合并回归共 1,079 项，1,078 项通过。唯一失败项为 `tests/control_plane/test_postprocess_scan_changes.py` 中的 `test_parameter_scan_is_opt_in_for_plots_and_full_output`。首次 `counts` 请求 17:16:33 创建，5 秒内仍在运行，缓存内容和元数据分别于 17:16:42、17:16:46 写入。同一文件以原参数复测，16 项全部通过，其中该用例 1.91 秒。合并回归中先前的 9 个批次、2 个通知与 2 个分组队列超时用例均通过。没有放宽超时或跳过断言。高负载下响应时间仍需跟踪。 日志和 XML 位于 `GPTWork/field-cache-1229/final-suite` 和 `final-scan`，两次会话都已退出。可用项目解释器和独立的 G 盘临时目录运行 `-m pytest tests/control_plane/test_postprocess_scan_changes.py -q`。下一步在可控的高磁盘负载下分别记录参数扫描等待、工作进程结束和写入缓存的时间，复核取消和失败处理。另见[外部环境待验项](../../06-testing/COMPLETION_AUDIT.md)，保留 PySide6 回滚入口。 文档导航首次检查将文件名和 pytest 用例名连读为路径。已分开标注文件和用例，保留路径校验。 `GPTWork/field-cache-1229/docs-verified` 的 52 项文档检查通过。
+
 ## 分变量重绘
 
 原生分组执行先尝试复用整批，未命中时对照每一个变量的静图和动画。完整模式保留逐帧图，原始任务选择不受临时绘制请求影响。回执会区分本次重绘变量和各原始批次的贡献。原有 186 项关联测试、分变量专项 20 项通过。隔离 G 盘副本 6 份均已通过 SHA-256。
@@ -12,7 +18,7 @@
 
 扩大回归 `suite` 共 1,075 项，首轮 1,064 项通过，9 项 ODB 批次测试和 2 项通知接口测试等待超时。原参数复测这两个文件，`retry-batches-events` 40 项通过。目录移入改动后的 `transfer` 首轮 208/210，24 项分变量测试均通过，2 项分组队列测试分别在 30 秒内未观察到进度、5 秒内未进入验收阶段。单独复测队列文件 `retry-groups` 36 项通过。未修改等待限制。记录都在 `GPTWork/field-cache-1229` 下的对应目录，含 `test.log` 和 `result.xml`。原会话均已结束。保留高负载时的等待风险。
 
-文档导航 52 项通过。两个变动的 Python 文件通过 Ruff 格式及静态检查。下一步用新目录包在 GJB-15 V40D 验证完整模式，将位移图例设为 0–100，分别开启和关闭跨组复用。
+文档导航 52 项通过。两个变动的 Python 文件通过 Ruff 格式及静态检查。[11d0a46 目录包](../../05-development/RELEASE.md#开发机候选包-11d0a46)通过 1,704 份文件、后台依赖和八页启动退出检查。记录见 `GPTWork/transfer-1229/pages/run-5998bbc`。
 
 ## 跨组复用相同云图
 

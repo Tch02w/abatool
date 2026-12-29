@@ -16,6 +16,7 @@ from modules.postprocessor.legends import (
 )
 from modules.postprocessor.output_selection import (
     COMPONENTS,
+    SHARING_COMPONENTS,
     configure_scan,
     normalize_selection,
 )
@@ -149,7 +150,109 @@ def cache(tmp_path):
     return seed, invoke, calls, logs, source
 
 
-def test_forced_prescan_reads_again_and_publishes_only_changed_values(cache, monkeypatch):
+def contact_scan(request):
+    scan = dict(sample(request), odb_path=request["odb_path"])
+    if request.get("collect_contact_v1"):
+        scan["contact_history_v1"] = {
+            "columns": ["KEY_1_CFN3_N"],
+            "rows": [[-i] for i in range(3)],
+        }
+    return scan
+
+
+def test_sharing_has_private_inputs_and_reuses_exact_and_partial_results(cache):
+    _, invoke, calls, _, source = cache
+    first = job(["H_CFN3", "LOAD_SHARING", "U1"], odb_path=str(source.path))
+    original = json.dumps(first)
+    scan, hit = invoke(first, worker=contact_scan)
+    assert not hit and json.dumps(first) == original
+    assert calls[0]["collect_contact_v1"] is True
+    assert set(calls[0]["output_selection"]["data"]) == {
+        *SHARING_COMPONENTS,
+        "H_CFN3",
+        "LOAD_SHARING",
+    }
+    assert invoke(first) == (scan, True)
+    subset = job(["LOAD_SHARING"], odb_path=str(source.path))
+    limited, hit = invoke(subset)
+    assert hit and len(calls) == 1
+    assert "history_samples" not in limited
+    assert limited["contact_history_v1"] == scan["contact_history_v1"]
+    assert set(limited["frame_catalog"][1]["load"]) == set(SHARING_COMPONENTS)
+    assert not invoke(subset, force=True, worker=contact_scan)[1]
+    assert len(calls) == 2 and "verified_timeline" not in calls[-1]
+    assert invoke(subset)[1]
+    # A different node set must reread all loads, not the contact histories.
+    other, hit = invoke(dict(subset, load_set="OTHER"), worker=contact_scan)
+    assert not hit and calls[-1]["collect_contact_v1"] is False
+    assert set(calls[-1]["output_selection"]["data"]) == set(SHARING_COMPONENTS)
+    assert "verified_timeline" not in calls[-1]
+    assert other["frame_catalog"][0]["load"]["RF1"] == 100
+    assert other["contact_history_v1"] == limited["contact_history_v1"]
+
+
+@pytest.mark.parametrize(
+    "channels", [["H_CFS3"], ["LOAD_SHARING"], ["H_CFS3", "LOAD_SHARING"]]
+)
+def test_only_contact_supplement_never_requests_vectors_again(cache, channels):
+    _, invoke, calls, _, source = cache
+    invoke(job(SHARING_COMPONENTS, odb_path=str(source.path)), worker=contact_scan)
+    target = job(channels, odb_path=str(source.path))
+    result, hit = invoke(target, worker=contact_scan)
+    assert not hit and len(calls) == 2
+    assert len(calls[-1]["verified_timeline"]) == 3
+    assert calls[-1]["output_selection"]["data"] == [
+        k for k in channels if k.startswith("H_")
+    ]
+    assert bool(calls[-1].get("collect_contact_v1")) == ("LOAD_SHARING" in channels)
+    assert ("contact_history_v1" in result) == ("LOAD_SHARING" in channels)
+    assert ("history_samples" in result) == ("H_CFS3" in channels)
+    assert invoke(target)[1] and len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "error", ["missing", "width", "blank", "nan", "short", "names", "load"]
+)
+def test_never_publish_bad_prescan_contacts(cache, error):
+    _, invoke, calls, _, source = cache
+
+    def broken(request):
+        scan = contact_scan(request)
+        contact = scan["contact_history_v1"]
+        if error == "missing":
+            del scan["contact_history_v1"]
+        elif error == "width":
+            contact["rows"][1].append(2.0)
+        elif error == "blank":
+            contact["rows"][1] = [""]
+        elif error == "nan":
+            contact["rows"][1] = [float("nan")]
+        elif error == "short":
+            contact["rows"].pop()
+        elif error == "names":
+            contact["columns"] = ["StepTime"]
+        else:
+            del scan["frame_catalog"][1]["load"]["U2"]
+        return scan
+
+    request = job(["LOAD_SHARING"], odb_path=str(source.path))
+    with pytest.raises(ValueError, match="荷载分担"):
+        invoke(request, worker=broken)
+    assert not invoke(request, worker=contact_scan)[1] and len(calls) == 2
+
+
+@pytest.mark.parametrize("other", ["REBAR", "AXIAL", "MOMENT"])
+def test_other_engineering_tables_keep_original_worker_path(cache, other):
+    _, invoke, calls, _, _ = cache
+    target = job([other, "LOAD_SHARING"])
+    invoke(target)
+    assert "collect_contact_v1" not in calls[0]
+    assert set(calls[0]["output_selection"]["data"]) == {other, "LOAD_SHARING"}
+
+
+def test_forced_prescan_reads_again_and_publishes_only_changed_values(
+    cache, monkeypatch
+):
     _, invoke, calls, _, _ = cache
     request = job(["U3", "RF3"], [U, D])
     first, hit = invoke(request)

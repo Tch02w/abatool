@@ -15,12 +15,27 @@ from .cache import (
     save_json_cache,
     stable_config_hash,
 )
-from .output_selection import COMPONENTS, FIELD_SETS, HISTORIES, TIME
+from .output_selection import (
+    COMPONENTS,
+    FIELD_SETS,
+    HISTORIES,
+    SHARING_COMPONENTS,
+    TIME,
+    sharing_only,
+)
 from .source_identity import OdbSourceIdentity, require_odb_identity, source_matches
 
 _DAMAGE = "PILE_CON_DAMAGET"
 _VIEW_FIELDS = FIELD_SETS.keys() - {_DAMAGE, "PILE_CON_DAMAGEC"}
-_SELECTION = {"scan_fields_v1", "load_set", "read_values", "static_ranges_v1"}
+_SHARING = "LOAD_SHARING"
+_TIMELINE_ONLY = _VIEW_FIELDS | HISTORIES | {_SHARING}
+_SELECTION = {
+    "scan_fields_v1",
+    "load_set",
+    "read_values",
+    "static_ranges_v1",
+    "collect_contact_v1",
+}
 _INVALID_CACHE = (
     ValueError,
     KeyError,
@@ -109,6 +124,13 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                     continue  # Fracture diagnostics can never be sparse.
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
+            same_path = meta["odb_path"] == str(source.path)
+            if (
+                same_path
+                and snapshot.get("collect_contact_v1") is True
+                and _SHARING in values
+            ):
+                available.add(_SHARING)
             siblings = set()
             if snapshot.get("load_set") == target["load_set"]:
                 loads = values & COMPONENTS.keys()
@@ -124,8 +146,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             useful = (available & wanted) | siblings
             # Even a different output selection can provide a time axis,
             # but never take that shortcut across renamed or copied files.
-            same_path = meta["odb_path"] == str(source.path)
-            if useful or (same_path and wanted <= _VIEW_FIELDS):
+            if useful or (same_path and wanted <= _TIMELINE_ONLY):
                 candidates.append(
                     (
                         _DAMAGE in useful,
@@ -157,6 +178,8 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             )
             if scan is not None:
                 same_file = same_path and scan.get("odb_path") == str(source.path)
+                if not same_file:
+                    useful.discard(_SHARING)
                 if partial and not same_file:
                     # Preserve historical still-to-still reuse across renames.
                     # Only a verified same-file scan can supply full-range gaps.
@@ -189,7 +212,33 @@ def _valid(scan, name, required=None):
     """Account for each required frame, and validate explicit absences everywhere."""
     frames = scan["frame_catalog"]
     if name in COMPONENTS:
-        return all(math.isfinite(row["load"][name]) for row in frames)
+        return all(
+            type(value) in (float, int) and math.isfinite(value)
+            for value in (row.get("load", {}).get(name) for row in frames)
+        )
+    if name == _SHARING:
+        contact = scan.get("contact_history_v1")
+        if not isinstance(contact, dict):
+            return False
+        columns, rows = contact.get("columns"), contact.get("rows")
+        return (
+            isinstance(columns, list)
+            and bool(columns)
+            and all(isinstance(k, str) and k and k not in TIME for k in columns)
+            and columns == sorted(set(columns))
+            and isinstance(rows, list)
+            and len(rows) == len(frames)
+            and all(
+                isinstance(row, list)
+                and len(row) == len(columns)
+                and any(v != "" for v in row)
+                and all(
+                    v == "" or (type(v) in (int, float) and math.isfinite(v))
+                    for v in row
+                )
+                for row in rows
+            )
+        )
     if name in HISTORIES:
         samples = scan["history_samples"][name[2:]]
         return bool(samples) and all(
@@ -285,6 +334,8 @@ def _merge(result, scan, names, *, portions=None, continuing=()):
         result["longitudinal_labels"] = labels
     if _DAMAGE in names:
         result["auto_detection"] = scan["auto_detection"]
+    if _SHARING in names:
+        result["contact_history_v1"] = scan["contact_history_v1"]
     for name in names & HISTORIES:
         result.setdefault("history_samples", {})[name[2:]] = scan["history_samples"][
             name[2:]
@@ -321,6 +372,8 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     plan = snapshot.get("static_ranges_v1")
     wanted = set(snapshot["scan_fields_v1"])
     wanted.update(set(snapshot["read_values"]) & (COMPONENTS.keys() | HISTORIES))
+    if snapshot.get("collect_contact_v1"):
+        wanted.add(_SHARING)
     missing = wanted.copy()
     gaps = {}
     result = timeline = verified = None
@@ -427,7 +480,23 @@ def prepare_prescan(
     check_cancelled,
 ):
     """Return (scan, fully_cached). Keep ordinary full runs on the exact-key path."""
+    # Only the scan sees the six internal load components. Preserve the
+    # user's selection for the numeric asset, workbook and image manifest.
+    selection = payload.get("output_selection")
+    sharing = bool(selection and sharing_only(selection))
+    if sharing:
+        data = sorted(set(selection["data"]).union(SHARING_COMPONENTS))
+        payload = dict(
+            payload,
+            output_selection=dict(selection, data=data),
+            collect_contact_v1=True,
+        )
     snapshot = prescan_config_snapshot(payload)
+    if sharing:
+        snapshot["collect_contact_v1"] = True
+        required_data = {*SHARING_COMPONENTS, _SHARING} | (
+            set(selection["data"]) & (COMPONENTS.keys() | HISTORIES)
+        )
     key = stable_config_hash(snapshot)
 
     plan = snapshot.get("static_ranges_v1")
@@ -459,8 +528,12 @@ def prepare_prescan(
                 request = dict(
                     request, full_range_gaps_v1={k: sorted(gaps[k]) for k in complete}
                 )
-        if verified and missing <= _VIEW_FIELDS:
+        if verified and missing <= _TIMELINE_ONLY:
             request = dict(request, verified_timeline=verified)
+            if missing.intersection(HISTORIES | {_SHARING}):
+                log(f"复用时间轴 · 核对 {len(verified)} 帧并补读接触历程")
+        if sharing and _SHARING not in missing:
+            request = dict(request, collect_contact_v1=False)
         # The worker reads only raw channels from data, and CAE fields from scan_fields.
         # A channels-only supplement runs Abaqus Python without starting CAE.
         fields = sorted(missing & FIELD_SETS.keys())
@@ -488,10 +561,17 @@ def prepare_prescan(
             source_identity=source,
             verify_snapshot="scan_fields" in payload,
         )
-        if scan is not None and snapshot.get("scan_fields_v1"):
+        if scan is not None and (snapshot.get("scan_fields_v1") or sharing):
             try:
                 _timeline(scan)
-                if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
+                if (
+                    not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan)
+                    or sharing
+                    and (
+                        scan.get("odb_path") != str(source.path)
+                        or not _valid_columns(scan, required_data, None)
+                    )
+                ):
                     scan = None
             except _INVALID_CACHE:
                 scan = None
@@ -506,6 +586,10 @@ def prepare_prescan(
     if scan is None:
         scan = run()
     check_cancelled()
+    if sharing:
+        _timeline(scan)
+        if not _valid_columns(scan, required_data, None):
+            raise ValueError("预扫描缺少荷载分担所需的加载点或接触历程")
     if snapshot.get("scan_fields_v1"):
         _timeline(scan)
         if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):

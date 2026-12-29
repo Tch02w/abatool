@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 import shutil
 from contextlib import closing
 from pathlib import Path
@@ -24,6 +25,12 @@ ENGINEERING = {
     "LOAD_SHARING": ("Load_Sharing", "History_Output/load_resistance_processed.csv"),
 }
 DATA = set(COMPONENTS) | HISTORIES | set(ENGINEERING) | set(FIELD_SETS) | {"FULL"}
+SHARING_COMPONENTS = tuple(f"{prefix}{i}" for prefix in ("U", "RF") for i in (1, 2, 3))
+
+
+def sharing_only(selection):
+    """Other raw channels and images may accompany this engineering table."""
+    return ENGINEERING.keys() & set(selection["data"]) == {"LOAD_SHARING"}
 
 
 def normalize_selection(value):
@@ -163,10 +170,17 @@ def _same_time(value, expected):
     )
 
 
-def _check_history_input(path, frames, required, contact):
+def _check_history_input(path, frames, required, contact, direction="3"):
+    from .postprocess_core import _load_components
+
     with closing(_table(path)) as rows:
         columns = next(rows)
         indices = [columns.index(k) for k in required]
+        if contact:
+            # Passthrough channels such as CAREA cannot supply a resistance.
+            axes = "".join(map(str, _load_components(direction)))
+            force = re.compile(rf"(?:KEY(?:_\d+)+_CFN|PILE_CFS)[{axes}M]_N")
+            forces = [i for i in indices if force.fullmatch(columns[i])]
         if columns[: len(TIME)] != list(TIME):
             raise ValueError(f"{path.name} 缺少时间轴")
         for frame, row in zip(frames, rows, strict=True):
@@ -180,12 +194,81 @@ def _check_history_input(path, frames, required, contact):
             values = [row[i] for i in indices if not contact or row[i]]
             if not values or not all(math.isfinite(float(v)) for v in values):
                 raise ValueError(f"{path.name} 缺失有效数据，帧序号 {row[0]}")
+            if contact and not any(row[i] for i in forces):
+                raise ValueError(
+                    f"缺少加载方向 {direction} 的根键法向力或桩侧摩擦力历程，帧序号 {row[0]}"
+                )
+
+
+def _build_sharing(work, frames, columns, direction):
+    from .postprocess_core import build_load_resistance_table
+
+    if not columns:
+        raise ValueError("荷载分担需要接触历程输出")
+    _check_history_input(
+        work / "data/load_point_raw.csv",
+        frames,
+        [COMPONENTS[k] for k in SHARING_COMPONENTS],
+        False,
+    )
+    _check_history_input(
+        work / "History_Output/contact_history_raw.csv",
+        frames,
+        columns,
+        True,
+        direction,
+    )
+    if build_load_resistance_table(work) is None:
+        raise ValueError("荷载分担缺少加载点或接触历程")
+
+
+def derive_sharing(work: Path, job, scan):
+    """Stage the verified input columns privately, without reopening the ODB."""
+    from .config import save_json
+
+    frames = scan["frame_catalog"]
+    contact = scan["contact_history_v1"]
+    columns = contact["columns"]
+
+    # The original CAE worker writes 15 significant digits before the
+    # engineering calculation. Keep full precision in the public raw tables.
+    def cae_values(values):
+        return tuple(
+            float(format(v, ".15g")) if isinstance(v, float) else v for v in values
+        )
+
+    times = [cae_values(row[k] for k in TIME) for row in frames]
+    _write(
+        work,
+        "data/load_point_raw.csv",
+        [*TIME, *(COMPONENTS[k] for k in SHARING_COMPONENTS)],
+        (
+            time + cae_values(row["load"][k] for k in SHARING_COMPONENTS)
+            for time, row in zip(times, frames, strict=True)
+        ),
+    )
+    _write(
+        work,
+        "History_Output/contact_history_raw.csv",
+        [*TIME, *columns],
+        (
+            time + cae_values(row)
+            for time, row in zip(times, contact["rows"], strict=True)
+        ),
+    )
+    save_json(
+        work / "metadata.json",
+        {
+            "load_direction": job["load_direction"],
+            "contact_history_columns": columns,
+            "load_sharing_source": "prescan",
+        },
+    )
+    _build_sharing(work, frames, columns, job["load_direction"])
 
 
 def finalize_engineering_tables(work: Path, job, scan):
     """Check the reduced worker receipt before deriving any temporary table."""
-    from .postprocess_core import build_load_resistance_table
-
     receipt = json.loads((work / "metadata.json").read_bytes())
     tables = job["engineering_tables_only"]
     frames = scan["frame_catalog"]
@@ -201,22 +284,12 @@ def finalize_engineering_tables(work: Path, job, scan):
     if "REBAR" in tables and receipt.get("rebar_element_count", 0) <= 0:
         raise ValueError("没有有效的纵筋单元")
     if "LOAD_SHARING" in tables:
-        if not receipt.get("contact_history_columns"):
-            raise ValueError("荷载分担需要接触历程输出")
-        load_columns = [
-            COMPONENTS[f"{prefix}{i}"] for prefix in ("U", "RF") for i in (1, 2, 3)
-        ]
-        for name, required, contact in (
-            ("data/load_point_raw.csv", load_columns, False),
-            (
-                "History_Output/contact_history_raw.csv",
-                receipt["contact_history_columns"],
-                True,
-            ),
-        ):
-            _check_history_input(work / name, frames, required, contact)
-        if build_load_resistance_table(work) is None:
-            raise ValueError("荷载分担缺少加载点或接触历程")
+        _build_sharing(
+            work,
+            frames,
+            receipt.get("contact_history_columns"),
+            job.get("load_direction", "3"),
+        )
 
 
 def write_selected(
@@ -284,6 +357,8 @@ def write_selected(
     details = {}
     if raw is not None:
         receipt = json.loads((raw / "metadata.json").read_bytes())
+        if receipt.get("load_sharing_source") == "prescan":
+            details["load_sharing_source"] = "prescan"
         if "REBAR" in keys:
             details["rebar_element_count"] = receipt["rebar_element_count"]
         if manifest:

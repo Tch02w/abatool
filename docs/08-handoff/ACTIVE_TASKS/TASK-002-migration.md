@@ -1,5 +1,20 @@
 # TASK-002：后续迁移、完善与整理
 
+## 荷载分担与历程补读
+
+[实现边界](../../03-features/POSTPROCESSING.md#荷载分担与历程补读) · [使用步骤](../../repowiki/postprocessor.md#怎样减少工程表的等待时间)
+
+### 诊断与源码验证
+
+全部证据位于本项目 G 盘 `GPTWork/range-check-1229`。使用已有测试副本，未运行求解。旧包 31a2001 在 `Original-prior` 的 GJB-15 V40D 先取 U1、RF1、荷载分担、CFN3 共 25.041 秒，换成仅荷载分担仍需 15.342 秒。在 `base2` 的逐项计时中，41 帧的帧对象访问累计 3.283 秒。换迭代器无提速，`slice1` 报 ODB 序列不支持切片。保留原逐帧访问，消除重复读取。
+
+- 早期 `probe.py` 注入位置不唯一，未启动 Abaqus，改用 `timing.py`。`tabletest.py` 在仅数据任务的图像目录查找数值记录失败，改从成员清单读取公共数值目录。`Original-prior` 第三项及 `Contact-again` 的 CFN1、CFS1 缺列负例均失败且输出为零份，检查旧进程退出后改用存在的 CFS3，`Shear-again` 完成后三组。
+- `directOld`、`directNew` 使用两个版本的 CAE 工程表入口。初次 `stage1` 的派生表与旧包不一致，`diff.py` 定位到中间 CSV 的十进制精度。私有输入改用 15 位有效数字后 `stage2` 的 5 份自选 CSV 摘要与旧包完全一致，含 836 条原始 CFN3。原始列不改精度。
+- `reinforced.py steelOld steelNew bars1` 使用 G 盘 `p23-1223/real-input` 内已核对 SHA-256 的 GJA-1-R U100D 测试副本，101 帧、2,688 个纵筋单元。两版合选纵筋和荷载分担得到 7 份 CSV 与接触来源清单，摘要全部一致。`bars1/compare.json` 还核对了新路径单独生成的荷载分担表，摘要相同。CFN3 含 505 条原始采样。
+- 用项目解释器执行 `-m pytest`，覆盖 `test_output_selection.py`、`test_prescan_reuse.py`、`test_engineering_selection.py`、`test_load_resistance.py` 和 `test_layout.py`。首轮 156 项通过，1 项仍在旧文件中搜索函数文本。改为检查入口和调用实际列名映射，增加历程补读及错误输入测试，`second/result.xml` 中 176 项通过。
+
+下一步构建干净候选包，重跑五种自选组合与页面自检，检查实际交付文件和运行耗时。
+
 ## 单模型并行绘图
 
 F017、F020、F022、F030。增加按工作区保存的可选项，默认关闭。[使用方法](../../repowiki/postprocessor.md#单模型并行绘图) · [调度与校验](../../03-features/POSTPROCESSING.md#单模型并行绘图) · [控制面约定](../../api-contract.md#单模型并行绘图)

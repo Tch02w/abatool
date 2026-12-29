@@ -44,8 +44,10 @@ from .output_selection import (
     channels_only,
     check_selection,
     configure_scan,
+    derive_sharing,
     finalize_engineering_tables,
     finalize_selected,
+    sharing_only,
     write_selected,
 )
 from .parallel_activity import dispatch
@@ -676,6 +678,13 @@ def _execute_group(
             # remain independent and still use their original group legends.
             with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
                 work = Path(raw)
+                if sharing_only(selection):
+                    tagged(path, "用预扫描的加载点和接触历程计算荷载分担，无需再次打开 ODB")
+                    with timed("derive"):
+                        derive_sharing(work, payload, scan)
+                    check_cancelled()
+                    write_selected(config.parent, payload, scan, work)
+                    return
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
                 if skip_sections:

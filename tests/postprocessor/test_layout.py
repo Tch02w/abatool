@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from modules.postprocessor.abaqus_scripts.selected_values import contact_history_column
 from modules.postprocessor.config import abaqus_script, save_json
 from modules.postprocessor.file_attributes import (
     hide_internal_result_json_files,
@@ -207,12 +208,14 @@ def test_worker_extracts_root_key_and_pile_contact_histories() -> None:
         / "scan_odb_core.py"
     ).read_text(encoding="utf-8")
 
-    assert 're.search(r"KEY(?:[_\\- ]+\\d+)+", upper)' in worker
-    assert '"CFN1", "CFN2", "CFN3", "CFNM"' in worker
-    assert '"CFS1", "CFS2", "CFS3", "CFSM"' in worker
+    assert "from selected_values import collect_history" in worker
+    for name in ("CFN1", "CFN2", "CFN3", "CFNM"):
+        assert contact_history_column(name + " KEY-2 3") == f"KEY_2_3_{name}_N"
+    for name in ("CFS1", "CFS2", "CFS3", "CFSM"):
+        assert contact_history_column(name + " PILE") == f"PILE_{name}_N"
     assert '"contact_history_raw.csv"' in worker
     assert '"contact_history_sources.json"' in worker
-    assert 'if "KEY" in upper:' in worker
+    assert contact_history_column("CAREA KEY_2") == "CAREA KEY_2"
     assert "history_output_details" in scanner
     assert "output_previews" in scanner
     assert "if data is None:" in scanner

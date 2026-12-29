@@ -5,9 +5,11 @@ Used by Abaqus Python and the CAE pre-scan. No GUI or host dependencies.
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
+import re
 import sys
 from collections.abc import Iterable
 from typing import Any
@@ -156,7 +158,8 @@ def _verified_timeline(steps, names, start, end, verified, observe):
             ):
                 raise ValueError(mismatch)
             row = dict(zip(TIME, values), ranges={})
-            observe(row, None, None)
+            if observe is not None:
+                observe(row, None, None)
             rows.append(row)
     if not rows or len(rows) != len(verified):
         raise ValueError(mismatch)
@@ -188,7 +191,7 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None):
                     siblings[key] = []
     if vectors:
         region = odb.rootAssembly.nodeSets[config["load_set"]]
-    elif verified is not None and observe is not None:
+    elif verified is not None:
         return _verified_timeline(steps, names, start, end, verified, observe)
     catalog = []
     offset = 0.0
@@ -227,31 +230,127 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None):
     return catalog
 
 
+def history_value_at(data, times, target_time):
+    """Linearly align one History Output series to a field-output frame time."""
+
+    if not data:
+        return None
+    position = bisect.bisect_left(times, float(target_time))
+    if position <= 0:
+        return float(data[0][1])
+    if position >= len(data):
+        return float(data[-1][1])
+    right_time, right_value = data[position]
+    left_time, left_value = data[position - 1]
+    right_time = float(right_time)
+    left_time = float(left_time)
+    if abs(right_time - float(target_time)) <= 1.0e-10:
+        return float(right_value)
+    if abs(right_time - left_time) <= 1.0e-14:
+        return float(right_value)
+    ratio = (float(target_time) - left_time) / (right_time - left_time)
+    return float(left_value) + ratio * (float(right_value) - float(left_value))
+
+
+def contact_history_column(output_name):
+    """Return a stable column for root-key or pile-soil contact histories."""
+
+    upper = str(output_name).upper()
+    variable = upper.strip().split()[0] if upper.strip() else ""
+    key_match = re.search(r"KEY(?:[_\- ]+\d+)+", upper)
+    if key_match and variable in ("CFN1", "CFN2", "CFN3", "CFNM"):
+        key_name = re.sub(r"[_\- ]+", "_", key_match.group(0))
+        return f"{key_name}_{variable}_N"
+    if (
+        not key_match
+        and "PILE" in upper
+        and variable in (
+            "CFN1", "CFN2", "CFN3", "CFNM",
+            "CFS1", "CFS2", "CFS3", "CFSM",
+        )
+    ):
+        return f"PILE_{variable}_N"
+    if "KEY" in upper:
+        return str(output_name).strip()
+    return ""
+
+
+def collect_history(steps, names, timeline, history, *, align):
+    """Read each requested raw channel once, also aligning contact series when needed."""
+    sources, metadata, columns = {}, [], set()
+    for name in names:
+        groups = sources[name] = {}
+        for region, source in steps[name].historyRegions.items():
+            for channel, output in source.historyOutputs.items():
+                key = (channel.upper().split() or [""])[0]
+                column = contact_history_column(channel) if align else ""
+                if key not in history and not column:
+                    continue
+                series = []
+                for t, value in output.data:
+                    t, value = float(t), float(value)
+                    if not math.isfinite(value) or not math.isfinite(t):
+                        raise ValueError("Invalid history sample: " + channel)
+                    if key in history:
+                        history[key].append([name, region, channel, t, value])
+                    if column:
+                        series.append((t, value))
+                if not series:
+                    continue
+                groups.setdefault(column, []).append((series, [p[0] for p in series]))
+                columns.add(column)
+                metadata.append(
+                    {
+                        "step": name,
+                        "column": column,
+                        "region": str(region),
+                        "region_description": str(getattr(source, "description", "")),
+                        "history_output": str(channel),
+                        "point_count": len(series),
+                    }
+                )
+    for key, samples in history.items():
+        if not samples:
+            raise ValueError("No history output for " + key)
+    ordered = sorted(columns)
+    aligned = []
+    if ordered:
+        for row in timeline:
+            groups = sources[row["StepName"]]
+            aligned.append(
+                [
+                    sum(
+                        history_value_at(series, times, row["StepTime"])
+                        for series, times in groups[column]
+                    )
+                    if column in groups
+                    else ""
+                    for column in ordered
+                ]
+            )
+    return ordered, aligned, metadata
+
+
 def add_history(odb, config, result):
     selection = config["output_selection"]["data"]
     history = {key[2:]: [] for key in selection if key.startswith("H_")}
+    align = config.get("collect_contact_v1", False)
+    if not history and not align:
+        return
+    steps = odb.steps
+    names = list(steps.keys())
+    names = names[
+        names.index(config["start_step"]) : names.index(config["end_step"]) + 1
+    ]
+    columns, rows, _ = collect_history(
+        steps, names, result["frame_catalog"], history, align=align
+    )
     if history:
-        steps = list(odb.steps.keys())
-        for name in steps[
-            steps.index(config["start_step"]) : steps.index(config["end_step"]) + 1
-        ]:
-            for region, source in odb.steps[name].historyRegions.items():
-                for channel, output in source.historyOutputs.items():
-                    key = (channel.upper().split() or [""])[0]
-                    if key not in history:
-                        continue
-                    for t, value in output.data:
-                        if not math.isfinite(float(value)) or not math.isfinite(
-                            float(t)
-                        ):
-                            raise ValueError("Invalid history sample: " + channel)
-                        history[key].append(
-                            [name, region, channel, float(t), float(value)]
-                        )
-        for name, samples in history.items():
-            if not samples:
-                raise ValueError("No history output for " + name)
         result["history_samples"] = history
+    if align:
+        if not columns:
+            raise ValueError("荷载分担需要接触历程输出")
+        result["contact_history_v1"] = {"columns": columns, "rows": rows}
 
 
 def main():
@@ -264,7 +363,9 @@ def main():
         siblings = {}
         result = {
             "odb_path": config["odb_path"],
-            "frame_catalog": timeline(odb, config, siblings=siblings),
+            "frame_catalog": timeline(
+                odb, config, verified=config.get("verified_timeline"), siblings=siblings
+            ),
             "unavailable_fields": {},
             "auto_detection": {},
         }

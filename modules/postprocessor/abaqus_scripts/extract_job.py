@@ -9,7 +9,6 @@ from functools import partial
 import json
 import math
 import os
-import re
 import sys
 import time
 import traceback
@@ -370,100 +369,22 @@ if need_load:
 record_stage("loadPoint")
 
 
-def history_value_at(data, target_time):
-    """Linearly align one History Output series to a field-output frame time."""
-
-    if not data:
-        return None
-    times = [float(point[0]) for point in data]
-    position = bisect.bisect_left(times, float(target_time))
-    if position <= 0:
-        return float(data[0][1])
-    if position >= len(data):
-        return float(data[-1][1])
-    right_time, right_value = data[position]
-    left_time, left_value = data[position - 1]
-    right_time = float(right_time)
-    left_time = float(left_time)
-    if abs(right_time - float(target_time)) <= 1.0e-10:
-        return float(right_value)
-    if abs(right_time - left_time) <= 1.0e-14:
-        return float(right_value)
-    ratio = (float(target_time) - left_time) / (right_time - left_time)
-    return float(left_value) + ratio * (float(right_value) - float(left_value))
-
-
-def contact_history_column(output_name):
-    """Return a stable column for root-key or pile-soil contact histories."""
-
-    upper = str(output_name).upper()
-    variable = upper.strip().split()[0] if upper.strip() else ""
-    key_match = re.search(r"KEY(?:[_\- ]+\d+)+", upper)
-    if key_match and variable in ("CFN1", "CFN2", "CFN3", "CFNM"):
-        key_name = re.sub(r"[_\- ]+", "_", key_match.group(0))
-        return "{0}_{1}_N".format(key_name, variable)
-    if (
-        not key_match
-        and "PILE" in upper
-        and variable in (
-            "CFN1", "CFN2", "CFN3", "CFNM",
-            "CFS1", "CFS2", "CFS3", "CFSM",
-        )
-    ):
-        return "PILE_{0}_N".format(variable)
-    if "KEY" in upper:
-        return str(output_name).strip()
-    return ""
-
-
-history_sources_by_step = {}
-history_source_metadata = []
-all_history_columns = set()
-history_steps = range(start_step_index, end_step_index + 1) if need_load else ()
-for step_index in history_steps:
-    step_name = step_names[step_index]
-    step = steps[step_name]
-    step_sources = {}
-    for region_name, region in step.historyRegions.items():
-        for output_name, history_output in region.historyOutputs.items():
-            column = contact_history_column(output_name)
-            if not column:
-                continue
-            series = [
-                (float(point[0]), float(point[1]))
-                for point in history_output.data
-            ]
-            if not series:
-                continue
-            step_sources.setdefault(column, []).append(series)
-            all_history_columns.add(column)
-            history_source_metadata.append(
-                {
-                    "step": step_name,
-                    "column": column,
-                    "region": str(region_name),
-                    "region_description": str(
-                        getattr(region, "description", "")
-                    ),
-                    "history_output": str(output_name),
-                    "point_count": len(series),
-                }
-            )
-    history_sources_by_step[step_name] = step_sources
-
-contact_history_rows = []
-history_columns = sorted(all_history_columns)
+# Use the same contact naming, per-step interpolation and aggregation as the
+# lightweight variable reader. Keep the full worker's CSV and source inventory.
+sys.path.insert(0, os.path.dirname(os.path.abspath(sys.argv[0])))
+try:
+    from selected_values import collect_history
+finally:
+    sys.path.pop(0)
+history_columns, aligned_contacts, history_source_metadata = collect_history(
+    steps, step_names[start_step_index:end_step_index + 1] if need_load else (),
+    timeline, {}, align=True,
+)
 if history_columns:
-    for item in timeline:
+    contact_history_rows = []
+    for item, values in zip(timeline, aligned_contacts):
         row = dict((name, item[name]) for name in timeline_headers)
-        step_sources = history_sources_by_step.get(item["StepName"], {})
-        for column in history_columns:
-            values = []
-            for series in step_sources.get(column, []):
-                value = history_value_at(series, item["StepTime"])
-                if value is not None:
-                    values.append(value)
-            row[column] = sum(values) if values else ""
+        row.update(zip(history_columns, values))
         contact_history_rows.append(row)
     write_csv(
         os.path.join(history_output_dir, "contact_history_raw.csv"),

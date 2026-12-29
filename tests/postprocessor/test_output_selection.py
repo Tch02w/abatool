@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 from modules.postprocessor.abaqus_scripts.selected_values import (
     TIME,
     add_history,
+    collect_history,
     timeline,
 )
 from modules.postprocessor.cache import (
@@ -17,8 +18,10 @@ from modules.postprocessor.cache import (
 from modules.postprocessor.output_selection import (
     COMPONENTS,
     HISTORIES,
+    SHARING_COMPONENTS,
     check_selection,
     configure_scan,
+    derive_sharing,
     finalize_selected,
     normalize_selection,
     write_selected,
@@ -345,6 +348,106 @@ def test_verified_timeline_rejects_incompatible_or_invalid_axes(invalid):
     config = {"start_step": "Step", "end_step": "Step"}
     with pytest.raises(ValueError, match="缓存时间轴"):
         timeline(odb, config, lambda *_: None, verified=invalid)
+
+
+def test_contacts_use_one_read_and_keep_raw_time_axes_separate():
+    class Once:
+        def __init__(self, series):
+            self.series = series
+
+        @property
+        def data(self):
+            assert self.series is not None
+            samples, self.series = self.series, None
+            return samples
+
+    name = "CFN3 KEY_1-2"
+    steps = {
+        "U": Obj(
+            historyRegions={
+                "A": Obj(
+                    historyOutputs={name: Once([(0, 1), (1, 5)]), "ALLIE": Once(None)}
+                ),
+                "B": Obj(historyOutputs={name: Once([(0.1, -1)])}),
+            }
+        ),
+        "V": Obj(
+            historyRegions={"C": Obj(historyOutputs={"CFS3 PILE": Once([(0, 10)])})}
+        ),
+    }
+    frames = [{"StepName": "U", "StepTime": t} for t in (-1, 0.5, 1.5)]
+    frames.append({"StepName": "V", "StepTime": 0})
+    raw = {"CFN3": []}
+    columns, rows, metadata = collect_history(steps, steps, frames, raw, align=True)
+    assert columns == ["KEY_1_2_CFN3_N", "PILE_CFS3_N"]
+    assert rows == [[0, ""], [2, ""], [4, ""], ["", 10]]
+    assert [s["point_count"] for s in metadata] == [2, 1, 1]
+    assert raw["CFN3"] == [
+        ["U", "A", name, 0, 1],
+        ["U", "A", name, 1, 5],
+        ["U", "B", name, 0.1, -1],
+    ]
+
+
+def test_history_supplement_checks_step_layout_without_reading_frame_objects():
+    class CountOnly:
+        def __len__(self):
+            return 2
+
+    odb = Obj(steps={"S": Obj(frames=CountOnly())})
+    config = {"start_step": "S", "end_step": "S", "output_selection": plan(["H_CFS3"])}
+    axis = [(i, 0, "S", i, i, float(i), float(i)) for i in range(2)]
+    assert [row["StepTime"] for row in timeline(odb, config, verified=axis)] == [0, 1]
+    with pytest.raises(ValueError, match="时间轴"):
+        timeline(odb, config, verified=axis[:1])
+
+
+@pytest.mark.parametrize("key", ["KEY_1_CFN3_N", "CAREA KEY_1", "KEY_1_CFN1_N"])
+def test_sharing_table_preserves_worker_precision_and_never_exposes_hidden_columns(
+    tmp_path, key
+):
+    work = tmp_path / "private"
+    public = tmp_path / "published"
+    job = {
+        "odb_path": "job.odb",
+        "load_direction": "3",
+        "selected_sequence_indices": [0],
+        "output_selection": plan(["LOAD_SHARING"]),
+    }
+    value = 350.4136657714844
+    row = dict(zip(TIME, (0, 0, "S", 0, 0, 0.0, 0.0), strict=True))
+    row["load"] = dict.fromkeys(SHARING_COMPONENTS, 1000.0)
+    scan = {
+        "frame_catalog": [row],
+        "contact_history_v1": {"columns": [key], "rows": [[value]]},
+    }
+    if key != "KEY_1_CFN3_N":
+        with pytest.raises(ValueError, match="加载方向"):
+            derive_sharing(work, job, scan)
+        assert not (work / "History_Output/load_resistance_processed.csv").exists()
+        return
+    derive_sharing(work, job, scan)
+    write_selected(public, job, scan, work)
+    finalize_selected(public)
+    assert not numeric_payload_validation_errors(public)
+    assert (
+        json.loads((public / "metadata.json").read_bytes())["load_sharing_source"]
+        == "prescan"
+    )
+    assert not (public / "data/load_point_raw.csv").exists()
+    assert not (public / "History_Output/contact_history_raw.csv").exists()
+    assert (
+        (work / "History_Output/contact_history_raw.csv")
+        .read_text()
+        .rstrip()
+        .endswith(",350.413665771484")
+    )
+    assert scan["contact_history_v1"]["rows"] == [[value]]
+    book = load_workbook(public / "summary.xlsx", read_only=True)
+    try:
+        assert "Load_Sharing" in book.sheetnames and "Load_Raw" not in book.sheetnames
+    finally:
+        book.close()
 
 
 def test_selected_asset_contains_only_requested_values(tmp_path):

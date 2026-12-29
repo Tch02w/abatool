@@ -8,6 +8,10 @@
 
 `all-code/result.xml` 记录项目解释器执行 `pytest tests/postprocessor tests/control_plane/test_postprocessing_api.py tests/control_plane/test_postprocess_group_queue.py tests/winui/test_shell_contract.py`，1,101 项通过。先前的 113 项专项包含于其中。六个 Python 文件的 Ruff 检查通过，文档、安装清单与 README 76 项见 `doc-prep/result.xml`。
 
+[245af44 连续五批输出](../../06-testing/VALIDATION.md#245af44-并行补画与完整重画)已核对八页、计算资源表头和选中行、原生勾选、开启与关闭并行、补画与完整重画、纯数据及关闭。在 `native-new-23f0c8e2` 检查 `ui.log`、`resource-rows.json`、`verified.json` 和 `first`、`extra`、`force`、`solo`、`data` 的 `-child.json` 与 `-queue.json`。汇总回执在 `native-check.json`，串行与补画、并行比较为 `ui3-ui1.json` 和 `ui3-ui2.json`。已检查 [245af44 目录包](../../05-development/RELEASE.md#开发机候选包-245af44)及[开发机独立标识升级](../../05-development/INSTALLATION.md#开发机候选包-245af44)。
+
+准确续接点为[跨页与发布验收](../../06-testing/COMPLETION_AUDIT.md#跨页与发布验收)。上述测试与专用前后台均已退出。六个过程脚本已核对摘要，存放在 `GPTWork\Temp\balance-1230-tools`，原位置和摘要见 `test-tools.json`。如需重复计时，在新的 G 盘隔离目录按实际路径设置脚本的目录校验，不覆盖原回执。下一步可核对更大图幅下的内存退回、运行中改变并发及多模型竞争，保留原始模型只读、测试临时目录和产物在 G 盘的约束。
+
 ## 独立模型补画与视角核对
 
 2026-12-30，F020、F022、F030。[按变量补画](../../03-features/POSTPROCESSING.md#独立模型按变量补画)覆盖未分组的独立模型。限定实际文件、源指纹、逻辑模型、绘图版本、帧与已应用色标相符，只复用有原始绘制记录的项。部分补画、并行绘图与缩减输出共用视角顺序约束，保留完整重画路径。界面说明、Wiki、接口说明和功能索引同步更新。

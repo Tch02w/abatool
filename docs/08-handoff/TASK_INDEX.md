@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 [TASK-004 日志选择与查看最新](ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读)和 [TASK-002 十六组连续调度](ACTIVE_TASKS/TASK-002-migration.md#连续十六组验收)通过开发机验收。控制面内存对照待复测。
+2026-12-29 [TASK-004 后处理日志选区](ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读)和 [TASK-002 连续分组与控制面内存](ACTIVE_TASKS/TASK-002-migration.md#连续十六组验收)已通过开发机真实测试。证据见[2873fbd 免安装版](../05-development/RELEASE.md#开发机候选包-2873fbd)。
 
 2026-12-29 TASK-002 [绘图时编码 GIF](ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)通过[取消重试、八批单模型与九批双模型输出核对](../06-testing/VALIDATION.md#动画提前编码与取消重试)、两次原生窗口操作及[随包自检](../05-development/RELEASE.md#开发机候选包-01dc295)。
 

@@ -4,7 +4,11 @@
 
 2026-12-29，F022、F030。已使用 01dc295 免安装版和 G 盘两份测试副本完成[连续十六组任务核验](../../06-testing/VALIDATION.md#连续十六组任务的发布与资源占用)，15 组正式发布、1 组按计划取消。无求解，没有搬移或修改工程原件。后台进程 157604 已退出，1,074 份采样和核对结果在 `GPTWork/sustained-1229`。
 
-F023 在独立进程中复现导入 openpyxl 时 NumPy 加载的线程池带来的私有提交量增高。对照记录见 `import-cost.json` 和 `preload.json`。仅在 Windows 控制面启动阶段设置默认值，导入后恢复调用者环境。[线程设置](../../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)的入口、异常、显式配置和子进程测试及相关回归 49 项通过，见 `numeric/test.log`。待复测新包。
+F023 在独立进程中复现导入 openpyxl 时 NumPy 加载的线程池带来的私有提交量增高。对照记录见 `import-cost.json` 和 `preload.json`。仅在 Windows 控制面启动阶段设置默认值，导入后恢复调用者环境。[线程设置](../../02-architecture/SYSTEM_ARCHITECTURE.md#控制面数值库)的入口、异常、显式配置和子进程测试及相关回归 49 项通过，见 `numeric/test.log`。[2873fbd 包](../../05-development/RELEASE.md#开发机候选包-2873fbd)完成[六组对照和四轮交替实测](../../06-testing/VALIDATION.md#控制面线程池和私有提交量)。第三组动态并发、第五组按请求取消、第六组成功、60 个测试子进程环境、原图和动画均已核对。私有提交量峰值从 833.8 降至 95.0 MiB，实际常驻内存峰值无明显变化。长队列与短队列运行负载不同，使用相邻版本的单独重绘对照核查速度。
+
+两次自检助手配置不匹配分别在摘要检查和工作目录核对时退出。后者目录 `finalselfcheck/run-6698c3c`，未启动工作台。使用本轮清单和独立目录后，`finalselfcheck/run-f9271ba` 通过。新包在独立桌面核对日志阅读、八页、加载点和混合图像，见 [TASK-004](TASK-004-ui-interaction.md#后处理日志阅读)。
+
+准确续接点。两个连续队列后台、四个独立对照后台、原生测试前后台与随包自检都已退出。证据在 `GPTWork/sustained-1229`，测试脚本归入 `GPTWork/Temp/sustained-1229-tools`，清单见 `test-tools.json`。下一步仍需多份不同工程模型长时间并发、真实损伤触发、远程物理断线、混合 DPI、GPU/MPI、独立净机与签名验收。继续保留 PySide 兼容和回滚入口。
 
 ## 渲染与 GIF 编码并行
 

@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 2873fbd
+
+2026-12-29。Windows x64 免安装目录 `GPTWork/release-win-x64-8b95eb70a36d/AbaqusTools`，入口为 `AbaqusTools.WinUI.exe`。从干净的源提交 `2873fbd492cf0ed9101e559a623518eca5f0cb46` 构建，清单 SHA-256 为 `b1182da1d5a05ed1ccfb8645af9e723c5897b7ffa6159a776ae5018bfda2d033`。在开发机用随包 PowerShell 5.1 自检，1,704 份文件、7 项依赖、八页导航、前后台退出和连接描述文件清理全部通过，证据在 `GPTWork/sustained-1229/finalselfcheck/run-f9271ba`。独立净机为 `not-assessed`。本轮未重建安装器或签名。[后处理日志实测](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读) · [线程池与内存](../06-testing/VALIDATION.md#控制面线程池和私有提交量)
+
 ## 开发机候选包 0c99179
 
 2026-12-29。Windows x64 免安装目录 `GPTWork/release-win-x64-eee0fcdb8326/AbaqusTools`，干净的源码提交 `0c99179e0461a9ce003cddfb50b39e7c2688e4b2`。清单 SHA-256 为 `4f519f935f546e382b4778665aa479ffdbba1d4903a2c9d8f8dd193799d06e28`。随包自检通过 1,704 份文件、7 项依赖、八页导航和退出，见 `GPTWork/sustained-1229/selfcheck/run-6fd1073`。已在真实窗口验证[后处理日志选区和查看最新](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#后处理日志阅读)。独立净机为 `not-assessed`。

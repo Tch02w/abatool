@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 import threading
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -139,6 +140,8 @@ class ControlPlaneContext:
 class ControlPlaneHttpServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    max_idle_connections = 8
+    idle_seconds = 8
 
     def __init__(
         self,
@@ -148,7 +151,34 @@ class ControlPlaneHttpServer(ThreadingHTTPServer):
         self.context = context
         self._shutdown_requested = False
         self._shutdown_lock = threading.Lock()
+        self._idle: set[socket.socket] = set()
         super().__init__(server_address, ControlPlaneRequestHandler)
+
+    def retain_connection(self, connection: socket.socket) -> bool:
+        with self._shutdown_lock:
+            if self._shutdown_requested or len(self._idle) >= self.max_idle_connections:
+                return False
+            self._idle.add(connection)
+            return True
+
+    def release_connection(self, connection: socket.socket) -> bool:
+        with self._shutdown_lock:
+            self._idle.discard(connection)
+            return not self._shutdown_requested
+
+    def server_close(self) -> None:
+        # ThreadingHTTPServer only closes its listener. Wake handlers waiting
+        # for another request before the runtime tears down its services.
+        with self._shutdown_lock:
+            self._shutdown_requested = True
+            idle = self._idle.copy()
+            self._idle.clear()
+        for connection in idle:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The client already disconnected.
+        super().server_close()
 
     def request_shutdown(self):
         with self._shutdown_lock:
@@ -164,6 +194,46 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "AbaqusToolsControlPlane/1"
     sys_version = ""
+    disable_nagle_algorithm = True
+    _waiting_for_request = False
+
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # On Windows, interrupting an idle recv can raise WSAESHUTDOWN
+            # instead of returning EOF. Never mask an active request failure.
+            if not self._waiting_for_request:
+                raise
+            self.close_connection = True
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        if not self._waiting_for_request:
+            return True
+        self._waiting_for_request = False
+        if not self.control_server.release_connection(self.connection):
+            self.close_connection = True
+            return False
+        # The idle deadline never applies to a command or its response.
+        self.connection.settimeout(self.timeout)
+        return True
+
+    def finish(self) -> None:
+        self.control_server.release_connection(self.connection)
+        super().finish()
+
+    def _keep_alive(self, status: int) -> bool:
+        # Opt in per request. Never interpret an unread body as another request.
+        return (
+            self.command == "GET" and status == HTTPStatus.OK
+            and self.request_version == "HTTP/1.1" and not self.close_connection
+            and [v.casefold() for v in self.headers.get_all("Connection", [])] == ["keep-alive"]
+            and self.headers.get_all("Content-Length", []) in ([], ["0"])
+            and "Transfer-Encoding" not in self.headers and "Expect" not in self.headers
+            and self.control_server.retain_connection(self.connection)
+        )
 
     @property
     def control_server(self) -> ControlPlaneHttpServer:
@@ -353,6 +423,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         except ApiProblem as problem:
             self._send_problem(problem, trace_id)
         except BrokenPipeError, ConnectionResetError:
+            self.close_connection = True
             return
         except Exception:
             LOGGER.exception("Unhandled GET request failure; trace_id=%s", trace_id)
@@ -1340,13 +1411,18 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Trace-Id", trace_id)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Connection", "close")
+        keep_alive = self._keep_alive(int(status))
+        self.send_header("Connection", "keep-alive" if keep_alive else "close")
+        if keep_alive:
+            self.send_header("Keep-Alive", f"timeout={self.control_server.idle_seconds}")
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
         if body:
             self.wfile.write(body)
-        self.close_connection = True
+        if keep_alive:
+            self._waiting_for_request = True
+            self.connection.settimeout(self.control_server.idle_seconds)
 
     def log_message(self, format_string: str, *args: object) -> None:
         LOGGER.info(

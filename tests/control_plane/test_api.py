@@ -21,6 +21,91 @@ from modules.control_plane.server import ControlPlaneRuntime
 TEST_TOKEN = "control-plane-test-token"
 
 
+def _poll(connection, path="/healthz", **headers):
+    request_headers = {"Connection": "Keep-Alive", "Authorization": f"Bearer {TEST_TOKEN}"}
+    connection.request("GET", path, headers={**request_headers, **headers})
+    response = connection.getresponse()
+    body = response.read()
+    assert len(body) == int(response.getheader("Content-Length"))
+    return response, json.loads(body)
+
+
+def test_reused_poll_reauthorizes_each_request_and_closes_on_error(tmp_path):
+    with running_control_plane(tmp_path) as runtime:
+        client = HTTPConnection(runtime.host, runtime.port, timeout=5)
+        try:
+            health, state = _poll(client)
+            assert state["instanceId"] == runtime.instance_id
+            assert health.getheader("Keep-Alive") == "timeout=8"
+            first = client.sock
+            assert first is not None
+            queue, data = _poll(client, "/api/v1/odb-postprocess-group-queues")
+            assert client.sock is first and data["operations"] == []
+            assert queue.getheader("X-Trace-Id") != health.getheader("X-Trace-Id")
+            error, _ = _poll(client, Authorization="Bearer different")
+            assert error.status == 401 and error.will_close and client.sock is None
+        finally:
+            client.close()
+
+
+def test_reused_poll_allows_one_following_command_and_closes(tmp_path):
+    with running_control_plane(tmp_path) as runtime:
+        client = HTTPConnection(runtime.host, runtime.port, timeout=5)
+        try:
+            _poll(client)
+            first = client.sock
+            client.request("POST", "/api/v1/shutdown-requests",
+                           body=b'{"schemaVersion":1,"clientRequestId":"close-after-poll"}',
+                           headers={"Connection": "keep-alive", "Authorization": f"Bearer {TEST_TOKEN}",
+                                    "Content-Type": "application/json"})
+            assert first is not None and client.sock is first
+            response = client.getresponse()
+            assert response.status == 200 and json.loads(response.read())["safeToStop"]
+            assert response.will_close and client.sock is None
+        finally:
+            client.close()
+
+
+def test_idle_poll_limit_timeout_and_server_close(tmp_path):
+    first = second = None
+    try:
+        with running_control_plane(tmp_path) as runtime:
+            runtime.httpd.max_idle_connections = 1
+            runtime.httpd.idle_seconds = 1
+            first = HTTPConnection(runtime.host, runtime.port, timeout=5)
+            second = HTTPConnection(runtime.host, runtime.port, timeout=5)
+            assert not _poll(first)[0].will_close
+            assert _poll(second)[0].will_close
+            assert first.sock.recv(1) == b""
+            runtime.httpd.idle_seconds = 60
+            assert not _poll(second)[0].will_close
+        assert second.sock.recv(1) == b""
+    finally:
+        for client in (first, second):
+            if client is not None:
+                client.close()
+
+
+def test_default_close_and_ambiguous_framing_do_not_enable_reuse(tmp_path):
+    with running_control_plane(tmp_path) as runtime:
+        client = HTTPConnection(runtime.host, runtime.port, timeout=5)
+        try:
+            for headers in ([], [("Connection", "close")], [("Connection", "keep-alive, close")],
+                            [("Connection", "keep-alive"), ("Connection", "close")],
+                            [("Connection", "keep-alive"), ("Content-Length", "1")],
+                            [("Connection", "keep-alive"), ("Transfer-Encoding", "chunked")]):
+                client.putrequest("GET", "/healthz")
+                client.putheader("Authorization", f"Bearer {TEST_TOKEN}")
+                for key, value in headers:
+                    client.putheader(key, value)
+                client.endheaders()
+                response = client.getresponse()
+                assert response.status == 200 and response.will_close
+                assert json.loads(response.read())["instanceId"] == runtime.instance_id
+        finally:
+            client.close()
+
+
 @pytest.mark.parametrize("failure_point", ["LocalQueueRuntimeManager", "write_descriptor_atomic"])
 def test_failed_startup_releases_services_and_allows_retry(tmp_path, monkeypatch, failure_point):
     from modules.control_plane import server

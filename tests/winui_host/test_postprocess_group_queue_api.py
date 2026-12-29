@@ -17,9 +17,19 @@ from tests.winui_host import test_shutdown_api
 close_client = test_shutdown_api.close_client
 
 
-def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_client):
+def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_client, monkeypatch):
     if tmp_path.drive.casefold() == "c:":
         pytest.skip("请指定非 C 盘 --basetemp")
+    from modules.control_plane.server import ControlPlaneRequestHandler
+
+    queries = []
+    original_get = ControlPlaneRequestHandler.do_GET
+
+    def observe_get(handler):
+        queries.append((handler.client_address, handler.path))
+        original_get(handler)
+
+    monkeypatch.setattr(ControlPlaneRequestHandler, "do_GET", observe_get)
     source = tmp_path / "sample.odb"
     source.write_bytes(b"group-queue test input")
     started = []
@@ -48,6 +58,8 @@ def test_group_queue_native_client_matches_live_http_contract(tmp_path, close_cl
                                  capture_output=True, encoding="utf-8", errors="replace", timeout=50)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert started == ["A", "B", "A"]
+    assert any(first == second and path == "/healthz" and "?afterVersion=" in query
+               for (first, path), (second, query) in zip(queries, queries[1:]))
 
     # Reconnect after the real HTTP backend has lost the transient child, but
     # retained the original queue and its verified B result.

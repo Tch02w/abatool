@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F023、F022 [本机查询连接](../api-contract.md#本机查询连接)由 `modules/control_plane/server.py` 的 `ControlPlaneHttpServer.retain_connection`、`server_close` 和 `ControlPlaneRequestHandler._keep_alive`、`parse_request` 管理。WinUI 请求在 `winui/AbaqusTools.WinUI/Services/ControlPlaneHost.cs` 的 `IsHealthyAsync`、`SendJsonRequestAsync`。测试见 `tests/control_plane/test_api.py` 与 `tests/winui_host/test_postprocess_group_queue_api.py`。
+
 F017、F020、F022、F030 的[同组与换组操作示例](../repowiki/postprocessor.md#同样的模型为什么又画了一遍)和 [3302437 目录版对照](../06-testing/VALIDATION.md#3302437-原生操作和三次分组运行)对应 `modules/postprocessor/render_reuse.py` 的 `_original`、`RenderCache.restore` 和 `tests/postprocessor/test_render_reuse.py`。
 
 F017、F020、F022、F030 [同组范围预扫描进程复用](POSTPROCESSING.md#同组范围预扫描进程复用)由 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 调用 `modules/postprocessor/process_runner.py` 的 `scan_field_ranges`。进程管理在 `modules/postprocessor/scan_sessions.py` 的 `_ScanPool`、`PrescanSessions`，工作进程入口在 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `serve`、`write_scan`。提示见 `winui/AbaqusTools.WinUI/Services/ParameterHelpText.cs`，测试在 `tests/postprocessor/test_prescan_sessions.py`、`tests/postprocessor/test_damage_availability.py`。

@@ -39,7 +39,11 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     private string? _literalGroupNamesInstance;
     private readonly SemaphoreSlim _operationCreationGate = new(1, 1);
     private readonly CancellationTokenSource _shutdownSource = new();
-    private readonly HttpClient _httpClient = new()
+    private readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    {
+        // Discard idle connections before the local server's eight second deadline.
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(4),
+    })
     {
         Timeout = Timeout.InfiniteTimeSpan,
     };
@@ -2259,6 +2263,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                     code: "EXECUTION_OPTIONS_UNSUPPORTED");
         }
         using var request = new HttpRequestMessage(method, BuildEndpoint(descriptor, relativePath));
+        if (method == HttpMethod.Get && requestBody is null)
+            request.Headers.Connection.Add("keep-alive");
         if (preferNoWait)
             request.Headers.Add("Prefer", "wait=0");
         if (requestBody is not null)
@@ -2431,6 +2437,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             using var healthTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             healthTimeout.CancelAfter(TimeSpan.FromSeconds(2));
             using var request = new HttpRequestMessage(HttpMethod.Get, BuildEndpoint(descriptor, "/healthz"));
+            request.Headers.Connection.Add("keep-alive");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", descriptor.Token);
             using var response = await _httpClient.SendAsync(
                 request,

@@ -2,6 +2,10 @@
 
 [开发者构建](#开发者构建) · [启动与配置](#启动与配置) · [随包自检](#随包自检) · [候选验证](#候选验证) · [安装与升级](INSTALLATION.md#使用)
 
+## 开发机候选包 feab37e
+
+2026-12-30。干净提交 `feab37e8d2a26cd9498b12cd0deccd4c4bfc899e` 由项目解释器运行 `packaging/build_release.py --no-restore`，目录为 `GPTWork/release-win-x64-784c731be421/AbaqusTools`。清单 SHA-256 为 `1069bb0e50bb6f0f230b7643638d77b5091ced6f59f793f8ba995f29be3ab52c`。另核对 1,704 个目录文件、随包 Wiki 及 22 个 Abaqus 脚本与仓库对应内容，见 `GPTWork/display-1230/bundle-verification.json`。[提取验证](../06-testing/VALIDATION.md#feab37e-仅保留数据) · [安装升级](INSTALLATION.md#开发机候选包-feab37e)。
+
 ## 开发机候选包 b96d9ce
 
 2026-12-30。项目解释器从干净提交 `b96d9ce93ccd86f6f6e91c663c0f291bfd268a68` 运行 `packaging/build_release.py --no-restore`。目录包为 `GPTWork/release-win-x64-dd30a784a46d/AbaqusTools`，清单 SHA-256 为 `1596d0ebb4202a6ac18eff635d1e044f37dda54b3960de915333fb1eafd4cb8e`。独立核对 1,704 个文件及 4 个提取脚本，见 `GPTWork/csv-nav-1230/c3-files.json`。[长表预览对照](../06-testing/VALIDATION.md#b96d9ce-长表预览) · [安装升级](INSTALLATION.md#开发机候选包-b96d9ce)。

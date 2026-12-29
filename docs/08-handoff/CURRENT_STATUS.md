@@ -2,7 +2,7 @@
 
 ## 保留数据与取消绘图
 
-[输出选择](ACTIVE_TASKS/TASK-002-migration.md#输出选择与长表对照)已有原生控件测试，成品混合输出切换到仅数据待核对。
+[输出选择](ACTIVE_TASKS/TASK-002-migration.md#输出选择与长表对照)完成[三批成品核对](../06-testing/VALIDATION.md#feab37e-仅保留数据)与[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-feab37e)。混合与纯数据输出的五份 CSV 和工作簿四张数据表一致，缺失的接触力分量仍提示缺项，纯数据两批无图像。独立净机与长期现场项目仍按[迁移清单](../06-testing/COMPLETION_AUDIT.md#业务验收)核对。
 
 ## 长 CSV 连续翻页
 

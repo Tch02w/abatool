@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+2026-12-30。[feab37e 混合与纯数据](VALIDATION.md#feab37e-仅保留数据)完成有缓存切换和无缓存独立提取。三个批次输出的五份 CSV 与 5,415 个工作簿单元格一致，原求解终止与荷载分担缺项均可见。[开发机安装升级](../05-development/INSTALLATION.md#开发机候选包-feab37e)九项通过。
+
 2026-12-30。[b96d9ce 长表预览](VALIDATION.md#b96d9ce-长表预览)完成 456 次请求对照、96 次成品翻页、文件变更恢复和[独立标识升级](../05-development/INSTALLATION.md#开发机候选包-b96d9ce)。自动点击期间的句柄增长在无自动化客户端的隔离版中未复现，长期运行仍待核对。
 
 2026-12-30。[cc4e485 随包运行库核对](VALIDATION.md#cc4e485-随包运行库来源)在开发机目录版和[独立标识升级后](../05-development/INSTALLATION.md#开发机候选包-cc4e485)均通过。验证覆盖启动所加载的 .NET、WinUI、Python 和扩展。下一步是在未安装 Python 及 .NET SDK 的独立 Windows x64 主机上重新运行完整检查并记录环境。

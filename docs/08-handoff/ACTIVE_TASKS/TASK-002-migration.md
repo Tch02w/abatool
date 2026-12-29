@@ -6,6 +6,10 @@
 
 F021 的[同构建对照](../../06-testing/VALIDATION.md#长表翻页的句柄对照)见 `matched.json`。首次 `series.py direct query invoke observe peer` 的三个外部 UI 自动化场景在定位按钮前失败，另两个完成。核实三组窗口、控制器和后台退出后，改为按进程及 `WinUIDesktopWin32WindowClass` 查找，`again.py query invoke observe` 三组完成。五组共用 `probe/AbaqusTools.WinUI/Pages/PageProbe.cs`，所有通过的 `verified.json` 都核对了进程退出和描述清理。尚需现场物理输入的长时复验。
 
+[feab37e 成品验证](../../06-testing/VALIDATION.md#feab37e-仅保留数据)通过。回执均在 G 盘项目 `GPTWork/display-1230`。项目解释器以 `-B -X utf8` 运行 `choice.py`、`cold.py`，前者使用已有 G 盘测试副本，后者在该次独立测试目录制作了同摘要的 G 盘副本。两者均通过原生窗口操作发现、编辑、取消、保存、重开、分析和运行。见 `native-ui-13533d7c` 与 `native-new-68674251` 中的 `verified.json`、`ui.log`、`resource-rows.json`、`fast.json` 和各批次的 `*-child.json`。五份 CSV 和工作簿四张数据表核对见 `output-check.json`。安装、升级、卸载见[开发机记录](../../05-development/INSTALLATION.md#开发机候选包-feab37e)。
+
+本轮自有窗口和控制面均已退出，运行描述已清除。14 个过程脚本归档到 `GPTWork/Temp/display-1230-tools`，复现前按 `test-tools.json` 核对摘要及原路径，不覆盖已有回执。正式安装器未安装、未签名。后续继续[现场核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。性能方面，新目录的自动选帧核对占预扫的大部分时间，若调整需保持断裂前帧、已选时间轴与数值复用条件，不能仅凭无图跳过选帧。
+
 ## CSV 深页定位
 
 2026-12-30，F021。原来从末页退过相邻三页后，每个未缓存页都要重新解析长 CSV 的前缀。现在按[逻辑记录保存文本位置](../../03-features/POSTPROCESSING.md#预览长表的首末页f021)，保留文件访问、版本复核和页面错误处理。测试由 `tests/control_plane/test_result_preview_cache.py` 覆盖读取字节量、多种编码、字段内换行、极深空页、重新选择和并发读取。

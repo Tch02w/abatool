@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-29 TASK-002 [渲染与 GIF 编码并行](ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)已完成开发，等待免安装包验收。
+2026-12-29 TASK-002 [绘图时编码 GIF](ACTIVE_TASKS/TASK-002-migration.md#渲染与-gif-编码并行)通过[取消重试、八批单模型与九批双模型输出核对](../06-testing/VALIDATION.md#动画提前编码与取消重试)、两次原生窗口操作及[随包自检](../05-development/RELEASE.md#开发机候选包-01dc295)。
 
 2026-12-29 TASK-002 [预扫描场目录与首次工程表](ACTIVE_TASKS/TASK-002-migration.md#预扫描场目录与首次工程表)通过 [9 批双模型、工程表首次提取与复用、跨步应力缺场](../06-testing/VALIDATION.md#预扫描场目录与工程表首次提取)、两次原生窗口操作与候选包自检。
 

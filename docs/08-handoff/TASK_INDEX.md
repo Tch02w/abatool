@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-004 资源节点定位与局部刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#资源节点定位与局部刷新)已完成隔离复现、代码修改和控件回归，目录版复验中。
+2026-12-30 [TASK-004 资源节点定位与局部刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#多节点接续点)在 14da635 通过[首末行定位、双向选择、同 DPI 三屏刷新](../06-testing/VALIDATION.md#14da635-多节点定位与三屏刷新)和九项安装检查，混合 DPI 仍待验证。
 
 2026-12-29 [TASK-002 远端终止记录与重连](ACTIVE_TASKS/TASK-002-migration.md#远端终止记录与重连)在 97ab4a5 通过[原生确认、两次回环断线及退出](../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)和九项安装检查，物理断网与远端求解器仍待验。
 

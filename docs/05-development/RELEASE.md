@@ -1,5 +1,9 @@
 # Windows 发布构建（F026）
 
+## 开发机候选包 14da635
+
+2026-12-30。从干净提交 `14da6353a8639266c766c5c285da996257d1a15b` 使用项目解释器执行 `packaging/build_release.py --no-restore`，生成 `GPTWork/release-win-x64-ea76ebeca8d5/AbaqusTools`。清单 SHA-256 为 `b375fa69d589a13ad1fd12b502e5e97a285e983472fbf75071968bb3263ff009`。1,704 个文件的名称、大小、摘要均与清单一致，四个 Abaqus 脚本与源码一致。回执位于 `GPTWork/resource-grid-1230/pg-files.json`。见[多节点原生窗口](../06-testing/VALIDATION.md#14da635-多节点定位与三屏刷新)和[安装与升级](INSTALLATION.md#开发机候选包-14da635)。
+
 ## 开发机候选包 97ab4a5
 
 2026-12-29。项目解释器运行 `packaging/build_release.py --no-restore`，从干净的 `97ab4a5b41cab23e9d17f5e5e5570719ab5c6a29` 生成 `GPTWork/release-win-x64-ed255820674f/AbaqusTools`。清单 SHA-256 为 `02dd05488d26a960455293e8e7dd8735ad23f40c4633838323eea12126609408`。对照清单核验 1,704 个文件的名称、大小、摘要，另核对四个 Abaqus 入口与源码一致，见 `GPTWork/remote-resume-1229/files.json`。前台及随包控制面完成[八页与远端终止](../06-testing/VALIDATION.md#97ab4a5-远端终止与两次断线)和[测试标识升级](INSTALLATION.md#开发机候选包-97ab4a5)。

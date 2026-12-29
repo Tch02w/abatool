@@ -4,7 +4,11 @@
 
 2026-12-29，F017、F020、F022。开发机 4b2ec34 的工程模型对照批次成功，使用配置中显式的无纵筋模式。改用实际 WinUI 窗口的扫描默认值后，GJB-12_V40D 选择 U3、RF3、位移静图及混凝土 Mises 动画，界面提示「请重新选择纵筋集合」，运行按钮不可用。复现见 `GPTWork/prefracture-1229/native-ui-89af89e8` 的 `fast.json`、`failure-tree.txt` 和 `real.json`。前后台已退出，未发起后处理。
 
-[按输出检查纵筋参数](../../03-features/POSTPROCESSING.md#按输出检查纵筋参数)同步修改行状态、批量参数对照、请求解析、运行前检查。选择改变时不写回模型配筋状态。`bars` 的 HTTP、结构预检、队列和 WinUI 工具栏 69 项通过。`bars-contracts.log` 新增 12 项 .NET 配筋依赖检查通过，构建零警告零错误。`bars-broad` 执行 849 项，其中 848 项通过。旧版 Qt 目录变更用例在固定 225 毫秒后仍未收到信号，读取空列表触发 `IndexError`，单独复跑通过。`tests/postprocessor/test_enhancements.py` 现用 `QSignalSpy` 等待实际信号并核对完整路径，2 秒仍无信号则失败，关闭流程移到 `finally`。`signal` 两个目录用例通过，未调整产品的 200 毫秒防抖。`bars-docs` 76 项通过。下一步核对 `final-broad`、重建免安装版并按相同路径重试原生窗口。
+[按输出检查纵筋参数](../../03-features/POSTPROCESSING.md#按输出检查纵筋参数)同步修改行状态、批量参数对照、请求解析、运行前检查。选择改变时不写回模型配筋状态。`bars` 的 HTTP、结构预检、队列和 WinUI 工具栏 69 项通过。`bars-contracts.log` 新增 12 项 .NET 配筋依赖检查通过，构建零警告零错误。`bars-broad` 执行 849 项，其中 848 项通过。旧版 Qt 目录变更用例在固定 225 毫秒后仍未收到信号，读取空列表触发 `IndexError`，单独复跑通过。`tests/postprocessor/test_enhancements.py` 现用 `QSignalSpy` 等待实际信号并核对完整路径，2 秒仍无信号则失败，关闭流程移到 `finally`。`signal` 两个目录用例通过，未调整产品的 200 毫秒防抖。`bars-docs` 76 项通过。重跑同一套回归 `final-broad`，849 项全部通过。
+
+[6b1039f 候选包](../../05-development/RELEASE.md#开发机候选包-6b1039f)通过随包自检和[相同原生操作流程](../../06-testing/VALIDATION.md#自选输出的原生窗口复测)，并核对新加纵筋图的阻止和撤销后的就绪状态。`native-ui-34ac43f0` 确认原生客户端和后台均已退出，随后 Windows 将已退出的后台进程号重新分配给另一个测试任务。验收助手改为核对创建时间、程序身份及连接文件后通过，未终止任何其他进程。另行重跑未命中数值缓存的双模型，选帧、图像及数据核对通过。
+
+准确续接点。本轮 7 个独立后台实例、两次随包自检及两次原生窗口操作均已结束。保留 `GPTWork/prefracture-1229` 的运行证据，测试脚本归档至 `GPTWork/Temp/prefracture-1229-tools`。下一步可使用混合 DPI 设备或独立净机补验。仍需物理网络中断、长时间工程并发、GPU/MPI 和正式签名验证。保留 PySide 对照与回滚入口。
 
 ## 工程损伤判断与单次读取
 

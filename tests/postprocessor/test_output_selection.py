@@ -24,9 +24,11 @@ from modules.postprocessor.output_selection import (
     derive_sharing,
     finalize_selected,
     normalize_selection,
+    validate_selected,
     write_selected,
 )
 from modules.postprocessor.postprocess_core import finalize_render_output
+from modules.postprocessor.postprocess_execution import PostprocessOptions
 from modules.postprocessor.render_integrity import MANIFEST, verify_render_manifest
 from modules.postprocessor.result_catalog import classify_result
 from tests.postprocessor.test_render_integrity import render_case
@@ -55,6 +57,34 @@ def plan(data=(), still=(), gif=()):
 def test_strict_selection(bad):
     with pytest.raises(ValueError):
         normalize_selection(bad)
+
+
+def test_direct_plan_orders_mixed_choices_and_owns_a_copy(tmp_path):
+    def options(selection):
+        return PostprocessOptions("abaqus", tmp_path, 1, False, False, "element_cut", 0, {}, selection)
+
+    data = ["REBAR", "U3", "RF3", "H_CFN3"]
+    raw = plan(data, ["REBAR_LONG_S11_UNDEFORMED", "PILE_U_MAG"], ["PILE_U_MAG"])
+    chosen = options(raw)
+    assert chosen.selection == normalize_selection(raw)
+    assert chosen == options(plan(reversed(data), reversed(raw["staticFields"]), ["PILE_U_MAG"]))
+    assert raw["data"] == data
+    raw["data"].clear()
+    assert chosen.selection["data"] == sorted(data)
+    assert options(None).selection is None
+    for invalid in (plan(["U3", "U3"]), plan(["invalid"]), plan(), plan(["FULL", "REBAR"])):
+        with pytest.raises(ValueError):
+            options(invalid)
+
+
+@pytest.mark.parametrize(("keys", "reason"), [
+    (["U3", "U3"], "重复变量"),
+    (["U3", "RF3"], "顺序"),
+    (["RF3", "U3"], "缺少时间轴"),
+])
+def test_saved_assets_reject_inconsistent_selections_before_reading_tables(tmp_path, keys, reason):
+    with pytest.raises(ValueError, match=reason):
+        validate_selected(tmp_path, {"selected_data": keys}, {})
 
 
 def test_dependency_union_and_cache_identity():

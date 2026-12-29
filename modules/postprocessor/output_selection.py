@@ -517,8 +517,12 @@ def validate_selected(root, metadata, timeline):
         not isinstance(k, str) or k not in DATA or k == "FULL" for k in keys
     ):
         raise ValueError("无效的自选数据清单")
-    if sorted(set(keys)) != keys or not timeline:
-        raise ValueError("自选数据重复或缺少时间轴")
+    if len(set(keys)) != len(keys):
+        raise ValueError("自选数据清单包含重复变量")
+    if keys != sorted(keys):
+        raise ValueError("自选数据清单顺序与保存格式不符")
+    if not timeline:
+        raise ValueError("自选数据缺少时间轴")
     if not (root / "data/selected_timeline_alignment.csv").is_file():
         raise ValueError("缺少选帧记录")
     if not isinstance(metadata.get("history_sample_counts"), dict) or set(

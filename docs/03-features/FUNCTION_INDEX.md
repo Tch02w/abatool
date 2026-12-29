@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F022、F030 的[自选变量顺序](POSTPROCESSING.md#自选变量的顺序)由 `modules/postprocessor/postprocess_execution.py` 的 `PostprocessOptions.__post_init__` 调用 `modules/postprocessor/output_selection.py` 的 `normalize_selection` 统一，已发布资产仍由 `validate_selected` 严格核对。回归见 `tests/postprocessor/test_output_selection.py`。
+
 F017、F020、F022、F030 的[时间轴、选帧和损伤峰值](POSTPROCESSING.md#完整提取的时间轴与损伤峰值)见 `modules/postprocessor/abaqus_scripts/`。正式入口 `extract_job_worker.py` 经 `extract_job_worker_base.py` 的 `run` 执行 `extract_job.py`。选帧和截面目标见 `processing_frames`、`section_targets`，跨步时间见 `selected_values.py` 的 `iter_timed_frames`，损伤覆盖与最大值见 `damage_blocks.py` 的 `damaged_elements`、`damage_peak`。结构扫描与分组绘图入口分别为 `scan_odb.py`、`render_group_contours.py`。检查 `tests/postprocessor/test_worker_frames.py`、`test_damage_availability.py`、`test_scan_sessions.py`、`test_prescan_sessions.py` 和 `tests/abaqus/verify_damage_fixture.py`。
 
 F010 [远端结束复核](REMOTE_JOBS.md#完成证据)。`modules/control_plane/remote_jobs.py` 的 _monitor、_history_probe、_job_status_script 发起和复查远端读数，`modules/control_plane/remote_job_receipts.py` 的 valid_history 验证来源与文件状态，`modules/control_plane/remote_job_monitoring.py` 的 RemoteCompletionState.observe 决定终态。测试见 `tests/control_plane/test_remote_final_evidence.py` 和 `tests/control_plane/test_remote_ssh_loopback.py`。

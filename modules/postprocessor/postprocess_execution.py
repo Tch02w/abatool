@@ -49,6 +49,7 @@ from .output_selection import (
     derive_sharing,
     finalize_engineering_tables,
     finalize_selected,
+    normalize_selection,
     sharing_only,
     write_selected,
 )
@@ -130,6 +131,12 @@ class PostprocessOptions:
     selection: dict[str, list[str]] | None = None
     reuse_matching_group_images: bool = False
     parallel_field_rendering: bool = False
+
+    def __post_init__(self):
+        # Direct plan callers must produce the same cache identity and sheet
+        # order as HTTP and queue requests before opening any ODB.
+        if self.selection is not None:
+            object.__setattr__(self, "selection", normalize_selection(self.selection))
 
 
 @dataclass(frozen=True)

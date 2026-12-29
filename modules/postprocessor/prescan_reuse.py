@@ -13,6 +13,7 @@ from .cache import (
     metadata_matches,
     prescan_config_snapshot,
     save_json_cache,
+    scan_source_entry,
     stable_config_hash,
 )
 from .output_selection import (
@@ -83,10 +84,10 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
     candidates = []
     for entry in entries:
         check_cancelled()
-        if entry.name == exact_key or len(entry.name) != 64:
+        if entry.name == exact_key or len(entry.name) != 64 or entry.name.startswith("s-"):
             continue
         try:
-            meta_file = entry / "cache_metadata.json"
+            meta_file = scan_source_entry(entry, source) / "cache_metadata.json"
             meta = json.loads(meta_file.read_bytes())
             if not metadata_matches(
                 meta,
@@ -175,6 +176,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                 key,
                 source_identity=source,
                 verify_snapshot=True,
+                check_wait=check_cancelled,
             )
             if scan is not None:
                 same_file = same_path and scan.get("odb_path") == str(source.path)
@@ -560,6 +562,7 @@ def prepare_prescan(
             key,
             source_identity=source,
             verify_snapshot="scan_fields" in payload,
+            check_wait=check_cancelled,
         )
         if scan is not None and (snapshot.get("scan_fields_v1") or sharing):
             try:

@@ -14,6 +14,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -328,6 +329,31 @@ def cache_entry_dir(
     return path
 
 
+def scan_source_entry(entry: Path, source: OdbSourceIdentity, *, publish: bool = False) -> Path:
+    """Keep the legacy slot for its first writer, even when two scans race.
+
+    The common configuration directory remains the index for partial scans.
+    A second path gets a stable sibling, independent of mtime and file ID:
+    replacing the file must invalidate that slot, not expose an older fallback.
+    """
+    key = stable_config_hash([entry.name, os.path.normcase(str(source.path))])
+    # Stay below the fingerprint for invalidation, including unkeyed entries.
+    parent = entry if entry.name == source.fingerprint else entry.parent
+    alternate = parent / ("s-" + key[:62])
+    if alternate.is_dir():
+        return alternate
+    if publish:
+        # Only called while holding the shared slot's publication lock.
+        try:
+            owner = json.loads((entry / "cache_metadata.json").read_bytes())
+        except (FileNotFoundError, ValueError):
+            owner = None
+        path = owner.get("odb_path") if isinstance(owner, dict) else None
+        if isinstance(path, str) and path and Path(path) != source.path:
+            return alternate
+    return entry
+
+
 def invalidate_content_fingerprint(
     cache_root: Path,
     content_fingerprint: str,
@@ -419,7 +445,10 @@ def load_json_cache(
     verify_snapshot: bool = False,
     check_wait: Callable[[], None] | None = None,
 ) -> dict[str, Any] | None:
-    entry = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
+    primary = cache_entry_dir(cache_root, kind, content_fingerprint, config_hash)
+    entry = primary
+    if source_identity is not None and kind in ("initial", "prescan"):
+        entry = scan_source_entry(primary, source_identity)
     metadata_path = entry / "cache_metadata.json"
     payload_path = entry / "payload.json"
     if not metadata_path.is_file() or not payload_path.is_file():
@@ -436,6 +465,10 @@ def load_json_cache(
             ):
                 return None
             if not source_matches(metadata, source_identity):
+                return None
+            # A private slot cannot be repopulated with another path's
+            # timestamp-preserving copy, even if the sample hashes match.
+            if entry != primary and Path(metadata["odb_path"]) != source_identity.path:
                 return None
             if verify_snapshot and (
                 not metadata.get("payload_sha256")
@@ -510,10 +543,12 @@ def save_json_cache(
     if kind == "prescan" and payload.get("load_siblings_v1"):
         # A lookup hint only. Consumers verify the payload and its columns.
         metadata["load_siblings_v1"] = sorted(payload["load_siblings_v1"])
-    if (source_identity is not None and kind in ("initial", "prescan")
-            and _scan_cache_unchanged(entry, payload, metadata, check_wait)):
-        require_odb_identity(odb_path, source_identity)
-        return entry
+    scan_source = source_identity if kind in ("initial", "prescan") else None
+    if scan_source is not None:
+        current = scan_source_entry(entry, scan_source)
+        if _scan_cache_unchanged(current, payload, metadata, check_wait):
+            require_odb_identity(odb_path, scan_source)
+            return current
     with tempfile.TemporaryDirectory(dir=entry, prefix=".new-") as staging:
         staged_payload = Path(staging) / "payload.json"
         staged_metadata = Path(staging) / "cache_metadata.json"
@@ -521,7 +556,14 @@ def save_json_cache(
         with staged_payload.open("rb") as stream:
             metadata["payload_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         save_json(staged_metadata, metadata)
-        with json_file_lock(metadata_path, check_wait=check_wait):
+        with ExitStack() as locks:
+            locks.enter_context(json_file_lock(metadata_path, check_wait=check_wait))
+            if scan_source is not None:
+                target = scan_source_entry(entry, scan_source, publish=True)
+                if target != entry:
+                    entry = target
+                    metadata_path = entry / "cache_metadata.json"
+                    locks.enter_context(json_file_lock(metadata_path, check_wait=check_wait))
             if source_identity is not None:
                 require_odb_identity(odb_path, source_identity)
             elif kind in ("initial", "prescan") and quick_odb_fingerprint(odb_path) != content_fingerprint:

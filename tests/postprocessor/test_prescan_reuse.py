@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -158,6 +159,40 @@ def contact_scan(request):
             "rows": [[-i] for i in range(3)],
         }
     return scan
+
+
+def test_two_sources_keep_private_contact_history_when_switching_to_data_only(tmp_path):
+    calls = []
+    paths = [tmp_path / "主模型.odb", tmp_path / "对照模型.odb"]
+    for i, path in enumerate(paths):
+        path.write_bytes(b"test")
+        stamp = 1_700_000_000 + i * 10
+        os.utime(path, (stamp, stamp))
+
+    def invoke(path, images, *, force=False):
+        def worker(request):
+            calls.append(path)
+            scan = contact_scan(request)
+            scan["contact_history_v1"]["rows"][1][0] = -10 - paths.index(path)
+            return scan
+
+        return prepare_prescan(
+            tmp_path, capture_odb_identity(path), "2025",
+            job(["H_CFN3", "LOAD_SHARING"], animated=images, odb_path=str(path)),
+            force=force, worker=worker, log=lambda _: None, check_cancelled=lambda: None,
+        )
+
+    for path in paths:
+        assert not invoke(path, [U, S])[1]
+    for images in ([U, S], [], [U]):
+        for path in reversed(paths):
+            scan, hit = invoke(path, images)
+            assert hit and scan["odb_path"] == str(path)
+            assert scan["contact_history_v1"]["rows"][1] == [-10 - paths.index(path)]
+    assert calls == paths
+    assert not invoke(paths[1], [U, S], force=True)[1]
+    assert all(invoke(path, [])[1] for path in paths)
+    assert calls == [*paths, paths[1]]
 
 
 def test_sharing_has_private_inputs_and_reuses_exact_and_partial_results(cache):

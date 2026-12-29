@@ -5,7 +5,7 @@ import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 
 import pytest
 
@@ -448,6 +448,133 @@ def test_replacement_is_not_a_rename_even_if_hash_and_mtime_match(tmp_path, monk
     assert _scan(duplicate)["cache_hits"] == 1
     duplicate.replace(source)
     assert _scan(source)["cache_hits"] == 0
+
+
+def test_same_samples_different_sources_survive_alternating_scans(tmp_path, monkeypatch):
+    left, right = tmp_path / "原模型.odb", tmp_path / "副本.odb"
+    left.write_bytes(b"A" * (1024 * 1024))
+    shutil.copyfile(left, right)
+    with right.open("r+b") as stream:
+        stream.seek(200_000)  # Different content outside all three fingerprint samples.
+        stream.write(b"B")
+    stamp = left.stat().st_mtime_ns + 2_000_000_000
+    os.utime(right, ns=(stamp, stamp))
+    assert cache.quick_odb_fingerprint(left) == cache.quick_odb_fingerprint(right)
+    calls = []
+
+    def worker(args, *_):
+        path, report = _worker_paths(args)
+        calls.append(path)
+        runner.save_json(report, {"odbs": [{"path": str(path), "marker": path.read_text()[200_000]}]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    for cycle in range(3):
+        for path, marker in ((left, "A"), (right, "B")):
+            result = _scan(path)
+            assert result["cache_hits"] == int(cycle > 0)
+            assert result["odbs"][0]["marker"] == marker
+            assert result["odbs"][0]["path"] == str(path)
+    assert calls == [left, right]
+    # Replacement now has the legacy owner's timestamp. Do not fall back to it.
+    new = tmp_path / "替换.odb"
+    shutil.copy2(left, new)
+    new.replace(right)
+    assert _scan(right)["cache_hits"] == 0
+    assert _scan(left)["cache_hits"] == _scan(right)["cache_hits"] == 1
+    assert calls == [left, right, right]
+
+
+@pytest.mark.parametrize("kind", ["initial", "prescan"])
+def test_first_publications_share_lock_but_not_payloads(tmp_path, monkeypatch, kind):
+    root = tmp_path / "cache"
+    sources = []
+    for name in ("first", "second", "third"):
+        path = tmp_path / (name + ".odb")
+        path.write_bytes(b"same")
+        sources.append(capture_odb_identity(path))
+    fp = sources[0].fingerprint
+    snapshot = {"version": 1}
+    key = cache.stable_config_hash(snapshot)
+    ready = Barrier(len(sources))
+    save = cache.save_json
+
+    def stage(path, content):
+        save(path, content)
+        if path.name == "cache_metadata.json":
+            ready.wait(timeout=10)
+
+    def publish(source):
+        return cache.save_json_cache(
+            root, kind, source.path, fp, "2025", {"owner": source.path.stem},
+            config_hash=key, config_snapshot=snapshot, source_identity=source,
+        )
+
+    def read(source):
+        return cache.load_json_cache(
+            root, kind, fp, "2025", key, source_identity=source, verify_snapshot=True,
+        )
+
+    monkeypatch.setattr(cache, "save_json", stage)
+    with ThreadPoolExecutor(len(sources)) as pool:
+        entries = list(pool.map(publish, sources))
+    assert len(set(entries)) == 3
+    base = cache.cache_entry_dir(root, kind, fp, key)
+    assert base in entries and all(e.parent == base.parent for e in entries)
+    assert not list(root.rglob(".new-*"))
+    monkeypatch.setattr(cache, "save_json", lambda *_: pytest.fail("unchanged scan rewritten"))
+    for pin, entry in zip(sources, entries, strict=True):
+        assert read(pin) == {"owner": pin.path.stem}
+        assert publish(pin) == entry
+    index = next(i for i, entry in enumerate(entries) if entry != base)
+    (entries[index] / "payload.json").write_bytes(b"{}")
+    assert read(sources[index]) is None
+    assert sum(read(source) is not None for source in sources) == 2
+    assert cache.invalidate_content_fingerprint(root, fp) == [base.parent]
+    assert all(read(pin) is None for pin in sources)
+
+
+@pytest.mark.parametrize("kind", ["initial", "prescan"])
+def test_private_cache_rejects_other_source_and_cancelled_rewrite(tmp_path, kind):
+    original, copy = tmp_path / "original.odb", tmp_path / "copy.odb"
+    original.write_bytes(b"original")
+    shutil.copy2(original, copy)
+    left, right = map(capture_odb_identity, [original, copy])
+    root = tmp_path / "cache"
+    key = cache.stable_config_hash({})
+
+    def save(source, text, check=None):
+        return cache.save_json_cache(
+            root, kind, source.path, source.fingerprint, "2025", {"text": text},
+            config_hash=key, config_snapshot={}, source_identity=source, check_wait=check,
+        )
+
+    def read(source):
+        return cache.load_json_cache(
+            root, kind, source.fingerprint, "2025", key, source_identity=source, verify_snapshot=True,
+        )
+
+    primary = save(left, "left")
+    assert read(right) == {"text": "left"}  # Preserve compatible copy reuse until its own write.
+    private = save(right, "right")
+    assert primary != private
+    for filename in ("payload.json", "cache_metadata.json"):
+        shutil.copyfile(primary / filename, private / filename)
+    assert read(right) is None
+    assert save(right, "right") == private
+    cancelled = Event()
+
+    def stop():
+        if cancelled.is_set():
+            raise runner.ProcessCancelled("cancel private cache")
+
+    # A blocked private read must be cancellable and leave both records intact.
+    with ThreadPoolExecutor(1) as pool, cache.json_file_lock(private / "cache_metadata.json"):
+        job = pool.submit(save, right, "abandoned", stop)
+        cancelled.set()
+        with pytest.raises(runner.ProcessCancelled):
+            job.result(timeout=5)
+    assert read(left) == {"text": "left"}
+    assert read(right) == {"text": "right"}
 
 
 def test_preflight_pin_cannot_be_replaced_by_fresh_scan(tmp_path, monkeypatch):

@@ -6,7 +6,11 @@
 
 专项测试 72 项通过。开发机 [12 次实绘及双副本验收](../../06-testing/VALIDATION.md#大图提前编码对照)已结束。证据目录 `GPTWork\large-gif-1230`，含 `baseline.log`、`trial.log`、`repeat-*.log`、`again-*.log`、`multi\report.json`、`multi\progress.jsonl`。重现时选择同一已有 37 帧的测试副本，自选桩身位移静图与动画、混凝土 Mises 应力动画，开启单模型并行绘图，进程上限 2，按两种像素尺寸分别强制重绘。只读原测试数据，未启动求解。
 
-回归结果保存在同目录的 `targeted`、`suite`、`docs-prep`。项目虚拟环境运行 `tests/postprocessor`、控制面后处理 API、分组队列、动态并行和 WinUI 外壳测试共 1,117 项通过。文档导航、安装清单和 README 测试 76 项通过。准确续接点为构建干净候选，核验 WinUI 4K 自选输出与独立测试标识升级。
+回归结果保存在同目录的 `targeted`、`suite`、`docs-prep`。项目虚拟环境运行 `tests/postprocessor`、控制面后处理 API、分组队列、动态并行和 WinUI 外壳测试共 1,117 项通过。文档导航、安装清单和 README 测试 76 项通过。
+
+代码提交 `dfe95fecabadeba11b2e7567daa31c5d559df415` 已完成[原生窗口复验](../../06-testing/VALIDATION.md#dfe95fe-高分辨率自选输出)及[测试标识升级](../../05-development/INSTALLATION.md#开发机候选包-dfe95fe)。原生记录在 `GPTWork\large-gif-1230\native-new-b8f1e018`，对应 `native-check.json` 和 `missing-contact.json`。普通沙箱直接读取隔离目录的 `summary.xlsx` 报 WinError 5，使用相同项目解释器取得该测试目录的只读访问后，核实接触力缺项标记和表中空值。开发机的旧版、候选、安装验收均已结束。临时脚本及基线源码副本 9 份按摘要归档至 `GPTWork\Temp\large-gif-1230-tools`。
+
+准确续接点为使用有完整方向接触历程的独立样本补验 4K 混合请求，并在独立 Windows 环境核对随包运行库。若继续优化，优先对照图像校验和多模型同时整理的时间，保留逐帧和发布前的完整校验。本次没有重跑工程求解或修改正式安装，未覆盖现场远端断网、混合 DPI 和 GPU / MPI 作业。
 
 ## 单模型按帧数分配绘图
 

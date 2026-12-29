@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 大图编码和整理进度](ACTIVE_TASKS/TASK-002-migration.md#大图编码和整理进度)已完成两种尺寸的绘图和并发校验，原生窗口与安装另验。
+2026-12-30 [TASK-002 大图编码和整理进度](ACTIVE_TASKS/TASK-002-migration.md#大图编码和整理进度)完成 12 次实绘、双副本并发、1,117 项回归和 76 项文档及打包检查。[原生自选输出](../06-testing/VALIDATION.md#dfe95fe-高分辨率自选输出)和[测试标识升级](../05-development/INSTALLATION.md#开发机候选包-dfe95fe)通过。
 
 2026-12-30 [TASK-002 单模型按帧数分配绘图](ACTIVE_TASKS/TASK-002-migration.md#单模型按帧数分配绘图)完成 12 次同输入对照和双底色完整导出核验。 1,101 项关联测试、[五批原生操作](../06-testing/VALIDATION.md#245af44-并行补画与完整重画)和独立标识升级通过。
 

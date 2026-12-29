@@ -4,6 +4,8 @@
 
 4K 两路绘图可共享一个 GIF 编码线程，资源不足时保留原图回退流程。[实绘对照和双副本验证](../06-testing/VALIDATION.md#大图提前编码对照)通过。回归与候选包验收见[交接记录](ACTIVE_TASKS/TASK-002-migration.md#大图编码和整理进度)。
 
+[目录版 dfe95fe](../05-development/RELEASE.md#开发机候选包-dfe95fe)在开发机通过[八页与 4K 自选输出、仅数据复用](../06-testing/VALIDATION.md#dfe95fe-高分辨率自选输出)及[独立标识安装验收](../05-development/INSTALLATION.md#开发机候选包-dfe95fe)。测试 ODB 原求解未完成，37 帧方向接触力缺项已提示并留空。正式安装未替换。
+
 ## 单模型按帧数分配绘图
 
 「单模型并行绘图」按本次实际帧数分配任务，仍默认关闭。日志显示两路帧数，部分补画仅记录本轮实际启动的进程。[三组计时及完整模式逐帧对照](../06-testing/VALIDATION.md#单模型并行绘图的帧数分配) · [交接记录](ACTIVE_TASKS/TASK-002-migration.md#单模型按帧数分配绘图)。

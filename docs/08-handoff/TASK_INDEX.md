@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 后处理停止与文件释放](ACTIVE_TASKS/TASK-002-migration.md#后处理停止与文件释放)完成[双模型取消与重试](../06-testing/VALIDATION.md#后处理取消与重跑)及[动画中断、结果树复验](../06-testing/VALIDATION.md#动画中断与结果树)，待核对原生窗口。
+2026-12-30 [TASK-002 后处理停止与文件释放](ACTIVE_TASKS/TASK-002-migration.md#后处理停止与文件释放)完成[双模型取消与重试](../06-testing/VALIDATION.md#后处理取消与重跑)及[动画中断、结果树复验](../06-testing/VALIDATION.md#动画中断与结果树)，[d2e7752 原生复测](../06-testing/VALIDATION.md#d2e7752-原生取消与重跑)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-d2e7752)通过。
 
 2026-12-30 [TASK-002 加载点批读与选帧指引](ACTIVE_TASKS/TASK-002-migration.md#加载点批读与选帧指引)完成[大模型计时、跨步和取消重试](../06-testing/VALIDATION.md#单节点加载点批读实测)、[62de745 桌面复验](../06-testing/VALIDATION.md#62de745-原生选帧与批读)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-62de745)。
 

@@ -10,7 +10,9 @@
 
 [9db0cff 独立包控制面与出图](../../06-testing/VALIDATION.md#9db0cff-加载点方向和动画校验)覆盖 4 批数据与 4 批图像。按方向提取与强制重读对比 222 个分量值一致。4K 逐帧校验中位数缩短 24.5%。另读回 5 份旧动画。首次改速验收把两种尺寸的同名位移动画放入同一目录，测试在创建副本前被防覆盖断言拦住。已核实此前三个副本全部恢复原摘要，随后按分辨率分目录复测全部 5 份，见 `retime-proof.json`。
 
-[目录包](../../05-development/RELEASE.md#开发机候选包-9db0cff)和[开发机升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-9db0cff)通过。三个测试控制面均空闲退出，临时脚本按摘要归档于 `GPTWork/Temp/gif-verify-1230-tools`。未移动 ODB，未替换正式安装。下次可将原生方向菜单的保存、关闭后重开和正式队列组合为一次连续桌面验收。其他现场项目见[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+[目录包](../../05-development/RELEASE.md#开发机候选包-9db0cff)和[开发机升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-9db0cff)通过。三个测试控制面均空闲退出，临时脚本按摘要归档于 `GPTWork/Temp/gif-verify-1230-tools`。未移动 ODB，未替换正式安装。
+
+[同一窗口验收](../../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)通过。分离按钮、保存与取消、重开对话框、正式队列和磁盘发布按方向 2、1、3 连续执行。两份同源副本共 444 个加载点数值核对一致。直接在沙箱读取发布目录内的 `metadata.json` 报 PermissionError，随后以获准的只读方式核验输出并写入独立回执。记录目录 `native-axis-81d185dd`，桌面控制器 129372、WinUI 192256 和后台 184156 均已退出，三份过程脚本按摘要归档至 `GPTWork/Temp/gif-verify-1230-desktop-tools`。下一项可在退出并重新启动后验证最近工作区选择恢复。其他现场项目见[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 并行绘图与土体切片
 

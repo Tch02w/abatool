@@ -6,7 +6,9 @@
 
 ### 表格定位准确续接点
 
-过程目录为 `GPTWork/table-jump-1230`。运行 `dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --no-restore -c Release` 通过，新增 22 项目标解析及范围校验，见 `cs-final.log`。项目解释器运行结果 API、缓存、XLSX、WinUI 宿主、导出与壳层测试 144 项通过，见 `expand-reg/test.log`。初测 `native-e6a21551` 读取了工作表中 AA99 的值，但自动化使用了未暴露的父控件名，无法获取边界。改用 `ColumnsScroll` 和 `RowsScroll` 后，`native-c53a5a5e` 对照原工作簿和含引号内换行的 500,003 条记录 CSV 通过，窗口及后台均已退出。[初版目录包复验](../../06-testing/VALIDATION.md#结果表格定位与预览放大)通过常规窗口测试，但 1258 × 673 的普通预览没有可见行。预览区改为至少 192 个逻辑像素。开发机复测 `minimum-da570358` 中列表 616 × 144，表格数据区高 62 像素，还原后高 56 像素，AA99 和跨行 CSV 末条均完整可见，GIF 预览可放大与还原。进程和运行描述均已清理。构建零警告零错误，相关回归 144 项通过，见 `min-ui.log` 和 `min-reg/test.log`。待本次修复的成品复测及升级验证。
+过程目录为 `GPTWork/table-jump-1230`。运行 `dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --no-restore -c Release` 通过，新增 22 项目标解析及范围校验，见 `cs-final.log`。项目解释器运行结果 API、缓存、XLSX、WinUI 宿主、导出与壳层测试 144 项通过，见 `expand-reg/test.log`。初测 `native-e6a21551` 读取了工作表中 AA99 的值，但自动化使用了未暴露的父控件名，无法获取边界。改用 `ColumnsScroll` 和 `RowsScroll` 后，`native-c53a5a5e` 对照原工作簿和含引号内换行的 500,003 条记录 CSV 通过，窗口及后台均已退出。[初版目录包复验](../../06-testing/VALIDATION.md#结果表格定位与预览放大)通过常规窗口测试，但 1258 × 673 的普通预览没有可见行。预览区改为至少 192 个逻辑像素。开发机复测 `minimum-da570358` 中列表 616 × 144，表格数据区高 62 像素，还原后高 56 像素，AA99 和跨行 CSV 末条均完整可见，GIF 预览可放大与还原。进程和运行描述均已清理。构建零警告零错误，相关回归 144 项通过，见 `min-ui.log` 和 `min-reg/test.log`。已核验[两种窗口尺寸](../../06-testing/VALIDATION.md#567d466-结果预览复测)、[程序包及随包自检](../../05-development/RELEASE.md#开发机候选包-567d466)和[两轮独立标识升级](../../05-development/INSTALLATION.md#开发机候选包-567d466)。新目录包位于 `GPTWork/release-win-x64-4f7ccff33345/AbaqusTools`。原生回执见 `minimum-1c84a361`、`native-99d35dbe` 的 `verified.json`。此前首次成品测试遇到脚本日志共享冲突，窗口、后台均已退出。重试时等到脚本结束再读日志。相关自检、安装验收及原生窗口均已结束，七个过程脚本已核对摘要并归档到 `GPTWork/Temp/table-jump-1230-tools`。文档、发布清单和安装测试 76 项通过，见 `min-doc/test.log`。
+
+后续在不同有效 DPI 下核对最小窗口、放大后还原与单元格定位，在独立 Windows 上运行随包检查。其他未验条件见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 多成员等待组
 

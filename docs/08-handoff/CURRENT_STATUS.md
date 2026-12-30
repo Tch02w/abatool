@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-[表格定位和放大预览](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已实现。工作簿及长 CSV 定位通过，已修复最小窗口的表格高度，待成品复测。
+[表格定位和放大预览](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已实现。当前开发机候选为 [567d466](../05-development/RELEASE.md#开发机候选包-567d466)，目录为 `GPTWork/release-win-x64-4f7ccff33345/AbaqusTools`。已核对[最小窗口和常规窗口](../06-testing/VALIDATION.md#567d466-结果预览复测)、八页自检与[隔离升级及卸载](../05-development/INSTALLATION.md#开发机候选包-567d466)。独立电脑与现场条件见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 [多成员等待组](ACTIVE_TASKS/TASK-002-migration.md#多成员编辑准确续接点)已支持单组改序、全选、全不选与还原。[运行前提示、七个结果目录与关闭重开](../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-8e073e8)已验证。现场环境仍按[交付核对](../06-testing/COMPLETION_AUDIT.md)补验。
 

@@ -6,6 +6,12 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 567d466
+
+2026-12-30，从干净提交 `567d466d892e130acd1264aa847a82445e6c24be` 构建 `GPTWork/release-win-x64-4f7ccff33345/AbaqusTools`。清单 SHA-256 为 `dc62d545727b0d3e5329b789093622a273df1e1a54730c24205214236a6c76a4`。核对 1,708 个文件，另将 26 个 Abaqus 脚本、用户手册和后处理 Wiki 与源文件逐一比较。回执见 `GPTWork/table-jump-1230/bundle-min-verification.json`。
+
+按[新电脑检查](../repowiki/user-guide.md#在新电脑上检查工作台)在开发机独立桌面运行随包脚本。后台七项自检、原生八页打开与关闭通过，确认实际加载随包 .NET、WinUI、Python 和 27 个 Python 扩展。回执为 `GPTWork/table-jump-1230/checkpack/workbench-check-5b7d25997f414a8a8a1d135f48946a82/report.json`。本机具备开发环境，报告保留 `cleanMachine=not-assessed`。参见[两种窗口的预览](../06-testing/VALIDATION.md#567d466-结果预览复测)和[隔离升级](INSTALLATION.md#开发机候选包-567d466)。
+
 ## 开发机候选包 8e073e8
 
 2026-12-30，从干净提交 `8e073e86ccc18a5360d5489a17fdecef289a19fd` 构建 `GPTWork/release-win-x64-0b005252afe1/AbaqusTools`。清单 SHA-256 为 `fa43fe606f0bf127d27d551e43bbee67135018756b424ee822c89c15ce5704ae`。核对了 1,708 个文件，并将 26 个 Abaqus 脚本和后处理 Wiki 与源文件逐一比较。回执见 `GPTWork/group-members-1230/bundle-next-verification.json`。初轮 da5a41c 构建见同目录 `bundle-final-verification.json`。参见[运行前提示与双模型实测](../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)和[独立安装标识](INSTALLATION.md#开发机候选包-8e073e8)。

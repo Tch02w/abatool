@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 多步时间轴与预扫描进度](ACTIVE_TASKS/TASK-002-migration.md#减少多步模型的重复读帧)已完成[工程副本读帧与数值对照](../06-testing/VALIDATION.md#多步时间轴实测)，待目录包复验。
+2026-12-30 [TASK-002 多步时间轴与预扫描进度](ACTIVE_TASKS/TASK-002-migration.md#减少多步模型的重复读帧)已完成[工程副本读帧与数值对照](../06-testing/VALIDATION.md#多步时间轴实测)、[90de91e 原生包验收](../06-testing/VALIDATION.md#90de91e-多步时间轴原生验收)和[开发机安装测试](../05-development/INSTALLATION.md#开发机候选包-90de91e)。
 
 2026-12-30 [TASK-002 自选工程表按帧计算](ACTIVE_TASKS/TASK-002-migration.md#自选工程表按帧计算)完成[自动、手动和全帧时间轴对照](../06-testing/VALIDATION.md#自选工程表按帧对照)、[原生两批](../06-testing/VALIDATION.md#a50e9ce-自选工程表原生复验)和[测试标识升级](../05-development/INSTALLATION.md#开发机候选包-a50e9ce)。
 

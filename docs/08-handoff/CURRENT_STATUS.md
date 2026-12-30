@@ -2,7 +2,7 @@
 
 ## 多步时间轴与预扫描进度
 
-[多步读帧与长任务日志](../03-features/POSTPROCESSING.md#多步时间轴与进度)已在 Abaqus 2025 完成[实际模型对照](../06-testing/VALIDATION.md#多步时间轴实测)。组合回归 1,260 项通过，待核对本版原生包。[本轮交接](ACTIVE_TASKS/TASK-002-migration.md#减少多步模型的重复读帧)和[整体迁移缺口](../06-testing/COMPLETION_AUDIT.md)分别记录。
+[多步读帧与长任务日志](../03-features/POSTPROCESSING.md#多步时间轴与进度)已在 Abaqus 2025 完成[实际模型对照](../06-testing/VALIDATION.md#多步时间轴实测)。组合回归 1,260 项通过。[90de91e 原生包](../06-testing/VALIDATION.md#90de91e-多步时间轴原生验收)及[测试安装升级](../05-development/INSTALLATION.md#开发机候选包-90de91e)已在开发机核对。[本轮交接](ACTIVE_TASKS/TASK-002-migration.md#减少多步模型的重复读帧)和[整体迁移缺口](../06-testing/COMPLETION_AUDIT.md)分别记录。
 
 ## 自选工程表按帧读取
 

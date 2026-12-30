@@ -8,7 +8,9 @@ Abaqus 2025 预扫描及数值提取可从同一视口读取前置步实际末�
 
 ### 多步模型准确续接点
 
-聚焦回归 125 项通过。与 e66807d 比较，四个 Python 文件的 Ruff 报告由 79 项降至 78 项，无新增诊断，详见 `lint-check.json`。后处理、动态并发、队列、控制面和原生界面契约组合回归 `fa-regression/test.log` 1,260 项通过，文档及打包契约 `fa-docs/test.log` 76 项通过。下一步核对本轮目录包、原生两批导出与安装升级。
+聚焦回归 125 项通过。与 e66807d 比较，四个 Python 文件的 Ruff 报告由 79 项降至 78 项，无新增诊断，详见 `lint-check.json`。后处理、动态并发、队列、控制面和原生界面契约组合回归 `fa-regression/test.log` 1,260 项通过，文档及打包契约 `fa-docs/test.log` 76 项通过。已用干净提交 90de91e 构建[目录包](../../05-development/RELEASE.md#开发机候选包-90de91e)，完成[八页、六列、两批原生导出和截面校验](../../06-testing/VALIDATION.md#90de91e-多步时间轴原生验收)和[独立测试安装](../../05-development/INSTALLATION.md#开发机候选包-90de91e)。窗口记录在 `native-new-3956db38`，九项安装检查见 `GPTWork/installer-lifecycle-9509e74661a7/verification.json`。测试进程均退出，248 份过程脚本和测试脚本副本经摘要比对归入 `GPTWork/Temp/frame-access-1230-tools`，目录内的 `test-tools.json` 记录原路径与摘要。没有移动 ODB 或安装正式版。
+
+后续性能核对先将绘图请求、缓存情况及并发固定，分开测量 CAE 启动和首次打开 ODB 的耗时。混合输出首批用时未明显缩短，不能把局部读帧提速作为整批收益。独立净机、签名、长期求解并发、不同 DPI 跨屏、物理断网和真实 GPU/MPI 仍见[整体交付核对](../../06-testing/COMPLETION_AUDIT.md)。
 
 ## 自选工程表按帧计算
 

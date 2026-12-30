@@ -711,6 +711,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
         self._run_runner = run_runner
         self._settings_provider = settings_provider or load_postprocess_settings
         self._lock = threading.RLock()
+        self._terminal = threading.Condition(self._lock)
         self._operations: dict[str, PostprocessOperation] = {}
         self._incomplete_scans: set[tuple[Path, Path]] = set()
         self._client_requests: dict[str, str] = {}
@@ -793,6 +794,12 @@ class PostprocessOperationManager(OperationShutdownGuard):
         with self._lock:
             if self._futures.get(operation_id) is future:
                 del self._futures[operation_id]
+
+    def wait_for_terminal(self, operation_id: str, *, timeout: float) -> bool:
+        """Wake a cancelling group promptly, including when cleanup already finished."""
+        with self._terminal:
+            operation = self._require_locked(operation_id)
+            return self._terminal.wait_for(lambda: operation.status in TERMINAL_STATUSES, timeout)
 
     def get(self, operation_id: str, *, after_scan_sequence: int | None = None) -> dict[str, Any]:
         with self._lock:
@@ -1042,6 +1049,8 @@ class PostprocessOperationManager(OperationShutdownGuard):
         if status in TERMINAL_STATUSES and operation.controller.activity:
             operation.controller.activity.finish()
         operation.status = status
+        if status in TERMINAL_STATUSES:
+            self._terminal.notify_all()
         operation.updated_at = utc_now_text()
         operation.version += 1
         self._emit_locked(operation, event_kind)

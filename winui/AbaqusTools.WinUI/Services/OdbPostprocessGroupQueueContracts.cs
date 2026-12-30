@@ -68,6 +68,8 @@ public sealed class OdbPostprocessGroupQueueSnapshot
     [JsonIgnore] public bool IsActive => Status is "queued" or "running" or "cancelling";
     [JsonIgnore] public bool IsTerminal => Status is "succeeded" or "partial" or "failed" or "cancelled";
     [JsonIgnore] public bool CanResume => Status == "suspended";
+    [JsonIgnore] internal bool IsCancelling => Status == "cancelling" || (IsActive
+        && Groups.Any(group => group.GroupId == CurrentGroupId && group.Status == "cancelling"));
 
     internal void Validate(string? expectedId = null)
     {

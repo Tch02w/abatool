@@ -1160,6 +1160,12 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 PlaceholderText = "自动",
                 IsEnabled = enabled,
             };
+            AutomationProperties.SetAutomationId(manual, $"LegendManual_{field}");
+            AutomationProperties.SetName(manual, $"{displayName} 手动设置图例");
+            AutomationProperties.SetAutomationId(minimum, $"LegendMin_{field}");
+            AutomationProperties.SetName(minimum, $"{displayName} 最小值");
+            AutomationProperties.SetAutomationId(maximum, $"LegendMax_{field}");
+            AutomationProperties.SetName(maximum, $"{displayName} 最大值");
             manual.Checked += (_, _) => minimum.IsEnabled = maximum.IsEnabled = true;
             manual.Unchecked += (_, _) => minimum.IsEnabled = maximum.IsEnabled = false;
             Grid.SetRow(label, rowIndex);

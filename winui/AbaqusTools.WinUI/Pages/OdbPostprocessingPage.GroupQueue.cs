@@ -22,6 +22,8 @@ public sealed partial class OdbPostprocessingPage
                 throw new InvalidDataException("分组队列恢复记录无效。");
         });
     private readonly DispatcherTimer _groupQueueTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly GroupQueuePollSchedule _groupQueueSchedule = new();
+    private bool _updatingQueueChoices;
     private QueueBookmark? _queueBookmark;
     private OdbPostprocessGroupQueueSnapshot? _groupQueue;
     private bool _groupQueueCommandBusy;
@@ -232,7 +234,14 @@ public sealed partial class OdbPostprocessingPage
 
     private void StartGroupQueuePolling()
     {
-        if (IsLoaded && _groupQueue is { IsActive: true } && !_queueUnconfirmed) _groupQueueTimer.Start();
+        if (!IsLoaded || _groupQueue is not { IsActive: true } queue || _queueUnconfirmed) return;
+        var interval = _groupQueueSchedule.Interval(queue, Environment.TickCount64);
+        if (_groupQueueTimer.Interval != interval)
+        {
+            _groupQueueTimer.Stop();
+            _groupQueueTimer.Interval = interval;
+        }
+        if (!_groupQueueTimer.IsEnabled) _groupQueueTimer.Start();
     }
 
     private async void OnGroupQueueTick(object? sender, object args) => await ReadGroupQueueAsync(false);
@@ -347,18 +356,33 @@ public sealed partial class OdbPostprocessingPage
         var choices = queue.Groups.Select((item, index) => new GroupChoice(item.GroupId,
             $"{index + 1}. {item.Name} · {QueueStatus(item.Status)}" +
             (item.SharingWarnings > 0 ? " · 分担缺项" : ""))).ToArray();
-        GroupQueueEntries.ItemsSource = choices;
-        GroupQueueEntries.SelectedItem = choices.FirstOrDefault(item => item.Id == chosen)
-            ?? choices.FirstOrDefault(item => item.Id == queue.CurrentGroupId) ?? choices.FirstOrDefault();
+        if (GroupQueueEntries.ItemsSource is not GroupChoice[] existing || !existing.SequenceEqual(choices))
+        {
+            _updatingQueueChoices = true;
+            try
+            {
+                GroupQueueEntries.ItemsSource = choices;
+                GroupQueueEntries.SelectedItem = choices.FirstOrDefault(item => item.Id == chosen)
+                    ?? choices.FirstOrDefault(item => item.Id == queue.CurrentGroupId) ?? choices.FirstOrDefault();
+            }
+            finally { _updatingQueueChoices = false; }
+        }
+        UpdateQueueGroupDetail();
         var waiting = queue.Groups.Count(item => item.Status == "queued");
         var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
         var progress = waiting == 0 && warnings > 0 ? $"荷载分担缺项 {warnings} 组" : $"等待 {waiting} 组";
-        GroupQueueSummary.Text = $"{QueueStatus(queue.Status)} · {progress} · 已发布 {queue.Result.OutputCount} 个结果目录";
+        var status = queue.Status == "cancelling" ? "正在停止队列"
+            : queue.IsCancelling ? "正在取消当前组" : QueueStatus(queue.Status);
+        GroupQueueSummary.Text = $"{status} · {progress} · 已发布 {queue.Result.OutputCount} 个结果目录";
         if (finished) ShowGroupQueueOutcome(queue);
         if (!_postprocessBusy)
         {
             var current = queue.Groups.FirstOrDefault(item => item.GroupId == queue.CurrentGroupId);
-            if (current is null || !queue.IsActive)
+            if (queue.IsCancelling)
+            {
+                PostprocessPhaseText.Text = $"{status} · 等待进程退出";
+            }
+            else if (current is null || !queue.IsActive)
             {
                 PostprocessPhaseText.Text = QueueStatus(queue.Status);
                 PostprocessProgress.Value = queue.Status == "succeeded" ? 100 : 0;
@@ -379,11 +403,14 @@ public sealed partial class OdbPostprocessingPage
 
     private void OnGroupQueueSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (GroupQueueDetail is null) return;
-        GroupQueueDetail.Text = SelectedQueueGroup is { } item
-            ? $"{item.Members.Count} 个 ODB · {OdbPostprocessGroupLogReader.Receipt(item)}" : "";
+        if (_updatingQueueChoices || GroupQueueDetail is null) return;
+        UpdateQueueGroupDetail();
         RefreshInteractionState();
     }
+
+    private void UpdateQueueGroupDetail() =>
+        GroupQueueDetail.Text = SelectedQueueGroup is { } item
+            ? $"{item.Members.Count} 个 ODB · {OdbPostprocessGroupLogReader.Receipt(item)}" : "";
 
     private void UpdateGroupQueueControls()
     {
@@ -430,7 +457,11 @@ public sealed partial class OdbPostprocessingPage
         }
         catch (Exception error)
         {
-            try { ApplyGroupQueue(await App.Current.ControlPlane.GetPostprocessGroupQueueAsync(queue.OperationId)); }
+            try
+            {
+                ApplyGroupQueue(await App.Current.ControlPlane.GetPostprocessGroupQueueAsync(queue.OperationId));
+                StartGroupQueuePolling();
+            }
             catch { _queueUnconfirmed = true; _groupQueueTimer.Stop(); }
             ShowWarning(QueueError(error), "请核对最新分组队列状态");
             return false;

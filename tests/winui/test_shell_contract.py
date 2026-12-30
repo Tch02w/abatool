@@ -63,6 +63,20 @@ def test_postprocess_group_queue_poll_preserves_controls_and_updates_both_progre
     assert 'PostprocessPercentText.Text = $"{percent}%"' in poll
     assert "QueryGroupQueueButton.IsEnabled = !_groupQueueCommandBusy;" in page
     assert "finally { _groupQueueReadBusy = false; }" in poll
+    assert "_groupQueueSchedule.Interval(queue, Environment.TickCount64)" in page
+    assert 'queue.IsCancelling ? "正在取消当前组"' in page
+    assert 'queue.Status == "cancelling" ? "正在停止队列"' in page
+    assert "if (_updatingQueueChoices || GroupQueueDetail is null)" in page
+    assert "!existing.SequenceEqual(choices)" in page
+
+
+def test_legend_range_accessible_names_identify_the_field_and_bound() -> None:
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    for control, prefix, label in (
+        ("manual", "LegendManual", "手动设置图例"), ("minimum", "LegendMin", "最小值"), ("maximum", "LegendMax", "最大值"),
+    ):
+        assert f'AutomationProperties.SetAutomationId({control}, $"{prefix}_{{field}}");' in page
+        assert f'AutomationProperties.SetName({control}, $"{{displayName}} {label}");' in page
 
 
 def test_missing_queue_release_requires_manual_confirmation_and_a_verified_server_receipt() -> None:

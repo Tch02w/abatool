@@ -2,13 +2,14 @@ using AbaqusTools.WinUI.Services;
 
 internal static class PostprocessGroupLogChecks
 {
-    private static OdbPostprocessGroupQueueSnapshot Queue(long version, string groupId, string status = "running") => new()
+    private static OdbPostprocessGroupQueueSnapshot Queue(long version, string groupId, string status = "running",
+        string groupStatus = "running") => new()
     {
         OperationId = "parent", Version = version, Status = status,
         CurrentGroupId = status == "succeeded" ? "" : groupId,
         Groups = [new()
         {
-            GroupId = groupId, ChildOperationId = "op-" + groupId, Name = groupId, Message = "已记录",
+            GroupId = groupId, Status = groupStatus, ChildOperationId = "op-" + groupId, Name = groupId, Message = "已记录",
             ChildSummary = new()
             {
                 LogPosition = 513, LastLogAt = DateTimeOffset.UtcNow, LogSummary = "已发布成员结果",
@@ -26,6 +27,21 @@ internal static class PostprocessGroupLogChecks
     internal static async Task RunAsync()
     {
         var reader = new OdbPostprocessGroupLogReader();
+        var schedule = new GroupQueuePollSchedule();
+        var cancelling = Queue(2, "A", groupStatus: "cancelling");
+        var fast = TimeSpan.FromMilliseconds(100);
+        var normal = TimeSpan.FromSeconds(1);
+        if (schedule.Interval(Queue(1, "A"), 50) != normal || schedule.Interval(cancelling, 100) != fast
+            || schedule.Interval(Queue(3, "A", groupStatus: "cancelling"), 2099) != fast
+            || schedule.Interval(Queue(4, "A", "cancelling"), 2100) != normal
+            || schedule.Interval(Queue(5, "B", "cancelling"), 2200) != fast
+            || schedule.Interval(Queue(6, "C"), 2250) != normal
+            || Queue(7, "A", "suspended", "cancelling").IsCancelling)
+            throw new InvalidOperationException("Cancel polling window was not bounded per active group.");
+        var logRequests = 0;
+        await reader.ReadAsync(cancelling, (_, _) => { logRequests++; return Task.FromResult(Child("A")); },
+            () => cancelling, (_, _) => throw new InvalidOperationException("Cancellation phase overwritten."));
+        if (logRequests != 0) throw new InvalidOperationException("Fast polls must not fetch child logs.");
         var displayed = new List<string>();
         OdbPostprocessGroupQueueSnapshot? current = null;
         void Show(OdbPostprocessGroupQueueItem group, OdbPostprocessOperationSnapshot? child) =>

@@ -712,6 +712,10 @@ class PostprocessGroupQueueManager:
                 group = next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)
                 cancel = group["status"] == "cancelling" and not cancel_sent
             try:
+                if cancel_sent:
+                    # Wait without holding the queue lock. Only a fresh child snapshot
+                    # and disk checks can establish completion after the wake-up.
+                    self._children.wait_for_terminal(child_id, timeout=.2)
                 child = self._children.cancel(child_id) if cancel else self._children.get(child_id)
             except (ApiProblem, OSError, RuntimeError):
                 with self._condition:
@@ -733,7 +737,11 @@ class PostprocessGroupQueueManager:
                         self._checkpoint_child_locked(oid, gid, summary)
                         last_saved = summary
                         next_save = now + CHECKPOINT_INTERVAL
-                    self._condition.wait(timeout=.2)
+                    if not cancel_sent:
+                        # A cancellation can arrive while get() runs outside this lock.
+                        latest = self._record(oid)["snapshot"]
+                        if not any(g["groupId"] == gid and g["status"] == "cancelling" for g in latest["groups"]):
+                            self._condition.wait(timeout=.2)
                 continue
             result = child.get("result") or {}
             state = child["status"]

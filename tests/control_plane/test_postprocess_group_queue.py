@@ -41,7 +41,6 @@ from modules.postprocessor.source_identity import capture_odb_identity
 from tests.control_plane.test_postprocessing_api import _run_payload, _settings
 from tests.postprocessor.test_result_assets import write_valid_numeric_payload
 
-
 # Publishing a real workbook, GIF and receipts can take longer than an
 # in-memory state transition, particularly during concurrent render tests.
 PUBLISH_IDLE_SECONDS = 30
@@ -126,7 +125,9 @@ def test_missing_bookmark_fences_delayed_creation_after_input_validation(source,
     from modules.control_plane import postprocess_group_queue as module
 
     payload = run(source, "A")
-    missing = dict(schemaVersion=1, root=str(source.parent), clientRequestId=payload["clientRequestId"], operationId="")
+    missing = {
+        "schemaVersion": 1, "root": str(source.parent), "clientRequestId": payload["clientRequestId"], "operationId": "",
+    }
     parsed, proceed = threading.Event(), threading.Event()
     original = module._group_inputs
 
@@ -374,7 +375,49 @@ def test_fifo_live_append_update_skip_and_stale_commands(source):
             queues.create(dict(payload, animationFps=12))
 
 
-def test_cancel_current_waits_for_cleanup_and_failure_continues(source):
+def test_cancel_arriving_during_child_read_does_not_sleep_through_notification(source, monkeypatch):
+    reading, resume, cancelled = threading.Event(), threading.Event(), threading.Event()
+    sleeps = []
+
+    def runner(plan, progress, log, controller):
+        assert cancelled.wait(6)
+        raise ProcessCancelled("fixture")
+
+    with manager(source, runner) as queues:
+        get_child, cancel_child = queues._children.get, queues._children.cancel
+        wait = queues._condition.wait
+
+        def delayed_read(child_id):
+            state = get_child(child_id)
+            reading.set()
+            assert resume.wait(6)
+            return state
+
+        def cancel(child_id):
+            state = cancel_child(child_id)
+            cancelled.set()
+            return state
+
+        def observe_wait(timeout):
+            if not cancelled.is_set():
+                sleeps.append(timeout)
+            return wait(timeout)
+
+        monkeypatch.setattr(queues._children, "get", delayed_read)
+        monkeypatch.setattr(queues._children, "cancel", cancel)
+        monkeypatch.setattr(queues._condition, "wait", observe_wait)
+        oid = queues.create(run(source, "A"))["operationId"]
+        try:
+            assert reading.wait(5)
+            state = queues.get(oid)
+            queues.command(oid, "cancel-current", command(state, expectedGroupId=state["currentGroupId"]))
+        finally:
+            resume.set()
+        assert until(queues, oid)["status"] == "cancelled"
+        assert cancelled.is_set() and not sleeps
+
+
+def test_cancel_current_waits_for_cleanup_and_failure_continues(source, monkeypatch):
     started, unwinding, release = [], threading.Event(), threading.Event()
 
     def runner(plan, progress, log, controller):
@@ -393,16 +436,27 @@ def test_cancel_current_waits_for_cleanup_and_failure_continues(source):
         return publish(plan)
 
     with manager(source, runner) as queues:
+        waiting = threading.Event()
+        wait_for_terminal = queues._children.wait_for_terminal
+
+        def observe_wait(child_id, *, timeout):
+            waiting.set()
+            return wait_for_terminal(child_id, timeout=timeout)
+
+        monkeypatch.setattr(queues._children, "wait_for_terminal", observe_wait)
         oid = queues.create(run(source, "A", "B", "C"))["operationId"]
         state = until(queues, oid, lambda s: started and s["groups"][0]["childOperationId"])
         with pytest.raises(ApiProblem):
             queues.command(oid, "cancel-current", command(state, expectedGroupId=state["groups"][1]["groupId"]))
         state = queues.command(oid, "cancel-current", command(state, expectedGroupId=state["currentGroupId"]))
-        assert unwinding.wait(5)
+        assert unwinding.wait(5) and waiting.wait(5)
+        child_id = state["groups"][0]["childOperationId"]
+        assert not wait_for_terminal(child_id, timeout=0)
         assert started == ["A"] and queues.get(oid)["groups"][0]["status"] == "cancelling"
         release.set()
         done = until(queues, oid)
         assert [g["status"] for g in done["groups"]] == ["cancelled", "failed", "succeeded"]
+        assert wait_for_terminal(child_id, timeout=0)
         assert done["status"] == "partial" and done["result"]["outputCount"] == 1
 
 
@@ -491,8 +545,9 @@ def test_cold_restart_verifies_original_outputs_and_never_resubmits_attempt(sour
         assert not restored.list_snapshots(active_only=True)
         assert state["status"] == "suspended" and state["groups"][0]["status"] == "interrupted"
         with pytest.raises(ApiProblem, match="待核对"):
-            restored.withdraw_missing(dict(schemaVersion=1, root=str(source.parent),
-                                           clientRequestId=uuid4().hex, operationId=""))
+            restored.withdraw_missing({
+                "schemaVersion": 1, "root": str(source.parent), "clientRequestId": uuid4().hex, "operationId": "",
+            })
         assert restored.get(oid) == state
         assert state["groups"][1]["run"]["groups"][0]["name"] == "B"
         if damage in {"none", "ack-intact", "versioned"}:

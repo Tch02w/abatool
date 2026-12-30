@@ -1,5 +1,28 @@
 namespace AbaqusTools.WinUI.Services;
 
+/// <summary>Only parent status polls accelerate. A slow worker must not keep the UI polling rapidly.</summary>
+internal sealed class GroupQueuePollSchedule
+{
+    private (string Queue, string Group)? _target;
+    private long _started;
+
+    internal TimeSpan Interval(OdbPostprocessGroupQueueSnapshot queue, long nowMilliseconds)
+    {
+        if (!queue.IsCancelling)
+        {
+            _target = null;
+            return TimeSpan.FromSeconds(1);
+        }
+        var target = (queue.OperationId, queue.CurrentGroupId);
+        if (_target != target)
+        {
+            _target = target;
+            _started = nowMilliseconds;
+        }
+        return nowMilliseconds - _started < 2000 ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(1);
+    }
+}
+
 /// <summary>Live child logs are optional. Only the parent can establish completion or allow a new run.</summary>
 internal sealed class OdbPostprocessGroupLogReader
 {
@@ -24,6 +47,7 @@ internal sealed class OdbPostprocessGroupLogReader
         Func<OdbPostprocessGroupQueueSnapshot?> confirmedQueue,
         Action<OdbPostprocessGroupQueueItem, OdbPostprocessOperationSnapshot?> show)
     {
+        if (queue.IsCancelling) return;
         var group = TargetGroup(queue);
         if (group?.ChildOperationId is not { Length: > 0 } childId) return;
         var target = new Target(queue.OperationId, queue.Version, group.GroupId, childId);

@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，N02–N04 [跨页刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#跨页刷新准确续接点)完成源码回归和[千行队列测量](../06-testing/VALIDATION.md#千行队列交替读取)，待打包版原生复核。
+2026-12-30，N02–N04 [跨页刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#跨页刷新准确续接点)完成源码回归、[千行队列测量](../06-testing/VALIDATION.md#千行队列交替读取)、[1fcd866 独立包三页选区与滚动](../06-testing/VALIDATION.md#1fcd866-跨页刷新)和[开发机升级及卸载](../05-development/INSTALLATION.md#开发机候选包-1fcd866)。长期求解、物理断网和独立无开发工具 Windows 等验收仍开放。
 
 2026-12-30，N07 已修正[切换根目录](../repowiki/postprocessor.md#切换-odb-根目录)时旧筛选与分组输入残留。[2f7dcbb 独立包](../06-testing/VALIDATION.md#2f7dcbb-分组发布位置)的甲乙两批队列分别发布到对应项目，296 个分量值及恢复的两份日志全文一致。[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-2f7dcbb)通过。见[工作区隔离准确续接点](ACTIVE_TASKS/TASK-002-migration.md#工作区隔离准确续接点)。
 

@@ -20,6 +20,40 @@ from tests.control_plane.test_api import (
 )
 
 
+def test_cancelling_scan_rejects_late_success_but_invalidates_changed_sources(tmp_path):
+    started, release = threading.Event(), threading.Event()
+
+    def scanner(request, progress, log, controller):
+        progress(30, "读取中")
+        started.set()
+        assert release.wait(10)
+        progress(100, "迟到的进度")
+        return {"items": []}
+
+    manager = PostprocessOperationManager(EventStore(), scan_runner=scanner)
+    paths = tuple(tmp_path / name for name in ("verified", "pending", "changed"))
+    try:
+        oid = manager.create_scan(PostprocessScanRequest("test", tmp_path, paths, 1, False))["operationId"]
+        assert started.wait(5)
+        manager._on_scan_change(oid, paths[0], "succeeded", "已读取", {"steps": ["A"]})
+        manager._on_scan_change(oid, paths[1], "running", "读取中", None)
+        manager._on_scan_change(oid, paths[2], "cached", "已核对", {"steps": ["B"]})
+        stopping = manager.cancel(oid)
+        assert stopping["status"] == "cancelling" and "正在停止" in stopping["progress"]["phase"]
+        manager._on_scan_change(oid, paths[1], "succeeded", "迟到的成功", {})
+        manager._on_scan_change(oid, paths[2], "failed", "源已变化", None)
+        release.set()
+        manager._executor.submit(lambda: None).result(timeout=5)
+        final = manager.get(oid)
+        assert final["status"] == "cancelled" and final["progress"]["percent"] == 30
+        rows = {r["path"]: r for r in final["scanChanges"]}
+        assert [rows[str(p)]["status"] for p in paths] == ["succeeded", "cancelled", "failed"]
+        assert "item" not in rows[str(paths[2])] and final["result"] is None
+    finally:
+        release.set()
+        manager.close()
+
+
 def test_completed_and_prestart_cancelled_scans_release_futures_but_keep_results(tmp_path):
     started, release = threading.Event(), threading.Event()
 
@@ -394,6 +428,7 @@ def test_postprocess_cancel_is_cooperative(tmp_path: Path, cancel_error) -> None
         deadline = time.monotonic() + 5
         while not controller.cancel_requested and time.monotonic() < deadline:
             time.sleep(0.01)
+        progress(100, "迟到的完成消息")
         raise cancel_error("cancelled by test")
 
     with running_control_plane(
@@ -418,6 +453,7 @@ def test_postprocess_cancel_is_cooperative(tmp_path: Path, cancel_error) -> None
         assert cancelled[0] == 202
         final = _wait(runtime, accepted["operationId"])
         assert final["status"] == "cancelled"
+        assert final["progress"] == {"percent": 20, "phase": "ODB 后处理操作已取消"}
         assert final["error"] is None
 
 

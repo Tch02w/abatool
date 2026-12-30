@@ -832,6 +832,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
             if operation.status in TERMINAL_STATUSES:
                 return self._snapshot_locked(operation)
             if operation.status != "cancelling":
+                operation.phase = "正在停止后处理，等待进程退出"
                 self._transition_locked(operation, "cancelling", f"{operation.kind}.cancelling")
             future = self._futures.get(operation.operation_id)
             controller = operation.controller
@@ -861,7 +862,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
         try:
             with self._lock:
                 operation = self._require_locked(operation_id)
-                if operation.controller.cancel_requested:
+                if operation.controller.cancel_requested or operation.status == "cancelling":
                     self._finish_cancelled_locked(operation)
                     return
                 self._transition_locked(operation, "starting", f"{operation.kind}.starting")
@@ -969,7 +970,8 @@ class PostprocessOperationManager(OperationShutdownGuard):
     ) -> None:
         with self._lock:
             operation = self._require_locked(operation_id)
-            if operation.status in TERMINAL_STATUSES:
+            # A source change must still invalidate a previously verified row.
+            if operation.status != "running" and not (operation.status == "cancelling" and status == "failed"):
                 return
             operation.record_scan_change(path, status, message, item)
             operation.updated_at = utc_now_text()
@@ -979,7 +981,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
     def _on_progress(self, operation_id: str, percent: int, phase: str) -> None:
         with self._lock:
             operation = self._operations.get(operation_id)
-            if operation is None or operation.status in TERMINAL_STATUSES:
+            if operation is None or operation.status != "running":
                 return
             normalized = max(operation.percent, min(100, max(0, int(percent))))
             normalized_phase = str(phase).strip()[:1000]

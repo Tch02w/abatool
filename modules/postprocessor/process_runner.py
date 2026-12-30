@@ -11,9 +11,11 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Protocol
 
 from .config import abaqus_script
+from .worker_tree import WorkerTree
 
 if TYPE_CHECKING:
     from .member_cae import MemberCae
+    from .parallel_activity import ParallelActivity
     from .scan_sessions import PrescanSessions
 
 LogCallback = Callable[[str], None]
@@ -37,13 +39,11 @@ def is_process_startup_noise(line: str) -> bool:
         return True
     if lowered.startswith("[vcvarsall.bat] environment initialized for:"):
         return True
-    if (
+    return (
         "warning: vars.bat does not set up dependencies when invoked directly"
         in lowered
         and "dpc++" in lowered
-    ):
-        return True
-    return False
+    )
 
 
 class ProcessCancelled(RuntimeError):
@@ -61,40 +61,46 @@ class ProcessTracker(Protocol):
 
 
 class ProcessController:
+    """Track a request's workers from launch until their pipes have drained."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._process: subprocess.Popen[bytes] | None = None
+        self._processes: dict[subprocess.Popen[bytes], WorkerTree] = {}
+        self.activity: ParallelActivity | None = None
         self.cancel_requested = False
 
     def attach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
-            self._process = process
+            if process in self._processes:
+                return
+            tree = self._processes[process] = WorkerTree(process)
+            if self.activity:
+                self.activity.track(process)
             cancel_now = self.cancel_requested
         if cancel_now:
-            self._terminate_tree(process)
+            tree.terminate()
 
     def detach(self, process: subprocess.Popen[bytes]) -> None:
         with self._lock:
-            if self._process is process:
-                self._process = None
+            tree = self._processes.pop(process, None)
+            if tree and self.activity:
+                self.activity.untrack(process)
+        if tree:
+            tree.close()
+
+    @property
+    def active_count(self) -> int:
+        with self._lock:
+            return sum(process.poll() is None for process in self._processes)
 
     def cancel(self) -> None:
         with self._lock:
+            if self.cancel_requested:
+                return
             self.cancel_requested = True
-            process = self._process
-        if process is not None:
-            self._terminate_tree(process)
-
-    @staticmethod
-    def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
-        if process.poll() is not None:
-            return
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+            trees = tuple(self._processes.values())
+        for tree in trees:
+            tree.terminate()
 
 
 def _bat_command(arguments: Iterable[str]) -> str:
@@ -127,6 +133,8 @@ def run_process(
     log: LogCallback | None = None,
     controller: ProcessTracker | None = None,
 ) -> None:
+    if controller is not None and controller.cancel_requested:
+        raise ProcessCancelled("Process cancelled by user")
     command = _bat_command(arguments)
     native_encodings = _native_output_encodings()
     process = subprocess.Popen(
@@ -142,6 +150,8 @@ def run_process(
         assert process.stdout is not None
         with process.stdout:
             for raw in process.stdout:
+                if controller is not None and controller.cancel_requested:
+                    continue  # Drain pending output without publishing stale progress.
                 for line in raw.splitlines():
                     message = _decode_process_line(line, native_encodings).rstrip()
                     if log and not is_process_startup_noise(message):

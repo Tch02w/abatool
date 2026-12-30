@@ -4,65 +4,23 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
-import threading
 from collections.abc import Callable
 from pathlib import Path
 
 from .config import abaqus_script
 from .member_cae import MemberCae
-from .parallel_activity import ParallelActivity
-from .process_runner import ProcessCancelled, run_process, scan_field_ranges
+from .process_runner import (
+    ProcessCancelled,
+    ProcessController,
+    run_process,
+    scan_field_ranges,
+)
 
 LogCallback = Callable[[str], None]
 
 
-class MultiProcessController:
-    """Track and cancel every Abaqus subprocess belonging to one GUI batch."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._processes: set[subprocess.Popen[bytes]] = set()
-        self.activity: ParallelActivity | None = None
-        self.cancel_requested = False
-
-    def attach(self, process: subprocess.Popen[bytes]) -> None:
-        with self._lock:
-            self._processes.add(process)
-            if self.activity:
-                self.activity.track(process)
-            cancel_now = self.cancel_requested
-        if cancel_now:
-            self._terminate_tree(process)
-
-    def detach(self, process: subprocess.Popen[bytes]) -> None:
-        with self._lock:
-            self._processes.discard(process)
-            if self.activity:
-                self.activity.untrack(process)
-
-    @property
-    def active_count(self) -> int:
-        with self._lock:
-            return sum(process.poll() is None for process in self._processes)
-
-    def cancel(self) -> None:
-        with self._lock:
-            self.cancel_requested = True
-            processes = list(self._processes)
-        for process in processes:
-            self._terminate_tree(process)
-
-    @staticmethod
-    def _terminate_tree(process: subprocess.Popen[bytes]) -> None:
-        if process.poll() is not None:
-            return
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+class MultiProcessController(ProcessController):
+    """Share one cancellation scope across all workers in a GUI batch."""
 
 
 def _numeric_progress(line: str) -> str:

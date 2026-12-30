@@ -1,5 +1,9 @@
 # 功能定位索引
 
+F021 [中断结果的可见范围](../api-contract.md#中断后的结果范围f021)在 `modules/control_plane/results.py` 的 `_published_members`、`_require_published`、`discover_result_scopes`、`index_scope_directories`、`list_result_records` 和 `preview_result`。回归见 `tests/control_plane/test_results_api.py` 的 `test_cancelled_members_stay_out_of_scopes_indexes_and_previews`。
+
+F014、F016、F017、F020、F022、F030 的[取消与写入收尾](POSTPROCESSING.md#取消后处理与临时文件)共用 `modules/postprocessor/process_runner.py` 的 `ProcessController`、`modules/postprocessor/runner_parallel.py` 的 `MultiProcessController` 和 `modules/postprocessor/worker_tree.py` 的 `WorkerTree`。会话在 `modules/postprocessor/scan_sessions.py` 的 `_Session.read`、`close` 中退出。状态和行事件由 `modules/control_plane/postprocessing.py` 的 `PostprocessOperationManager` 管理。测试见 `tests/postprocessor/test_worker_tree.py`、`tests/control_plane/test_compatibility_api.py` 和 `tests/control_plane/test_postprocessing_api.py`。F015 升级沿用 `UpgradeBatchController` 安全停止。
+
 F017、F020、F022、F030 的[加载点批读与回退](POSTPROCESSING.md#单节点加载点批读)由 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb` 接入，同目录 `selected_values.py` 的 `timeline`、`cae_load_series.py` 的 `try_read`、`_extract`、`_check_anchor` 分别负责时间轴、曲线校验、会话恢复和各步首尾复核。`packaging/build_release.py` 检查随包脚本。测试见 `tests/postprocessor/test_cae_load_series.py`、`tests/postprocessor/test_prescan_sessions.py` 和 `tests/postprocessor/test_layout.py`。
 
 F025、F030 的[选帧说明](../repowiki/postprocessor.md#选择提取帧与加载点批读)在 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs` 的 `ShowJobConfigurationDialogAsync` 与 `UpdateManualFrames`。同项目 `Controls/ParameterHelpButton.cs` 的 `WithHeader`、`CreateHeader` 和 `Services/ParameterHelpText.cs` 的 `extraction-frames` 提供说明。对应 `Pages/OdbPostprocessingPage.xaml` 的 `FullTimehistoryCheckBox` 和 `tests/winui/test_shell_contract.py` 的 `test_frame_mode_explains_scope_and_keeps_the_manual_draft`。

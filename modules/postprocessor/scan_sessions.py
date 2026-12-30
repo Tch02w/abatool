@@ -29,6 +29,7 @@ class _Session:
         self.controller = controller
         self.label = label
         self.count = 0
+        self.closed = False
         self.encodings = _native_output_encodings()
         self.process = subprocess.Popen(
             command, cwd=str(cwd), shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -42,6 +43,8 @@ class _Session:
             proc.stdin.write((ticket + "\n").encode("ascii"))
             proc.stdin.flush()
             for raw in proc.stdout:
+                if self.controller.cancel_requested:
+                    raise ProcessCancelled(f"{self.label}已取消")
                 line = _decode_process_line(raw, self.encodings).rstrip()
                 if line == self.marker + ticket:
                     self.count += 1
@@ -54,11 +57,19 @@ class _Session:
             if self.controller.cancel_requested:
                 raise ProcessCancelled(f"{self.label}已取消") from error
             raise RuntimeError(f"{self.label}进程通信失败") from error
+        finally:
+            # A member may otherwise outlive the temporary numeric directory.
+            # Detaching joins any in-flight termination before cleanup begins.
+            if self.controller.cancel_requested:
+                self.close()
         if self.controller.cancel_requested:
             raise ProcessCancelled(f"{self.label}已取消")
         raise RuntimeError(f"{self.label}进程未返回本次任务的结果")
 
     def close(self):
+        if self.closed:
+            return
+        self.closed = True
         # Drain any final launcher output. EOF tells the worker to leave its input loop.
         try:
             self.process.communicate()

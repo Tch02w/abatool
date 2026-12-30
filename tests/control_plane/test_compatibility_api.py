@@ -16,6 +16,7 @@ from modules.control_plane.compatibility import (
 )
 from modules.control_plane.contracts import MAX_COMPATIBILITY_PATHS
 from modules.postprocessor.process_runner import ProcessCancelled, ProcessController
+from modules.postprocessor.worker_tree import WorkerTree
 from tests.control_plane.test_api import (
     api_request,
     json_response,
@@ -537,9 +538,9 @@ def test_compatibility_cancel_calls_process_controller_and_is_idempotent(
             return None
 
     monkeypatch.setattr(
-        ProcessController,
-        "_terminate_tree",
-        staticmethod(lambda _process: terminated.set()),
+        WorkerTree,
+        "terminate",
+        lambda _tree: terminated.set(),
     )
 
     def runner(

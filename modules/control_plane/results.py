@@ -145,6 +145,31 @@ def is_indexable_group(path: Path) -> bool:
     return not path.name.startswith(("_", ".")) and path.name.casefold() != SHARED_DATA_ROOT_NAME.casefold()
 
 
+def _published_members(batch: Path, warnings: list[str]) -> list[Path] | None:
+    """Keep legacy flat batches, but omit batches containing only interrupted members."""
+    if (batch / INCOMPLETE_OUTPUT_MARKER).is_file():
+        return None
+    members = _child_directories(batch, warnings)
+    ready = [path for path in members if not (path / INCOMPLETE_OUTPUT_MARKER).is_file()]
+    if members and not ready:
+        try:
+            if not any(
+                path.is_file() and not _is_link_or_junction(path)
+                and not path.name.startswith((".", "_", "~$")) and not is_result_index_artifact(path)
+                for path in batch.iterdir()
+            ):
+                return None
+        except OSError as exc:
+            warnings.append(f"无法读取目录 {batch}：{exc}")
+            return None
+    return ready
+
+
+def _require_published(directory: Path) -> None:
+    if is_incomplete_output(directory):
+        raise ApiProblem(409, "RESULT_OUTPUT_INCOMPLETE", "该结果尚未完成发布，请核对提取状态")
+
+
 def index_scope_directories(root: Path, scope: Path) -> list[Path]:
     """Enumerate only ordinary group/time directories, newest time name first."""
     warnings: list[str] = []
@@ -152,9 +177,9 @@ def index_scope_directories(root: Path, scope: Path) -> list[Path]:
     times = [
         directory
         for group in groups
-        if is_indexable_group(group)
+        if is_indexable_group(group) and not is_incomplete_output(group)
         for directory in _child_directories(group, warnings)
-        if not directory.name.startswith(("_", ".")) and not is_incomplete_output(directory)
+        if not directory.name.startswith(("_", ".")) and _published_members(directory, warnings) is not None
     ]
     if warnings:
         raise ApiProblem(400, "RESULT_SCOPE_UNREADABLE", "无法完整读取索引范围", details={"warnings": warnings})
@@ -166,6 +191,7 @@ def discover_result_scopes(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     _reject_unknown_fields(payload, {"schemaVersion", "root", "includeInternal"})
     root = _resolve_directory(_required_path(payload, "root"), code_prefix="RESULT_ROOT")
+    _require_published(root)
     include_internal = payload.get("includeInternal", False)
     if not isinstance(include_internal, bool):
         raise ApiProblem(400, "INVALID_INCLUDE_INTERNAL", "includeInternal 必须是布尔值")
@@ -202,7 +228,7 @@ def discover_result_scopes(payload: Mapping[str, Any]) -> dict[str, Any]:
         _child_directories(root, warnings),
         key=lambda path: natural_sort_key(path.name),
     ):
-        if group.name in {"_numeric_staging", "_numeric_locks"}:
+        if group.name in {"_numeric_staging", "_numeric_locks"} or (group / INCOMPLETE_OUTPUT_MARKER).is_file():
             continue
         if group.name.startswith("_") and not include_internal:
             continue
@@ -228,11 +254,11 @@ def discover_result_scopes(payload: Mapping[str, Any]) -> dict[str, Any]:
             reverse=True,
         )
         for batch in batches:
+            members = _published_members(batch, warnings)
+            if members is None:
+                continue
             add_node(batch, batch.name, "batch", group, batch)
-            for odb in sorted(
-                _child_directories(batch, warnings),
-                key=lambda path: natural_sort_key(path.name),
-            ):
+            for odb in sorted(members, key=lambda path: natural_sort_key(path.name)):
                 add_node(odb, odb.name, "odb", batch, batch)
 
     return {
@@ -327,8 +353,7 @@ def _direct_directory(payload: Mapping[str, Any], root: Path) -> Path:
             info = current.lstat()
             if not stat.S_ISDIR(info.st_mode) or not _direct_entry_visible(current, info):
                 raise ApiProblem(400, "INVALID_DIRECT_DIRECTORY", "目录不可浏览或包含内部目录、链接")
-        if is_incomplete_output(directory):
-            raise ApiProblem(409, "RESULT_OUTPUT_INCOMPLETE", "该结果尚未完成发布，请等待提取结束")
+        _require_published(directory)
     except OSError as exc:
         raise ApiProblem(400, "DIRECT_DIRECTORY_UNAVAILABLE", f"无法访问当前目录：{exc}") from exc
     return directory
@@ -546,6 +571,7 @@ def list_result_records(payload: Mapping[str, Any]) -> dict[str, Any]:
     root = _resolve_directory(_required_path(payload, "root"), code_prefix="RESULT_ROOT")
     scope = _resolve_directory(_required_path(payload, "scope"), code_prefix="RESULT_SCOPE")
     _require_below(scope, root, field="scope")
+    _require_published(scope)
     sort_by = payload.get("sortBy")
     sort_by = "default" if sort_by is None else sort_by
     descending = payload.get("sortDescending", False)
@@ -733,6 +759,7 @@ def preview_result(
     _require_below(path, root, field="path")
     if not path.is_file():
         raise ApiProblem(400, "RESULT_PATH_NOT_FILE", "预览路径必须指向文件")
+    _require_published(path.parent)
 
     max_rows = payload.get("maxRows", preview_row_limit(path))
     if (

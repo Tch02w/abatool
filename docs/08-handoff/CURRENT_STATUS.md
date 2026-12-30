@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 后处理停止与文件释放
+
+[两模型预扫和截面计算的取消、重试](../06-testing/VALIDATION.md#后处理取消与重跑)通过。[进程收尾与测试记录](ACTIVE_TASKS/TASK-002-migration.md#取消测试准确续接点)已更新。[动画中断及目录树复验](../06-testing/VALIDATION.md#动画中断与结果树)已通过。待测目录包内取消和再次提取。
+
 ## 加载点批读与选帧指引
 
 [双模型交叉对照](../06-testing/VALIDATION.md#单节点加载点批读实测)和[回归](ACTIVE_TASKS/TASK-002-migration.md#批读与原生选帧准确续接点)已完成。[62de745 原生手动选帧](../06-testing/VALIDATION.md#62de745-原生选帧与批读)和[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-62de745)已复验。

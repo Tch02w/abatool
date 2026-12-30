@@ -183,6 +183,12 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 
 另一实例持有写入锁时，本次刷新记录为失败，错误的 `details.exceptionType` 为 `ResultIndexLocked`，`retryable` 为 `true`。可以继续读取原索引。写入者结束后，以新的 `clientRequestId` 再次提交刷新；重复查询原操作仍会得到当时的失败记录。
 
+### 中断后的结果范围（F021）
+
+`POST /api/v1/result-scopes` 隐藏带未完成标志的成员及批次。若子目录全部未完成，且批次本身没有可浏览的普通文件，则目录树与批量建索引均跳过这一批。旧版直接存放文件的批次仍可见。已发布成员保留，`includeInternal` 也不绕过未完成标志。
+
+直接把未完成的目录作为结果根、记录范围或直接浏览路径，以及用 `POST /api/v1/result-previews` 打开其中的文件，均返回 409 `RESULT_OUTPUT_INCOMPLETE`。重新读取目录后可见已完成的批次。请求和响应字段不变。
+
 ### Excel 工作表预览（F021）
 
 工作簿的压缩包、XML 或共享文本无法解析时返回 422 `RESULT_PREVIEW_FAILED`。错误消息提示确认文件写完后重新选择。失败请求不会写入相邻页缓存。已返回的首页只代表所读范围，不能据此判断后续页完整。读取期间或重新请求时版本已变化仍返回 409 `RESULT_PREVIEW_CHANGED`。

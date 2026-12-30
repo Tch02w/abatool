@@ -432,7 +432,7 @@ class CompatibilityOperationManager(OperationShutdownGuard):
             future = self._futures.get(operation.operation_id)
             controller = operation.controller
 
-        # taskkill can take time; do not hold the state lock while terminating a tree.
+        # Do not hold the state lock while terminating a worker tree.
         controller.cancel()
         cancelled_before_start = future.cancel() if future is not None else False
 

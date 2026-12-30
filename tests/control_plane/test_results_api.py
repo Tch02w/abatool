@@ -249,15 +249,17 @@ def test_result_preview_row_navigation_and_file_identity(tmp_path):
         assert last["rows"] == [["003", "终点"]] and last["headers"] == head["headers"]
         assert page(path, fileRevision=rev, rowOffset=0) == head
         assert page(path, 400, rowOffset=2)["error"]["code"] == "INVALID_PREVIEW_PAGE"
-        for options in (dict(rowOffset=-2), dict(rowOffset=True), dict(rowOffset=1), dict(rowOffset=4.5),
-                        dict(rowOffset=0, lastPage=True), dict(lastPage=1), dict(fileRevision=None)):
+        for options in (
+            {"rowOffset": -2}, {"rowOffset": True}, {"rowOffset": 1}, {"rowOffset": 4.5},
+            {"rowOffset": 0, "lastPage": True}, {"lastPage": 1}, {"fileRevision": None},
+        ):
             page(path, 400, **({"fileRevision": rev} | options))
         assert page(path, 422, fileRevision=rev, rowOffset=4)["error"]["code"] == "RESULT_PAGE_UNAVAILABLE"
         path.write_text("修改后\n4\n", encoding="utf-8")
         assert page(path, 409, fileRevision=rev, lastPage=True)["error"]["code"] == "RESULT_PREVIEW_CHANGED"
         assert page(path)["rows"] == [["4"]]
         first = page(xlsx, worksheet="原始数据")
-        opt = dict(fileRevision=first["fileRevision"], worksheet="原始数据")
+        opt = {"fileRevision": first["fileRevision"], "worksheet": "原始数据"}
         assert first["rows"] == [[""] * 3, ["", "二", ""]]
         middle = page(xlsx, rowOffset=2, **opt)
         assert middle["rows"] == [[""] * 3] * 2 and middle["truncated"]
@@ -265,6 +267,42 @@ def test_result_preview_row_navigation_and_file_identity(tmp_path):
         assert tail == page(xlsx, rowOffset=4, **opt)
         assert tail["rows"] == [["", "", "五"]] and tail["selectedWorksheet"] == "原始数据"
         assert not tail["truncated"] and tail["rowOffset"] == 4
+
+
+def test_cancelled_members_stay_out_of_scopes_indexes_and_previews(tmp_path):
+    from modules.control_plane.results import index_scope_directories
+    from modules.postprocessor.result_assets import INCOMPLETE_OUTPUT_MARKER
+
+    root = tmp_path / "结果"
+    batch, model, _ = _make_result_tree(root)
+    aborted = batch.parent / "未发布"
+    pending = batch / "中断的成员"
+    flat = batch.parent / "旧版平铺"
+    for folder in (aborted / "模型", pending, flat / "中断的成员"):
+        folder.mkdir(parents=True)
+        (folder / INCOMPLETE_OUTPUT_MARKER).touch()
+        (folder / "partial.csv").write_text("x,y\n1,2")
+    (flat / "load_point_raw.csv").write_text("x,y\n1,2")
+    build_result_index(aborted, classify_result, result_section)
+    assert set(index_scope_directories(root, root)) == {batch, flat}
+    with running_control_plane(tmp_path / "profile") as runtime:
+        def scopes():
+            response = _post(runtime, "/api/v1/result-scopes", {"root": str(root), "includeInternal": True})
+            return {Path(item["path"]) for item in json_response(response)["nodes"]}
+
+        assert scopes() == {root, batch.parent, batch, model, flat}
+        for endpoint, fields in (
+            ("result-records", {"timeDirectory": str(batch), "scope": str(pending)}),
+            ("result-previews", {"path": str(pending / "partial.csv")}),
+            ("result-scopes", {"root": str(pending)}),
+        ):
+            response = _post(runtime, "/api/v1/" + endpoint, {"root": str(root)} | fields)
+            assert response[0] == 409 and json_response(response)["error"]["code"] == "RESULT_OUTPUT_INCOMPLETE"
+        (pending / INCOMPLETE_OUTPUT_MARKER).unlink()
+        assert pending in scopes()
+        (batch / INCOMPLETE_OUTPUT_MARKER).touch()
+        assert scopes() == {root, batch.parent, flat}
+        assert index_scope_directories(root, root) == [flat]
 
 
 def test_result_scopes_records_filters_and_previews_are_qt_free(tmp_path: Path) -> None:

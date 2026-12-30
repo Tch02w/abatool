@@ -1,5 +1,17 @@
 # TASK-002：后续迁移、完善与整理
 
+## 后处理停止与文件释放
+
+F014、F016、F017、F020、F022、F030 增加[进程归属与停止收尾](../../03-features/POSTPROCESSING.md#取消后处理与临时文件)和[使用说明](../../repowiki/postprocessor.md#取消后处理再继续)。旧控制器丢弃外部停止命令的退出码及错误。前轮 `GPTWork/odb-pass-1230/stopLoad/stopped.log` 显示两模型在收到取消后仍读完时间轴。在当前隔离环境另用自建短时进程树复现拒绝访问，普通桌面对照可停止，旁路进程未受影响。
+
+### 取消测试准确续接点
+
+本轮在 `GPTWork/odb-stop-1230` 用项目解释器执行 `cancel.py after numInFlight large mixed 1`，首轮仅等待管道结束。在第一个截面力计算开始时取消，清理遇到 WinError 32，详情见 `numInFlight.log`。8 个进程均已退出，未发布工作簿或成员，失败现场保留一份被占用过的临时 CSV。现由每个会话分开等待相应写入进程退出。初验 `stopQuick`、`numJoin` 通过，最终按相同参数分别运行 `scanSafe` 和 `numSafe`，完成[双模型取消、重跑及文件比对](../../06-testing/VALIDATION.md#后处理取消与重跑)。不改动原始 ODB 或求解队列。
+
+追加 `render.py after drawSafe large shift 1`。动画第一帧后中断，重试仅重绘图像。[F021 实际中断目录复核](../../06-testing/VALIDATION.md#动画中断与结果树)发现文件目录树和直读列表对未完成标记处理不一致，已统一。首次直调检查遗漏请求版本，补入现有 schemaVersion 后复现并核对修复。测试仅使用 G 盘工作区与已独立复制的验收模型，原件只读。
+
+项目解释器的 `stopped-check1` 聚焦测试 120 项、`stop-regression` 组合回归 1,339 项（199.74 秒）、`browser-results` 结果接口与索引 112 项、`stop-docs` 文档和安装检查 76 项均通过。各组有重叠。修改过的 Python 文件已通过 Ruff。待核对本次目录包和桌面取消。
+
 ## 加载点批读与选帧指引
 
 F017、F020、F022、F025、F030。核对原帧与场目录的独立计时，完成[加载点批读、原始场回退及选帧说明](../../03-features/POSTPROCESSING.md#单节点加载点批读)。保留原时间轴与高开销工程表的取帧范围。WinUI 用同一说明按钮展示选帧影响，仅在手动模式显示序号框，保持草稿与原输入。全部帧截面计算开关标明适用范围。[两模型交叉计时和重试](../../06-testing/VALIDATION.md#单节点加载点批读实测)已完成。

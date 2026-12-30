@@ -2,7 +2,7 @@
 
 ## 加载点批读与选帧指引
 
-[双模型交叉对照](../06-testing/VALIDATION.md#单节点加载点批读实测)和[回归](ACTIVE_TASKS/TASK-002-migration.md#批读与原生选帧准确续接点)已完成。待复验原生手动选帧和安装包。
+[双模型交叉对照](../06-testing/VALIDATION.md#单节点加载点批读实测)和[回归](ACTIVE_TASKS/TASK-002-migration.md#批读与原生选帧准确续接点)已完成。[62de745 原生手动选帧](../06-testing/VALIDATION.md#62de745-原生选帧与批读)和[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-62de745)已复验。
 
 ## 荷载分担与截面合选
 

@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 加载点批读与选帧指引](ACTIVE_TASKS/TASK-002-migration.md#加载点批读与选帧指引)完成[大模型计时、跨步和取消重试](../06-testing/VALIDATION.md#单节点加载点批读实测)，待核对原生候选。
+2026-12-30 [TASK-002 加载点批读与选帧指引](ACTIVE_TASKS/TASK-002-migration.md#加载点批读与选帧指引)完成[大模型计时、跨步和取消重试](../06-testing/VALIDATION.md#单节点加载点批读实测)、[62de745 桌面复验](../06-testing/VALIDATION.md#62de745-原生选帧与批读)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-62de745)。
 
 2026-12-30 [TASK-002 荷载分担与截面合选](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)完成[大模型对照和中断重试](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)、[9f69641 原生窗口](../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-9f69641)。
 

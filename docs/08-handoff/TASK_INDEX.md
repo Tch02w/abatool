@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 运行前提示与多成员等待组](ACTIVE_TASKS/TASK-002-migration.md#多成员等待组)已通过客户端与队列重载检查，待双模型实测。
+2026-12-30 [TASK-002 运行前提示与多成员等待组](ACTIVE_TASKS/TASK-002-migration.md#多成员等待组)已通过[双模型原生实测与重开](../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-8e073e8)。
 
 2026-12-30 [TASK-002 展开提取队列时的选择](ACTIVE_TASKS/TASK-002-migration.md#展开提取队列时的选择)完成[五组自选与冲突复测](../06-testing/VALIDATION.md#63a1d91-展开队列时的更新与冲突)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-63a1d91)。
 

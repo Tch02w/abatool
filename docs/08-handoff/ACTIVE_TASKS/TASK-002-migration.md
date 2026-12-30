@@ -6,11 +6,15 @@ F017、F022。原编辑窗口只能勾选，调整顺序需要从工作区同步
 
 ### 运行前原因定位
 
-`native-members-370ec78f` 的原生窗口已读完两份结构，第二个模型的行内显示「请重新选择纵筋集合」，运行区仅提示「尚未就绪」，导致测试等待可运行超时。旧进程和控制面已退出。当前由行模型单独保存首条参数错误，运行范围、单选摘要和请求复查复用。修复重新发现相同文件时丢失校验所用输出选择的问题。客户端 6 项就绪检查通过，Release x64 编译无警告和错误，见 `cs2.log` 和 `second.log`。待原生窗口核对错误提示及调整输出后的恢复。
+`native-members-370ec78f` 的原生窗口已读完两份结构，第二个模型的行内显示「请重新选择纵筋集合」，运行区仅提示「尚未就绪」，导致测试等待可运行超时。旧进程和控制面已退出。当前由行模型单独保存首条参数错误，运行范围、单选摘要和请求复查复用。修复重新发现相同文件时丢失校验所用输出选择的问题。客户端 6 项就绪检查通过，Release x64 编译无警告和错误，见 `cs2.log` 和 `second.log`。在 8e073e8 的 `native-ready-b04624a6` 中，原生窗口显示「“GJB-10_V40D.odb” 请重新选择纵筋集合」。去掉纵筋分层内力即恢复，重新发现文件后再勾选仍能阻止运行。仅一次双模型结构读取。两个源副本哈希不变，前后台均正常退出。
 
 ### 多成员编辑准确续接点
 
-2026-12-30，在 `GPTWork/group-members-1230` 隔离环境中，C# 客户端验证同名文件分辨、排序、参数副本、还原及跳过边界，见 `cs.log`。WinUI x64 Release 构建零警告零错误，见 `build-ui.log`。项目解释器运行 `python -m pytest tests/control_plane/test_postprocess_group_queue.py -k edit_members` 通过，在 G 盘合成样例上验证新增、改序、移除和跳过后重新读取队列，见 `members-first/test.log`。Ruff 通过。`members-reg` 中队列、后处理、运行中并行、工具栏、HTTP 与关闭等 160 项通过，`doc-edit` 中文档、发布与安装 76 项通过。下一步在隔离原生窗口核对两个真实 ODB 的成员变化、实际输出和重开。
+2026-12-30，在 `GPTWork/group-members-1230` 隔离环境中，C# 客户端验证同名文件分辨、排序、参数副本、还原及跳过边界，见 `cs.log`。WinUI x64 Release 构建零警告零错误，见 `build-ui.log`。项目解释器运行 `python -m pytest tests/control_plane/test_postprocess_group_queue.py -k edit_members` 通过，在 G 盘合成样例上验证新增、改序、移除和跳过后重新读取队列，见 `members-first/test.log`。Ruff 通过。`members-reg` 中队列、后处理、运行中并行、工具栏、HTTP 与关闭等 160 项通过，`doc-edit` 中文档、发布与安装 76 项通过。回归 `members-reg/test.log` 160 项通过。运行前提示改动后文档、安装清单、README、WinUI 壳层和工具栏测试 `reason-check/test.log` 140 项通过，部分用例重叠。
+
+初版 da5a41c 的 `members.py` 在 `native-members-370ec78f` 因缺纵筋集合等待超时，原因与修复见上。调整到两模型共有的变量后，`native-members-e5537913` 已执行上移、下移、全选、全不选、从跳过确认返回及还原设置，第四组保存时已转为运行。脚本等待删减超时，实际该组按原配置处理两模型，最终发布 8 个结果目录。两次均已检查原进程退出，没有重启未结束的任务。
+
+正式复测在 8e073e8 的 `native-pair-cc55f5b0` 先保存必要更改，省去已检验的重复交互。第四组在第二组运行时保存，七个结果目录、输出内容和重开均符合预期。详见[双模型实测](../../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)及[两次隔离升级](../../05-development/INSTALLATION.md#开发机候选包-8e073e8)。本轮 12 个过程脚本已移入 `GPTWork/Temp/group-members-1230-tools/group-members-1230` 并核验摘要。原生窗口和后台均正常退出。续接时按[交付核对](../../06-testing/COMPLETION_AUDIT.md)补独立 Windows、实际跨屏和现场长时验收，保留 PySide 回退。
 
 ## 等待组编辑与会话选择
 

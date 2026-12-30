@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，[TASK-002 手动选帧与多变量取景](ACTIVE_TASKS/TASK-002-migration.md#多变量取景准确续接点)已完成[两份模型的九批验证](../06-testing/VALIDATION.md#手动选帧与双动画取景)，单帧、双动画改速、串并行的静图与动画均已核对。独立包和同条件计时待验。
+2026-12-30，[TASK-002 手动选帧与多变量取景](ACTIVE_TASKS/TASK-002-migration.md#多变量取景准确续接点)已完成[两份模型的九批验证](../06-testing/VALIDATION.md#手动选帧与双动画取景)，单帧、双动画改速、串并行的静图与动画均已核对。[独立包同条件改帧](../06-testing/VALIDATION.md#87a45e8-双动画复测)的总耗时中位数缩短 57.9%。[本机隔离升级](../05-development/INSTALLATION.md#开发机候选包-87a45e8)已通过。
 
 2026-12-30，[TASK-002 手动改帧](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[旧目录包与源码的六批核对](../06-testing/VALIDATION.md#改选静图帧与动画核对)。改末帧时两张静图更新，101 帧全程动画与强制重扫一致。[独立包双动画与改速](../06-testing/VALIDATION.md#ab337e1-改帧与双动画)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-ab337e1)均已核对。双动画的局部绘图未表现出稳定提速。
 

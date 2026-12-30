@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 手动选帧与多变量取景](ACTIVE_TASKS/TASK-002-migration.md#多变量取景准确续接点)已完成[双动画与跨步核对](../06-testing/VALIDATION.md#手动选帧与双动画取景)，独立包和同条件计时待验。
+2026-12-30 [TASK-002 手动选帧与多变量取景](ACTIVE_TASKS/TASK-002-migration.md#多变量取景准确续接点)已完成[双动画与跨步核对](../06-testing/VALIDATION.md#手动选帧与双动画取景)，[独立包四对计时和多步重绘](../06-testing/VALIDATION.md#87a45e8-双动画复测)、[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-87a45e8)已通过。
 
 2026-12-30 [TASK-002 手动改帧时复用动画](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[单变量动画和两张静图验证](../06-testing/VALIDATION.md#改选静图帧与动画核对)，[独立包双动画与改速](../06-testing/VALIDATION.md#ab337e1-改帧与双动画)和[本机升级](../05-development/INSTALLATION.md#开发机候选包-ab337e1)已核对。
 

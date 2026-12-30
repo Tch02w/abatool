@@ -6,7 +6,7 @@
 
 ### 多变量取景准确续接点
 
-`GPTWork/dual-speed-1230` 的 `source` 与 `multi` 共完成[九批源码验证](../../06-testing/VALIDATION.md#手动选帧与双动画取景)，两个验收后台正常退出。初步回归 `timeline-cases/result.xml` 166 项通过，随后增加恢复取景和并行回执用例。对照 d23d9f1，10 个 Python 文件的 Ruff 检查没有新增告警，旧版工作脚本和图像清单校验保留 31 条原有建议。Python 3.10 语法检查通过。扩展回归 `post-extended/result.xml` 包含后处理、五个控制面测试文件和 WinUI 契约，共 1,406 项通过。`docs-before/result.xml` 76 项通过，65 份文档的 2,604 个章节链接均可定位。下一步复测独立包。
+`GPTWork/dual-speed-1230` 的 `source` 与 `multi` 共完成[九批源码验证](../../06-testing/VALIDATION.md#手动选帧与双动画取景)，两个验收后台正常退出。初步回归 `timeline-cases/result.xml` 166 项通过，随后增加恢复取景和并行回执用例。对照 d23d9f1，10 个 Python 文件的 Ruff 检查没有新增告警，旧版工作脚本和图像清单校验保留 31 条原有建议。Python 3.10 语法检查通过。扩展回归 `post-extended/result.xml` 包含后处理、五个控制面测试文件和 WinUI 契约，共 1,406 项通过。`docs-before/result.xml` 76 项通过，65 份文档的 2,604 个章节链接均可定位。[独立包 87a45e8](../../05-development/RELEASE.md#开发机候选包-87a45e8)通过[改帧及并行复测](../../06-testing/VALIDATION.md#87a45e8-双动画复测)和[本机升级](../../05-development/INSTALLATION.md#开发机候选包-87a45e8)。新旧包共十批的图像和 CSV 已逐项复读并比对。四对改帧的中位耗时为 5.660 秒和 2.382 秒。另有四批独立包跨步验证。五个测试后台均已确认退出，四个过程脚本已按 SHA-256 核对并归档到 `GPTWork/Temp/dual-speed-1230-tools/dual-speed-1230`。下一步可分开核对绘图进程首次启动、打开模型和实际绘图的时间，并扩展到土体切面、损伤缺场和纵筋等取景组合。其他待验内容见[迁移核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 手动改帧时复用动画
 

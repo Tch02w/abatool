@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 87a45e8
+
+2026-12-30，已按干净提交 `87a45e8fe84fe8f89f30881be91d86c437bf6788` 构建 `GPTWork/release-win-x64-4b5017038e09/AbaqusTools`。清单 SHA-256 为 `72f062e17518f1af79200dc3d2b45fb1d373e8d83317fb9e5514ff93ec0b49bb`。按清单核对 1,708 个文件和文件集，包中不含 ODB。26 个 Abaqus 工作脚本、7 篇 Wiki 已逐份对照来源摘要，记录在 `GPTWork/dual-speed-1230/bundle-verified.json`。另见[双动画计时](../06-testing/VALIDATION.md#87a45e8-双动画复测)和[隔离升级](INSTALLATION.md#开发机候选包-87a45e8)。
+
 ## 开发机候选包 ab337e1
 
 2026-12-30，由干净提交 `ab337e1353961a019629ef993d6a5ce46d15bed5` 构建 `GPTWork/release-win-x64-17dcc56a454c/AbaqusTools`，清单 SHA-256 为 `29d0f7fff0e1f70372b67c7c016b71aa9907b6ff811fabc6d9e7181a08db0331`。独立校验 1,708 个文件，包中未发现 ODB。26 个 Abaqus 脚本、7 篇 Wiki 与项目源文件一致。记录见 `GPTWork/plot-speed-1230/bundle-verified.json`、[改帧与双动画测试](../06-testing/VALIDATION.md#ab337e1-改帧与双动画)及[隔离升级](INSTALLATION.md#开发机候选包-ab337e1)。

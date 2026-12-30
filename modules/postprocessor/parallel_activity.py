@@ -14,6 +14,13 @@ from .process_runner import ProcessCancelled
 from .scan_timing import elapsed_text
 
 
+def _sample_size(size):
+    for suffix, unit in (("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)):
+        if size >= unit:
+            return f"{size / unit:.2f} {suffix}"
+    return f"{size} B"
+
+
 def run_timing_lines(snapshot):
     """Keep elapsed time separate from work that can overlap across models."""
     phases = Counter()
@@ -26,6 +33,15 @@ def run_timing_lines(snapshot):
     parts = [f"后处理用时 {elapsed_text(snapshot['elapsedMs'])}"]
     parts.extend(f"{name} {elapsed_text(ms)}" for name, ms in phases.items())
     yield " · ".join(parts)
+    # Use whole-operation counters. Peaks across stages are not additive,
+    # and the same CAE process can span several stages.
+    usage = []
+    if (rss := snapshot.get("peakWorkingSetBytes")) is not None:
+        usage.append(f"峰值工作集 {_sample_size(rss)}")
+    if (reads := snapshot.get("readBytes")) is not None:
+        usage.append(f"累计读取 {_sample_size(reads)}（含系统缓存）")
+    if usage:
+        yield "进程采样 · " + " · ".join(usage)
     work = [
         f"{label} {elapsed_text(tasks[key])}"
         for key, label in (

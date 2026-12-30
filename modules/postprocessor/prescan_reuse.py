@@ -22,7 +22,6 @@ from .output_selection import (
     HISTORIES,
     SHARING_COMPONENTS,
     TIME,
-    sharing_only,
 )
 from .source_identity import OdbSourceIdentity, require_odb_identity, source_matches
 
@@ -485,7 +484,7 @@ def prepare_prescan(
     # Only the scan sees the six internal load components. Preserve the
     # user's selection for the numeric asset, workbook and image manifest.
     selection = payload.get("output_selection")
-    sharing = bool(selection and sharing_only(selection))
+    sharing = bool(selection and _SHARING in selection["data"])
     if sharing:
         data = sorted(set(selection["data"]).union(SHARING_COMPONENTS))
         payload = dict(

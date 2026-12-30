@@ -23,13 +23,11 @@ from uuid import uuid4
 from .cache import (
     abaqus_cache_version,
     numeric_config_snapshot,
-    numeric_payload_validation_errors,
     stable_config_hash,
 )
 from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .frame_selection import describe_selection
-from .load_sharing import sharing_warning
 from .gif_playback import validate_duration
 from .image_tasks import can_overlap_image_checks
 from .legends import (
@@ -38,9 +36,10 @@ from .legends import (
     choose_sequences,
     member_legend_coverage,
 )
+from .load_sharing import sharing_warning
+from .member_cae import MemberCae
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
-from .member_cae import MemberCae
 from .numeric_publication import full_numeric_source, prepare_numeric_asset
 from .output_selection import (
     ENGINEERING,
@@ -52,7 +51,6 @@ from .output_selection import (
     finalize_selected,
     normalize_selection,
     prepare_section_request,
-    sharing_only,
     write_selected,
 )
 from .parallel_activity import dispatch, run_timing_lines
@@ -766,11 +764,11 @@ def _execute_group(
                     extracted = False
                     tagged(path, "从已校验的完整数值结果提取所选工程表，跳过截面力重算")
                     return metadata
-            # Only the temporary job may share the pre-scan clock. Requesting
-            # load sharing together with sections still needs full raw inputs.
+            # All requested tables share the same verified pre-scan clock.
+            # Private load channels stay out of the published data selection.
             with tempfile.TemporaryDirectory(dir=config.parent, prefix=".derived-") as raw:
                 work = Path(raw)
-                if sharing_only(selection):
+                if tables == {"LOAD_SHARING"}:
                     tagged(path, "用预扫描的加载点和接触历程计算荷载分担，无需再次打开 ODB")
                     with timed("derive"):
                         derive_sharing(work, payload, scan)
@@ -778,23 +776,19 @@ def _execute_group(
                     return write_selected(config.parent, payload, scan, work, defer_metadata=True)
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
-                if "LOAD_SHARING" not in tables:
-                    prepare_section_request(job, scan)
-                    tagged(path, "复用预扫描时间轴，按工程表所需帧读取原始场")
-                elif skip_sections:
-                    job["engineering_tables_only"] = sorted(tables)
+                prepare_section_request(job, scan)
+                tagged(path, "复用预扫描时间轴，按工程表所需帧读取原始场")
                 if skip_sections:
                     tagged(path, "所选工程表无需轴力或弯矩，跳过截面力计算")
                 write_worker_request(work / "job_config.json", job)
                 run_numeric(work / "job_config.json")
                 check_cancelled()
                 with _finalize_slot(finalizer_lock, check_cancelled, timed), timed("derive"):
-                    if "engineering_tables_only" in job:
-                        finalize_engineering_tables(work, job, scan)
-                    else:
-                        finalize_numeric_output(work)
-                        if problems := numeric_payload_validation_errors(work):
-                            raise ValueError("工程数据依赖不完整：" + "；".join(problems))
+                    receipt = finalize_engineering_tables(work, job, scan)
+                    if "LOAD_SHARING" in tables:
+                        check_cancelled()
+                        tagged(path, "荷载分担复用预扫描的全程加载点和接触历程")
+                        derive_sharing(work, payload, scan, engineering_receipt=receipt)
                 check_cancelled()
                 return write_selected(config.parent, payload, scan, work, defer_metadata=True)
 

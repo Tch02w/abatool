@@ -9,7 +9,11 @@ import weakref
 import psutil
 import pytest
 
-from modules.postprocessor.parallel_activity import ParallelActivity, dispatch, run_timing_lines
+from modules.postprocessor.parallel_activity import (
+    ParallelActivity,
+    dispatch,
+    run_timing_lines,
+)
 from modules.postprocessor.postprocess_execution import _finalize_slot
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.runner_parallel import MultiProcessController
@@ -44,6 +48,20 @@ def test_process_crossing_stage_boundary_counts_only_new_io(monkeypatch):
     assert [stage["peakProcesses"] for stage in summary["stages"]] == [1, 1]
     assert [stage["readBytes"] for stage in summary["stages"]] == [300, 200]
     assert summary["readBytes"] == 500 and summary["peakProcesses"] == 1
+    assert "进程采样 · 峰值工作集 800 B · 累计读取 500 B（含系统缓存）" in list(run_timing_lines(summary))
+
+
+@pytest.mark.parametrize("inputs, expected", [
+    ({"peakWorkingSetBytes": 3 << 29, "readBytes": 40 << 20},
+     "进程采样 · 峰值工作集 1.50 GiB · 累计读取 40.00 MiB（含系统缓存）"),
+    ({"peakWorkingSetBytes": 8192, "readBytes": None}, "进程采样 · 峰值工作集 8.00 KiB"),
+    ({"peakWorkingSetBytes": None, "readBytes": 0}, "进程采样 · 累计读取 0 B（含系统缓存）"),
+    ({"peakWorkingSetBytes": None, "readBytes": None}, None),
+])
+def test_resource_line_uses_operation_totals_only_when_sampled(inputs, expected):
+    stage = {"phase": "预扫描", "elapsedMs": 1000, "taskMs": {}, "peakWorkingSetBytes": 500, "readBytes": 100}
+    lines = list(run_timing_lines({"elapsedMs": 2000, "stages": [stage, stage], **inputs}))
+    assert lines[1:] == ([expected] if expected else [])
 
 
 def test_short_steps_keep_millisecond_precision_in_structure_and_batch_logs():

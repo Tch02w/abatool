@@ -277,12 +277,21 @@ def test_never_publish_bad_prescan_contacts(cache, error):
 
 
 @pytest.mark.parametrize("other", ["REBAR", "AXIAL", "MOMENT"])
-def test_other_engineering_tables_keep_original_worker_path(cache, other):
-    _, invoke, calls, _, _ = cache
-    target = job([other, "LOAD_SHARING"])
-    invoke(target)
-    assert "collect_contact_v1" not in calls[0]
-    assert set(calls[0]["output_selection"]["data"]) == {other, "LOAD_SHARING"}
+def test_mixed_engineering_tables_read_private_channels_once(cache, other):
+    _, invoke, calls, _, source = cache
+    target = job([other, "LOAD_SHARING"], odb_path=str(source.path))
+    original = json.dumps(target)
+    scan, hit = invoke(target, worker=contact_scan)
+    assert not hit and json.dumps(target) == original
+    assert calls[0]["collect_contact_v1"] is True
+    assert set(calls[0]["output_selection"]["data"]) == {
+        other, "LOAD_SHARING", *SHARING_COMPONENTS
+    }
+    assert scan["contact_history_v1"]["rows"][1] == [-1]
+    assert set(scan["frame_catalog"][1]["load"]) == set(SHARING_COMPONENTS)
+    assert invoke(target) == (scan, True)
+    assert invoke(job(["LOAD_SHARING"], odb_path=str(source.path)))[1]
+    assert len(calls) == 1
 
 
 def test_forced_prescan_reads_again_and_publishes_only_changed_values(

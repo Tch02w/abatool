@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 荷载分担与截面合选
+
+F017、F020、F022、F030。原先同时勾选荷载分担与截面力会回到整套数值计算，再读全帧的时间轴、加载点和接触历程。现在[预扫描收齐分担输入](../../03-features/POSTPROCESSING.md#荷载分担与历程补读)，数值工作进程只读取工程表所需帧。临时配置的工程表清单与工作进程请求一一对应，保留加载点选择、原始历程和正式输出配置。整理分担表时保留已校验的纵筋单元数、截面统计与计时。完整输出路径不变。新增[进程采样日志](../../repowiki/postprocessor.md#怎样看进程读取量和内存)，以整批数据区分峰值与累计量。
+
+[两模型对照、取消及重试](../../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)已完成。开发过程中第一次运行组合测试准备命令时未传入脚本前导，报 `NameError: name 'undefined' is not defined`，尚未进入模型读写。补齐前导并验证编译通过后再运行。首轮无筋模型耗时增加，保留原始记录并于大文件复制结束后交叉重测。工作目录为 `GPTWork/odb-scale-1230`，初始聚焦回归 `mixed-focus/test.log` 通过 233 项。七份 Python 文件相对 ac33caa 的 Ruff 报告从 15 项降至 13 项，无新增问题，见 `lint-check.json`。
+
+### 混合工程表的准确续接点
+
+使用项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_odb_result_graphs_api.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_live_parallelism.py tests/winui/test_shell_contract.py tests/common/test_shared_infrastructure.py`，在 G 盘隔离环境中通过 1,285 项，用时 224.47 秒，回执为 `scale-regression/test.log` 和 `result.xml`。文档、安装清单和发布说明检查通过 76 项。取消与重试结束后，已核对全部采样的自有进程均已退出，原模型的大小、标识和修改时间不变，两份独立副本的 SHA-256 仍一致。待核对原生包的七项数据、静图和动画，以及安装升级。
+
 ## 同一模型连续使用 CAE
 
 已接入[一次启动执行多阶段](../../03-features/POSTPROCESSING.md#同一模型连续使用-cae)，组内多模型保留先预扫描、统一色标、再按名额提取的顺序。补充启动和打开 ODB 日志，修正沿用进程后提取阶段峰值计数以及累计读取量重复归入两个阶段的问题。[新旧组内输出和取消重试](../../06-testing/VALIDATION.md#同一模型连续使用-cae-实测)已核对。

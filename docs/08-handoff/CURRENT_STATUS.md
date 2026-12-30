@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 荷载分担与截面合选
+
+[两路大模型交叉实测](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)和[开发接续](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)已记录。组合回归 1,285 项通过，待原生候选包复验。
+
 ## CAE 进程与后处理速度
 
 [Abaqus 2025 连续处理](../03-features/POSTPROCESSING.md#同一模型连续使用-cae)已完成[交叉计时、两模型并发与取消重试](../06-testing/VALIDATION.md#同一模型连续使用-cae-实测)。[开发交接](ACTIVE_TASKS/TASK-002-migration.md#同一模型连续使用-cae)记录本轮范围。[1d5655e 原生窗口](../06-testing/VALIDATION.md#1d5655e-原生进程复用与出图)和[隔离安装](../05-development/INSTALLATION.md#开发机候选包-1d5655e)已在开发机复验。

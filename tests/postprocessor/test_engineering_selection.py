@@ -20,6 +20,7 @@ from modules.postprocessor.output_selection import (
     ENGINEERING,
     TIME,
     _write,
+    derive_sharing,
     finalize_engineering_tables,
     finalize_selected,
     prepare_section_request,
@@ -239,6 +240,50 @@ def test_temporary_section_request_contains_only_timestamps(tables):
         prepare_section_request(
             dict(job, output_selection={"data": [*tables, "LOAD_SHARING"]}), scan
         )
+
+
+@pytest.mark.parametrize("other", [["REBAR"], ["AXIAL"], ["AXIAL", "REBAR", "MOMENT"]])
+def test_prescan_sharing_never_enters_private_section_work(other):
+    selection = {"data": ["LOAD_SHARING", *other, "U3"], "staticFields": ["PILE_U_MAG"]}
+    job = {"output_selection": selection, "render_outputs": False}
+    row = (0, 1, "Load", 0, 4, 0.0, 5.0)
+    scan = {
+        "frame_catalog": [dict(zip(TIME, row, strict=True), load={"U3": 9})],
+        "contact_history_v1": {"columns": ["KEY_1_CFN3_N"], "rows": [[37]]},
+    }
+    prepare_section_request(job, scan)
+    assert selection["data"] == ["LOAD_SHARING", *other, "U3"]
+    assert job["output_selection"]["data"] == [*other, "U3"]
+    assert job["verified_timeline"] == [list(row)]
+    assert "contact_history_v1" not in job
+    assert _worker_functions("requested_tables")["requested_tables"](job) == set(other)
+
+
+def test_prescan_sharing_keeps_section_receipt_and_requested_columns(tmp_path):
+    work = tmp_path / "derived"
+    job, scan = temporary_job(work)
+    job.update(load_direction="3", render_outputs=False)
+    for i, row in enumerate(scan["frame_catalog"]):
+        row["load"] = {"U1": 5, "U2": 6, "U3": i, "RF1": 7, "RF2": 8, "RF3": 2000}
+    scan["contact_history_v1"] = {"columns": ["KEY_1_CFN3_N"], "rows": [[1000], [1000]]}
+    private = dict(job)
+    prepare_section_request(private, scan)
+    receipt_path = work / "metadata.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt.update(engineering_tables_only=["REBAR"], numeric_worker_ms={"loadPoint": 0})
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    checked = finalize_engineering_tables(work, private, scan)
+    derive_sharing(work, job, scan, engineering_receipt=checked)
+    root = tmp_path / "published"
+    metadata = write_selected(root, job, scan, work)
+    finalize_selected(root)
+    assert metadata["load_sharing_source"] == "prescan"
+    assert metadata["rebar_element_count"] == 2
+    assert metadata["numeric_worker_ms"] == {"loadPoint": 0}
+    assert metadata["load_sharing_coverage"]["frames"] == 2
+    assert not (root / "data/load_point_raw.csv").exists()
+    assert not (root / "History_Output/contact_history_raw.csv").exists()
+    assert not numeric_payload_validation_errors(root)
 
 
 def test_sparse_engineering_frames_verify_prior_tail_and_skip_interior_frames():

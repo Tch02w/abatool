@@ -1,5 +1,9 @@
 # 功能定位索引
 
+F017、F022、F030 [进程采样日志](../repowiki/postprocessor.md#怎样看进程读取量和内存)使用 `modules/postprocessor/parallel_activity.py` 的 `run_timing_lines`、`ParallelActivity._sample` 和 `snapshot`。合计、缺测及单位测试见 `tests/postprocessor/test_parallel_activity.py`。
+
+F017、F020、F022、F030 的[荷载分担与其他工程表合选](POSTPROCESSING.md#荷载分担与历程补读)从 `modules/postprocessor/prescan_reuse.py` 的 `prepare_prescan` 汇集加载点和接触历程。由同目录 `postprocess_execution.py` 的 `_execute_group` 调用 `output_selection.py` 的 `prepare_section_request`、`finalize_engineering_tables` 和 `derive_sharing` 分别计算及合成。见 `tests/postprocessor/test_prescan_reuse.py` 和 `tests/postprocessor/test_engineering_selection.py`。
+
 F017、F020、F022、F030 的[同一模型连续使用 CAE](POSTPROCESSING.md#同一模型连续使用-cae)由 `modules/postprocessor/postprocess_execution.py` 的 `_cae_for_member`、`execute_postprocess_plan` 和 `_execute_group` 管理。进程和回执见同目录 `member_cae.py` 的 `MemberCae`、`scan_sessions.py` 的 `_Session`、`runner_parallel.py`、`process_runner.py` 及 `abaqus_scripts/cae_session_worker.py` 的 `serve`。打开 ODB 的计时在 `abaqus_scripts/scan_legend_limits.py` 的 `scan`。跨阶段进程计数和读取字节见 `parallel_activity.py` 的 `begin`、`_sample`。测试见 `tests/postprocessor/test_member_cae.py`、`test_numeric_publication.py`、`test_parallel_activity.py`、`test_legacy_payload_parity.py` 和 `test_layout.py`。自包含构建文件清单在 `packaging/build_release.py`。
 
 F017、F020、F022、F030 的[多步时间轴与进度](POSTPROCESSING.md#多步时间轴与进度)位于 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `viewport_tails`、`iter_timed_frames`、`attach_engineering_frames`、`_frame_progress` 和 `write_channels`。调用处为同目录 `scan_legend_limits.py` 的 `scan_open_odb` 与 `extract_job.py` 的数值时间轴。回归入口为 `tests/postprocessor/test_worker_frames.py`，见[实际读帧对照](../06-testing/VALIDATION.md#多步时间轴实测)。

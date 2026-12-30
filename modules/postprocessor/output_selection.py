@@ -29,11 +29,6 @@ DATA = set(COMPONENTS) | HISTORIES | set(ENGINEERING) | set(FIELD_SETS) | {"FULL
 SHARING_COMPONENTS = tuple(f"{prefix}{i}" for prefix in ("U", "RF") for i in (1, 2, 3))
 
 
-def sharing_only(selection):
-    """Other raw channels and images may accompany this engineering table."""
-    return ENGINEERING.keys() & set(selection["data"]) == {"LOAD_SHARING"}
-
-
 def normalize_selection(value):
     valid = {"data": DATA, "staticFields": FIELD_SETS, "animationFields": FIELD_SETS}
     if not isinstance(value, dict) or set(value) != set(valid):
@@ -221,7 +216,7 @@ def _build_sharing(work, frames, columns, direction, *, prescan_metadata=None):
         raise ValueError("荷载分担缺少加载点或接触历程")
 
 
-def derive_sharing(work: Path, job, scan):
+def derive_sharing(work: Path, job, scan, *, engineering_receipt=None):
     """Stage the verified input columns privately, without reopening the ODB."""
     frames = scan["frame_catalog"]
     contact = scan["contact_history_v1"]
@@ -256,6 +251,9 @@ def derive_sharing(work: Path, job, scan):
     _build_sharing(
         work, frames, columns, job["load_direction"],
         prescan_metadata={
+            # Preserve verified bar counts, section diagnostics and worker timings
+            # when the same private directory holds several engineering tables.
+            **(engineering_receipt or {}),
             "load_direction": job["load_direction"],
             "contact_history_columns": columns,
             "load_sharing_source": "prescan",
@@ -265,9 +263,17 @@ def derive_sharing(work: Path, job, scan):
 
 def prepare_section_request(job, scan):
     """Pass timestamps only to the temporary CAE job, never to published settings."""
-    tables = ENGINEERING.keys() & set(job["output_selection"]["data"])
-    if not tables or "LOAD_SHARING" in tables or job.get("render_outputs", True):
+    selection = job["output_selection"]
+    data = selection["data"]
+    tables = (ENGINEERING.keys() & set(data)) - {"LOAD_SHARING"}
+    if not tables or job.get("render_outputs", True):
         raise ValueError("自选截面计算请求不适用")
+    if "LOAD_SHARING" in data:
+        if not scan.get("contact_history_v1"):
+            raise ValueError("预扫描缺少荷载分担所需的接触历程")
+        # The worker validates an exact match between enabled tables and data.
+        # Only its private copy omits the table derived by the control plane.
+        job["output_selection"] = dict(selection, data=[k for k in data if k != "LOAD_SHARING"])
     job["engineering_tables_only"] = sorted(tables)
     job["verified_timeline"] = [[row[key] for key in TIME] for row in scan["frame_catalog"]]
 
@@ -322,6 +328,7 @@ def finalize_engineering_tables(work: Path, job, scan):
             receipt.get("contact_history_columns"),
             job.get("load_direction", "3"),
         )
+    return receipt
 
 
 def write_selected(

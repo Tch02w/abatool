@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+[队列取消反馈](VALIDATION.md#取消后的窗口恢复计时)、[整批停止](VALIDATION.md#整批停止与已发布结果保护)、[按变量交叉复用色标](VALIDATION.md#按变量交叉复用色标)和[00558e7 原生图例与自选输出](VALIDATION.md#00558e7-分组图例与自选输出)已核对。开发机[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-00558e7)通过，独立 Windows 和正式安装另验。
+
 [后处理停止与重跑](VALIDATION.md#后处理取消与重跑)、[未完成结果过滤](VALIDATION.md#动画中断与结果树)和[d2e7752 成品实测](VALIDATION.md#d2e7752-原生取消与重跑)覆盖双模型不同阶段取消、原生单组取消重试和三组顺序接续。开发机上完成[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-d2e7752)。其余环境要求仍见下表。
 
 [单节点加载点批读](VALIDATION.md#单节点加载点批读实测)和[62de745 原生窗口](VALIDATION.md#62de745-原生选帧与批读)覆盖两模型跨步对照、手动帧序号切换、参数保存与指定输出。另见[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-62de745)。独立 Windows、混合 DPI、现场断网及长时运行等项目仍按下表核对。

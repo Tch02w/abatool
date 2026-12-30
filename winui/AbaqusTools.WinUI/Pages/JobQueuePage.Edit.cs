@@ -68,9 +68,9 @@ public sealed partial class JobQueuePage
         directories.Children.Add(cleanup);
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(jobName);
-        panel.Children.Add(cores);
+        // Keep both collapsed sections in view at the minimum window height.
+        panel.Children.Add(Controls.ServerDialogLayout.EqualColumns(cores, priority));
         panel.Children.Add(memory);
-        panel.Children.Add(priority);
         panel.Children.Add(oldjob);
         panel.Children.Add(fortran);
         panel.Children.Add(OptionsSection("计算与归档目录", directories));

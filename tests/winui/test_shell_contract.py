@@ -965,6 +965,8 @@ def test_queue_numbers_use_the_frame_of_their_neighboring_fields() -> None:
     assert _named_element(page, "ParallelLimitNumberBox").get("FrameAppearance") == "ComboBox"
     editor = (WINUI_ROOT / "Pages" / "JobQueuePage.Edit.cs").read_text(encoding="utf-8")
     assert editor.count("FrameAppearance = Controls.NumberBoxFrameAppearance.TextField") == 2
+    assert "ServerDialogLayout.EqualColumns(cores, priority)" in editor
+    assert "ServerDialogLayout.Content(panel, keepCollapsedViewport)" in editor
 
 
 def test_feedback_overlay_and_unread_job_menu_do_not_reserve_page_rows() -> None:

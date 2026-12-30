@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 7ff55c6
+
+2026-12-30，干净提交 `7ff55c6e2905018a3de166b81c98a919fa9c461d` 构建 `GPTWork/release-win-x64-2197feca1ac7/AbaqusTools`。清单 SHA-256 为 `74f4e67b2698f111338db78745805a9e55453a16d966f0df37cd8c08db30ccaa`。已校验 1,708 个文件、26 个 Abaqus 脚本和两份操作手册，见 `GPTWork/log-live-1230/bundle-gpu-verification.json`。此版通过[安装升级](INSTALLATION.md#开发机候选包-7ff55c6)和 GPU 重开检查，在[最小窗口](../06-testing/VALIDATION.md#最小窗口下的队列编辑)发现折叠标题未完全显示。
+
 ## 开发机候选包 dfa6d22
 
 2026-12-30，干净提交 `dfa6d22dfdaba2ce57d0de73e8b3ca4375510666` 构建 `GPTWork/release-win-x64-3e7556354931/AbaqusTools`。清单 SHA-256 为 `e1add52b20ecfd618364ade47b496e59069b13c680f9f3452367cee70106ed19`。逐一校验 1,708 个文件、26 个 Abaqus 脚本和两份操作手册，见 `GPTWork/log-live-1230/bundle-verification.json`。已核对[隔离安装](INSTALLATION.md#开发机候选包-dfa6d22)和[作业概览](../06-testing/VALIDATION.md#dfa6d22-作业概览与执行选项)。此版本复现了 GPU 草稿恢复错误，仅保留为测试对照。

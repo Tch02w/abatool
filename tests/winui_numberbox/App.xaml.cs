@@ -285,15 +285,9 @@ public sealed partial class TestApp : Application
                 VisualStateManager.GoToState(key, "Normal", false);
             }
             field.Value = field.Minimum;
-            await DispatchAsync();
-            Check(!down.IsEnabled && up.IsEnabled && Math.Abs(Part<ShapePath>(down, "StepSign").Opacity - .35) < .001
-                && Math.Abs(Part<Border>(down, "KeyFace").Opacity - .45) < .001 && Part<Border>(up, "KeyFace").Opacity == 1,
-                $"{theme}: the minimum dims just the decrement target");
+            await CheckDimmedAsync(down, up, $"{theme}: the minimum dims just the decrement target");
             field.Value = field.Maximum;
-            await DispatchAsync();
-            Check(!up.IsEnabled && down.IsEnabled && Math.Abs(Part<ShapePath>(up, "StepSign").Opacity - .35) < .001
-                && Math.Abs(Part<Border>(up, "KeyFace").Opacity - .45) < .001 && Part<Border>(down, "KeyFace").Opacity == 1,
-                $"{theme}: the maximum dims just the increment target");
+            await CheckDimmedAsync(up, down, $"{theme}: the maximum dims just the increment target");
             field.Value = 1;
         }
         field.RequestedTheme = ElementTheme.Light;
@@ -304,6 +298,23 @@ public sealed partial class TestApp : Application
             "At the minimum field width the value retains 78 DIPs without clipping the buttons");
         field.ClearValue(FrameworkElement.WidthProperty);
         _fields.UpdateLayout();
+    }
+
+    private async Task CheckDimmedAsync(RepeatButton disabled, RepeatButton enabled, string description)
+    {
+        // The NumberBox state change and the child button visual state can
+        // complete on separate frames. Bound the wait and report the actual state.
+        var sign = Part<ShapePath>(disabled, "StepSign");
+        var face = Part<Border>(disabled, "KeyFace");
+        var other = Part<Border>(enabled, "KeyFace");
+        bool Matches() => !disabled.IsEnabled && enabled.IsEnabled && Math.Abs(sign.Opacity - .35) < .001
+            && Math.Abs(face.Opacity - .45) < .001 && other.Opacity == 1;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        await DispatchAsync();
+        while (!Matches() && timer.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(16);
+        var matched = Matches();
+        Check(matched, matched ? description :
+            $"{description}. Enabled: {disabled.IsEnabled}/{enabled.IsEnabled}, opacity: {sign.Opacity}/{face.Opacity}/{other.Opacity}");
     }
 
     private static string ColorOf(Brush brush) => ((SolidColorBrush)brush).Color.ToString();
@@ -417,7 +428,14 @@ public sealed partial class TestApp : Application
     private async Task CheckCollapsedViewportAsync()
     {
         var content = new StackPanel { Spacing = 8 };
-        content.Children.Add(new Border { Height = 96 });
+        var cores = new WorkbenchNumberBox { FrameAppearance = NumberBoxFrameAppearance.TextField,
+            Header = "Core（0 表示未指定）", Value = 0, Minimum = 0 };
+        var priority = new WorkbenchNumberBox { FrameAppearance = NumberBoxFrameAppearance.TextField,
+            Header = "优先级", Value = 0, Minimum = -10000 };
+        ParameterHelpButton.AddToHeader(cores, "cpu");
+        ParameterHelpButton.AddToHeader(priority, "queue-priority");
+        var row = ServerDialogLayout.EqualColumns(cores, priority);
+        content.Children.Add(row);
         var directories = new Expander { Header = "Directories", Content = new Border { Height = 150 } };
         var precision = new Expander { Header = "Precision", Content = new Border { Height = 120 } };
         content.Children.Add(directories);
@@ -426,6 +444,19 @@ public sealed partial class TestApp : Application
         _fields.Children.Add(viewport);
         await DispatchAsync();
         _fields.UpdateLayout();
+        var coreFrame = Part<Grid>(cores, "NumberFrame");
+        var priorityFrame = Part<Grid>(priority, "NumberFrame");
+        var origin = new Windows.Foundation.Point();
+        var first = coreFrame.TransformToVisual(row).TransformPoint(origin);
+        var second = priorityFrame.TransformToVisual(row).TransformPoint(origin);
+        Check(Math.Abs(coreFrame.ActualWidth - priorityFrame.ActualWidth) <= 1
+            && coreFrame.ActualHeight == 32 && priorityFrame.ActualHeight == 32
+            && first.Y == second.Y && first.X + coreFrame.ActualWidth + row.ColumnSpacing == second.X
+            && second.X + priorityFrame.ActualWidth <= row.ActualWidth,
+            "Core and priority share one row with aligned frames and separate hit targets");
+        await InvokeAsync(Part<RepeatButton>(cores, "UpSpinButton"));
+        await InvokeAsync(Part<RepeatButton>(priority, "DownSpinButton"));
+        Check(cores.Value == 1 && priority.Value == -1, "The two controls step independently");
         var initial = viewport.ActualHeight;
         Check(initial > 0 && initial < 620 && initial == viewport.MaxHeight,
             "The first positive layout sets the editor height before input");

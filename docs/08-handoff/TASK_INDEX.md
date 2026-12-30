@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-004 GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已修复，控件与原生业务窗口复验通过，待打包验证。
+2026-12-30 [TASK-004 GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已修复，控件与原生业务窗口复验通过。[最小窗口布局](ACTIVE_TASKS/TASK-004-ui-interaction.md#最小窗口队列编辑准确续接点)开发机通过，待成品检查。
 
 2026-12-30 [TASK-004 作业概览条件读取](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览条件读取准确续接点)已完成协议、开发机和[目录包 STA 重放及选区验证](../06-testing/VALIDATION.md#dfa6d22-作业概览与执行选项)。
 

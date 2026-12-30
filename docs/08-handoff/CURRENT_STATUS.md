@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-[GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已通过开发机原生控件和[七个状态实测](../06-testing/VALIDATION.md#队列编辑窗口和-gpu-草稿)。待修正版打包验证。
+[GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已通过开发机原生控件和[七个状态实测](../06-testing/VALIDATION.md#队列编辑窗口和-gpu-草稿)。7ff55c6 已复验。另完成[最小窗口布局](../06-testing/VALIDATION.md#最小窗口下的队列编辑)，待两列版打包验证。
 
 [作业概览条件读取](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览条件读取准确续接点)的[HTTP 对照及 STA 重放](../06-testing/VALIDATION.md#作业概览的条件读取与-sta-重放)及[打包版选区连续检查](../06-testing/VALIDATION.md#dfa6d22-作业概览与执行选项)通过。dfa6d22 仅作对照，能复现 GPU 草稿恢复问题。
 

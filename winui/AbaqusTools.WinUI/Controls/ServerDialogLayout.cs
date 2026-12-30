@@ -5,7 +5,7 @@ using Microsoft.UI.Xaml.Input;
 
 namespace AbaqusTools.WinUI.Controls;
 
-/// <summary>Shared geometry for add, edit, and connect server dialogs.</summary>
+/// <summary>Shared geometry for server dialogs and queue editors.</summary>
 public static class ServerDialogLayout
 {
     public const double DialogWidth = 548;
@@ -45,6 +45,17 @@ public static class ServerDialogLayout
         Grid.SetColumn(port, 1);
         row.Children.Add(host);
         row.Children.Add(port);
+        return row;
+    }
+
+    internal static Grid EqualColumns(FrameworkElement left, FrameworkElement right)
+    {
+        var row = new Grid { ColumnSpacing = 10 };
+        row.ColumnDefinitions.Add(new());
+        row.ColumnDefinitions.Add(new());
+        Grid.SetColumn(right, 1);
+        row.Children.Add(left);
+        row.Children.Add(right);
         return row;
     }
 

@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，N07 已修正[切换根目录](../repowiki/postprocessor.md#切换-odb-根目录)时旧筛选与分组输入残留。开发版窗口和回归通过，独立包见[工作区隔离准确续接点](ACTIVE_TASKS/TASK-002-migration.md#工作区隔离准确续接点)。
+2026-12-30，N07 已修正[切换根目录](../repowiki/postprocessor.md#切换-odb-根目录)时旧筛选与分组输入残留。[2f7dcbb 独立包](../06-testing/VALIDATION.md#2f7dcbb-分组发布位置)的甲乙两批队列分别发布到对应项目，296 个分量值及恢复的两份日志全文一致。[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-2f7dcbb)通过。见[工作区隔离准确续接点](ACTIVE_TASKS/TASK-002-migration.md#工作区隔离准确续接点)。
 
 2026-12-30，[加载点方向与极值列](ACTIVE_TASKS/TASK-004-ui-interaction.md#方向预设与极值列)完成深浅主题原生验证。[GIF 像素校验](ACTIVE_TASKS/TASK-002-migration.md#动画像素校验准确续接点)通过[五份旧动画的四轮对照](../06-testing/VALIDATION.md#gif-像素校验与方向选择)，两组校验耗时缩短约 20%。[9db0cff 的方向数据与 4K 对照](../06-testing/VALIDATION.md#9db0cff-加载点方向和动画校验)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-9db0cff)均通过。另通过[同一窗口三批方向导出、资源刷新和两次重启恢复](../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)。
 

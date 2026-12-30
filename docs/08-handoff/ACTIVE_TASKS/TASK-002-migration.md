@@ -6,7 +6,7 @@
 
 ### 单节点配对缓存准确续接点
 
-[分段计时与新旧对照](../../06-testing/VALIDATION.md#工程表与单节点配对读取)均完成。位于 `GPTWork/prescan-cost-1230` 的 `pairs/result.xml` 58 项新测试通过。五个文件与 98b1e26 的 Ruff 结果逐条对照无新增告警，原有九条格式建议位于 cache.py 和 test_output_selection.py。已用 3.10 语法检查并实际调用 Abaqus 2025。`post-extended/result.xml` 的后处理、五个控制面测试文件与 WinUI 合计 1,378 项通过，`docs-before/result.xml` 76 项通过。65 份文档的 2,548 个锚点均可定位。旧候选包 a929b3b 已在 `seed` 目录生成无配对数据的缓存并正常退出。下一步用新候选包检查该目录和新建目录。
+[分段计时与新旧对照](../../06-testing/VALIDATION.md#工程表与单节点配对读取)均完成。位于 `GPTWork/prescan-cost-1230` 的 `pairs/result.xml` 58 项新测试通过。五个文件与 98b1e26 的 Ruff 结果逐条对照无新增告警，原有九条格式建议位于 cache.py 和 test_output_selection.py。已用 3.10 语法检查并实际调用 Abaqus 2025。`post-extended/result.xml` 的后处理、五个控制面测试文件与 WinUI 合计 1,378 项通过，`docs-before/result.xml` 76 项通过。65 份文档的 2,548 个锚点均可定位。旧候选包 a929b3b 已在 `seed` 目录生成无配对数据的缓存并正常退出。[候选包 11e79d6](../../05-development/RELEASE.md#开发机候选包-11e79d6)已通过[正式后台三组对照](../../06-testing/VALIDATION.md#11e79d6-配对缓存与旧版兼容性)和[隔离升级](../../05-development/INSTALLATION.md#开发机候选包-11e79d6)。`current` 第三批用时 4.600 秒，其中组记录发布占 1.585 秒，未启动 Abaqus。等待安装检查退出后在 `solo` 复测 0.450 秒。前后台、工作进程和安装测试均已退出。四份脚本归档至 `GPTWork/Temp/prescan-cost-1230-tools/prescan-cost-1230`。后续可在有真实多节点模型时核验跳过配对的路径，继续追踪并发写出时各段耗时和[迁移剩余事项](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 改选变量时复用工程表
 

@@ -1,5 +1,11 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 合并进度与运行日志
+
+`GET /api/v1/odb-merge-operations/{operationId}` 的 `progress.phase` 和批量任务中 `currentOperation.progress.phase` 在场校验期间显示已核对帧数和总帧数。进度只用于显示。调用方仍以操作状态、结果和校验回执判断成功，不能由帧数判断。内部计数不进入日志。
+
+`logs` 保持字符串数组及最近 200 行的限制。新行在后台首次接收时加本机时间前缀 `[HH:mm:ss] `，已有时分秒或带小数秒前缀的行不重复加。旧历史记录按原文重放。时间只用于阅读，跨日判断和排序沿用操作时间、版本和事件顺序。SQLite 日志结构和 v1 版本不变。
+
 ## 作业概览日志范围
 
 `GET /api/v1/local-queue-runtime` 和 `GET /api/v1/remote-jobs` 支持可选请求头 `X-Abaqus-Log-For`。沿用原鉴权。日志范围只控制返回字段，不改作业存储、远端详情接口或控制命令。

@@ -130,8 +130,26 @@ def execute_odb_merge(
         validation_marker: str | None = None
         disk_full = False
 
+        validating = arguments[:2] == plan.validation_arguments[:2]
+        last_frame = total_frames = 0
+
         def capture(message: str) -> None:
-            nonlocal validation_marker, disk_full
+            nonlocal validation_marker, disk_full, last_frame, total_frames
+            if validating and message.startswith("ABASUB_ODB_FRAMES|"):
+                # Progress is advisory. Only the checked receipt authorizes publication.
+                parts = message.split("|")
+                if len(parts) == 3 and all(
+                    v.isascii() and v.isdecimal() and len(v) <= 12 for v in parts[1:]
+                ):
+                    done, total = int(parts[1]), int(parts[2])
+                    if last_frame < done <= total and total_frames in (0, total):
+                        last_frame, total_frames = done, total
+                        start = 88 if arguments[-1] == "--restored" else 82
+                        report(
+                            start + (89 - start) * done // total,
+                            f"已核对场输出 {done} / {total} 帧",
+                        )
+                return
             captured.append(message)
             disk_full = disk_full or any(
                 text in message.casefold()
@@ -241,7 +259,7 @@ def execute_odb_merge(
         ):
             raise OdbMergeError("restartjoin 未生成有效的非空 ODB。")
 
-        report(82, "正在逐分析步核对帧、场输出和历史数据…")
+        report(82, "正在核对分析步、帧数和历史输出…")
         restored_history = False
         try:
             validation_output = run(plan.validation_arguments)

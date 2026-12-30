@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -46,6 +48,7 @@ from .odb_merge_journal import MergeJournal
 
 ODB_MERGE_OPERATION_KIND = "odb.merge"
 MAX_OPERATION_LOG_LINES = 200
+_LOG_TIME = re.compile(r"^\[(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?\]")
 
 
 class OdbMergeRunner(Protocol):
@@ -624,6 +627,9 @@ class OdbMergeOperationManager:
             operation = self._operations.get(operation_id)
             if operation is None or operation.status in TERMINAL_STATUSES:
                 return
+            # Stamp once on receipt. Replayed and legacy logs must retain their text.
+            if not _LOG_TIME.match(text):
+                text = f"[{datetime.now().astimezone():%H:%M:%S}] {text}"[:2000]
             operation.logs.append(text)
             del operation.logs[:-MAX_OPERATION_LOG_LINES]
             operation.updated_at = utc_now_text()

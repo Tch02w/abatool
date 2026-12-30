@@ -308,12 +308,33 @@ def test_progress_is_coalesced_and_terminal_log_tail_is_durable(tmp_path, monkey
             "odb.merge.starting",
             "odb.merge.running",
         ]
-        assert final["logs"] == [f"line {index}" for index in range(400, 600)]
+        assert [line[11:] for line in final["logs"]] == [
+            f"line {index}" for index in range(400, 600)
+        ]
+        for line in final["logs"]:
+            time.strptime(line[:11], "[%H:%M:%S] ")
     finally:
         active.close()
     reopened = manager(tmp_path / "history.sqlite3")
     try:
         assert reopened.get(final["operationId"])["logs"] == final["logs"]
+    finally:
+        reopened.close()
+
+
+def test_replaying_old_unstamped_merge_lines_does_not_fabricate_a_time(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    first = manager(path)
+    try:
+        final = wait(first, first.create(request(tmp_path))["operationId"])
+        record = first._journal.load()[0]
+        record["snapshot"]["logs"] = ["old line", "[17:00:02] already stamped"]
+        first._journal.save(record)
+    finally:
+        first.close()
+    reopened = manager(path)
+    try:
+        assert reopened.get(final["operationId"])["logs"] == record["snapshot"]["logs"]
     finally:
         reopened.close()
 

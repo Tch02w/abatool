@@ -34,6 +34,69 @@ def write_validation_receipt(arguments, cwd):
     (cwd / arguments[7]).write_text(json.dumps(payload), encoding="utf-8")
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_verified_frame_progress_is_bounded_and_never_publishes_on_cancel(
+    tmp_path, monkeypatch, cancel
+):
+    original, restart, target = [
+        tmp_path / name for name in ("a.odb", "b.odb", "job_joined.odb")
+    ]
+    original.write_bytes(b"a")
+    restart.write_bytes(b"b")
+    controller = ProcessController()
+    events, messages = [], []
+
+    def run(args, cwd, log, controller):
+        if args[1] == "restartjoin":
+            log("ABASUB_ODB_FRAMES|2|3")  # Unrelated process output.
+            return
+        for line in ("0|4", "2|4", "1|4", "3|3", "3|0", "4|3", "abc", "4|4"):
+            log("ABASUB_ODB_FRAMES|" + line)
+        write_validation_receipt(args, cwd)
+        log("ABASUB_ODB_VALIDATION_OK")
+
+    def progress(percent, phase):
+        events.append((percent, phase))
+        if cancel and "已核对场输出 2 / 4 帧" in phase:
+            controller.cancel()
+
+    monkeypatch.setattr("modules.submitter.odb_merge_execution.run_process", run)
+    request = OdbMergeRequest(original, restart, target)
+    if cancel:
+        with pytest.raises(ProcessCancelled):
+            execute_odb_merge(request, progress, messages.append, controller)
+        assert not target.exists()
+        assert not list(tmp_path.glob("*.merge-validation.json"))
+    else:
+        execute_odb_merge(request, progress, messages.append, controller)
+        counts = [(p, s) for p, s in events if "已核对场输出" in s]
+        assert counts == [(85, "已核对场输出 2 / 4 帧"), (89, "已核对场输出 4 / 4 帧")]
+        assert events[-1][0] == 100
+        assert [p for p, _ in events] == sorted(p for p, _ in events)
+        assert [msg for msg in messages if msg.startswith("ABASUB_ODB_FRAMES|")] == [
+            "ABASUB_ODB_FRAMES|2|3"
+        ]
+    assert original.read_bytes() == b"a" and restart.read_bytes() == b"b"
+
+
+def test_frame_counter_alone_is_not_a_success_receipt(tmp_path, monkeypatch):
+    original, restart, target = [
+        tmp_path / name for name in ("a.odb", "b.odb", "job_joined.odb")
+    ]
+    original.write_bytes(b"a")
+    restart.write_bytes(b"b")
+
+    def run(args, cwd, log, controller):
+        if args[1] == "python":
+            log("ABASUB_ODB_FRAMES|12|12")
+
+    monkeypatch.setattr("modules.submitter.odb_merge_execution.run_process", run)
+    with pytest.raises(OdbMergeError, match="成功标记"):
+        execute_odb_merge(OdbMergeRequest(original, restart, target))
+    assert not target.exists()
+    assert not list(tmp_path.glob("*.merge-validation.json"))
+
+
 @pytest.mark.parametrize("exists_at_start", [False, True])
 def test_overwrite_refuses_a_target_changed_during_merge(
     tmp_path, monkeypatch, exists_at_start

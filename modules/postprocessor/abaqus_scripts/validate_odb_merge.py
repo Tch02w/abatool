@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -27,7 +28,8 @@ def _array(digest, value, dtype="<f8"):
         return
     array = np.asarray(value, dtype=dtype)
     _text(digest, list(array.shape))
-    digest.update(array.tobytes(order="C"))
+    # hashlib consumes the contiguous buffer directly, with the same C order.
+    digest.update(array if array.flags.c_contiguous else array.tobytes(order="C"))
 
 
 def _precision_data(value, name):
@@ -217,6 +219,7 @@ def _verify_continued_history(name, prior, resumed, joined):
         raise ValueError(
             "History coverage differs or restart boundary is unavailable: " + name
         )
+    extra = None
     for key in sorted(children):
         child, result, parent = children[key], results[key], parents.get(key)
         label = "{0} / {1} / {2}".format(name, *key)
@@ -225,12 +228,17 @@ def _verify_continued_history(name, prior, resumed, joined):
         ):
             raise ValueError("History type differs: " + label)
         for field in ("data", "conjugateData"):
-            _verify_history_series(
-                getattr(parent, field, None),
-                getattr(child, field, None),
-                getattr(result, field, None),
-                label + " / " + field,
-            )
+            try:
+                _verify_history_series(
+                    getattr(parent, field, None),
+                    getattr(child, field, None),
+                    getattr(result, field, None),
+                    label + " / " + field,
+                )
+            except ExtraInitialHistoryZero as error:
+                # A later channel may be corrupt for a different reason.
+                extra = extra or str(error)
+    return extra
 
 
 def verify(original, restart, joined, include_history, check_locations=None):
@@ -239,7 +247,11 @@ def verify(original, restart, joined, include_history, check_locations=None):
         raise ValueError(
             "Joined step sequence differs from original prefix + restart steps"
         )
-    report = []
+    # Decide whether the private candidate is usable before reading large fields.
+    # Keep only step proxies here, never field blocks or per-frame signatures.
+    checked = []
+    total = 0
+    extra = None
     for name, source, origin in expected:
         result = joined.steps[name]
         if (result.number, str(result.domain), result.totalTime) != (
@@ -254,6 +266,30 @@ def verify(original, restart, joined, include_history, check_locations=None):
         )
         if len(result.frames) != retained + len(source.frames):
             raise ValueError("Frame count differs: " + name)
+        # Without `history`, restartjoin removes history from the whole result,
+        # including retained original steps (Abaqus 2025 real-run verified).
+        if include_history and prior is not None:
+            extra = _verify_continued_history(name, prior, source, result)
+        elif include_history:
+            if _history_signature(source) != _history_signature(result):
+                raise ValueError("History output differs: " + name)
+        elif any(
+            len(region.historyOutputs) for region in result.historyRegions.values()
+        ):
+            raise ValueError("History output unexpectedly retained: " + name)
+        if check_locations is not None:
+            source_db = original if origin == "original" else restart
+            check_locations(source, result, source_db.rootAssembly, joined.rootAssembly)
+        total += len(result.frames)
+        checked.append((name, source, origin, prior, retained, result))
+    if extra is not None:
+        raise ExtraInitialHistoryZero(extra)
+
+    report = []
+    done = 0
+    clock = getattr(time, "monotonic", time.time)
+    next_update = clock() + 1.0
+    for name, source, origin, prior, retained, result in checked:
         for index in range(len(result.frames)):
             source_frame = (
                 prior.frames[index]
@@ -266,20 +302,11 @@ def verify(original, restart, joined, include_history, check_locations=None):
                         name, index
                     )
                 )
-        # Without `history`, restartjoin removes history from the whole result,
-        # including retained original steps (Abaqus 2025 real-run verified).
-        if include_history and prior is not None:
-            _verify_continued_history(name, prior, source, result)
-        elif include_history:
-            if _history_signature(source) != _history_signature(result):
-                raise ValueError("History output differs: " + name)
-        elif any(
-            len(region.historyOutputs) for region in result.historyRegions.values()
-        ):
-            raise ValueError("History output unexpectedly retained: " + name)
-        if check_locations is not None:
-            source_db = original if origin == "original" else restart
-            check_locations(source, result, source_db.rootAssembly, joined.rootAssembly)
+            done += 1
+            if done == total or clock() >= next_update:
+                print("ABASUB_ODB_FRAMES|{0}|{1}".format(done, total))
+                sys.stdout.flush()
+                next_update = clock() + 1.0
         report.append(
             {
                 "name": name,
@@ -290,7 +317,7 @@ def verify(original, restart, joined, include_history, check_locations=None):
                 "history_policy": "preserved" if include_history else "omitted",
             }
         )
-        print("Verified step {0}: {1} frames".format(name, len(source.frames)))
+        print("Verified step {0}: {1} frames".format(name, len(result.frames)))
         sys.stdout.flush()
     return report
 

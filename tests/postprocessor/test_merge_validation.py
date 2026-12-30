@@ -1,8 +1,11 @@
+import hashlib
 from copy import deepcopy
 from types import SimpleNamespace as N
 
+import numpy as np
 import pytest
 
+from modules.postprocessor.abaqus_scripts import validate_odb_merge as validation
 from modules.postprocessor.abaqus_scripts.restore_odb_history import (
     _assembly_node_set,
     _channel_metadata,
@@ -154,6 +157,90 @@ def partial_time_step(increments, samples):
         "RP": N(historyOutputs={"RF": N(type="SCALAR", data=samples)})
     }
     return output
+
+
+def extra_zero_join():
+    parent = partial_time_step([(0, 0.0, 3.0)], [])
+    resumed = partial_time_step([(1, 0.2, 4.0)], [(0.2, 7.0)])
+    resumed.historyRegions["RP"].historyOutputs["U"] = N(
+        type="SCALAR", data=[(0.2, 1.0)]
+    )
+    joined = deepcopy(resumed)
+    joined.frames.insert(0, deepcopy(parent.frames[0]))
+    for output in joined.historyRegions["RP"].historyOutputs.values():
+        output.data.insert(0, (0.0, 0.0))
+    return (
+        odb(Base=step(1), Load=parent),
+        odb(Load=resumed, Next=step(7)),
+        odb(Base=step(1), Load=joined, Next=step(7)),
+    )
+
+
+def test_repair_decision_precedes_expensive_fields_but_recheck_reads_all(monkeypatch):
+    original, restart, joined = extra_zero_join()
+    calls = []
+    signature = validation.field_signature
+
+    def counted(field):
+        calls.append(field)
+        return signature(field)
+
+    monkeypatch.setattr(validation, "field_signature", counted)
+    with pytest.raises(ExtraInitialHistoryZero, match="Load / RP / RF"):
+        verify(original, restart, joined, True)
+    assert not calls
+    for output in joined.steps["Load"].historyRegions["RP"].historyOutputs.values():
+        output.data.pop(0)
+    assert len(verify(original, restart, joined, True)) == 3
+    assert len(calls) == 8  # Four frames, each compared against its source.
+    joined.steps["Base"].frames[0].fieldOutputs["S"].bulkDataBlocks[0].data = ((0.0,),)
+    with pytest.raises(ValueError, match="field coverage or values differ: Base"):
+        verify(original, restart, joined, True)
+
+
+@pytest.mark.parametrize(
+    "fault", ["other_channel", "conjugate", "later_step", "frame_count"]
+)
+def test_extra_zero_does_not_mask_other_history_or_shape_errors(fault):
+    original, restart, joined = extra_zero_join()
+    channels = joined.steps["Load"].historyRegions["RP"].historyOutputs
+    if fault == "other_channel":
+        channels["U"].data[1] = (0.2, 9.0)
+    elif fault == "conjugate":
+        channels["RF"].conjugateData = [(0.2, 1.0)]
+    elif fault == "later_step":
+        joined.steps["Next"].historyRegions["other"] = N(historyOutputs={})
+    else:
+        joined.steps["Next"].frames.clear()
+    with pytest.raises(ValueError) as error:
+        verify(original, restart, joined, True)
+    assert not isinstance(error.value, ExtraInitialHistoryZero)
+
+
+@pytest.mark.parametrize("dtype", ["<f8", "<i8"])
+def test_array_digest_preserves_layout_and_exact_bytes(dtype):
+    data = np.arange(12, dtype=dtype).reshape(3, 4)
+    for a in (data, data[:, ::2], data.T, data[:0], data[0, 0], data.astype(">f4")):
+        expected = hashlib.sha256()
+        normalized = np.asarray(a, dtype=dtype)
+        validation._text(expected, list(normalized.shape))
+        expected.update(normalized.tobytes(order="C"))
+        result = hashlib.sha256()
+        validation._array(result, a, dtype)
+        assert result.digest() == expected.digest()
+
+
+def test_progress_counts_verified_frames_including_retained_prefix(capsys):
+    original, restart, joined = extra_zero_join()
+    for output in joined.steps["Load"].historyRegions["RP"].historyOutputs.values():
+        output.data.pop(0)
+    verify(original, restart, joined, True)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count("ABASUB_ODB_FRAMES|4|4") == 1
+    joined.steps["Next"].frames[0].incrementNumber += 1
+    with pytest.raises(ValueError, match="Next"):
+        verify(original, restart, joined, True)
+    assert "ABASUB_ODB_FRAMES|4|4" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

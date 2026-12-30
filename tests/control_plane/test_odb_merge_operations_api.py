@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +70,8 @@ def test_odb_merge_operation_is_async_idempotent_and_observable(tmp_path: Path) 
         assert controller is not None
         progress(60, "正在执行 Abaqus restartjoin…")
         log("restartjoin completed")
+        log("[12:34:56.123] previous clock")
+        log("[12:34:56] previous clock")
         progress(100, "ODB 合并与只读验证完成。")
         return OdbMergeResult(
             output_odb=request.output_odb,
@@ -101,7 +104,10 @@ def test_odb_merge_operation_is_async_idempotent_and_observable(tmp_path: Path) 
         succeeded = _wait(runtime, accepted["operationId"], {"succeeded"})
         assert succeeded["kind"] == "odb.merge"
         assert succeeded["progress"]["percent"] == 100
-        assert succeeded["logs"] == ["restartjoin completed"]
+        completed, fractional, stamped = succeeded["logs"]
+        assert re.fullmatch(r"\[\d\d:\d\d:\d\d\] restartjoin completed", completed)
+        assert fractional == "[12:34:56.123] previous clock"
+        assert stamped == "[12:34:56] previous clock"
         assert succeeded["result"]["outputOdb"] == str(output.resolve())
         assert len(calls) == 1
 
@@ -214,7 +220,9 @@ def test_late_cancel_keeps_published_result_and_receipt(tmp_path):
         receipt.write_text("verified")
         committed.set()
         assert release.wait(5)
-        return OdbMergeResult(output, original, restart, "command", receipt, ("Future",))
+        return OdbMergeResult(
+            output, original, restart, "command", receipt, ("Future",)
+        )
 
     with running_control_plane(
         tmp_path, odb_merge_runner=runner, odb_merge_command_provider=lambda: "abaqus"

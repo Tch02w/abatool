@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,11 +26,15 @@ from .odb_merge_core import (
     build_merge_plan,
 )
 from .odb_merge_publication import (
+    COPY_MARKER,
     PREPARED_RECEIPT,
     PREVIOUS_TARGET,
     file_identity,
     publish_receipt,
 )
+
+_COPY_CHUNK = 8 * 1024 * 1024
+_COPY_INTERVAL_SECONDS = 0.5
 
 ProgressCallback = Callable[[int, str], None]
 LogCallback = Callable[[str], None]
@@ -66,10 +71,12 @@ def execute_odb_merge(
         path: _identity(path)
         for path in (plan.request.original_odb, plan.request.restart_odb)
     }
+    target = plan.request.output_odb
+    overwrite = plan.request.conflict_policy == MergeConflictPolicy.OVERWRITE
+    initial_target = _identity(target) if overwrite and target.exists() else None
     validation_file = plan.staging_dir / "merge_validation.json"
-    published_validation = plan.request.output_odb.with_suffix(
-        "." + plan.staging_dir.name.rsplit("-", 1)[-1] + ".merge-validation.json"
-    )
+    attempt = plan.staging_dir.name.rsplit("-", 1)[-1]
+    published_validation = target.with_suffix(f".{attempt}.merge-validation.json")
 
     def report(percent: int, phase: str) -> None:
         if progress is not None:
@@ -84,13 +91,38 @@ def execute_odb_merge(
             if _identity(path) != identity:
                 raise OdbMergeError(f"合并期间源 ODB 发生变化，结果未发布：{path}")
 
-    def copy_file(source: Path, destination: Path) -> None:
+    def copy_file(
+        source: Path, destination: Path, start: int, end: int, label: str
+    ) -> None:
+        report(start, label + "…")
         check_cancelled()
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        copied = 0
         with source.open("rb") as source_file, destination.open("xb") as target_file:
-            while block := source_file.read(8 * 1024 * 1024):
-                target_file.write(block)
+            total = os.fstat(source_file.fileno()).st_size
+            next_update = time.monotonic() + _COPY_INTERVAL_SECONDS
+            buffer = bytearray(min(total, _COPY_CHUNK))
+            view = memoryview(buffer)
+            while size := source_file.readinto(buffer):
+                if target_file.write(view[:size]) != size:
+                    raise OdbMergeError(f"合并副本写入不完整：{destination.name}")
+                copied += size
                 check_cancelled()
+                if copied > total:
+                    raise OdbMergeError(f"复制期间文件大小发生变化：{source}")
+                if (
+                    progress is not None
+                    and copied < total
+                    and time.monotonic() >= next_update
+                ):
+                    percent = start + (end - start) * copied // total
+                    report(
+                        percent,
+                        f"{label} · {copied / 1048576:.1f} / {total / 1048576:.1f} MiB",
+                    )
+                    check_cancelled()
+                    next_update = time.monotonic() + _COPY_INTERVAL_SECONDS
+        if copied != total or total == 0:
+            raise OdbMergeError(f"复制期间文件大小发生变化：{source}")
         shutil.copystat(source, destination)
 
     def run(arguments: tuple[str, ...]) -> str:
@@ -171,16 +203,34 @@ def execute_odb_merge(
     # A pre-existing folder belongs to another attempt or its recovery evidence.
     plan.staging_dir.mkdir()
     try:
-        report(5, "正在复制原始 ODB 的安全副本…")
-        copy_file(plan.request.original_odb, plan.staged_original_backup)
-        report(25, "正在复制重启动 ODB 的安全副本…")
-        copy_file(plan.request.restart_odb, plan.staged_restart_backup)
-        report(45, "正在创建隔离合并工作副本…")
-        copy_file(plan.staged_original_backup, plan.working_odb)
+        marker = plan.staging_dir / COPY_MARKER
+        marker.write_bytes(attempt.encode("ascii"))
+        copy_file(
+            plan.request.original_odb,
+            plan.staged_original_backup,
+            5,
+            25,
+            "正在复制原始 ODB 的安全副本",
+        )
+        copy_file(
+            plan.request.restart_odb,
+            plan.staged_restart_backup,
+            25,
+            45,
+            "正在复制重启动 ODB 的安全副本",
+        )
+        copy_file(
+            plan.staged_original_backup,
+            plan.working_odb,
+            45,
+            60,
+            "正在创建隔离合并工作副本",
+        )
 
         check_cancelled()
         check_sources()
         shutil.copyfile(abaqus_script("validate_odb_merge.py"), plan.validation_script)
+        marker.unlink()
         report(60, "正在执行 Abaqus restartjoin…")
         if log is not None:
             log(f"命令：{plan.command_preview()}")
@@ -217,7 +267,13 @@ def execute_odb_merge(
                 raise OdbMergeError(
                     "目标磁盘空间不足，无法创建历史重建所需的工作副本。"
                 )
-            copy_file(plan.staged_original_backup, plan.working_odb)
+            copy_file(
+                plan.staged_original_backup,
+                plan.working_odb,
+                84,
+                86,
+                "正在复制历史重建所需的工作副本",
+            )
             run(tuple(arg for arg in plan.restartjoin_arguments if arg != "history"))
             check_cancelled()
             worker = plan.staging_dir / "restore_odb_history.py"
@@ -281,7 +337,7 @@ def execute_odb_merge(
             joinedPath=str(plan.request.output_odb),
             originalBackup=str(plan.original_backup),
             restartBackup=str(plan.restart_backup),
-            attemptId=plan.staging_dir.name.rsplit("-", 1)[-1],
+            attemptId=attempt,
             validatedFile=file_identity(plan.restartjoin_output_odb),
             originalBackupFile=file_identity(plan.staged_original_backup),
             restartBackupFile=file_identity(plan.staged_restart_backup),
@@ -289,15 +345,25 @@ def execute_odb_merge(
         prepared = plan.staging_dir / PREPARED_RECEIPT
         previous = plan.staging_dir / PREVIOUS_TARGET
         if (
-            plan.request.conflict_policy == MergeConflictPolicy.OVERWRITE
-            and plan.request.output_odb.exists()
+            overwrite
+            and (_identity(target) if target.exists() else None) != initial_target
         ):
-            validation["previousFile"] = file_identity(plan.request.output_odb)
+            raise OdbMergeError(
+                "合并期间目标 ODB 发生变化，未覆盖。请重新检查合并计划。"
+            )
+        if initial_target is not None:
+            validation["previousFile"] = file_identity(target)
             try:
                 os.link(plan.request.output_odb, previous)
             except PermissionError, NotImplementedError:
                 # File-specific ACLs may allow replacement but forbid linking the old target.
-                copy_file(plan.request.output_odb, previous)
+                copy_file(
+                    plan.request.output_odb,
+                    previous,
+                    89,
+                    92,
+                    "正在保留替换前的目标 ODB",
+                )
             validation["previousBackupFile"] = file_identity(previous)
             if file_identity(plan.request.output_odb) != validation["previousFile"]:
                 raise OdbMergeError("发布准备期间已有目标 ODB 发生变化。")
@@ -311,6 +377,14 @@ def execute_odb_merge(
         report(92, "正在保存安全副本并发布合并结果…")
         publish(plan.staged_original_backup, plan.original_backup)
         publish(plan.staged_restart_backup, plan.restart_backup)
+        for path, key in (
+            (plan.original_backup, "originalBackupFile"),
+            (plan.restart_backup, "restartBackupFile"),
+        ):
+            if path.is_symlink() or (
+                validation[key] and file_identity(path) != validation[key]
+            ):
+                raise OdbMergeError(f"发布期间安全副本发生变化，合并未发布：{path}")
         if (
             previous.exists()
             and file_identity(plan.request.output_odb) != validation["previousFile"]
@@ -372,11 +446,26 @@ def execute_odb_merge(
             published.remove(plan.request.output_odb)
             keep_staging = False
         if plan.request.output_odb not in published:
-            for path in reversed(published):
+            # Never remove a different file that has taken a backup name.
+            for path, key in (
+                (plan.restart_backup, "restartBackupFile"),
+                (plan.original_backup, "originalBackupFile"),
+            ):
+                if path not in published:
+                    continue
                 try:
-                    path.unlink(missing_ok=True)
-                except OSError:
+                    if (
+                        not path.is_symlink()
+                        and validation[key]
+                        and file_identity(path) == validation[key]
+                    ):
+                        path.unlink()
+                except FileNotFoundError:
                     pass
+                except OSError:
+                    logging.getLogger(__name__).warning(
+                        "无法撤回合并备份：%s", path, exc_info=True
+                    )
         if (
             plan.request.output_odb not in published
             and isinstance(error, OSError)

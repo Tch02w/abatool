@@ -13,6 +13,7 @@ from modules.submitter.odb_merge_core import (
 )
 from modules.submitter.odb_merge_execution import execute_odb_merge
 from modules.submitter.odb_merge_publication import (
+    COPY_MARKER,
     PREPARED_RECEIPT,
     PREVIOUS_TARGET,
     file_identity,
@@ -33,6 +34,134 @@ def write_validation_receipt(arguments, cwd):
     (cwd / arguments[7]).write_text(json.dumps(payload), encoding="utf-8")
 
 
+@pytest.mark.parametrize("exists_at_start", [False, True])
+def test_overwrite_refuses_a_target_changed_during_merge(
+    tmp_path, monkeypatch, exists_at_start
+):
+    original, restart, target = [
+        tmp_path / name for name in ("a.odb", "b.odb", "job_joined.odb")
+    ]
+    original.write_bytes(b"a")
+    restart.write_bytes(b"b")
+    if exists_at_start:
+        target.write_bytes(b"expected")
+
+    def external_write(args, cwd, log, controller):
+        if args[1] == "restartjoin":
+            (cwd / "abasub_join_working.odb").write_bytes(b"candidate")
+            target.write_bytes(b"written by another operation")
+        else:
+            write_validation_receipt(args, cwd)
+            log("ABASUB_ODB_VALIDATION_OK")
+
+    monkeypatch.setattr(
+        "modules.submitter.odb_merge_execution.run_process", external_write
+    )
+    request = OdbMergeRequest(
+        original, restart, target, conflict_policy=MergeConflictPolicy.OVERWRITE
+    )
+    with pytest.raises(OdbMergeError, match="目标.*变化"):
+        execute_odb_merge(request)
+    assert target.read_bytes() == b"written by another operation"
+    assert not list(tmp_path.glob("*_original.odb"))
+    assert not list(tmp_path.glob("*.merge-validation.json"))
+
+
+@pytest.mark.parametrize("when", ["before_output", "before_receipt"])
+def test_rollback_never_removes_a_replaced_backup(tmp_path, monkeypatch, when):
+    import os
+
+    original, restart, target = [
+        tmp_path / name for name in ("a.odb", "b.odb", "job_joined.odb")
+    ]
+    original.write_bytes(b"a")
+    restart.write_bytes(b"b")
+    replacement = tmp_path / "other.odb"
+    replacement.write_bytes(b"not part of this merge")
+    first = tmp_path / "a_original.odb"
+
+    def run(args, cwd, log, controller):
+        if args[1] == "python":
+            write_validation_receipt(args, cwd)
+            log("ABASUB_ODB_VALIDATION_OK")
+
+    def fail_receipt(*args):
+        replacement.replace(first)
+        raise OSError("receipt error")
+
+    monkeypatch.setattr("modules.submitter.odb_merge_execution.run_process", run)
+    if when == "before_receipt":
+        monkeypatch.setattr(
+            "modules.submitter.odb_merge_execution.publish_receipt", fail_receipt
+        )
+        expected = pytest.raises(OSError, match="receipt error")
+    else:
+        real_link = os.link
+
+        def replace_after_link(source, dest):
+            real_link(source, dest)
+            if dest == first:
+                replacement.replace(first)
+
+        monkeypatch.setattr(os, "link", replace_after_link)
+        expected = pytest.raises(OdbMergeError, match="安全副本发生变化")
+
+    with expected:
+        execute_odb_merge(OdbMergeRequest(original, restart, target))
+    assert first.read_bytes() == b"not part of this merge"
+    assert not target.exists() and not (tmp_path / "b_original.odb").exists()
+
+
+@pytest.mark.parametrize("start,expected", [(5, 10), (25, 30), (45, 48)])
+def test_cancel_during_each_copy_never_starts_abaqus(
+    tmp_path, monkeypatch, start, expected
+):
+    from modules.submitter import odb_merge_execution as execution
+
+    original, restart, target = [
+        tmp_path / name for name in ("a.odb", "b.odb", "job_joined.odb")
+    ]
+    block = b"x" * (1024 * 1024)
+    original.write_bytes(block * 4)
+    restart.write_bytes(block * 4)
+    target.write_bytes(b"keep")
+    attempt = "1" * 32
+    request = OdbMergeRequest(
+        original,
+        restart,
+        target,
+        attempt_id=attempt,
+        conflict_policy=MergeConflictPolicy.OVERWRITE,
+    )
+    stage = tmp_path / (".abasub-odb-merge-" + attempt)
+    controller = ProcessController()
+    seen = []
+
+    def progress(percent, phase):
+        seen.append(percent)
+        if percent >= start and "MiB" in phase:
+            assert percent == expected
+            assert phase.endswith("1.0 / 4.0 MiB")
+            marker = stage / COPY_MARKER
+            assert "尚未调用 restartjoin" in recover_publication(request, attempt)
+            marker.write_bytes(b"0" * 32)
+            assert not recover_publication(request, attempt)
+            controller.cancel()
+
+    monkeypatch.setattr(execution, "_COPY_CHUNK", len(block))
+    monkeypatch.setattr(execution, "_COPY_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(
+        execution, "run_process", lambda *args: pytest.fail("unexpected worker")
+    )
+    with pytest.raises(ProcessCancelled):
+        execute_odb_merge(request, progress, controller=controller)
+    assert seen == sorted(seen) and seen[-1] == expected
+    assert not stage.exists()
+    assert target.read_bytes() == b"keep"
+    assert original.read_bytes() == restart.read_bytes() == block * 4
+    assert set(tmp_path.iterdir()) == {original, restart, target}
+
+
 @pytest.mark.parametrize("empty_future", [False, True])
 def test_qt_free_merge_execution_preserves_sources_and_cleans_staging(
     tmp_path: Path,
@@ -47,6 +176,7 @@ def test_qt_free_merge_execution_preserves_sources_and_cleans_staging(
     calls = []
 
     def fake_run_process(arguments, cwd, log=None, controller=None):
+        assert not (cwd / COPY_MARKER).exists()
         calls.append(tuple(arguments))
         if arguments[1] == "restartjoin":
             (cwd / "abasub_join_working.odb").write_bytes(b"joined-result")
@@ -394,6 +524,10 @@ def test_final_notification_failure_after_overwrite_still_returns_committed_rece
         "missing_backup",
         "swapped_backups",
         "renumbered",
+        "renumbered_again",
+        "legacy_numbered",
+        "earlier_number",
+        "wrong_stem",
     ],
 )
 def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, situation):
@@ -407,11 +541,22 @@ def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, sit
         tmp_path / "full_joined.odb",
         attempt_id=attempt,
     )
-    target = (
-        request.output_odb
-        if situation != "renumbered"
-        else tmp_path / "full_joined_002.odb"
-    )
+    if situation in {
+        "renumbered_again",
+        "legacy_numbered",
+        "earlier_number",
+        "wrong_stem",
+    }:
+        from dataclasses import replace
+
+        request = replace(request, output_odb=tmp_path / "full_joined_003.odb")
+    target = tmp_path / {
+        "renumbered": "full_joined_002.odb",
+        "renumbered_again": "full_joined_004.odb",
+        "legacy_numbered": "full_joined_003_joined.odb",
+        "earlier_number": "full_joined_002.odb",
+        "wrong_stem": "else_joined_004.odb",
+    }.get(situation, request.output_odb.name)
     stage = tmp_path / (".abasub-odb-merge-" + attempt)
     stage.mkdir()
     candidate = stage / "candidate.odb"
@@ -455,9 +600,22 @@ def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, sit
     if situation == "conflict":
         receipt.write_text("unrelated")
     message = recover_publication(request, attempt)
-    if situation in ("before", "copy", "missing_backup", "swapped_backups"):
+    if situation in (
+        "before",
+        "copy",
+        "missing_backup",
+        "swapped_backups",
+        "earlier_number",
+        "wrong_stem",
+    ):
         assert not receipt.exists() and "已确认目标" not in message
-    elif situation in ("after", "receipt_exists", "renumbered"):
+    elif situation in (
+        "after",
+        "receipt_exists",
+        "renumbered",
+        "renumbered_again",
+        "legacy_numbered",
+    ):
         assert "已确认目标" in message and json.loads(receipt.read_text()) == document
         assert recover_publication(request, attempt) == message
     elif situation == "conflict":

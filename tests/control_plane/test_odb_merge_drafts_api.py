@@ -56,6 +56,42 @@ def test_odb_merge_preview_reuses_safe_planning_and_auto_numbering(
     assert len(payload["executionSteps"]) == 4
 
 
+def test_numbered_preview_is_stable_until_someone_takes_the_name(tmp_path: Path):
+    original, restart, first, second, third = [
+        tmp_path / name
+        for name in (
+            "a.odb",
+            "b.odb",
+            "root_joined.odb",
+            "root_joined_002.odb",
+            "root_joined_003.odb",
+        )
+    ]
+    for path in original, restart, first:
+        path.write_bytes(b"existing")
+    draft = {
+        "originalOdb": str(original),
+        "restartOdb": str(restart),
+        "outputOdb": str(first),
+    }
+    with running_control_plane(tmp_path) as runtime:
+        for expected in (second, second, third, third):
+            preview = json_response(_preview(runtime, draft))
+            assert preview["valid"] and preview["normalizedOutputOdb"] == str(expected)
+            if draft["outputOdb"] == str(second) and expected == second:
+                second.write_bytes(b"concurrent")
+            draft["outputOdb"] = preview["normalizedOutputOdb"]
+        draft.update(outputOdb=str(second), conflictPolicy="overwrite")
+        overwrite = json_response(_preview(runtime, draft))
+        assert (
+            overwrite["normalizedOutputOdb"] == str(second)
+            and overwrite["willOverwrite"]
+        )
+        draft.update(originalOdb=str(second))
+        assert not json_response(_preview(runtime, draft))["valid"]
+    assert second.read_bytes() == b"concurrent" and not third.exists()
+
+
 def test_odb_merge_preview_returns_actionable_invalid_state(tmp_path: Path) -> None:
     original = tmp_path / "phase1.odb"
     original.write_bytes(b"original")

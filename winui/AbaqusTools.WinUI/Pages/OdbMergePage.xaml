@@ -73,7 +73,7 @@
                         <TextBox x:Name="RestartOdbTextBox" Grid.Row="1" Grid.Column="1" IsReadOnly="True" PlaceholderText="请选择第二阶段（重启动）ODB" />
                         <Button x:Name="ChooseRestartButton" Grid.Row="1" Grid.Column="2" Click="OnChooseRestartClicked" Content="浏览…" Style="{StaticResource WorkbenchPickerButtonStyle}" />
                         <TextBlock Grid.Row="2" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="输出 ODB" />
-                        <TextBox x:Name="OutputOdbTextBox" Grid.Row="2" Grid.Column="1" PlaceholderText="选择目录或输入文件名；将自动规范为 _joined.odb" />
+                        <TextBox x:Name="OutputOdbTextBox" Grid.Row="2" Grid.Column="1" PlaceholderText="输入输出文件路径，重名时可自动编号" />
                         <Button x:Name="ChooseOutputButton" Grid.Row="2" Grid.Column="2" Click="OnChooseOutputClicked" Content="选择位置…" Style="{StaticResource WorkbenchPickerButtonStyle}" />
                     </Grid>
                 </StackPanel>
@@ -85,7 +85,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="18">
                         <CheckBox x:Name="IncludeHistoryCheckBox" Content="包含历史输出" IsChecked="True" />
                         <CheckBox x:Name="CompressResultCheckBox" Content="压缩合并结果" />
-                        <CheckBox x:Name="CopyOriginalCheckBox" Content="保留原始 ODB" />
+                        <CheckBox x:Name="CopyOriginalCheckBox" Content="另建合并工作副本" ToolTipService.ToolTip="两份源 ODB 始终只读。勾选后 Abaqus 会额外保留一份临时工作文件，需要更多空间。" />
                     </StackPanel>
                     <Grid x:Name="ManualNamingPanel" ColumnSpacing="10" Visibility="Collapsed">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="120" /><ColumnDefinition Width="*" /><ColumnDefinition Width="120" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>

@@ -10,10 +10,12 @@ from pathlib import Path
 from .odb_merge_core import (
     MergeConflictPolicy,
     OdbMergeRequest,
+    _is_later_output,
     _source_stem,
     normalize_joined_output,
 )
 
+COPY_MARKER = "preparing-copies.txt"
 PREPARED_RECEIPT = "publication-ready.json"
 PREVIOUS_TARGET = "previous-target.odb"
 
@@ -56,6 +58,23 @@ def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
     prepared = stage / PREPARED_RECEIPT
     direct = target.with_suffix(f".{attempt}.merge-validation.json")
     try:
+        if stage.is_symlink() or stage.is_junction():
+            return ""
+        # Only a private, attempt-specific marker written before the very first
+        # copy and removed before restartjoin can identify this early exit.
+        marker = stage / COPY_MARKER
+        if (
+            marker.is_file()
+            and not marker.is_symlink()
+            and not prepared.exists()
+            and not direct.exists()
+            and marker.stat().st_size == len(attempt)
+            and marker.read_bytes() == attempt.encode("ascii")
+        ):
+            return (
+                "准备隔离副本时中断，本次尚未调用 restartjoin，未发布新结果。"
+                f"请保留未完成的副本供核对：{stage}"
+            )
         if prepared.is_file():
             path = prepared
         elif direct.is_file():
@@ -68,14 +87,13 @@ def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
             path = files[0]
         else:
             return ""
-        if path.is_symlink() or stage.is_symlink():
+        if path.is_symlink():
             return ""
         validation = json.loads(path.read_text(encoding="utf-8"))
         output = Path(validation["joinedPath"])
         if output != target and (
             request.conflict_policy != MergeConflictPolicy.AUTO_NUMBER
-            or output.parent != target.parent
-            or not re.fullmatch(re.escape(target.stem) + r"_\d+\.odb", output.name)
+            or not _is_later_output(target, output)
         ):
             return ""
         receipt = output.with_suffix(f".{attempt}.merge-validation.json")

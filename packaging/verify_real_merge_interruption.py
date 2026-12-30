@@ -142,7 +142,7 @@ def verify(bundle: Path, original: Path, restart: Path, existing: Path) -> Path:
         for mode in ("cancel-validation", "crash-validation"):
             output = work / mode
             output.mkdir()
-            destination = output / "existing-result.odb"
+            destination = output / "existing-result_joined.odb"
             destination.write_bytes(existing.read_bytes())
             old_hash = digest(destination)
             body = {"schemaVersion": 1, "clientRequestId": str(uuid4()),

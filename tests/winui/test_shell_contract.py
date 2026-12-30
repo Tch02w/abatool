@@ -1298,6 +1298,16 @@ def test_odb_merge_page_executes_tracks_cancels_and_recovers_operations() -> Non
     assert observer.index("_activeOperationId = initial.IsTerminal ? null : initial.OperationId") < observer.index("RefreshInteractionState()") < observer.index("PollOdbMergeUntilTerminalAsync")
     assert "_activeOperationId ??= snapshot.OperationId" not in page
     assert 'x:Name="MergeOperationLogTextBox"' in xaml
+    batch = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
+    assert 'preview.WillOverwrite ? "overwrite" : "auto_number"' in page
+    assert "OutputOdbTextBox.Text = _lastResultPath" in page
+    assert "MergeProgressBar.Value = 25" not in page
+    assert "active.Progress.Phase" in batch
+    assert "_mergeLog.Flush(MergeOperationLogTextBox.SelectionLength > 0)" in page
+    assert "update.ResetView" in page
+    for source in (page, batch):
+        assert "UpdateMergeLog(snapshot.OperationId," in source
+        assert "MergeOperationLogTextBox.Text = string.Join" not in source
     assert "AbaqusCommandTextBox" not in xaml
 
 

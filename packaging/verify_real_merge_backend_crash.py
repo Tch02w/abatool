@@ -48,7 +48,7 @@ def verify(bundle: Path, original: Path, restart: Path, existing: Path, later: P
     temp.mkdir()
     print('WORK=' + str(work), flush=True)
     descriptor_path = work / 'control-plane.json'
-    destination = output / 'existing-result.odb'
+    destination = output / 'existing-result_joined.odb'
     before = {str(p): digest(p) for p in sources}
     shutil.copyfile(existing, destination)
     old_hash = digest(destination)

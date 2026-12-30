@@ -20,10 +20,16 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
     private string _lastResultPath = string.Empty;
     private RestartResultPlan? _materializationPlan;
     private readonly OdbMergeExplorerAdapter _explorerAdapter;
+    private readonly RuntimeLogUpdateState _mergeLog = new(string.Empty);
 
     public OdbMergePage()
     {
         InitializeComponent();
+        MergeOperationLogTextBox.SelectionChanged += (_, _) =>
+        {
+            if (_mergeLog.Flush(MergeOperationLogTextBox.SelectionLength > 0) is { } update)
+                MergeOperationLogTextBox.Text = update.Text;
+        };
         NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         _explorerAdapter = new OdbMergeExplorerAdapter(SelectExplorerItem);
         ResultGraphEditor.PlansRequested += OnGraphPlansRequested;
@@ -270,8 +276,7 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
 
             _previewBusy = false;
             SetOperationBusy(true);
-            MergeOperationLogTextBox.Text = string.Empty;
-            MergeLogExpander.IsExpanded = true;
+            UpdateMergeLog(null, string.Empty);
             App.Current.MainWindow.ReportPageStatus("正在创建 ODB 合并操作…");
             var initial = await App.Current.ControlPlane.StartOdbMergeAsync(
                 OriginalOdbTextBox.Text,
@@ -280,7 +285,8 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
                 IncludeHistoryCheckBox.IsChecked is true,
                 CompressResultCheckBox.IsChecked is true,
                 CopyOriginalCheckBox.IsChecked is true,
-                ConflictPolicyComboBox.SelectedIndex == 1 ? "overwrite" : "auto_number",
+                // A new file can appear after preview. Only replace a confirmed target.
+                preview.WillOverwrite ? "overwrite" : "auto_number",
                 Guid.NewGuid());
             await ObserveOperationAsync(initial);
         }
@@ -493,6 +499,16 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         ApplyOperationSnapshot(snapshot);
     }
 
+    private void UpdateMergeLog(string? operationId, string text)
+    {
+        if (_mergeLog.SetSnapshot(operationId, text, MergeOperationLogTextBox.SelectionLength > 0) is not { } update)
+            return;
+
+        MergeOperationLogTextBox.Text = update.Text;
+        if (update.ResetView && operationId is not null)
+            MergeLogExpander.IsExpanded = true;
+    }
+
     private void ApplyOperationSnapshot(OdbMergeOperationSnapshot snapshot)
     {
         if (snapshot.Version < _lastOperationVersion)
@@ -509,13 +525,9 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         MergePlanSummaryText.Text = string.IsNullOrWhiteSpace(snapshot.Progress.Phase)
             ? $"ODB 合并状态：{snapshot.Status}"
             : snapshot.Progress.Phase;
-        MergeOperationLogTextBox.Text = string.Join(Environment.NewLine, snapshot.Logs);
+        UpdateMergeLog(snapshot.OperationId, string.Join(Environment.NewLine, snapshot.Logs));
         if (!string.IsNullOrWhiteSpace(snapshot.PersistenceWarning))
             MergePlanSummaryText.Text += "\n" + snapshot.PersistenceWarning;
-        if (snapshot.Logs.Count > 0)
-        {
-            MergeLogExpander.IsExpanded = true;
-        }
         App.Current.MainWindow.ReportPageStatus(
             $"ODB 合并 {snapshot.Progress.Percent}% · {MergePlanSummaryText.Text}");
     }
@@ -527,6 +539,8 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         if (snapshot.IsSuccessful && snapshot.Result is not null)
         {
             _lastResultPath = snapshot.Result.OutputOdb;
+            if (!_batchBusy)
+                OutputOdbTextBox.Text = _lastResultPath;
             MergeResultText.Text =
                 $"结果：{snapshot.Result.OutputOdb}\n"
                 + $"原始备份：{snapshot.Result.OriginalBackup}\n"
@@ -644,7 +658,7 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         MergePlanExpander.IsExpanded = true;
         if (!_batchBusy)
         {
-            MergeProgressBar.Value = 25;
+            MergeProgressBar.Value = 0;
         }
         if (notifySuccess) ShowPlanState("安全合并计划已生成", preview.ValidationMessage, InfoBarSeverity.Success);
         App.Current.MainWindow.ReportPageStatus("ODB 合并计划检查通过");

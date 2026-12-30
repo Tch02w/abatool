@@ -167,16 +167,17 @@ public sealed partial class OdbMergePage
         }
         var childProgress = snapshot.CurrentOperation is { IsTerminal: false } child ? child.Progress.Percent / 100.0 : 0;
         MergeProgressBar.Value = 100.0 * (snapshot.CompletedSteps + childProgress) / snapshot.TotalSteps;
-        MergePlanSummaryText.Text = $"目标 {snapshot.Results.Count}/{snapshot.Plans.Count} · 独立阶段 {snapshot.CompletedSteps}/{snapshot.TotalSteps}";
-        MergeLogExpander.IsExpanded = true;
+        var summary = $"目标 {snapshot.Results.Count}/{snapshot.Plans.Count} · 独立阶段 {snapshot.CompletedSteps}/{snapshot.TotalSteps}";
         var text = snapshot.CurrentOperation is { } current ? string.Join(Environment.NewLine, current.Logs) : snapshot.Phase;
-        if (MergeOperationLogTextBox.SelectionLength == 0 && MergeOperationLogTextBox.Text != text)
-            MergeOperationLogTextBox.Text = text;
+        UpdateMergeLog(snapshot.OperationId, text);
         var severity = snapshot.Status == "succeeded" ? (snapshot.Warnings.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success)
             : snapshot.Status == "failed" ? InfoBarSeverity.Error
             : snapshot.IsActive ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
         var message = snapshot.Phase + (snapshot.Warnings.Count > 0 ? "；" + string.Join("；", snapshot.Warnings) : string.Empty);
-        MergePlanSummaryText.Text += $" · {message}";
+        if (snapshot.IsActive && snapshot.CurrentOperation is { IsTerminal: false } active
+            && !string.IsNullOrWhiteSpace(active.Progress.Phase) && active.Progress.Phase != snapshot.Phase)
+            message += $" · {active.Progress.Phase}";
+        MergePlanSummaryText.Text = $"{summary} · {message}";
         if (!snapshot.IsActive && notifyTerminal)
             ShowPlanState(snapshot.CanResume ? "批量任务等待继续" : "批量任务已结束", message, severity);
         RefreshInteractionState();

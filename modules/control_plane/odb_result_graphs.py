@@ -273,7 +273,7 @@ class OdbResultGraphService:
                     output = directory / f"{stem}.odb"
                     number = 2
                     while _path_key(output) in reserved or output.exists():
-                        output = directory / f"{stem}_{number}.odb"
+                        output = directory / f"{stem}_{number:03d}.odb"
                         number += 1
                     reserved.add(_path_key(output))
                     output_by_node[node["nodeId"]] = output

@@ -80,6 +80,22 @@ def test_branch_plans_share_prefix_exclude_siblings_and_preserve_sources(
     )
 
 
+def test_existing_graph_result_has_the_same_number_in_plan_and_execution(tmp_path):
+    from modules.submitter.odb_merge_core import OdbMergeRequest, build_merge_plan
+
+    service = OdbResultGraphService(tmp_path / "graph.json")
+    save(service, [node(tmp_path, "base"), node(tmp_path, "child", "base")], tmp_path)
+    first = Path(plans(service, "child")["plans"][0]["finalOutputOdb"])
+    first.write_bytes(b"published")
+    step = plans(service, "child")["plans"][0]["steps"][0]
+    request = OdbMergeRequest(
+        *(Path(step[k]) for k in ("originalOdb", "restartOdb", "outputOdb"))
+    )
+    assert request.output_odb == first.with_name(first.stem + "_002.odb")
+    assert build_merge_plan(request).request.output_odb == request.output_odb
+    assert first.read_bytes() == b"published"
+
+
 @pytest.mark.parametrize("target", ["child", "base", "unknown"])
 def test_invalid_ancestor_root_or_missing_target_blocks_entire_batch(
     tmp_path: Path, target: str

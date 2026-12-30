@@ -89,19 +89,44 @@ def _source_stem(path: Path) -> str:
     return stem[: -len("_original")] if stem.lower().endswith("_original") else stem
 
 
+def _joined_parts(stem: str) -> tuple[str, int]:
+    """Separate a generated counter, including older graph names like *_joined_2."""
+    prefix, _, tail = stem.rpartition("_")
+    if prefix.lower().endswith("_joined") and tail.isascii() and tail.isdecimal():
+        return prefix, int(tail)
+    return stem, 1
+
+
 def normalize_joined_output(path: Path) -> Path:
-    """Ensure the selected result follows the ``*_joined.odb`` convention."""
+    """Preserve both unnumbered and already-numbered joined names."""
 
     output = Path(path)
     stem = output.stem if output.suffix else output.name
-    if not stem.lower().endswith("_joined"):
+    if not _joined_parts(stem)[0].lower().endswith("_joined"):
         stem = f"{stem}_joined"
     return output.with_name(f"{stem}.odb")
 
 
+def _is_later_output(target: Path, candidate: Path) -> bool:
+    if candidate.parent != target.parent:
+        return False
+    base, current = _joined_parts(target.stem)
+    _, number = _joined_parts(candidate.stem)
+    if number > current and candidate.name == f"{base}_{number:03d}.odb":
+        return True
+    # Older executors appended "_joined" a second time to numbered previews.
+    if base != target.stem:
+        legacy = target.stem + "_joined"
+        return candidate.name == f"{legacy}.odb" or (
+            number >= 2 and candidate.name == f"{legacy}_{number:03d}.odb"
+        )
+    return False
+
+
 def _numbered_path(path: Path, occupied: set[Path]) -> Path:
     candidate = path
-    index = 2
+    base, current = _joined_parts(path.stem)
+    index = max(2, current + 1)
     normalized_occupied = {
         Path(os.path.normcase(os.fspath(_absolute(item)))) for item in occupied
     }
@@ -110,7 +135,7 @@ def _numbered_path(path: Path, occupied: set[Path]) -> Path:
         or Path(os.path.normcase(os.fspath(_absolute(candidate))))
         in normalized_occupied
     ):
-        candidate = path.with_name(f"{path.stem}_{index:03d}{path.suffix}")
+        candidate = path.with_name(f"{base}_{index:03d}{path.suffix}")
         index += 1
     return candidate
 

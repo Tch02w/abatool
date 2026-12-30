@@ -38,4 +38,19 @@ public sealed class OdbResultBatchPlan
     public bool Valid { get; init; }
     public IReadOnlyList<string> Issues { get; init; } = [];
     public IReadOnlyList<RestartResultPlan> Plans { get; init; } = [];
+
+    // Valid plans reserve a unique path per independent stage. Keep each
+    // ancestry unchanged for submission and number only the visible rows.
+    internal static IReadOnlyList<OdbResultStageRow> DisplaySteps(IReadOnlyList<RestartResultPlan> plans) =>
+        plans.SelectMany(plan => plan.Steps)
+            .GroupBy(step => step.OutputOdb, StringComparer.OrdinalIgnoreCase)
+            .Select((group, index) =>
+            {
+                var step = group.First();
+                var count = group.Count();
+                var suffix = count > 1 ? $"（{count} 个目标共用）" : string.Empty;
+                return new OdbResultStageRow($"步骤 {index + 1} · 生成 {step.JobName} 的完整结果{suffix}", step.Detail);
+            }).ToArray();
 }
+
+public sealed record OdbResultStageRow(string Title, string Detail);

@@ -27,18 +27,20 @@
                         </StackPanel>
                         <Button x:Name="ClearMaterializationButton" Grid.Column="1" Click="OnClearMaterializationClicked" Content="清除计划" />
                     </Grid>
-                    <ItemsControl x:Name="MaterializationAncestryList">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Padding="10,5" Background="{ThemeResource LayerFillColorAltBrush}" CornerRadius="4">
-                                    <TextBlock Text="{Binding Display}" />
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                        <ItemsControl x:Name="MaterializationAncestryList">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="10,5" Background="{ThemeResource LayerFillColorAltBrush}" CornerRadius="4">
+                                        <TextBlock Text="{Binding Display}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                     <ItemsControl x:Name="MaterializationStepsList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -46,7 +48,7 @@
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <FontIcon Margin="2,3,0,0" FontSize="14" Glyph="&#xE895;" />
                                     <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock FontWeight="SemiBold" Text="{Binding Title}" />
+                                        <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap" />
                                         <TextBlock FontFamily="Cascadia Mono" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>

@@ -52,8 +52,8 @@
                     <Button x:Name="AddNextButton" Content="添加下一个" Click="OnAddNextClicked" />
                     <Button x:Name="AddBranchButton" Content="添加分支" Click="OnAddBranchClicked" />
                     <Button x:Name="RemoveNodeButton" Content="删除节点及后续" Click="OnRemoveNodeClicked" />
-                    <Button x:Name="GenerateSelectedButton" Content="生成所选节点完整结果" Style="{StaticResource AccentButtonStyle}" Click="OnGenerateSelectedClicked" />
-                    <Button x:Name="GenerateLeavesButton" Content="批量生成末端结果" Click="OnGenerateLeavesClicked" />
+                    <Button x:Name="GenerateSelectedButton" Content="检查所选目标" Style="{StaticResource AccentButtonStyle}" Click="OnGenerateSelectedClicked" />
+                    <Button x:Name="GenerateLeavesButton" Content="检查全部末端" Click="OnGenerateLeavesClicked" />
                 </StackPanel>
             </ScrollViewer>
             <Grid Grid.Row="4" ColumnSpacing="12" MinHeight="410">
@@ -64,7 +64,9 @@
                 <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Background="{ThemeResource LayerFillColorDefaultBrush}">
                     <Grid>
                         <ScrollViewer x:Name="GraphScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ZoomMode="Enabled" MinZoomFactor="0.4" MaxZoomFactor="1.5" MaxHeight="560">
-                            <Canvas x:Name="GraphCanvas" MinWidth="220" MinHeight="408" Background="Transparent" />
+                            <ContentControl x:Name="GraphInput" IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                                <Canvas x:Name="GraphCanvas" MinWidth="220" MinHeight="408" Background="Transparent" />
+                            </ContentControl>
                         </ScrollViewer>
                         <StackPanel x:Name="EmptyGraphPanel" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" IsHitTestVisible="False" Margin="16">
                             <FontIcon Glyph="&#xE8D4;" FontSize="30" HorizontalAlignment="Center" />

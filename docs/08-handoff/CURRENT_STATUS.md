@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+[TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在开发版复验。无勾选时切换编辑节点会清除旧计划。两个末端共用一个阶段时按三个独立步骤显示。待复测新目录包和实际合并。
+
 2026-12-30，[21dc4e9 候选包](../05-development/RELEASE.md#开发机候选包-21dc4e9)已通过[手工合并、复制中断和重开](../06-testing/VALIDATION.md#21dc4e9-合并与复制中断)及[独立测试标识升级与卸载](../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。已复验[自选输出和资源表](../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、[两步合并日志和重开](../06-testing/VALIDATION.md#两步合并时的日志选区)。[TASK-002 续接记录](ACTIVE_TASKS/TASK-002-migration.md#合并编号准确续接点)区分已验证和仍待现场检查的部分。
 
 [GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已通过开发机原生控件和[七个状态实测](../06-testing/VALIDATION.md#队列编辑窗口和-gpu-草稿)。7ff55c6 已复验。已完成[最小窗口布局](../06-testing/VALIDATION.md#最小窗口下的队列编辑)。上一开发机候选为 [27f493a](../05-development/RELEASE.md#开发机候选包-27f493a)，位于 `GPTWork/release-win-x64-13541f26b0f1/AbaqusTools`。已核对[两种窗口、STA 与自选输出回归](../06-testing/VALIDATION.md#27f493a-原生复验)、[八页启动和隔离升级](../05-development/INSTALLATION.md#开发机候选包-27f493a)。独立 Windows、跨屏和工程现场条件仍见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。

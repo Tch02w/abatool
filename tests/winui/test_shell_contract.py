@@ -1175,6 +1175,19 @@ def test_merge_execute_button_and_click_dispatch_use_the_same_checked_plan() -> 
     assert "_savedSnapshot.HasEdits(OutputDirectoryTextBox.Text, _nodes)" in editor
 
 
+def test_result_graph_switch_only_invalidates_a_plan_based_on_the_editing_node():
+    editor = (WINUI_ROOT / "Controls" / "OdbResultGraphEditor.xaml.cs").read_text(encoding="utf-8")
+    graph = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
+    switch = editor.split("public void SelectNode(", 1)[1].split("private async void OnEditorLoaded", 1)[0]
+    assert "_previewNodeId is not null && _previewNodeId != nodeId" in switch
+    assert "InvalidatePlanRequest();" in switch and "GraphChanged?.Invoke" in switch
+    assert "RequestPlansAsync(ids, useCurrentNode: _targets.Count == 0)" in editor
+    assert "RequestPlansAsync(ids, useCurrentNode: false)" in editor
+    assert editor.index("_previewNodeId = useCurrentNode") < editor.index("await App.Current.ControlPlane.PreviewOdbResultGraphPlansAsync")
+    assert "DisplayGraphPlan(batch.Plans)" in graph
+    assert "DisplayGraphPlan(snapshot.Plans)" in graph
+
+
 def test_postprocess_partial_scan_recovery_cannot_overwrite_workspace() -> None:
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
     recovery = page.split("private void RestoreRowsFromPostprocessRequest(", 1)[1].split(

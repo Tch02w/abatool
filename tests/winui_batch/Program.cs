@@ -5,6 +5,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("execution follows the current mode and checked plan", CheckExecutionCommandAsync),
     ("manual Stop requires an acknowledged operation, while batch Stop can be queued", CheckStopAsync),
     ("populating a saved graph and undoing edits preserve its clean state", GraphEditsAsync),
+    ("preview and recovery show one row per independent stage", UniqueDisplayStepsAsync),
     ("shared ancestor uses verified auto-numbered output", SharedAncestorAsync),
     ("prefix cache is isolated to one batch", NoCrossBatchReuseAsync),
     ("failed stage prevents descendants and preserves completed targets", FailedStageAsync),
@@ -97,6 +98,22 @@ static RestartResultPlan[] Branches() =>
     Plan("C", Step(1, "B", "A", "B", "B_full"), Step(2, "C", "B_full", "C", "C_full")),
     Plan("D", Step(1, "B", "a", "b", "b_FULL"), Step(2, "D", "b_FULL", "D", "D_full")),
 ];
+
+static Task UniqueDisplayStepsAsync()
+{
+    var plans = Branches();
+    var stages = OdbResultBatchPlan.DisplaySteps(plans);
+    Equal(3, stages.Count, "Shared prefix must appear once, even with different casing.");
+    Equal("步骤 1 · 生成 B 的完整结果（2 个目标共用）", stages[0].Title, "Shared ancestor label");
+    Equal("步骤 2 · 生成 C 的完整结果", stages[1].Title, "First branch");
+    Equal("步骤 3 · 生成 D 的完整结果", stages[2].Title, "Second branch");
+    Equal(plans[1].Steps[1].Detail, stages[2].Detail, "Preserve the complete branch paths.");
+    Equal(2, plans[1].Steps[1].Index, "Display must not mutate the submitted ancestry.");
+    var other = Plan("B", Step(1, "B", "A", "B", "other_output"));
+    Equal(4, OdbResultBatchPlan.DisplaySteps([.. plans, other]).Count, "Separate outputs with the same label.");
+    Equal(0, OdbResultBatchPlan.DisplaySteps([]).Count, "No plan");
+    return Task.CompletedTask;
+}
 
 static async Task SharedAncestorAsync()
 {

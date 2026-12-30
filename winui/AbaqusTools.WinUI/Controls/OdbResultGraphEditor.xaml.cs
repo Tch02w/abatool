@@ -20,8 +20,8 @@ public sealed partial class OdbResultGraphEditor : UserControl
     private readonly List<OdbResultGraphNode> _nodes = [];
     private readonly HashSet<string> _targets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Border> _nodeCards = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _nodeTitles = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _nodePaths = new(StringComparer.Ordinal);
+    private sealed record NodeControls(Button Edit, CheckBox Target, TextBlock Title, TextBlock Path);
+    private readonly Dictionary<string, NodeControls> _nodeControls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Point> _positions = new(StringComparer.Ordinal);
     private OdbResultGraphSnapshot? _savedSnapshot;
     private string? _selectedNodeId;
@@ -31,6 +31,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
     private bool _executionBusy;
     private bool _initialLoadDeferred;
     private int _planRequestVersion;
+    private string? _previewNodeId;
 
     public OdbResultGraphEditor()
     {
@@ -44,7 +45,11 @@ public sealed partial class OdbResultGraphEditor : UserControl
     public event EventHandler<OdbResultBatchPlan>? PlansRequested;
     public event EventHandler? GraphChanged;
 
-    public void InvalidatePlanRequest() => _planRequestVersion++;
+    public void InvalidatePlanRequest()
+    {
+        _planRequestVersion++;
+        _previewNodeId = null;
+    }
 
     // Expose a copy: the explorer can inspect the current draft without mutating it.
     public OdbResultGraphSnapshot? Snapshot => _savedSnapshot is null && _nodes.Count == 0
@@ -79,6 +84,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
 
     public void SetExecutionBusy(bool busy)
     {
+        if (_executionBusy == busy && !_initialLoadDeferred) return;
         _executionBusy = busy;
         RefreshInteractionState();
         if (!busy && _initialLoadDeferred && IsLoaded)
@@ -96,6 +102,13 @@ public sealed partial class OdbResultGraphEditor : UserControl
 
         ApplyInspectorChanges();
         _selectedNodeId = nodeId;
+        // Only the unchecked "selected" command follows the editing node.
+        // Also reject a late preview response if the sidebar changed it.
+        if (_previewNodeId is not null && _previewNodeId != nodeId)
+        {
+            InvalidatePlanRequest();
+            GraphChanged?.Invoke(this, EventArgs.Empty);
+        }
         PopulateInspector();
         RefreshNodeSelection();
         RefreshInteractionState();
@@ -505,17 +518,17 @@ public sealed partial class OdbResultGraphEditor : UserControl
         var ids = _targets.Count > 0
             ? _nodes.Where(node => _targets.Contains(node.NodeId)).Select(node => node.NodeId).ToArray()
             : _selectedNodeId is null ? [] : new[] { _selectedNodeId };
-        await RequestPlansAsync(ids);
+        await RequestPlansAsync(ids, useCurrentNode: _targets.Count == 0);
     }
 
     private async void OnGenerateLeavesClicked(object sender, RoutedEventArgs e)
     {
         var parents = _nodes.Select(node => node.ParentNodeId).ToHashSet(StringComparer.Ordinal);
         var ids = _nodes.Where(node => !parents.Contains(node.NodeId)).Select(node => node.NodeId).ToArray();
-        await RequestPlansAsync(ids);
+        await RequestPlansAsync(ids, useCurrentNode: false);
     }
 
-    private async Task RequestPlansAsync(IReadOnlyList<string> targetIds)
+    private async Task RequestPlansAsync(IReadOnlyList<string> targetIds, bool useCurrentNode)
     {
         if (!CanEdit || HasUnsavedChanges || targetIds.Count == 0)
         {
@@ -525,6 +538,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
         // The new check supersedes the last generated graph plan, even if it fails.
         GraphChanged?.Invoke(this, EventArgs.Empty);
         OdbResultBatchPlan? readyPlan = null;
+        _previewNodeId = useCurrentNode ? targetIds[0] : null;
         var requestVersion = _planRequestVersion;
         _requestBusy = true;
         RefreshInteractionState();
@@ -568,8 +582,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
     {
         GraphCanvas.Children.Clear();
         _nodeCards.Clear();
-        _nodeTitles.Clear();
-        _nodePaths.Clear();
+        _nodeControls.Clear();
         _positions.Clear();
         EmptyGraphPanel.Visibility = _nodes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -655,8 +668,6 @@ public sealed partial class OdbResultGraphEditor : UserControl
     {
         var title = new TextBlock { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         var path = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = ThemeBrush("TextFillColorSecondaryBrush") };
-        _nodeTitles[node.NodeId] = title;
-        _nodePaths[node.NodeId] = path;
         var labels = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Stretch };
         labels.Children.Add(title);
         labels.Children.Add(path);
@@ -671,7 +682,6 @@ public sealed partial class OdbResultGraphEditor : UserControl
             Padding = new Thickness(10, 8, 10, 4),
         };
         editButton.Click += (_, _) => SelectNode(node.NodeId);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(editButton, $"编辑节点 {DisplayName(node)}");
         var target = new CheckBox
         {
             Content = "生成此节点完整结果",
@@ -684,7 +694,11 @@ public sealed partial class OdbResultGraphEditor : UserControl
             var changed = target.IsChecked is true
                 ? _targets.Add(node.NodeId)
                 : _targets.Remove(node.NodeId);
-            if (changed) GraphChanged?.Invoke(this, EventArgs.Empty);
+            if (changed)
+            {
+                InvalidatePlanRequest();
+                GraphChanged?.Invoke(this, EventArgs.Empty);
+            }
             RefreshInteractionState();
         }
         target.Checked += OnTargetChanged;
@@ -695,6 +709,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
         grid.Children.Add(editButton);
         Grid.SetRow(target, 1);
         grid.Children.Add(target);
+        _nodeControls[node.NodeId] = new(editButton, target, title, path);
         UpdateNodeLabels(node);
         return new Border
         {
@@ -709,18 +724,16 @@ public sealed partial class OdbResultGraphEditor : UserControl
 
     private void UpdateNodeLabels(OdbResultGraphNode node)
     {
-        if (_nodeTitles.TryGetValue(node.NodeId, out var title))
-        {
-            title.Text = DisplayName(node);
-            ToolTipService.SetToolTip(title, node.Name);
-        }
-        if (_nodePaths.TryGetValue(node.NodeId, out var path))
-        {
-            path.Text = string.IsNullOrWhiteSpace(node.OdbPath)
-                ? "待配置 ODB（草稿）"
-                : System.IO.Path.GetFileName(node.OdbPath.Replace('/', '\\'));
-            ToolTipService.SetToolTip(path, node.OdbPath);
-        }
+        if (!_nodeControls.TryGetValue(node.NodeId, out var controls)) return;
+        var name = DisplayName(node);
+        controls.Title.Text = name;
+        ToolTipService.SetToolTip(controls.Title, node.Name);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(controls.Edit, $"编辑节点 {name}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(controls.Target, $"生成目标 {name}");
+        controls.Path.Text = string.IsNullOrWhiteSpace(node.OdbPath)
+            ? "待配置 ODB（草稿）"
+            : System.IO.Path.GetFileName(node.OdbPath.Replace('/', '\\'));
+        ToolTipService.SetToolTip(controls.Path, node.OdbPath);
     }
 
     private void RefreshNodeSelection()
@@ -755,7 +768,7 @@ public sealed partial class OdbResultGraphEditor : UserControl
         OutputDirectoryTextBox.IsEnabled = CanEdit;
         ChooseOutputButton.IsEnabled = CanEdit;
         InspectorFields.IsEnabled = CanEdit && selected is not null;
-        GraphCanvas.IsHitTestVisible = CanEdit;
+        GraphInput.IsEnabled = CanEdit;
         GenerateSelectedButton.IsEnabled = CanEdit && !HasUnsavedChanges && (_targets.Count > 0 || selected is not null);
         GenerateLeavesButton.IsEnabled = CanEdit && !HasUnsavedChanges && _nodes.Count > 0;
         var generationHint = HasUnsavedChanges ? "请先保存当前编辑，再检查并生成结果。" : "已勾选时使用勾选目标；未勾选时使用当前编辑节点。";

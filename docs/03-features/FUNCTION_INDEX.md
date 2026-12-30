@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F012 [目标切换与共用步骤](ODB_RESULT_BATCH.md#选择目标与共用步骤)见 `winui/AbaqusTools.WinUI/Controls/OdbResultGraphEditor.xaml.cs` 的 `SelectNode`、`RequestPlansAsync`、`UpdateNodeLabels`，`Services/OdbResultGraphContracts.cs` 的 `OdbResultBatchPlan.DisplaySteps` 和 `Pages/OdbMergePage.ResultGraph.cs` 的 `DisplayGraphPlan`、`ApplyBatchSnapshot`（均位于同一 WinUI 项目）。回归见 `tests/winui_batch/Program.cs` 的 `UniqueDisplayStepsAsync` 和 `tests/winui/test_shell_contract.py` 的 `test_result_graph_switch_only_invalidates_a_plan_based_on_the_editing_node`。
+
 F012/F013 [输出编号和复制进度](ODB_MERGE.md#输出编号和复制进度)由 `modules/submitter/odb_merge_core.py` 的 `normalize_joined_output`、`_numbered_path` 和 `_is_later_output`，以及 `modules/control_plane/odb_result_graphs.py` 的 `OdbResultGraphService` 控制。复制和回滚见 `modules/submitter/odb_merge_execution.py` 的 `execute_odb_merge`，中断判定见 `modules/submitter/odb_merge_publication.py` 的 `recover_publication`。单次和批量日志共用 `winui/AbaqusTools.WinUI/Pages/OdbMergePage.xaml.cs` 的 `UpdateMergeLog`，批量进度见同目录 `OdbMergePage.ResultGraph.cs` 的 `ApplyBatchSnapshot`。回归见 `tests/control_plane/test_odb_merge_drafts_api.py`、`tests/control_plane/test_odb_result_graphs_api.py`、`tests/submitter/test_odb_merge_execution.py` 及 `tests/winui/test_shell_contract.py`。
 
 F017、F022 [运行前提示](POSTPROCESSING.md#运行前检查)由 `winui/AbaqusTools.WinUI/Models/OdbFileRow.cs` 的 `ReadinessIssue` 和 `WithDiscovery`、`winui/AbaqusTools.WinUI/Services/OdbScopedRunPlan.cs` 的 `FirstBlocker` 提供。回归见 `tests/winui_postprocess/Program.cs` 与 `tests/winui_postprocess/ScopedRunChecks.cs`。

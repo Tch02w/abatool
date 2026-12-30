@@ -53,15 +53,22 @@ public sealed partial class OdbMergePage
         _materializationPlan = null;
         _batchPlan = batch;
         _planReady = true;
-        MaterializationPlanCard.Visibility = Visibility.Visible;
-        MaterializationTargetText.Text = $"{batch.Plans.Count} 个完整结果目标："
-            + string.Join("、", batch.Plans.Select(plan => plan.TargetJobName));
-        MaterializationAncestryList.ItemsSource = batch.Plans.Count == 1 ? batch.Plans[0].Ancestry : null;
-        MaterializationStepsList.ItemsSource = batch.Plans.SelectMany(plan => plan.Steps).ToArray();
-        MergePlanSummaryText.Text = $"已检查 {batch.Plans.Count} 个目标；点击执行合并开始整批生成。";
+        var stepCount = DisplayGraphPlan(batch.Plans);
+        MergeProgressBar.Value = 0;
+        MergePlanSummaryText.Text = $"已检查 {batch.Plans.Count} 个目标，共 {stepCount} 个独立步骤。点击「执行合并」开始。";
         ShowPlanState("链式合并计划已就绪", "每个目标仅包含其祖先路径；共享阶段在本批次内复用，源 ODB 保持只读。", InfoBarSeverity.Success);
         RefreshInteractionState();
         UpdateExplorer();
+    }
+
+    private int DisplayGraphPlan(IReadOnlyList<RestartResultPlan> plans)
+    {
+        var steps = OdbResultBatchPlan.DisplaySteps(plans);
+        MaterializationPlanCard.Visibility = Visibility.Visible;
+        MaterializationTargetText.Text = $"{plans.Count} 个完整结果目标：" + string.Join("、", plans.Select(plan => plan.TargetJobName));
+        MaterializationAncestryList.ItemsSource = plans.Count == 1 ? plans[0].Ancestry : null;
+        MaterializationStepsList.ItemsSource = steps;
+        return steps.Count;
     }
 
     private async Task ExecuteResultBatchAsync()
@@ -137,14 +144,14 @@ public sealed partial class OdbMergePage
     {
         _resumableBatchId = snapshot.CanResume ? snapshot.OperationId : null;
         _batchTotalSteps = snapshot.TotalSteps;
+        var stageChanged = _batchCompletedSteps != snapshot.CompletedSteps;
         _batchCompletedSteps = snapshot.CompletedSteps;
         _planReady = false;
-        if (_displayedBatchId != snapshot.OperationId)
+        var batchChanged = _displayedBatchId != snapshot.OperationId;
+        if (batchChanged)
         {
             _displayedBatchId = snapshot.OperationId;
-            MaterializationPlanCard.Visibility = Visibility.Visible;
-            MaterializationTargetText.Text = $"{snapshot.Plans.Count} 个完整结果目标：" + string.Join("、", snapshot.Plans.Select(p => p.TargetJobName));
-            MaterializationStepsList.ItemsSource = snapshot.Plans.SelectMany(p => p.Steps).ToArray();
+            DisplayGraphPlan(snapshot.Plans);
             IncludeHistoryCheckBox.IsChecked = snapshot.Options.IncludeHistory;
             CompressResultCheckBox.IsChecked = snapshot.Options.CompressResult;
             CopyOriginalCheckBox.IsChecked = snapshot.Options.CopyOriginal;
@@ -152,14 +159,15 @@ public sealed partial class OdbMergePage
         BatchResultsList.Visibility = Visibility.Visible;
         // Keep the selected result and avoid rebuilding the list on every poll.
         var results = snapshot.Results.Select(r => new OdbBatchTargetResult(r.TargetJobName, r.OutputOdb)).ToArray();
-        if (!_batchResults.SequenceEqual(results))
+        var resultsChanged = !_batchResults.SequenceEqual(results);
+        if (resultsChanged)
         {
             var selected = BatchResultsList.SelectedItem as OdbBatchTargetResult;
             _batchResults.Clear();
             foreach (var result in results) _batchResults.Add(result);
             BatchResultsList.SelectedItem = _batchResults.FirstOrDefault(r => r == selected) ?? _batchResults.LastOrDefault();
         }
-        if (_batchResults.Count == 0)
+        if (_batchResults.Count == 0 && (batchChanged || resultsChanged))
         {
             _lastResultPath = string.Empty;
             OpenResultButton.IsEnabled = RevealResultButton.IsEnabled = false;
@@ -180,8 +188,9 @@ public sealed partial class OdbMergePage
         MergePlanSummaryText.Text = $"{summary} · {message}";
         if (!snapshot.IsActive && notifyTerminal)
             ShowPlanState(snapshot.CanResume ? "批量任务等待继续" : "批量任务已结束", message, severity);
-        RefreshInteractionState();
-        UpdateExplorer();
+        // A progress-only poll must not recreate the explorer tree or reset its selection.
+        if (batchChanged || !snapshot.IsActive) RefreshInteractionState();
+        if (batchChanged || stageChanged || resultsChanged || !snapshot.IsActive) UpdateExplorer();
     }
 
     private async void OnResumeBatchClicked(object sender, RoutedEventArgs e)

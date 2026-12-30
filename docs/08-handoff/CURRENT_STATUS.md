@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，[TASK-002 手动改帧](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[旧目录包与源码的六批核对](../06-testing/VALIDATION.md#改选静图帧与动画核对)。改末帧时两张静图更新，101 帧全程动画与强制重扫一致。独立包待验。
+2026-12-30，[TASK-002 手动改帧](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[旧目录包与源码的六批核对](../06-testing/VALIDATION.md#改选静图帧与动画核对)。改末帧时两张静图更新，101 帧全程动画与强制重扫一致。[独立包双动画与改速](../06-testing/VALIDATION.md#ab337e1-改帧与双动画)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-ab337e1)均已核对。双动画的局部绘图未表现出稳定提速。
 
 2026-12-30，[TASK-002 工程表单节点配对缓存](ACTIVE_TASKS/TASK-002-migration.md#单节点配对缓存准确续接点)已通过[两份验收副本交替读取](../06-testing/VALIDATION.md#工程表与单节点配对读取)。首次开销略增，连续两次预扫描合计缩短 31.4% 和 37.1%。[11e79d6 独立包](../06-testing/VALIDATION.md#11e79d6-配对缓存与旧版兼容性)已核对新旧缓存和[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-11e79d6)。
 

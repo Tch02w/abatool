@@ -6,7 +6,9 @@
 
 ### 手动改帧准确续接点
 
-[旧目录包和源码对照](../../06-testing/VALIDATION.md#改选静图帧与动画核对)位于 `GPTWork/plot-speed-1230` 的 `baseline` 和 `source`，各批次 `checked*.json` 含图像逐帧摘要、时长及阶段计时。源码启动时虚拟环境的启动器与后台进程编号不同，首个验收脚本在发送请求前退出。已核对两者父子关系、入口和描述文件，用原后台完成验收，两个目录均有正常退出的 `closed.json`。用例重写期间 CSV 换行误写为字面转义字符，导致 `selection-cases` 八项在读取测试时间轴时报错。纠正样例后 `selection-repeat` 八项通过。后处理、五个控制面测试文件和 WinUI 契约共 1,386 项通过，文档、安装清单与发布说明 76 项通过。记录在 `post-extended/result.xml` 和 `docs-before/result.xml`。四个代码和测试文件通过 Ruff、Python 3.10 语法检查。65 份文档共检查 2,575 个章节链接。下一步核对独立包及多变量动画。
+[旧目录包和源码对照](../../06-testing/VALIDATION.md#改选静图帧与动画核对)位于 `GPTWork/plot-speed-1230` 的 `baseline` 和 `source`，各批次 `checked*.json` 含图像逐帧摘要、时长及阶段计时。源码启动时虚拟环境的启动器与后台进程编号不同，首个验收脚本在发送请求前退出。已核对两者父子关系、入口和描述文件，用原后台完成验收，两个目录均有正常退出的 `closed.json`。用例重写期间 CSV 换行误写为字面转义字符，导致 `selection-cases` 八项在读取测试时间轴时报错。纠正样例后 `selection-repeat` 八项通过。后处理、五个控制面测试文件和 WinUI 契约共 1,386 项通过，文档、安装清单与发布说明 76 项通过。记录在 `post-extended/result.xml` 和 `docs-before/result.xml`。四个代码和测试文件通过 Ruff、Python 3.10 语法检查。65 份文档共检查 2,575 个章节链接。[ab337e1 独立包](../../05-development/RELEASE.md#开发机候选包-ab337e1)通过[七批单动画和双动画核对](../../06-testing/VALIDATION.md#ab337e1-改帧与双动画)及[八页启动和升级](../../05-development/INSTALLATION.md#开发机候选包-ab337e1)。第二批只画静图，第六批还重画了受前面静图影响的应力动画。第六批 CAE 绘图时间高于第七批，尚不能证明双动画提速。
+
+首轮交替试验 `baseline/paired` 与 `package/paired` 的预扫条件不同。随后在全新目录 `equal-baseline/paired` 和 `equal-package/paired` 完成[四对复测](../../06-testing/VALIDATION.md#相同预扫描条件下的改帧耗时)，同一模型的子任务耗时中位数从 6.77 秒降至 4.30 秒。原始、源码、独立包和两轮交替试验的七个后台均已确认退出。六个过程脚本已核对并归档至 `GPTWork/Temp/plot-speed-1230-tools/plot-speed-1230`。下一步可独立测量双动画场景的视口重放、应力图输出和预扫等待，继续[尚缺现场条件的迁移验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 工程表单节点配对缓存
 

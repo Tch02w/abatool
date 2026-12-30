@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 手动改帧时复用动画](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[单变量动画和两张静图验证](../06-testing/VALIDATION.md#改选静图帧与动画核对)，独立包待验。
+2026-12-30 [TASK-002 手动改帧时复用动画](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[单变量动画和两张静图验证](../06-testing/VALIDATION.md#改选静图帧与动画核对)，[独立包双动画与改速](../06-testing/VALIDATION.md#ab337e1-改帧与双动画)和[本机升级](../05-development/INSTALLATION.md#开发机候选包-ab337e1)已核对。
 
 2026-12-30 [TASK-002 工程表单节点配对缓存](ACTIVE_TASKS/TASK-002-migration.md#单节点配对缓存准确续接点)已核对新旧预扫描数据、纯数据输出与缺项回退。[独立后台兼容性](../06-testing/VALIDATION.md#11e79d6-配对缓存与旧版兼容性)和隔离升级已通过。
 

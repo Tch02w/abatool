@@ -17,6 +17,39 @@ from tests.winui_host import test_shutdown_api
 queue_client = test_shutdown_api.close_client
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_command_poll_native_client_and_legacy_fallback(tmp_path, monkeypatch, queue_client, legacy):
+    from modules.control_plane.contracts import ApiProblem
+    from modules.control_plane.server import ControlPlaneRequestHandler
+    from tests.control_plane.test_local_queue_runtime_api import queue_item
+
+    with running_control_plane(tmp_path) as runtime:
+        save_joblist_state([], [queue_item(tmp_path, "scheduled")], tmp_path / "joblist.json")
+        reads = []
+        original = ControlPlaneRequestHandler.do_GET
+
+        def observe(handler):
+            reads.append((handler.path, handler.headers.get("X-Abaqus-Log-For")))
+            if legacy and handler.path == "/api/v1/local-queue-command-state":
+                handler._send_problem(ApiProblem(404, "ENDPOINT_NOT_FOUND", "old endpoint"), "old")
+                return
+            return original(handler)
+
+        monkeypatch.setattr(ControlPlaneRequestHandler, "do_GET", observe)
+        if legacy:
+            def without_tags(handler, payload, tag, trace_id, **options):
+                handler._send_json(200, payload, trace_id)
+            monkeypatch.setattr(ControlPlaneRequestHandler, "_send_conditional", without_tags)
+        mode = "--legacy-poll-api" if legacy else "--command-poll-api"
+        result = subprocess.run(
+            ["dotnet", str(queue_client), mode, str(runtime.descriptor_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert reads.count(("/api/v1/local-queue-command-state", None)) == 1
+        assert reads.count(("/api/v1/local-queue-runtime", "none")) == int(legacy)
+
+
 @pytest.mark.parametrize(("owner", "next_owner"), [
     ("job_queue_service", None),
     ("local_queue_runtime", None),

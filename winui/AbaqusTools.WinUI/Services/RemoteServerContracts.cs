@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace AbaqusTools.WinUI.Services;
 
-public sealed class RemoteServersSnapshot
+public sealed class RemoteServersSnapshot : ConditionalResponse
 {
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; }

@@ -157,6 +157,29 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
         )
         self._dispatcher.start()
 
+    def _active_ids(self) -> list[str]:
+        return [record.item_id for record in self._runs.values() if record.active]
+
+    def command_state(self, *, wait: bool) -> dict[str, Any] | None:
+        """Read the menu's guards without consuming either page's polling baseline."""
+        if not self._lock.acquire(blocking=wait):
+            return None
+        try:
+            queue = self.queue_service.poll_snapshot(wait=wait)
+            if queue is None:
+                return None
+            return {
+                "schemaVersion": SCHEMA_VERSION,
+                "active": self._active,
+                "activeItemIds": self._active_ids(),
+                "hasPendingTerminationTargets": any(
+                    not row["isExternal"] and row["status"] in {STATUS_PENDING_RUN, STATUS_WAITING_DEPENDENCY}
+                    for row in queue["queueItems"]
+                ),
+            }
+        finally:
+            self._lock.release()
+
     def snapshot(
         self, *, wait: bool = True, after_revision: str | None = None, log_for: str | None = None,
     ) -> dict[str, Any] | None:
@@ -176,9 +199,7 @@ class LocalQueueRuntimeManager(LocalArchiveRecoveryMixin, WholeQueueTerminationM
                 "startedAt": self._started_at or None,
                 "schedulerMessage": self._scheduler_error or "；".join(filter(None, [
                     self._scheduling.notice, self._scheduling.memory.notice])),
-                "activeItemIds": [
-                    record.item_id for record in self._runs.values() if record.active
-                ],
+                "activeItemIds": self._active_ids(),
                 "queue": queue,
             }
             if after_revision is not None:

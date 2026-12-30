@@ -103,11 +103,40 @@ public sealed class QueueTerminationReceipt
     public required int UntouchedCount { get; init; }
 }
 
-// A validator belongs to exactly one successful, scoped read. Commands,
-// busy replies and the queue's afterRevision route do not carry one.
-public abstract class JobOverviewResponse
+internal sealed record LocalQueueCommandState(bool Active, IReadOnlyList<string> ActiveItemIds,
+    bool HasPendingTerminationTargets)
 {
-    internal System.Net.Http.Headers.EntityTagHeaderValue? OverviewTag { get; set; }
+    public static LocalQueueCommandState FromRuntime(LocalQueueRuntimeSnapshot value) =>
+        new(value.Active, value.ActiveItemIds, value.Queue.QueueItems.Any(
+            item => !item.IsExternal && item.Status is "待运行" or "等待前置"));
+}
+
+internal sealed class LocalQueueCommandResponse
+{
+    public int SchemaVersion { get; init; }
+    public bool RefreshPending { get; init; }
+    public bool? Active { get; init; }
+    public IReadOnlyList<string>? ActiveItemIds { get; init; }
+    public bool? HasPendingTerminationTargets { get; init; }
+
+    public LocalQueueCommandState? Read()
+    {
+        if (SchemaVersion == 1 && RefreshPending) return null;
+        if (SchemaVersion != 1 || Active is not bool active || HasPendingTerminationTargets is not bool pending
+            || ActiveItemIds is null || ActiveItemIds.Any(string.IsNullOrWhiteSpace))
+            throw new ControlPlaneException("控制面返回了无效的队列菜单状态。");
+        return new(active, ActiveItemIds, pending);
+    }
+}
+
+// Only the original validated GET result can supply a conditional read.
+public abstract class ConditionalResponse
+{
+    internal System.Net.Http.Headers.EntityTagHeaderValue? ResponseTag { get; set; }
+}
+
+public abstract class JobOverviewResponse : ConditionalResponse
+{
     internal string? OverviewLogFor { get; set; }
 }
 

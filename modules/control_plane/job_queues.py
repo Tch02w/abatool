@@ -15,7 +15,7 @@ from modules.submitter.app_paths import JOBLIST_PATH
 from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state
 
-from .contracts import SCHEMA_VERSION
+from .contracts import SCHEMA_VERSION, utc_now_text
 
 _EDIT_FIELDS = (
     "item_id", "job_id", "inp_path", "source_inp_path", "job_name", "cores", "memory",
@@ -44,16 +44,35 @@ def _string(value: object) -> str:
     return str(value or "").strip()
 
 
+def _sample_status(observed_at: object, now: float) -> str:
+    try:
+        age = now - float(observed_at or 0)
+    except (ValueError, TypeError, OverflowError):
+        return "stale"
+    return "observed" if 0 <= age <= 10 else "stale"
+
+
 def _memory_status(raw):
     status = _string(raw.get("memory_observation_status"))
-    if status == "observed":
-        try:
-            age = time.time() - float(raw.get("memory_observed_at") or 0)
-        except (ValueError, TypeError):
-            age = -1
-        if not 0 <= age <= 10:
-            return "stale"
-    return status
+    return _sample_status(raw.get("memory_observed_at"), time.time()) if status == "observed" else status
+
+
+def refresh_memory_samples(
+    projection: dict[str, Any], samples: dict[str, list[tuple[int, float]]],
+) -> dict[str, Any]:
+    """Copy only rows crossing a time boundary. Prior delta and overview baselines remain immutable."""
+    now = time.time()
+    changed = {}
+    for key, observations in samples.items():
+        rows = projection[key]
+        for index, observed_at in observations:
+            status = _sample_status(observed_at, now)
+            if rows[index]["memoryObservationStatus"] == status:
+                continue
+            if key not in changed:
+                changed[key] = rows.copy()
+            changed[key][index] = dict(rows[index], memoryObservationStatus=status)
+    return dict(projection, **changed, capturedAt=utc_now_text()) if changed else projection
 
 
 def _project_item(raw: object, index: int) -> dict[str, Any] | None:

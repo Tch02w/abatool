@@ -21,10 +21,6 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .compatibility import (
-    CANCELLING,
-    QUEUED,
-    RUNNING,
-    STARTING,
     AbaqusCompatibilitySettings,
     CompatibilityOperationManager,
     CompatibilityRunner,
@@ -118,6 +114,7 @@ class ControlPlaneContext:
     preview_cache: TablePreviewCache = field(default_factory=TablePreviewCache)
     local_overview: OverviewChanges = field(default_factory=OverviewChanges)
     remote_overview: OverviewChanges = field(default_factory=OverviewChanges)
+    remote_resources: OverviewChanges = field(default_factory=OverviewChanges)
 
     def prepare_odb_shutdown(self, *, reserve: bool = True) -> dict[str, Any]:
         # Retain the v1 route for older clients, but fence every managed worker.
@@ -328,6 +325,13 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                     trace_id,
                 )
                 return
+            if target.path == "/api/v1/local-queue-command-state" and not target.query:
+                wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
+                state = self.context.local_queue_runtime.command_state(wait=wait)
+                self._send_json(HTTPStatus.OK, state if state is not None else {
+                    "schemaVersion": SCHEMA_VERSION, "refreshPending": True,
+                }, trace_id)
+                return
             if target.path == "/api/v1/local-queue-runtime":
                 wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
                 after = None
@@ -346,11 +350,9 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 self._send_overview(snapshot, self.context.local_overview, log_for, trace_id)
                 return
             if target.path == "/api/v1/remote-servers" and not target.query:
-                self._send_json(
-                    HTTPStatus.OK,
-                    self._remote_servers_snapshot(),
-                    trace_id,
-                )
+                snapshot = self._remote_servers_snapshot()
+                tag = self.context.remote_resources.tag(snapshot, "", False)
+                self._send_conditional(snapshot, tag, trace_id)
                 return
             if target.path == "/api/v1/remote-transfers":
                 active_only = self._parse_active_only(target.query, "远端文件传输列表")
@@ -915,21 +917,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         resource = connection.get("resource")
         if not isinstance(resource, dict):
             return snapshot
-        jobs = self.context.remote_job_manager.list_snapshots()
-        active = [
-            job
-            for job in jobs
-            if job.get("status") in {QUEUED, STARTING, RUNNING, CANCELLING}
-        ]
-        resource["running_jobs"] = sum(
-            job.get("status") in {STARTING, RUNNING, CANCELLING} for job in active
-        )
-        resource["waiting_jobs"] = sum(job.get("status") == QUEUED for job in active)
-        resource["active_jobs"] = [
-            str(job.get("request", {}).get("jobName") or "")
-            for job in active
-            if job.get("request", {}).get("jobName")
-        ]
+        resource.update(self.context.remote_job_manager.resource_activity())
         return snapshot
 
     @staticmethod
@@ -1113,11 +1101,16 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, payload, trace_id)
         else:
             tag = changes.tag(payload, log_for, active_only)
-            headers = {"ETag": tag, "Vary": "X-Abaqus-Log-For", "Cache-Control": "private, no-store"}
-            if self.headers.get_all("If-None-Match") == [tag]:
-                self._send_bytes(HTTPStatus.NOT_MODIFIED, b"", JSON_CONTENT_TYPE, trace_id, extra_headers=headers)
-            else:
-                self._send_json(HTTPStatus.OK, payload, trace_id, extra_headers=headers)
+            self._send_conditional(payload, tag, trace_id, vary="X-Abaqus-Log-For")
+
+    def _send_conditional(self, payload: dict[str, Any], tag: str, trace_id: str, *, vary: str = "") -> None:
+        headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+        if vary:
+            headers["Vary"] = vary
+        if self.headers.get_all("If-None-Match") == [tag]:
+            self._send_bytes(HTTPStatus.NOT_MODIFIED, b"", JSON_CONTENT_TYPE, trace_id, extra_headers=headers)
+        else:
+            self._send_json(HTTPStatus.OK, payload, trace_id, extra_headers=headers)
 
     def _log_scope(self) -> str | None:
         """Missing header preserves full history for older clients. Empty means metadata only."""

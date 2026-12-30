@@ -1,5 +1,13 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 队列菜单与资源状态
+
+`GET /api/v1/local-queue-command-state` 沿用本机鉴权，无查询参数。成功返回 `schemaVersion=1`、调度开关 `active`、字符串数组 `activeItemIds`、布尔值 `hasPendingTerminationTargets`。最后一项只统计正式队列中非外部的「待运行」或「等待前置」作业。仅用于菜单可用性，整队操作仍需后台重新生成并校验确认清单。
+
+带 `Prefer: wait=0` 时，运行管理器或队列锁被占用会返回 `schemaVersion=1, refreshPending=true`。保留最近状态，等待下次观察。损坏的队列返回错误，客户端禁用相关命令。仅在旧后台返回 404 时改用无日志的队列运行接口。新接口不推进 `afterRevision`，也不占用作业概览的日志标签。
+
+`GET /api/v1/remote-servers` 自有一个弱 `ETag`，比较包含配置、连接、资源、活动作业与事件游标的完整响应。携带单一匹配标签的 `If-None-Match` 返回 304、相同标签及空正文。仅自动观察可复用已验证的原响应。连接操作、手工读取和失效后重读仍使用完整返回。无标签后台继续按 200 处理。两项 GET 均无写操作，取消请求不会停止作业或中断 SSH。
+
 ## 合并进度与运行日志
 
 `GET /api/v1/odb-merge-operations/{operationId}` 的 `progress.phase` 和批量任务中 `currentOperation.progress.phase` 在场校验期间显示已核对帧数和总帧数。进度只用于显示。调用方仍以操作状态、结果和校验回执判断成功，不能由帧数判断。内部计数不进入日志。

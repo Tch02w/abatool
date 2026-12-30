@@ -401,6 +401,25 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
                     raise ApiProblem(400, "REMOTE_JOB_OUTPUT_UNKNOWN", "所选文件未登记在该作业的输出记录中。")
             return dict(operation.server_identity)
 
+    def resource_activity(self) -> dict[str, Any]:
+        """The resource table needs counts and names, never job logs or file records."""
+        with self._lock:
+            self._check_history()
+            running = waiting = 0
+            names = []
+            for op in reversed(self._operations.values()):
+                if op.tracking_state == "withdrawn":
+                    continue
+                if op.status == QUEUED:
+                    waiting += 1
+                elif op.status in {STARTING, RUNNING, CANCELLING}:
+                    running += 1
+                else:
+                    continue
+                if op.request.job_name:
+                    names.append(op.request.job_name)
+            return {"running_jobs": running, "waiting_jobs": waiting, "active_jobs": names}
+
     def list_snapshots(
         self, *, active_only: bool = False, wait: bool = True, log_for: str | None = None,
     ) -> list[dict[str, Any]] | None:

@@ -484,10 +484,11 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     }
 
     public async Task<RemoteServersSnapshot> GetRemoteServersAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, RemoteServersSnapshot? previous = null)
     {
         var response = await ReadRemoteStateAsync<RemoteServersSnapshot>(
-            "/api/v1/remote-servers", "远端连接状态", cancellationToken);
+            "/api/v1/remote-servers", "远端连接状态", cancellationToken, previous);
+        if (ReferenceEquals(response, previous)) return response;
         ValidateRemoteServersSnapshot(response);
         return response;
     }
@@ -685,7 +686,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         return response;
     }
 
-    private async Task<T> ReadRemoteStateAsync<T>(string path, string label, CancellationToken cancellationToken)
+    private async Task<T> ReadRemoteStateAsync<T>(string path, string label, CancellationToken cancellationToken,
+        T? previous = default)
     {
         ControlPlaneDescriptor descriptor;
         using (var readiness = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdownSource.Token))
@@ -702,7 +704,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         }
         using var response = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdownSource.Token);
         response.CancelAfter(TimeSpan.FromSeconds(10));
-        try { return await SendJsonRequestAsync<T>(descriptor, HttpMethod.Get, path, null, label, response.Token); }
+        try { return await SendJsonRequestAsync<T>(descriptor, HttpMethod.Get, path, null, label, response.Token,
+            previousRead: previous as ConditionalResponse); }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested && !_shutdownSource.IsCancellationRequested)
         {
             throw new ControlPlaneException($"读取{label}超时，尚未确认最新状态。现有任务未被取消，请刷新状态，勿重复提交。",
@@ -875,7 +878,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "远端作业列表",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy, logFor: logFor, previousOverview: previousOverview);
+            preferNoWait: deferIfBusy, logFor: logFor, previousRead: previousOverview);
         if (response.SchemaVersion != 1 || (response.RefreshPending && !deferIfBusy))
         {
             throw new ControlPlaneException("控制面返回了无效的远端作业列表。");
@@ -1651,6 +1654,24 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         }
     }
 
+    internal async Task<LocalQueueCommandState?> GetLocalQueueCommandStateAsync()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(_shutdownSource.Token);
+        source.CancelAfter(TimeSpan.FromSeconds(10));
+        var descriptor = await EnsureReadyAsync(source.Token);
+        try
+        {
+            var response = await SendJsonRequestAsync<LocalQueueCommandResponse>(descriptor, HttpMethod.Get,
+                "/api/v1/local-queue-command-state", null, "队列菜单状态", source.Token, preferNoWait: true);
+            return response.Read();
+        }
+        catch (ControlPlaneException error) when (error.StatusCode == 404)
+        {
+            var runtime = await GetLocalQueueRuntimeAsync(source.Token, deferIfBusy: true, logFor: "");
+            return runtime.RefreshPending ? null : LocalQueueCommandState.FromRuntime(runtime);
+        }
+    }
+
     public Task<LocalQueueRuntimeSnapshot> GetLocalQueueRuntimeAsync(
         CancellationToken cancellationToken = default, bool deferIfBusy = false, string? logFor = null,
         LocalQueueRuntimeSnapshot? previousOverview = null) =>
@@ -1687,7 +1708,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "本机队列运行状态",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy, logFor: logFor, previousOverview: previousOverview);
+            preferNoWait: deferIfBusy, logFor: logFor, previousRead: previousOverview);
         if (deferIfBusy && response.SchemaVersion == 1 && response.RefreshPending)
             return response;
         if (revision is not null)
@@ -2255,7 +2276,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         CancellationToken cancellationToken,
         bool preferNoWait = false,
         string? logFor = null,
-        JobOverviewResponse? previousOverview = null)
+        ConditionalResponse? previousRead = null)
     {
         if (requestBody is LocalJobDraftPreviewRequest or RemoteJobRequest
             || requestBody is JobQueueCommandRequest command && (command.Draft is not null
@@ -2276,8 +2297,12 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         // Optional read preference. Older backends ignore it and return full snapshots.
         if (logFor is not null)
             request.Headers.Add("X-Abaqus-Log-For", logFor.Length == 0 ? "none" : "id=" + Uri.EscapeDataString(logFor));
-        var tag = logFor is not null && previousOverview?.OverviewLogFor == logFor
-            ? previousOverview.OverviewTag : null;
+        var tag = previousRead switch
+        {
+            JobOverviewResponse prior when logFor is not null && prior.OverviewLogFor == logFor => prior.ResponseTag,
+            RemoteServersSnapshot prior when relativePath == "/api/v1/remote-servers" => prior.ResponseTag,
+            _ => null,
+        };
         if (tag is not null)
             request.Headers.IfNoneMatch.Add(tag);
         if (requestBody is not null)
@@ -2315,7 +2340,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         {
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
-                if (tag is not null && tag.Equals(response.Headers.ETag) && previousOverview is T known)
+                if (tag is not null && tag.Equals(response.Headers.ETag) && previousRead is T known)
                     return known;
                 throw new ControlPlaneException($"控制面返回的{responseLabel}版本不匹配。");
             }
@@ -2331,9 +2356,11 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                     ?? throw new ControlPlaneException($"控制面返回了空的{responseLabel}。");
                 if (logFor is not null && result is JobOverviewResponse overview)
                 {
-                    overview.OverviewTag = response.Headers.ETag;
+                    overview.ResponseTag = response.Headers.ETag;
                     overview.OverviewLogFor = logFor;
                 }
+                else if (relativePath == "/api/v1/remote-servers" && result is RemoteServersSnapshot servers)
+                    servers.ResponseTag = response.Headers.ETag;
                 return result;
             }
             catch (JsonException exception)

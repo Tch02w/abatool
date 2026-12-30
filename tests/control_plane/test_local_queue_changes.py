@@ -128,3 +128,38 @@ def test_two_clients_can_share_a_cursor_without_losing_updates(tmp_path):
         assert len({body["revision"] for body in responses}) == 1
         assert sum("baseRevision" in body for body in responses) == 1
         assert all(body["queue"]["candidates"][0]["jobName"] == "first" for body in responses)
+
+
+def test_rss_transitions_keep_baselines_and_never_reproject_unchanged_file(tmp_path, monkeypatch):
+    clock = SimpleNamespace(time=lambda: 500)
+    monkeypatch.setattr(job_queues, "time", clock)
+    with running_control_plane(tmp_path) as runtime:
+        candidate, current, future = [queue_item(tmp_path, label) for label in ("pick", "live", "future")]
+        for row, stamp in ((candidate, 500), (current, 499), (future, 501)):
+            row.memory_observation_status = "observed"
+            row.memory_observed_at = stamp
+        save_joblist_state([candidate], [current, future], tmp_path / "joblist.json")
+        service = runtime.job_queue_service
+        original = service.poll_snapshot(wait=True)
+        previous = poll(runtime)["revision"]
+        monkeypatch.setattr(job_queue_commands, "project_job_queues", lambda *_: pytest.fail("reprojection"))
+        assert poll(runtime, previous)["unchanged"]
+        for now, selected, formal in [
+            (501, [], [("future", "observed")]),
+            (509, [], []),
+            (510, [], [("live", "stale")]),
+            (511, [("pick", "stale")], []),
+            (512, [], [("future", "stale")]),
+            (500, [("pick", "observed")], [("live", "observed")]),
+        ]:
+            clock.time = lambda: now
+            result = poll(runtime, previous)
+            if selected or formal:
+                assert result["baseRevision"] == previous
+                for key, expected in (("candidates", selected), ("queueItems", formal)):
+                    assert [(r["jobName"], r["memoryObservationStatus"]) for r in result["queue"][key]] == expected
+            else:
+                assert result["unchanged"]
+            previous = result["revision"]
+        assert original["queueItems"][1]["memoryObservationStatus"] == "stale"
+        assert original["candidates"][0]["memoryObservationStatus"] == "observed"

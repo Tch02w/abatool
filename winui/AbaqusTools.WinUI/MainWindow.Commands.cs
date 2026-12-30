@@ -34,9 +34,9 @@ public sealed partial class MainWindow
         var revision = commands.QueueRevision;
         try
         {
-            var snapshot = await _controlPlane.GetLocalQueueRuntimeAsync(deferIfBusy: true, logFor: "");
-            if (!snapshot.RefreshPending && !_windowClosed && commands.QueueObservationIsCurrent(revision))
-                commands.ApplyQueue(snapshot);
+            var snapshot = await _controlPlane.GetLocalQueueCommandStateAsync();
+            if (snapshot is not null && !_windowClosed && commands.QueueObservationIsCurrent(revision))
+                commands.ApplyQueueCommands(snapshot);
         }
         catch (Exception)
         {
@@ -54,8 +54,9 @@ public sealed partial class MainWindow
         try
         {
             // Observe published state only; this poll never sends an SSH resource command.
-            var snapshot = await _controlPlane.GetRemoteServersAsync();
+            var snapshot = await _controlPlane.GetRemoteServersAsync(previous: commands.RemoteObservation);
             if (_windowClosed || !commands.RemoteObservationIsCurrent(revision)) return;
+            if (ReferenceEquals(snapshot, commands.RemoteObservation)) return;
             if (App.Current.Session.GetRestoredPage("compute-resources") is ComputeResourcesPage page)
                 page.ApplyRemoteSnapshot(snapshot);
             else ApplyRemoteServerSnapshot(snapshot);

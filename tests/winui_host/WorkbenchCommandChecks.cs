@@ -182,6 +182,39 @@ internal static class WorkbenchCommandChecks
         state.Changed -= Changed;
     }
 
+    public static async Task RunPollApiAsync(ControlPlaneHost host, bool legacy)
+    {
+        var state = new WorkbenchCommandState();
+        var overview = await host.GetLocalQueueRuntimeAsync(logFor: "sample");
+        var before = state.QueueRevision;
+        var observed = await host.GetLocalQueueCommandStateAsync() ?? throw new Exception("Missing command state");
+        state.ApplyQueueCommands(observed);
+        if (state.QueueObservationIsCurrent(before) || !state.CanStartQueue || !state.CanTerminateEntireQueue)
+            throw new Exception("Pending queue not reflected");
+        var next = await host.GetLocalQueueRuntimeAsync(logFor: "sample", previousOverview: overview);
+        if (ReferenceEquals(overview, next) == legacy || next.Queue.QueueCount != 1)
+            throw new Exception("Incorrect overview reuse");
+        state.ApplyRemote(await host.GetRemoteServersAsync());
+        var remote = await host.GetRemoteServersAsync(previous: state.RemoteObservation);
+        if (ReferenceEquals(state.RemoteObservation, remote) == legacy) throw new Exception("Incorrect resource reuse");
+        state.InvalidateRemote();
+        if (state.RemoteObservation is not null || state.RemoteKnown) throw new Exception("Stale resource baseline");
+        if (ReferenceEquals(remote, await host.GetRemoteServersAsync(previous: state.RemoteObservation)))
+            throw new Exception("Invalid baseline survived");
+        if (new LocalQueueCommandResponse { SchemaVersion = 1, RefreshPending = true }.Read() is not null)
+            throw new Exception("Busy read treated as authoritative");
+        foreach (var response in new LocalQueueCommandResponse[]
+        {
+            new() { SchemaVersion = 1 },
+            new() { SchemaVersion = 2, RefreshPending = true },
+            new() { SchemaVersion = 1, Active = false, ActiveItemIds = [" "], HasPendingTerminationTargets = true },
+        })
+        {
+            try { response.Read(); throw new Exception("Accepted malformed menu state"); }
+            catch (ControlPlaneException) { }
+        }
+    }
+
     public static async Task RunApiAsync(ControlPlaneHost host)
     {
         var state = new WorkbenchCommandState();

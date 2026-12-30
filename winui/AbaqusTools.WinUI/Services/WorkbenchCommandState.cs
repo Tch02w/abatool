@@ -14,6 +14,7 @@ public sealed class WorkbenchCommandState
     public bool LocalRefreshBusy { get; private set; }
     public bool Locked { get; private set; }
     public bool RemoteKnown { get; private set; }
+    internal RemoteServersSnapshot? RemoteObservation { get; private set; }
     public RemoteServerConnection Connection { get; private set; } = new();
     public RemoteServerProfile? ConnectedProfile { get; private set; }
     private HashSet<string> _activeIds = [];
@@ -35,10 +36,12 @@ public sealed class WorkbenchCommandState
 
     public bool QueueObservationIsCurrent(long revision) => revision == QueueRevision && !QueueBusy;
     public bool RemoteObservationIsCurrent(long revision) => revision == RemoteRevision && !ResourceBusy && !RemoteRefreshBusy;
-    public void ApplyQueue(LocalQueueRuntimeSnapshot value)
+    public void ApplyQueue(LocalQueueRuntimeSnapshot value) => ApplyQueueCommands(LocalQueueCommandState.FromRuntime(value));
+
+    internal void ApplyQueueCommands(LocalQueueCommandState value)
     {
         var activeIds = value.ActiveItemIds.ToHashSet(StringComparer.Ordinal);
-        var hasPending = value.Queue.QueueItems.Any(item => !item.IsExternal && item.Status is "待运行" or "等待前置");
+        var hasPending = value.HasPendingTerminationTargets;
         var changed = !QueueKnown || QueueActive != value.Active || !_activeIds.SetEquals(activeIds)
             || hasPending != _hasPendingTerminationTargets;
         _hasPendingTerminationTargets = hasPending;
@@ -49,6 +52,7 @@ public sealed class WorkbenchCommandState
     }
     public void ApplyRemote(RemoteServersSnapshot value)
     {
+        RemoteObservation = value;
         RemoteKnown = true; Connection = value.Connection;
         ConnectedProfile = value.Profiles.FirstOrDefault(profile => profile.ProfileName == Connection.ProfileName);
         RemoteRevision++; Changed?.Invoke();
@@ -59,7 +63,7 @@ public sealed class WorkbenchCommandState
         QueueKnown = false; QueueRevision++;
         if (changed) Changed?.Invoke();
     }
-    public void InvalidateRemote() { RemoteKnown = false; RemoteRevision++; Changed?.Invoke(); }
+    public void InvalidateRemote() { RemoteObservation = null; RemoteKnown = false; RemoteRevision++; Changed?.Invoke(); }
     public void SetQueueBusy(bool value)
     {
         if (QueueBusy == value) return;

@@ -66,7 +66,7 @@ from modules.submitter.restart_topology import (
 
 from .contracts import SCHEMA_VERSION, ApiProblem
 from .job_drafts import LocalJobDraftPreviewRequest
-from .job_queues import edit_revision, project_job_queues
+from .job_queues import edit_revision, project_job_queues, refresh_memory_samples
 
 LOGGER = logging.getLogger(__name__)
 ExternalJobScanner = Callable[[str, list[dict]], tuple[list[dict], list[int]]]
@@ -236,6 +236,7 @@ class JobQueueService:
         self._active_write: JoblistSnapshot | None = None
         self._poll_revision: str | None = None
         self._poll_projection: dict[str, Any] | None = None
+        self._poll_samples: dict[str, list[tuple[int, float]]] = {}
         self._external_scan_lock = threading.Lock()
         self._external_manual_scan_active = False
         self._external_job_scanner = external_job_scanner
@@ -269,13 +270,16 @@ class JobQueueService:
             except OSError as exc:
                 raise self._read_error(str(exc)) from exc
             if current is not None:
+                samples = {
+                    key: [(i, item.memory_observed_at) for i, item in enumerate(rows)
+                          if item.memory_observation_status.strip() == "observed"]
+                    for key, rows in (("candidates", current.candidates), ("queueItems", current.queue_items))
+                }
                 self._poll_projection = project_job_queues(current.candidates, current.queue_items)
-                # Observed RSS becomes stale even without another queue-file write.
-                volatile = any(
-                    item.memory_observation_status.strip() == "observed"
-                    for rows in (current.candidates, current.queue_items) for item in rows
-                )
-                self._poll_revision = None if volatile else current.revision
+                self._poll_samples = samples
+                self._poll_revision = current.revision
+            elif self._poll_projection is not None:
+                self._poll_projection = refresh_memory_samples(self._poll_projection, self._poll_samples)
             assert self._poll_projection is not None
             return dict(self._poll_projection, externalScanActive=self._external_scan_lock.locked(),
                         externalManualScanActive=self._external_manual_scan_active)

@@ -2,13 +2,13 @@
 
 ## 等待组编辑状态准确续接点
 
-2026-12-30，针对 [254e2b2 排序时组已启动](#254e2b2-输出自选准确续接点)，将目标计划的身份、版本、运行状态及设置检查提取到 `OdbPendingGroupEdit`。提交前和版本冲突后继续复核，队列更新事件也能向窗口提供原因。未新增后台锁或推迟调度。[编辑期间的调度变化](../../03-features/POSTPROCESSING.md#编辑期间的调度变化)说明行为边界。下一步在打包版观察窗口跨过目标组启动时刻。
+2026-12-30，针对 [254e2b2 排序时组已启动](#254e2b2-输出自选准确续接点)，将目标计划的身份、版本、运行状态及设置检查提取到 `OdbPendingGroupEdit`。提交前和版本冲突后继续复核，队列更新事件也能向窗口提供原因。未新增后台锁或推迟调度。[编辑期间的调度变化](../../03-features/POSTPROCESSING.md#编辑期间的调度变化)说明行为边界。[888fe59 的七组验收](../../06-testing/VALIDATION.md#888fe59-等待组启动时的三个编辑窗口)通过。三个窗口均在目标组启动后显示提示、禁用提交。已核对提前保存的成员顺序、未提交的修改未进入请求、14 个目录的工作簿和全部图像。对应[开发机安装升级](../../05-development/INSTALLATION.md#开发机候选包-888fe59)九步通过。四个过程脚本已按摘要移入 `GPTWork/Temp/pending-editor-1230-tools`。窗口、后台与测试安装均已退出。后续可核对重启动链读取曾经存在而后丢失的队列文件时是否与 N02、N04 一致。
 
 ## 254e2b2 输出自选准确续接点
 
 2026-12-30，N07、F030 的[两模型三批复验](../../06-testing/VALIDATION.md#254e2b2-按变量输出实测)核对 17 个目录。原生窗口选择数据、静图、GIF 后，实际输出与预期一致。首轮 `members.py` 在 `queued reversed` 等待超时，先检查 `finished.json` 和进程后确认队列已结束。第二轮 `pair.py` 将两批串行执行，避免等待组被启动影响输出切换。首版 `verify_outputs.py` 假定纯数据目录也有绘图元数据，改成查成员清单、输出配置、公共表格及无图像条件后通过。原生窗口和所属后台均已退出。13 个过程脚本按摘要归档至 `GPTWork/Temp/resource-count-1230-tools`。
 
-`tests/winui_postprocess/OdbPostprocess.Tests.csproj` 在同一 G 盘临时根下 Release 构建零警告、零错误，运行通过。`QueuedGroupSessionChecks.cs` 已验证目标组运行中时拒绝发送、无关组前进后可更新版本以及不重复未知结果的请求。见 `postbuild.log`、`post-host.log`。下次直接在保存当时检查提醒，当前 `failure-tree.txt` 仅记录队列完成后的窗口，未核实先前的瞬时提示。保留既有[等待组编辑成功记录](../../06-testing/VALIDATION.md#应力静图与位移动画)，本次不将首次脚本超时计为排序成功。
+`tests/winui_postprocess/OdbPostprocess.Tests.csproj` 在同一 G 盘临时根下 Release 构建零警告、零错误，运行通过。`QueuedGroupSessionChecks.cs` 已验证目标组运行中时拒绝发送、无关组前进后可更新版本以及不重复未知结果的请求。见 `postbuild.log`、`post-host.log`。旧版 `failure-tree.txt` 仅记录队列完成后的窗口，未核实当时的瞬时提示。新版改为在编辑窗口内持续显示原因，已完成上节验证。保留既有[等待组编辑成功记录](../../06-testing/VALIDATION.md#应力静图与位移动画)，本次不将首次脚本超时计为排序成功。
 
 ## 本机资源与队列完整性
 

@@ -1,8 +1,8 @@
 # 当前状态与接续点
 
-2026-12-30，[等待组编辑状态](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑状态准确续接点)已实现并通过源码回归，[打包窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#等待组编辑时的状态变化)待验。
+2026-12-30，[等待组编辑状态](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑状态准确续接点)已通过[独立包七组验收](../06-testing/VALIDATION.md#888fe59-等待组启动时的三个编辑窗口)和[开发机升级卸载](../05-development/INSTALLATION.md#开发机候选包-888fe59)。尚未完成独立 Windows、混合 DPI 和真实长时运行的全部验证。
 
-2026-12-30，N07 [按变量输出](../06-testing/VALIDATION.md#254e2b2-按变量输出实测)已在 254e2b2 独立包核对三批。下一步检查[保存编辑时等待组已启动](ACTIVE_TASKS/TASK-002-migration.md#254e2b2-输出自选准确续接点)的界面反馈。
+2026-12-30，N07 [按变量输出](../06-testing/VALIDATION.md#254e2b2-按变量输出实测)已在 254e2b2 独立包核对三批。当时的[等待组保存时序问题](ACTIVE_TASKS/TASK-002-migration.md#254e2b2-输出自选准确续接点)已在 888fe59 补验。
 
 2026-12-30，[本机资源与队列完整性](ACTIVE_TASKS/TASK-002-migration.md#本机资源与队列完整性)已通过 394 项回归、[独立包原生窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列统计准确续接点)和[开发机隔离安装](../05-development/INSTALLATION.md#开发机候选包-254e2b2)验证。
 

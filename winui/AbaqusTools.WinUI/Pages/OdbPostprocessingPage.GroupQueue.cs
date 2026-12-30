@@ -372,6 +372,7 @@ public sealed partial class OdbPostprocessingPage
         var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
         var progress = waiting == 0 && warnings > 0 ? $"荷载分担缺项 {warnings} 组" : $"等待 {waiting} 组";
         var status = queue.Status == "cancelling" ? "正在停止队列"
+            : queue.IsTransitioning ? (waiting > 0 ? "正在准备下一组" : "正在汇总结果")
             : queue.IsCancelling ? "正在取消当前组" : QueueStatus(queue.Status);
         GroupQueueSummary.Text = $"{status} · {progress} · 已发布 {queue.Result.OutputCount} 个结果目录";
         if (finished) ShowGroupQueueOutcome(queue);
@@ -384,7 +385,7 @@ public sealed partial class OdbPostprocessingPage
             }
             else if (current is null || !queue.IsActive)
             {
-                PostprocessPhaseText.Text = QueueStatus(queue.Status);
+                PostprocessPhaseText.Text = status;
                 PostprocessProgress.Value = queue.Status == "succeeded" ? 100 : 0;
                 PostprocessPercentText.Text = queue.Status == "succeeded" ? "100%" : "";
             }

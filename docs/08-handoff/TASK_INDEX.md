@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 队列取消反馈与交叉色标](ACTIVE_TASKS/TASK-002-migration.md#队列取消反馈与交叉色标)完成七批图像比对，待原生复测。
+2026-12-30 [TASK-002 队列取消反馈与交叉色标](ACTIVE_TASKS/TASK-002-migration.md#队列取消反馈与交叉色标)完成七批图像比对，待合并写入终态后的复测。
 
 2026-12-30 [TASK-002 后处理停止与文件释放](ACTIVE_TASKS/TASK-002-migration.md#后处理停止与文件释放)完成[双模型取消与重试](../06-testing/VALIDATION.md#后处理取消与重跑)及[动画中断、结果树复验](../06-testing/VALIDATION.md#动画中断与结果树)，[d2e7752 原生复测](../06-testing/VALIDATION.md#d2e7752-原生取消与重跑)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-d2e7752)通过。
 

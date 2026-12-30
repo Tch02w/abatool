@@ -757,7 +757,13 @@ class PostprocessGroupQueueManager:
                 group = next(g for g in record["snapshot"]["groups"] if g["groupId"] == gid)
                 self._observations[child_id] = summary
                 group.update(status=state, message=message, result=published, sharingWarnings=warnings)
-                record["snapshot"]["currentGroupId"] = ""
+                # Publish the last group and its queue outcome in one durable revision.
+                # Otherwise a poll can see an empty running queue until the next save.
+                item = record["snapshot"]
+                if any(g["status"] == "queued" for g in item["groups"]):
+                    item.update(currentGroupId="", phase="正在准备下一组")
+                else:
+                    _finish(item)
                 self._save(record)
                 return
 

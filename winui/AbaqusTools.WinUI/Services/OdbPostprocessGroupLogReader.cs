@@ -8,7 +8,7 @@ internal sealed class GroupQueuePollSchedule
 
     internal TimeSpan Interval(OdbPostprocessGroupQueueSnapshot queue, long nowMilliseconds)
     {
-        if (!queue.IsCancelling)
+        if (!queue.IsCancelling && !queue.IsTransitioning)
         {
             _target = null;
             return TimeSpan.FromSeconds(1);
@@ -47,7 +47,7 @@ internal sealed class OdbPostprocessGroupLogReader
         Func<OdbPostprocessGroupQueueSnapshot?> confirmedQueue,
         Action<OdbPostprocessGroupQueueItem, OdbPostprocessOperationSnapshot?> show)
     {
-        if (queue.IsCancelling) return;
+        if (queue.IsCancelling || queue.IsTransitioning) return;
         var group = TargetGroup(queue);
         if (group?.ChildOperationId is not { Length: > 0 } childId) return;
         var target = new Target(queue.OperationId, queue.Version, group.GroupId, childId);

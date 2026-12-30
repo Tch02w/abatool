@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-[按变量交叉复用色标](../06-testing/VALIDATION.md#按变量交叉复用色标)已完成七批实测。[队列取消反馈](ACTIVE_TASKS/TASK-002-migration.md#取消反馈准确续接点)待新版原生复测。
+[按变量交叉复用色标](../06-testing/VALIDATION.md#按变量交叉复用色标)已完成七批实测。[原生计时](../06-testing/VALIDATION.md#取消后的窗口恢复计时)发现中间版本出现短暂的运行状态回退，[一次写入终态](ACTIVE_TASKS/TASK-002-migration.md#取消反馈准确续接点)待复验。
 
 ## 后处理停止与文件释放
 

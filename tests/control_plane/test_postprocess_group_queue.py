@@ -386,6 +386,13 @@ def test_cancel_arriving_during_child_read_does_not_sleep_through_notification(s
     with manager(source, runner) as queues:
         get_child, cancel_child = queues._children.get, queues._children.cancel
         wait = queues._condition.wait
+        save = queues._journal.save
+        revisions = []
+
+        def track_commit(record):
+            item = record["snapshot"]
+            revisions.append((item["status"], item["groups"][0]["status"]))
+            save(record)
 
         def delayed_read(child_id):
             state = get_child(child_id)
@@ -406,6 +413,7 @@ def test_cancel_arriving_during_child_read_does_not_sleep_through_notification(s
         monkeypatch.setattr(queues._children, "get", delayed_read)
         monkeypatch.setattr(queues._children, "cancel", cancel)
         monkeypatch.setattr(queues._condition, "wait", observe_wait)
+        monkeypatch.setattr(queues._journal, "save", track_commit)
         oid = queues.create(run(source, "A"))["operationId"]
         try:
             assert reading.wait(5)
@@ -415,6 +423,7 @@ def test_cancel_arriving_during_child_read_does_not_sleep_through_notification(s
             resume.set()
         assert until(queues, oid)["status"] == "cancelled"
         assert cancelled.is_set() and not sleeps
+        assert [state for state, group in revisions if group == "cancelled"] == ["cancelled"]
 
 
 def test_cancel_current_waits_for_cleanup_and_failure_continues(source, monkeypatch):

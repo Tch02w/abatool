@@ -70,6 +70,7 @@ public sealed class OdbPostprocessGroupQueueSnapshot
     [JsonIgnore] public bool CanResume => Status == "suspended";
     [JsonIgnore] internal bool IsCancelling => Status == "cancelling" || (IsActive
         && Groups.Any(group => group.GroupId == CurrentGroupId && group.Status == "cancelling"));
+    [JsonIgnore] internal bool IsTransitioning => Status == "running" && CurrentGroupId.Length == 0;
 
     internal void Validate(string? expectedId = null)
     {

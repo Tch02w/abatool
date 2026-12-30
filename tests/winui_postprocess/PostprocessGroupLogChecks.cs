@@ -35,6 +35,7 @@ internal static class PostprocessGroupLogChecks
             || schedule.Interval(Queue(3, "A", groupStatus: "cancelling"), 2099) != fast
             || schedule.Interval(Queue(4, "A", "cancelling"), 2100) != normal
             || schedule.Interval(Queue(5, "B", "cancelling"), 2200) != fast
+            || schedule.Interval(Queue(6, ""), 2210) != fast
             || schedule.Interval(Queue(6, "C"), 2250) != normal
             || Queue(7, "A", "suspended", "cancelling").IsCancelling)
             throw new InvalidOperationException("Cancel polling window was not bounded per active group.");

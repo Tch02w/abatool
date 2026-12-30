@@ -103,7 +103,15 @@ public sealed class QueueTerminationReceipt
     public required int UntouchedCount { get; init; }
 }
 
-public sealed class LocalQueueRuntimeSnapshot
+// A validator belongs to exactly one successful, scoped read. Commands,
+// busy replies and the queue's afterRevision route do not carry one.
+public abstract class JobOverviewResponse
+{
+    internal System.Net.Http.Headers.EntityTagHeaderValue? OverviewTag { get; set; }
+    internal string? OverviewLogFor { get; set; }
+}
+
+public sealed class LocalQueueRuntimeSnapshot : JobOverviewResponse
 {
     [JsonPropertyName("revision")]
     public string Revision { get; init; } = "";

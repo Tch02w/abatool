@@ -859,7 +859,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         bool activeOnly = false,
         CancellationToken cancellationToken = default,
         bool deferIfBusy = false,
-        string? logFor = null)
+        string? logFor = null,
+        RemoteJobListResponse? previousOverview = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -874,7 +875,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "远端作业列表",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy, logFor: logFor);
+            preferNoWait: deferIfBusy, logFor: logFor, previousOverview: previousOverview);
         if (response.SchemaVersion != 1 || (response.RefreshPending && !deferIfBusy))
         {
             throw new ControlPlaneException("控制面返回了无效的远端作业列表。");
@@ -1651,8 +1652,9 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     }
 
     public Task<LocalQueueRuntimeSnapshot> GetLocalQueueRuntimeAsync(
-        CancellationToken cancellationToken = default, bool deferIfBusy = false, string? logFor = null) =>
-        ReadLocalQueueAsync(null, [], [], cancellationToken, deferIfBusy, logFor);
+        CancellationToken cancellationToken = default, bool deferIfBusy = false, string? logFor = null,
+        LocalQueueRuntimeSnapshot? previousOverview = null) =>
+        ReadLocalQueueAsync(null, [], [], cancellationToken, deferIfBusy, logFor, previousOverview);
 
     internal async Task<LocalQueueRuntimeSnapshot> GetLocalQueueUpdateAsync(string revision,
         IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal)
@@ -1670,7 +1672,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
     private async Task<LocalQueueRuntimeSnapshot> ReadLocalQueueAsync(string? revision,
         IReadOnlyList<JobQueueItem> candidates, IReadOnlyList<JobQueueItem> formal,
-        CancellationToken cancellationToken, bool deferIfBusy, string? logFor = null)
+        CancellationToken cancellationToken, bool deferIfBusy, string? logFor = null,
+        LocalQueueRuntimeSnapshot? previousOverview = null)
     {
         using var effectiveSource = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
@@ -1684,7 +1687,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             requestBody: null,
             "本机队列运行状态",
             effectiveSource.Token,
-            preferNoWait: deferIfBusy, logFor: logFor);
+            preferNoWait: deferIfBusy, logFor: logFor, previousOverview: previousOverview);
         if (deferIfBusy && response.SchemaVersion == 1 && response.RefreshPending)
             return response;
         if (revision is not null)
@@ -2251,7 +2254,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         string responseLabel,
         CancellationToken cancellationToken,
         bool preferNoWait = false,
-        string? logFor = null)
+        string? logFor = null,
+        JobOverviewResponse? previousOverview = null)
     {
         if (requestBody is LocalJobDraftPreviewRequest or RemoteJobRequest
             || requestBody is JobQueueCommandRequest command && (command.Draft is not null
@@ -2272,6 +2276,10 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         // Optional read preference. Older backends ignore it and return full snapshots.
         if (logFor is not null)
             request.Headers.Add("X-Abaqus-Log-For", logFor.Length == 0 ? "none" : "id=" + Uri.EscapeDataString(logFor));
+        var tag = logFor is not null && previousOverview?.OverviewLogFor == logFor
+            ? previousOverview.OverviewTag : null;
+        if (tag is not null)
+            request.Headers.IfNoneMatch.Add(tag);
         if (requestBody is not null)
         {
             request.Content = new ByteArrayContent(
@@ -2305,6 +2313,12 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
         using (response)
         {
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                if (tag is not null && tag.Equals(response.Headers.ETag) && previousOverview is T known)
+                    return known;
+                throw new ControlPlaneException($"控制面返回的{responseLabel}版本不匹配。");
+            }
             var payload = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -2313,10 +2327,14 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
             try
             {
-                return JsonSerializer.Deserialize<T>(
-                        payload,
-                        JsonOptions)
+                var result = JsonSerializer.Deserialize<T>(payload, JsonOptions)
                     ?? throw new ControlPlaneException($"控制面返回了空的{responseLabel}。");
+                if (logFor is not null && result is JobOverviewResponse overview)
+                {
+                    overview.OverviewTag = response.Headers.ETag;
+                    overview.OverviewLogFor = logFor;
+                }
+                return result;
             }
             catch (JsonException exception)
             {

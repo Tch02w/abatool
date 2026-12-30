@@ -202,8 +202,17 @@ try
                     || remote.Operations.Count != 2 || remote.Operations.Any(x => !x.LogsOmitted || x.Logs.Count != 0))
                     throw new Exception("Overview local selection leaked unrelated logs or lost the selected text.");
                 var chosen = remote.Operations.Single(x => x.Request.JobName == "remote1");
-                var next = await host.ListRemoteJobsAsync(logFor: chosen.OperationId);
-                var summary = await host.GetLocalQueueRuntimeAsync(logFor: "");
+                for (int i = 0; i < 6; ++i)
+                {
+                    var sameLocal = await host.GetLocalQueueRuntimeAsync(logFor: args[2], previousOverview: local);
+                    var sameRemote = await host.ListRemoteJobsAsync(logFor: "", previousOverview: remote);
+                    if (!ReferenceEquals(local, sameLocal) || !ReferenceEquals(remote, sameRemote))
+                        throw new Exception("Repeated overview poll did not reuse both unchanged snapshots.");
+                }
+                var next = await host.ListRemoteJobsAsync(logFor: chosen.OperationId, previousOverview: remote);
+                var summary = await host.GetLocalQueueRuntimeAsync(logFor: "", previousOverview: local);
+                if (ReferenceEquals(next, remote) || ReferenceEquals(summary, local))
+                    throw new Exception("Changed log scope incorrectly reused a snapshot.");
                 if (next.Operations.Single(x => !x.LogsOmitted).Logs.Single() != "remote-1"
                     || summary.Operations.Any(x => !x.LogsOmitted || x.Logs.Count != 0))
                     throw new Exception("Overview remote selection failed.");

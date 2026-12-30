@@ -126,10 +126,10 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         object args)
     {
         if (App.Current.Session.IsClosing) return;
-        await RefreshAsync(deferIfBusy: true);
+        await RefreshAsync(deferIfBusy: true, poll: true);
     }
 
-    private async Task RefreshAsync(bool deferIfBusy = false)
+    private async Task RefreshAsync(bool deferIfBusy = false, bool poll = false)
     {
         if (_loading)
         {
@@ -142,9 +142,11 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         try
         {
             var localTask = App.Current.ControlPlane.GetLocalQueueRuntimeAsync(
-                deferIfBusy: deferIfBusy, logFor: _currentEntry?.LocalItem?.ItemId ?? "");
+                deferIfBusy: deferIfBusy, logFor: _currentEntry?.LocalItem?.ItemId ?? "",
+                previousOverview: poll ? _runtime : null);
             var remoteTask = App.Current.ControlPlane.ListRemoteJobsAsync(
-                deferIfBusy: deferIfBusy, logFor: _currentEntry?.RemoteOperation?.OperationId ?? "");
+                deferIfBusy: deferIfBusy, logFor: _currentEntry?.RemoteOperation?.OperationId ?? "",
+                previousOverview: poll ? _remoteJobs : null);
             await Task.WhenAll(localTask, remoteTask);
             if (!IsLoaded || request != _snapshotRequest)
             {
@@ -154,27 +156,37 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             // Read selection after the await: the user may switch jobs while polling.
             var local = await localTask;
             var remote = await remoteTask;
+            // Reuse only two validated 304 replies. A command or selection change while
+            // waiting still needs reconciliation, even if the server data is identical.
+            bool unchanged = ReferenceEquals(local, _runtime) && ReferenceEquals(remote, _remoteJobs)
+                && _requestedLogKey == _currentEntry?.Key && ReferenceEquals(_currentEntry, EntryForChoice());
             if (!local.RefreshPending) _runtime = local;
             if (!remote.RefreshPending) _remoteJobs = remote;
             var snapshot = _runtime?.Queue;
             var remoteOperations = _remoteJobs?.Operations ?? [];
-            _latestEntries = (snapshot?.QueueItems ?? [])
-                .Select(JobOverviewEntry.FromLocal)
-                .Concat(remoteOperations.Select(JobOverviewEntry.FromRemote))
-                .ToArray();
-            _jobExplorerAdapter.Update(snapshot, _remoteJobs?.Operations);
-            JobStatsText.Text = snapshot is null
-                ? (_remoteJobs is null ? "正在读取作业…" : $"远端作业 {remoteOperations.Count}")
-                : (_remoteJobs is null ? "本机 " : "") + FormatStats(snapshot, remoteOperations);
-            var selected = RefreshJobChoices();
-            ApplyJob(selected);
+            if (unchanged)
+            {
+                RefreshLiveFields();
+            }
+            else
+            {
+                _latestEntries = (snapshot?.QueueItems ?? [])
+                    .Select(JobOverviewEntry.FromLocal)
+                    .Concat(remoteOperations.Select(JobOverviewEntry.FromRemote))
+                    .ToArray();
+                _jobExplorerAdapter.Update(snapshot, _remoteJobs?.Operations);
+                JobStatsText.Text = snapshot is null
+                    ? (_remoteJobs is null ? "正在读取作业…" : $"远端作业 {remoteOperations.Count}")
+                    : (_remoteJobs is null ? "本机 " : "") + FormatStats(snapshot, remoteOperations);
+                ApplyJob(RefreshJobChoices());
+            }
             var localStatus = local.RefreshPending
                 ? (_runtime is null ? "正在读取本机队列…" : "正在更新本机队列…")
                 : $"本机活动 {local.ActiveItemIds.Count}";
             var remoteStatus = remote.RefreshPending
                 ? (_remoteJobs is null ? "正在读取远端作业…" : "正在更新远端作业…")
                 : $"远端活动 {remoteOperations.Count(item => !item.IsTerminal)}";
-            OverviewMessageText.Text = selected is null && !local.RefreshPending && !remote.RefreshPending
+            OverviewMessageText.Text = _currentEntry is null && !local.RefreshPending && !remote.RefreshPending
                 ? "本机正式队列和远端会话中尚无作业。" : $"{localStatus} · {remoteStatus}";
         }
         catch (ControlPlaneException exception)
@@ -197,6 +209,22 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             if (_logRefreshPending && _requestedLogKey != _currentEntry?.Key)
                 QueueSelectedLogRefresh();
             _logRefreshPending = false;
+        }
+    }
+
+    // File creation, STA writes and wall-clock time are independent of API changes.
+    private void RefreshLiveFields()
+    {
+        if (_currentEntry?.LocalItem is { } item)
+        {
+            if (CurrentRun(item) is { FinishedAt: null } run)
+                ElapsedSummaryText.Text = FormatElapsed(run);
+            SetOutputButtons(item);
+            if (StaIncrementsButton.IsChecked == true) UpdateStaView();
+        }
+        else if (_currentEntry?.RemoteOperation is { IsTerminal: false } remote)
+        {
+            ElapsedSummaryText.Text = FormatElapsed(remote);
         }
     }
 
@@ -395,14 +423,7 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
         if (!string.IsNullOrWhiteSpace(operation.PersistenceWarning))
             ProgressSummaryText.Text += $" · {operation.PersistenceWarning}";
         RuntimeProgressBar.Value = operation.Percent;
-        var elapsed = (operation.IsTerminal ? operation.UpdatedAt : DateTimeOffset.Now)
-            - operation.CreatedAt;
-        if (elapsed < TimeSpan.Zero)
-        {
-            elapsed = TimeSpan.Zero;
-        }
-        ElapsedSummaryText.Text =
-            $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        ElapsedSummaryText.Text = FormatElapsed(operation);
         MemorySummaryText.Text = string.IsNullOrWhiteSpace(operation.Request.Memory)
             ? "服务器默认"
             : operation.Request.Memory;
@@ -866,10 +887,14 @@ public sealed partial class JobOverviewPage : Page, IWorkbenchExplorerPage
             : header + runtime + "\r\n\r\n" + string.Join("\r\n", operation.Logs);
     }
 
-    private static string FormatElapsed(LocalJobRuntimeOperation operation)
+    private static string FormatElapsed(LocalJobRuntimeOperation operation) =>
+        FormatElapsed((operation.FinishedAt ?? DateTimeOffset.Now) - operation.StartedAt);
+
+    private static string FormatElapsed(RemoteJobOperationSnapshot operation) =>
+        FormatElapsed((operation.IsTerminal ? operation.UpdatedAt : DateTimeOffset.Now) - operation.CreatedAt);
+
+    private static string FormatElapsed(TimeSpan elapsed)
     {
-        var end = operation.FinishedAt ?? DateTimeOffset.Now;
-        var elapsed = end - operation.StartedAt;
         if (elapsed < TimeSpan.Zero)
         {
             elapsed = TimeSpan.Zero;

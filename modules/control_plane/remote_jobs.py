@@ -918,7 +918,7 @@ class RemoteJobOperationManager(RemoteJobRecovery, OperationShutdownGuard):
             "logs": list(operation.logs) if include_logs else [],
             **({"logsOmitted": True} if operation.logs and not include_logs else {}),
             "files": dict(operation.files),
-            "error": operation.error,
+            "error": dict(operation.error) if operation.error is not None else None,
             "eventCursor": operation.event_cursor,
             "trackingState": operation.tracking_state,
             "persistenceWarning": operation.persistence_warning or None,

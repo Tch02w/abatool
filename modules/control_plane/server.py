@@ -61,6 +61,7 @@ from .odb_result_batches import OdbResultBatchManager
 from .odb_result_graphs import OdbResultGraphService
 from .odb_upgrade_drafts import preview_odb_upgrade
 from .odb_upgrade_operations import OdbUpgradeOperationManager
+from .overview_changes import OverviewChanges
 from .postprocess_group_queue import PostprocessGroupQueueManager
 from .postprocessing import (
     PostprocessOperationManager,
@@ -115,6 +116,8 @@ class ControlPlaneContext:
     odb_result_batch_manager: OdbResultBatchManager
     shutdown_protocol: ShutdownProtocol = field(default_factory=ShutdownProtocol)
     preview_cache: TablePreviewCache = field(default_factory=TablePreviewCache)
+    local_overview: OverviewChanges = field(default_factory=OverviewChanges)
+    remote_overview: OverviewChanges = field(default_factory=OverviewChanges)
 
     def prepare_odb_shutdown(self, *, reserve: bool = True) -> dict[str, Any]:
         # Retain the v1 route for older clients, but fence every managed worker.
@@ -227,7 +230,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
     def _keep_alive(self, status: int) -> bool:
         # Opt in per request. Never interpret an unread body as another request.
         return (
-            self.command == "GET" and status == HTTPStatus.OK
+            self.command == "GET" and status in (HTTPStatus.OK, HTTPStatus.NOT_MODIFIED)
             and self.request_version == "HTTP/1.1" and not self.close_connection
             and [v.casefold() for v in self.headers.get_all("Connection", [])] == ["keep-alive"]
             and self.headers.get_all("Content-Length", []) in ([], ["0"])
@@ -340,11 +343,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                     after = values[0]
                 manager = self.context.local_queue_runtime
                 snapshot = manager.snapshot(wait=wait, after_revision=after, log_for=log_for)
-                self._send_json(
-                    HTTPStatus.OK,
-                    snapshot if snapshot is not None else {"schemaVersion": SCHEMA_VERSION, "refreshPending": True},
-                    trace_id,
-                )
+                self._send_overview(snapshot, self.context.local_overview, log_for, trace_id)
                 return
             if target.path == "/api/v1/remote-servers" and not target.query:
                 self._send_json(
@@ -378,18 +377,16 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             if target.path == "/api/v1/remote-jobs":
                 active_only = self._parse_active_only(target.query, "远端作业列表")
                 wait = self.headers.get("Prefer", "").strip().lower() != "wait=0"
+                log_for = self._log_scope()
                 operations = self.context.remote_job_manager.list_snapshots(
-                    active_only=active_only, wait=wait, log_for=self._log_scope()
+                    active_only=active_only, wait=wait, log_for=log_for
                 )
-                if operations is None:
-                    result = {"schemaVersion": SCHEMA_VERSION, "refreshPending": True}
-                else:
-                    result = {
-                        "schemaVersion": SCHEMA_VERSION,
-                        "operations": operations,
-                        "eventCursor": self.context.event_store.cursor,
-                    }
-                self._send_json(HTTPStatus.OK, result, trace_id)
+                result = None if operations is None else {
+                    "schemaVersion": SCHEMA_VERSION,
+                    "operations": operations,
+                    "eventCursor": self.context.event_store.cursor,
+                }
+                self._send_overview(result, self.context.remote_overview, log_for, trace_id, active_only)
                 return
             remote_job_id = self._remote_job_id_from_get_path(target.path)
             if remote_job_id is not None and not target.query:
@@ -1106,6 +1103,22 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             trace_id,
         )
 
+    def _send_overview(
+        self, payload: dict[str, Any] | None, changes: OverviewChanges, log_for: str | None,
+        trace_id: str, active_only: bool = False,
+    ) -> None:
+        if payload is None:
+            self._send_json(HTTPStatus.OK, {"schemaVersion": SCHEMA_VERSION, "refreshPending": True}, trace_id)
+        elif log_for is None:
+            self._send_json(HTTPStatus.OK, payload, trace_id)
+        else:
+            tag = changes.tag(payload, log_for, active_only)
+            headers = {"ETag": tag, "Vary": "X-Abaqus-Log-For", "Cache-Control": "private, no-store"}
+            if self.headers.get_all("If-None-Match") == [tag]:
+                self._send_bytes(HTTPStatus.NOT_MODIFIED, b"", JSON_CONTENT_TYPE, trace_id, extra_headers=headers)
+            else:
+                self._send_json(HTTPStatus.OK, payload, trace_id, extra_headers=headers)
+
     def _log_scope(self) -> str | None:
         """Missing header preserves full history for older clients. Empty means metadata only."""
         values = self.headers.get_all("X-Abaqus-Log-For", [])
@@ -1427,8 +1440,9 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.send_response(int(status))
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if status != HTTPStatus.NOT_MODIFIED:
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Trace-Id", trace_id)
         self.send_header("X-Content-Type-Options", "nosniff")
         keep_alive = self._keep_alive(int(status))

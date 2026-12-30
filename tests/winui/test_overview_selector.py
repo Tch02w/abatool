@@ -16,6 +16,17 @@ def test_overview_poll_does_not_rebind_or_edit_an_open_job_selector():
     assert guard < refresh.index("JobSelector.SelectedItem =")
 
 
+def test_unchanged_overview_still_checks_elapsed_time_and_live_output_files():
+    source = PAGE.read_text(encoding="utf-8")
+    assert "previousOverview: poll ? _runtime : null" in source
+    assert "previousOverview: poll ? _remoteJobs : null" in source
+    assert "ReferenceEquals(local, _runtime) && ReferenceEquals(remote, _remoteJobs)" in source
+    assert "ReferenceEquals(_currentEntry, EntryForChoice())" in source
+    live = source.split("private void RefreshLiveFields()", 1)[1].split("private void ReadSelectedLog", 1)[0]
+    for required in ("SetOutputButtons(item)", "UpdateStaView()", "FormatElapsed(run)", "FormatElapsed(remote)"):
+        assert required in live
+
+
 def test_long_progress_has_a_single_line_and_full_tooltip():
     markup = PAGE.with_suffix("").read_text(encoding="utf-8")
     card = markup.split('x:Name="ProgressSummaryText"', 1)[1].split('/>', 1)[0]

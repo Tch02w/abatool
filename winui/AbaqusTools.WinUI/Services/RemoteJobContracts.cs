@@ -189,7 +189,7 @@ public sealed class RemoteJobError
     public string Message { get; init; } = string.Empty;
 }
 
-public sealed class RemoteJobListResponse
+public sealed class RemoteJobListResponse : JobOverviewResponse
 {
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; }

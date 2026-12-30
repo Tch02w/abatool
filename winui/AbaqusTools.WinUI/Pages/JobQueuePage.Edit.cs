@@ -168,23 +168,13 @@ public sealed partial class JobQueuePage
         var content = new Grid { RowSpacing = 6 };
         content.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         content.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        var viewport = Controls.ServerDialogLayout.Content(panel);
+        var viewport = Controls.ServerDialogLayout.Content(panel, keepCollapsedViewport);
         content.Children.Add(viewport);
         Grid.SetRow(error, 1);
         content.Children.Add(error);
         var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = content,
             PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
         Controls.ServerDialogLayout.KeepExistingWidth(dialog);
-        if (keepCollapsedViewport)
-        {
-            // ContentDialog centers itself when its desired size changes. Let the first
-            // (collapsed) layout choose the cap, then scroll any expanded content inside it.
-            dialog.Opened += (_, _) =>
-            {
-                if (viewport.ActualHeight > 0)
-                    viewport.MaxHeight = Math.Min(viewport.MaxHeight, viewport.ActualHeight);
-            };
-        }
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             var deferral = args.GetDeferral();

@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 dfa6d22
+
+2026-12-30，[目录包 dfa6d22](RELEASE.md#开发机候选包-dfa6d22)的未签名安装候选位于 `GPTWork/installer-win-x64-b638f2761df5/AbaqusTools-0.1.0-win-x64-setup.exe`，共 127,560,571 字节。SHA-256 为 `be10f5afda02ce3fffd59e6f1947c7ca4c795fe6462eb4ded7500c54c16c522d`，正式标识未安装。
+
+隔离测试标识从 567d466 的 `1bad6d390834` 升级到 `ef17054e2c19`。64 项宿主检查和 9 项安装生命周期检查通过。运行中拒绝升级和卸载，关闭后升级通过。核对随包运行库和 27 个 Python 扩展、八页启动及正常退出，升级前 2 份和卸载前 15 份用户数据摘要均保留，未强制退出，无进程及注册残留。见 `GPTWork/installer-lifecycle-9a5e0d8274ce/verification.json`。本机具备开发环境。
+
 ## 开发机候选包 567d466
 
 2026-12-30，[目录包 567d466](RELEASE.md#开发机候选包-567d466)的未签名安装候选为 `GPTWork/installer-win-x64-8a2de046f2bf/AbaqusTools-0.1.0-win-x64-setup.exe`，共 127,554,005 字节。SHA-256 为 `03d0b73c650612cc4126bd7ae9a690f677f178b91cbba8056dca40b72b4f31ad`。正式标识仅构建，未安装。

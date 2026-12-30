@@ -48,13 +48,13 @@ public static class ServerDialogLayout
         return row;
     }
 
-    public static ScrollViewer Content(StackPanel panel)
+    public static ScrollViewer Content(StackPanel panel, bool keepCollapsedViewport = false)
     {
         // The stock 548 DIP dialog has about 500 DIP inside its padding. An
         // explicit 560 DIP child overflows that viewport and clips every field.
         panel.Width = double.NaN;
         panel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        return new ScrollViewer
+        var viewport = new ScrollViewer
         {
             Content = panel,
             MaxHeight = 620,
@@ -64,6 +64,18 @@ public static class ServerDialogLayout
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        // ContentDialog.Opened can run before the first layout. Cap only the
+        // scrolling region once we know its real height, allowing smaller hosts.
+        if (keepCollapsedViewport) viewport.SizeChanged += LimitToInitialHeight;
+        return viewport;
+    }
+
+    private static void LimitToInitialHeight(object sender, SizeChangedEventArgs args)
+    {
+        if (args.NewSize.Height <= 0) return;
+        var viewport = (ScrollViewer)sender;
+        viewport.SizeChanged -= LimitToInitialHeight;
+        viewport.MaxHeight = Math.Min(viewport.MaxHeight, args.NewSize.Height);
     }
 
     public static void KeepExistingWidth(ContentDialog dialog)

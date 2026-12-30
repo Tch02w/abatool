@@ -45,13 +45,15 @@ public sealed class ExecutionOptionsEditor : StackPanel
     {
         if (_unrestoredDraft is not null)
             throw new ControlPlaneException("GPU 与精度草稿未能恢复，请展开设置并选择恢复默认设置后重新填写。");
-        // NumberBox validates on focus loss; do not round a fractional GPU count.
+        // Queue options may still be collapsed. Materialize the numeric editor
+        // before validation so a pending edit cannot fall back to an old value.
         int? count = null;
         if (_overrideGpu.IsChecked is true)
         {
-            if (!double.IsFinite(_gpu.Value) || _gpu.Value != Math.Truncate(_gpu.Value))
-                throw new ControlPlaneException("GPU 数量必须填写整数；0 表示关闭 GPU。");
-            count = checked((int)_gpu.Value);
+            _gpu.ApplyTemplate();
+            if (_gpu.ParseEditingValue(_gpu.EditingText) is not double number || number != Math.Truncate(number))
+                throw new ControlPlaneException("GPU 数量必须是 0 到 1024 之间的整数，0 表示关闭 GPU。");
+            count = checked((int)number);
         }
         var value = new ExecutionOptionsValues { GpuCount = count,
             ExplicitPrecision = Choice(_explicit), OutputPrecision = Choice(_output) };
@@ -68,7 +70,8 @@ public sealed class ExecutionOptionsEditor : StackPanel
     }
 
     public string CaptureDraft(bool includeUncommittedNumbers = false) => _unrestoredDraft ?? JsonSerializer.Serialize(new ExecutionOptionsDraft {
-        OverrideGpu = _overrideGpu.IsChecked is true, GpuText = includeUncommittedNumbers ? _gpu.EditingText : _gpu.Text,
+        OverrideGpu = _overrideGpu.IsChecked is true,
+        GpuText = (includeUncommittedNumbers || _overrideGpu.IsChecked is true) ? _gpu.EditingText : _gpu.Text,
         ExplicitPrecision = Choice(_explicit), OutputPrecision = Choice(_output) });
 
     public void RestoreDraft(string value)
@@ -76,7 +79,9 @@ public sealed class ExecutionOptionsEditor : StackPanel
         try
         {
             var draft = ExecutionOptionsDraft.Parse(value);
-            _overrideGpu.IsChecked = draft.OverrideGpu; _gpu.Text = draft.GpuText;
+            _overrideGpu.IsChecked = draft.OverrideGpu;
+            // Text alone does not initialize Value before the expander is opened.
+            _gpu.RestoreEditingText(draft.GpuText);
             Select(_explicit, draft.ExplicitPrecision); Select(_output, draft.OutputPrecision);
         }
         catch (Exception error) when (error is JsonException or InvalidDataException)

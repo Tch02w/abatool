@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AbaqusTools.WinUI.Controls;
+using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -127,6 +128,8 @@ public sealed partial class TestApp : Application
         await CheckAppearanceAsync(cpu, input, down, up);
         await CheckTextFieldAppearanceAsync();
         await CheckQueueToolbarAppearanceAsync();
+        await CheckExecutionDraftAsync();
+        await CheckCollapsedViewportAsync();
         input.Text = "-";
         Check(cpu.EditingText == "-" && cpu.Value == 1,
             "An unfinished number is available to the recovery checkpoint before native commit");
@@ -371,6 +374,71 @@ public sealed partial class TestApp : Application
         await InvokeAsync(Part<RepeatButton>(limit, "UpSpinButton"));
         Check(limit.Value == 2, "The toolbar still steps the parallel limit with its permanent increment button");
         _fields.Children.Remove(row);
+    }
+
+    private async Task CheckExecutionDraftAsync()
+    {
+        var editor = new ExecutionOptionsEditor();
+        var section = new Expander { Header = "GPU", Content = editor };
+        _fields.Children.Add(section);
+        await DispatchAsync();
+        var draft = new ExecutionOptionsDraft { OverrideGpu = true, GpuText = "2",
+            ExplicitPrecision = "both", OutputPrecision = "full" };
+        editor.RestoreDraft(JsonSerializer.Serialize(draft));
+        Check(editor.ReadValue() is { GpuCount: 2, ExplicitPrecision: "both", OutputPrecision: "full" },
+            "The restored GPU override applies before the advanced options are first opened");
+        section.IsExpanded = true;
+        await DispatchAsync();
+        _fields.UpdateLayout();
+        Check(editor.ReadValue().GpuCount == 2 && Part<TextBox>(editor, "InputBox").Text == "2"
+            && ExecutionOptionsDraft.Parse(editor.CaptureDraft()).GpuText == "2",
+            "Expanding the editor preserves the restored number and the saved draft");
+        editor.RestoreDraft(JsonSerializer.Serialize(new ExecutionOptionsDraft { OverrideGpu = true, GpuText = "0" }));
+        Check(editor.ReadValue().GpuCount == 0, "An explicit zero still disables the GPU");
+        editor.RestoreDraft(JsonSerializer.Serialize(new ExecutionOptionsDraft()));
+        Check(editor.ReadValue().GpuCount is null, "Environment defaults omit the GPU override");
+        foreach (var text in new[] { "", "1e", "1.5", "1025" })
+        {
+            var raw = JsonSerializer.Serialize(new ExecutionOptionsDraft { OverrideGpu = true, GpuText = text });
+            editor.RestoreDraft(raw);
+            var rejected = false;
+            try { editor.ReadValue(); }
+            catch (ControlPlaneException) { rejected = true; }
+            Check(rejected && ExecutionOptionsDraft.Parse(editor.CaptureDraft()).GpuText == text,
+                $"Invalid GPU draft '{text}' cannot silently reuse a previous number");
+        }
+        _fields.Children.Remove(section);
+        var queue = new ExecutionOptionsEditor();
+        queue.SetValue(new() { GpuCount = 1, ExplicitPrecision = "constraint", OutputPrecision = "single" });
+        Check(queue.ReadValue() is { GpuCount: 1, ExplicitPrecision: "constraint", OutputPrecision: "single" },
+            "Saving a queue item without opening its options preserves all overrides");
+    }
+
+    private async Task CheckCollapsedViewportAsync()
+    {
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(new Border { Height = 96 });
+        var directories = new Expander { Header = "Directories", Content = new Border { Height = 150 } };
+        var precision = new Expander { Header = "Precision", Content = new Border { Height = 120 } };
+        content.Children.Add(directories);
+        content.Children.Add(precision);
+        var viewport = ServerDialogLayout.Content(content, keepCollapsedViewport: true);
+        _fields.Children.Add(viewport);
+        await DispatchAsync();
+        _fields.UpdateLayout();
+        var initial = viewport.ActualHeight;
+        Check(initial > 0 && initial < 620 && initial == viewport.MaxHeight,
+            "The first positive layout sets the editor height before input");
+        foreach (var (paths, gpu) in new[] { (true, false), (true, true), (false, true), (false, false) })
+        {
+            directories.IsExpanded = paths;
+            precision.IsExpanded = gpu;
+            await Task.Delay(450);
+            _fields.UpdateLayout();
+            Check(viewport.ActualHeight == initial && (viewport.ScrollableHeight > 0) == (paths || gpu),
+                $"Only editor content scrolls with directories={paths}, precision={gpu}");
+        }
+        _fields.Children.Remove(viewport);
     }
 
     private static async Task DispatchAsync()

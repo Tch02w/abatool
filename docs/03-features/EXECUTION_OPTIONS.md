@@ -32,6 +32,12 @@ Python `QueueItem`、`LocalJobDraft`、`SubmitOptions` 和远端请求统一包�
 
 updateCandidate / updateQueueItem 省略字段表示保留原值；显式 `gpuCount:null` 撤销 GPU 覆盖；精度传 default 撤销对应覆盖。新客户端只在编辑这组设置时发送它们，不使旧客户端编辑名称/内存的动作清空新参数。
 
+## 恢复新建作业草稿
+
+重新打开工作台后，可以直接点「命令预览」。如果之前勾选了「指定」并填入 2，命令中应有 `gpus=2`。改为 0 表示关闭，取消勾选则由运行环境决定。队列编辑保存的是选中作业自己的值，修改它不会改变新建作业的草稿。
+
+折叠时数字编辑器可能尚未创建。恢复时通过 `RestoreEditingText` 同步可解析的值和原始文字，预览、入队、队列保存和远端请求共用 `ReadValue`。已勾选时拒绝空白、未完成的指数、小数和超过 1024 的数量。保留错误输入供修正。无法解析的整份草稿仍需手动恢复默认。
+
 ## 定位与验收
 
 - 参数及命令：`modules/submitter/execution_options.py`、`modules/submitter/command.py`、`modules/submitter/job_draft.py`、`modules/submitter/local_job_execution.py`；API `modules/control_plane/job_drafts.py`、`modules/control_plane/job_queue_commands.py`、`modules/control_plane/remote_jobs.py`、`modules/control_plane/remote_job_recovery.py`；历史键 `modules/control_plane/local_memory.py`。

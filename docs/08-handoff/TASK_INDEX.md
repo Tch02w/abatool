@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-30 [TASK-004 作业概览条件读取](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览条件读取准确续接点)已完成协议与开发机 STA 重放，待成品验证。
+2026-12-30 [TASK-004 GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已修复，控件与原生业务窗口复验通过，待打包验证。
+
+2026-12-30 [TASK-004 作业概览条件读取](ACTIVE_TASKS/TASK-004-ui-interaction.md#概览条件读取准确续接点)已完成协议、开发机和[目录包 STA 重放及选区验证](../06-testing/VALIDATION.md#dfa6d22-作业概览与执行选项)。
 
 2026-12-30 [TASK-002 结果表格定位与放大](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已修复最小窗口只显示表头的问题。[两种窗口实测](../06-testing/VALIDATION.md#567d466-结果预览复测)、[八页自检](../05-development/RELEASE.md#开发机候选包-567d466)及[隔离安装](../05-development/INSTALLATION.md#开发机候选包-567d466)通过。
 

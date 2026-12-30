@@ -23,6 +23,10 @@
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ParameterHelpButton.cs" Link="ParameterHelpButton.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ParameterHelpText.cs" Link="ParameterHelpText.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/PlainDecimalFormatter.cs" Link="PlainDecimalFormatter.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ExecutionOptionsEditor.cs" Link="ExecutionOptionsEditor.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ServerDialogLayout.cs" Link="ServerDialogLayout.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ExecutionOptionsContracts.cs" Link="ExecutionOptionsContracts.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ControlPlaneContracts.cs" Link="ControlPlaneContracts.cs" />
     <Page Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchNumberBoxResources.xaml" Link="Controls/WorkbenchNumberBoxResources.xaml" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-30 [TASK-002 本机采样](ACTIVE_TASKS/TASK-002-migration.md#本机资源与队列完整性)和 [TASK-004 队列不可读](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列统计准确续接点)已实现，打包验收待复核。
+2026-12-30 [TASK-002 自选输出](ACTIVE_TASKS/TASK-002-migration.md#254e2b2-输出自选准确续接点)已完成两份工程验收副本核对，等待组编辑与启动同时发生时的提示待查。
+
+2026-12-30 [TASK-002 本机采样](ACTIVE_TASKS/TASK-002-migration.md#本机资源与队列完整性)和 [TASK-004 队列不可读](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列统计准确续接点)完成[打包版队列文件恢复](../06-testing/VALIDATION.md#254e2b2-队列文件恢复)与[安装核对](../05-development/INSTALLATION.md#开发机候选包-254e2b2)。
 
 2026-12-30 [TASK-002 跨页菜单](ACTIVE_TASKS/TASK-002-migration.md#跨页菜单轮询)与 [TASK-004 刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#跨页刷新准确续接点)已完成接口、兼容、千行压力测试、[打包版原生窗口复核](../06-testing/VALIDATION.md#1fcd866-跨页刷新)及[测试标识升级与卸载](../05-development/INSTALLATION.md#开发机候选包-1fcd866)。
 

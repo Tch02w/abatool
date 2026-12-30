@@ -1,8 +1,14 @@
 # TASK-002：后续迁移、完善与整理
 
+## 254e2b2 输出自选准确续接点
+
+2026-12-30，N07、F030 的[两模型三批复验](../../06-testing/VALIDATION.md#254e2b2-按变量输出实测)核对 17 个目录。原生窗口选择数据、静图、GIF 后，实际输出与预期一致。首轮 `members.py` 在 `queued reversed` 等待超时，先检查 `finished.json` 和进程后确认队列已结束。第二轮 `pair.py` 将两批串行执行，避免等待组被启动影响输出切换。首版 `verify_outputs.py` 假定纯数据目录也有绘图元数据，改成查成员清单、输出配置、公共表格及无图像条件后通过。原生窗口和所属后台均已退出。13 个过程脚本按摘要归档至 `GPTWork/Temp/resource-count-1230-tools`。
+
+`tests/winui_postprocess/OdbPostprocess.Tests.csproj` 在同一 G 盘临时根下 Release 构建零警告、零错误，运行通过。`QueuedGroupSessionChecks.cs` 已验证目标组运行中时拒绝发送、无关组前进后可更新版本以及不重复未知结果的请求。见 `postbuild.log`、`post-host.log`。下次直接在保存当时检查提醒，当前 `failure-tree.txt` 仅记录队列完成后的窗口，未核实先前的瞬时提示。保留既有[等待组编辑成功记录](../../06-testing/VALIDATION.md#应力静图与位移动画)，本次不将首次脚本超时计为排序成功。
+
 ## 本机资源与队列完整性
 
-2026-12-30，固定本机采样线程，短时间内复用硬件读数，队列仍逐请求核对内容。已知队列消失时作业页和资源页报告不可读，同一后台的写事务停止覆盖。重启动结果预览不再忽略队列解码异常。范围和复现数据见[本机资源采样](../../06-testing/VALIDATION.md#本机资源采样与异常统计)及[队列来源一致性](../../03-features/LOCAL_SCHEDULING.md#队列来源一致性)。G 盘 `GPTWork/resource-count-1230/control2` 的资源、队列、调度、重启动和批量结果 215 项通过，`host2` 的主机及 WinUI 103 项、`docs1` 的文档与发布检查 76 项通过。8 个变更 Python 文件的 Ruff 检查通过。下一项为打包验证，不启动求解。
+2026-12-30，固定本机采样线程，短时间内复用硬件读数，队列仍逐请求核对内容。已知队列消失时作业页和资源页报告不可读，同一后台的写事务停止覆盖。重启动结果预览不再忽略队列解码异常。范围和复现数据见[本机资源采样](../../06-testing/VALIDATION.md#本机资源采样与异常统计)及[队列来源一致性](../../03-features/LOCAL_SCHEDULING.md#队列来源一致性)。G 盘 `GPTWork/resource-count-1230/control2` 的资源、队列、调度、重启动和批量结果 215 项通过，`host2` 的主机及 WinUI 103 项、`docs1` 的文档与发布检查 76 项通过。8 个变更 Python 文件的 Ruff 检查通过。[打包窗口](../../06-testing/VALIDATION.md#254e2b2-队列文件恢复)与[开发机九步安装验证](../../05-development/INSTALLATION.md#开发机候选包-254e2b2)已通过。队列缺失记忆局限于同一后台的作业队列服务。后续重点核对长时运行和重启动链直接读取丢失文件的行为。
 
 ## 跨页菜单轮询
 

@@ -1,6 +1,8 @@
 # 当前状态与接续点
 
-2026-12-30，[本机资源与队列完整性](ACTIVE_TASKS/TASK-002-migration.md#本机资源与队列完整性)已完成资源采样对照与 WinUI 主机回归，待复核[打包窗口和恢复流程](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列统计准确续接点)。
+2026-12-30，N07 [按变量输出](../06-testing/VALIDATION.md#254e2b2-按变量输出实测)已在 254e2b2 独立包核对三批。下一步检查[保存编辑时等待组已启动](ACTIVE_TASKS/TASK-002-migration.md#254e2b2-输出自选准确续接点)的界面反馈。
+
+2026-12-30，[本机资源与队列完整性](ACTIVE_TASKS/TASK-002-migration.md#本机资源与队列完整性)已通过 394 项回归、[独立包原生窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#本机队列统计准确续接点)和[开发机隔离安装](../05-development/INSTALLATION.md#开发机候选包-254e2b2)验证。
 
 2026-12-30，N02–N04 [跨页刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#跨页刷新准确续接点)完成源码回归、[千行队列测量](../06-testing/VALIDATION.md#千行队列交替读取)、[1fcd866 独立包三页选区与滚动](../06-testing/VALIDATION.md#1fcd866-跨页刷新)和[开发机升级及卸载](../05-development/INSTALLATION.md#开发机候选包-1fcd866)。长期求解、物理断网和独立无开发工具 Windows 等验收仍开放。
 

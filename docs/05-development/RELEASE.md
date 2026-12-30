@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 9f69641
+
+2026-12-30，从干净提交 `9f69641938fda9671f21ec2d3753311ab1ad25fa` 构建 `GPTWork/release-win-x64-cfc55821bfae/AbaqusTools`，清单 SHA-256 为 `f924dff47d05605e1653a4d722b2ab919af576d612102d7d1e9f8db456462fa1`。1,707 个文件逐项校验通过，其中 25 个 Abaqus 脚本与源码相同，随包后处理 Wiki 含本次合选工程表与读取量说明。见 `GPTWork/odb-scale-1230/bundle-final-verification.json`、[原生导出记录](../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)和[安装记录](INSTALLATION.md#开发机候选包-9f69641)。
+
 ## 开发机候选包 1d5655e
 
 2026-12-30，从干净提交 `1d5655e84b5874215a5f8979d1dde21b2c5fe023` 构建 `GPTWork/release-win-x64-63ba83a60f45/AbaqusTools`，清单 SHA-256 为 `108cdb6d530134a20aa17ea715423e6a87bf08dd4eec655e10aca38ff474ae3b`。1,707 个文件的摘要与清单一致。25 个 Abaqus 脚本均匹配源码，包含连续处理使用的 `cae_session_worker.py`。随包后处理 Wiki 与仓库一致。回执为 `GPTWork/cae-reuse-1230/bundle-final-verification.json`。见[原生两批输出](../06-testing/VALIDATION.md#1d5655e-原生进程复用与出图)和[安装记录](INSTALLATION.md#开发机候选包-1d5655e)。

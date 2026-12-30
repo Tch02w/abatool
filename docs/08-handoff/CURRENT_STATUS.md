@@ -2,7 +2,7 @@
 
 ## 荷载分担与截面合选
 
-[两路大模型交叉实测](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)和[开发接续](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)已记录。组合回归 1,285 项通过，待原生候选包复验。
+[两路大模型交叉实测](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)和[开发接续](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)已记录。组合回归 1,285 项通过，[9f69641 候选包](../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)及[隔离安装](../05-development/INSTALLATION.md#开发机候选包-9f69641)在开发机通过。
 
 ## CAE 进程与后处理速度
 

@@ -8,7 +8,9 @@ F017、F020、F022、F030。原先同时勾选荷载分担与截面力会回到�
 
 ### 混合工程表的准确续接点
 
-使用项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_odb_result_graphs_api.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_live_parallelism.py tests/winui/test_shell_contract.py tests/common/test_shared_infrastructure.py`，在 G 盘隔离环境中通过 1,285 项，用时 224.47 秒，回执为 `scale-regression/test.log` 和 `result.xml`。文档、安装清单和发布说明检查通过 76 项。取消与重试结束后，已核对全部采样的自有进程均已退出，原模型的大小、标识和修改时间不变，两份独立副本的 SHA-256 仍一致。待核对原生包的七项数据、静图和动画，以及安装升级。
+使用项目虚拟环境执行 `pytest tests/postprocessor tests/control_plane/test_postprocess_group_queue.py tests/control_plane/test_odb_result_graphs_api.py tests/control_plane/test_postprocess_scan_changes.py tests/control_plane/test_postprocessing_api.py tests/control_plane/test_live_parallelism.py tests/winui/test_shell_contract.py tests/common/test_shared_infrastructure.py`，在 G 盘隔离环境中通过 1,285 项，用时 224.47 秒，回执为 `scale-regression/test.log` 和 `result.xml`。文档、安装清单和发布说明检查通过 76 项。取消与重试结束后，已核对全部采样的自有进程均已退出，原模型的大小、标识和修改时间不变，两份独立副本的 SHA-256 仍一致。[目录包 9f69641 的原生七项数据、静图及动画](../../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)和[隔离安装升级](../../05-development/INSTALLATION.md#开发机候选包-9f69641)已在开发机通过。首次验收时原生窗口已正常退出，桌面验收账号跨目录读取旧基准的 `timeline_alignment.csv` 遇到 `PermissionError`。保留访问权限，在基准目录核对八份文件与已记录的摘要，再用独立桌面的输出匹配这组摘要。只重跑结果核对，记录为 `native-final.log` 和 `native-new-155e2fa5/native-verification.json`。原生应用、后台及安装验收进程均已退出。12 份过程脚本和对照代码已逐份校验并迁入 `GPTWork/Temp/odb-scale-1230-tools`，见 `test-tools.json`。
+
+下一步在相同两模型和组色标下拆分约 19 秒的预扫描耗时，先核对每项输出实际访问的帧和场，再决定哪些读取可以省略。保留手动选帧、历程缺失提示及取消重试对照。独立 Windows 和长时间运行验收仍见[迁移核对表](../../06-testing/COMPLETION_AUDIT.md)。
 
 ## 同一模型连续使用 CAE
 

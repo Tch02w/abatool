@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 荷载分担与截面合选](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)完成[大模型对照和中断重试](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)，待核对成品。
+2026-12-30 [TASK-002 荷载分担与截面合选](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)完成[大模型对照和中断重试](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)、[9f69641 原生窗口](../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-9f69641)。
 
 2026-12-30 [TASK-002 同一模型连续使用 CAE](ACTIVE_TASKS/TASK-002-migration.md#同一模型连续使用-cae)完成[完整与自选输出、取消重试](../06-testing/VALIDATION.md#同一模型连续使用-cae-实测)、[1d5655e 原生窗口](../06-testing/VALIDATION.md#1d5655e-原生进程复用与出图)与[测试标识升级](../05-development/INSTALLATION.md#开发机候选包-1d5655e)。
 

@@ -1,6 +1,58 @@
+using System.Globalization;
 using System.Text;
 
 namespace AbaqusTools.WinUI.Services;
+
+// Both coordinates are one-based in the UI. The API accepts page-aligned offsets.
+internal readonly record struct ResultTableTarget(long Row, int? Column)
+{
+    public long PageOffset(int size) => (Row - 1) / size * size;
+
+    public static bool TryParse(string row, string column, out ResultTableTarget target, out string error)
+    {
+        target = default;
+        if (!long.TryParse(row.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            || number < 1 || number > long.MaxValue - 100)
+        {
+            error = "行号应为从 1 开始的整数。";
+            return false;
+        }
+
+        int? index = null;
+        var text = column.Trim();
+        if (text.Length > 0)
+        {
+            if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0)
+                index = value;
+            else
+            {
+                value = 0;
+                foreach (char c in text)
+                {
+                    int digit = char.ToUpperInvariant(c) - 'A' + 1;
+                    if (!char.IsAsciiLetter(c) || value > (int.MaxValue - digit) / 26)
+                    {
+                        error = "列请输入正整数或英文字母，例如 27 或 AA。";
+                        return false;
+                    }
+                    value = value * 26 + digit;
+                }
+                index = value;
+            }
+        }
+        target = new(number, index);
+        error = "";
+        return true;
+    }
+
+    public string? Validate(long offset, int rowCount, int columnCount)
+    {
+        if (Row <= offset || Row - offset > rowCount) return $"表中没有第 {Row} 行。";
+        if (columnCount == 0) return "目标页没有可显示的列。";
+        if (Column > columnCount) return $"第 {Row} 行所在页有 {columnCount} 列，无法定位到第 {Column} 列。";
+        return null;
+    }
+}
 
 // Keep original cell strings (including leading zeroes and embedded line breaks).
 // Only a window of columns needs XAML elements, even for very wide spreadsheets.

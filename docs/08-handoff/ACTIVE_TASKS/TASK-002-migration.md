@@ -1,5 +1,13 @@
 # TASK-002：后续迁移、完善与整理
 
+## 结果表格定位和放大预览
+
+2026-12-30，F021、N08。使用已有版本化预览请求，行号换算为页首偏移，列标映射到一组八列。目标页返回后才替换预览。界面按实际行高及列宽滚动到目标。放大时沿用预览控件，隐藏范围、筛选或目录工具栏和文件列表。详见[操作](../../repowiki/user-guide.md#跳到某一行或单元格)、[实现](../../03-features/POSTPROCESSING.md#按行列定位f021)和[定位索引](../../03-features/FUNCTION_INDEX.md)。
+
+### 表格定位准确续接点
+
+过程目录为 `GPTWork/table-jump-1230`。运行 `dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --no-restore -c Release` 通过，新增 22 项目标解析及范围校验，见 `cs-final.log`。项目解释器运行结果 API、缓存、XLSX、WinUI 宿主、导出与壳层测试 144 项通过，见 `expand-reg/test.log`。初测 `native-e6a21551` 读取了工作表中 AA99 的值，但自动化使用了未暴露的父控件名，无法获取边界。改用 `ColumnsScroll` 和 `RowsScroll` 后，`native-c53a5a5e` 对照原工作簿和含引号内换行的 500,003 条记录 CSV 通过，窗口及后台均已退出。待目录包复验和升级检查。
+
 ## 多成员等待组
 
 F017、F022。原编辑窗口只能勾选，调整顺序需要从工作区同步所有设置，且只显示文件名。现在允许在单个等待组内独立移动成员、批量勾选与还原。使用[成员说明](../../repowiki/postprocessor.md#只调整队列中的成员)及[代码定位](../../03-features/FUNCTION_INDEX.md)。

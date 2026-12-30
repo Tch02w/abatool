@@ -2,6 +2,15 @@
     x:Class="AbaqusTools.WinUI.Controls.ResultPreviewTable"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="TargetRowTemplate">
+            <Border Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.16" IsHitTestVisible="False"/>
+        </DataTemplate>
+        <DataTemplate x:Key="TargetCellTemplate">
+            <Border BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2"
+                    CornerRadius="3" IsHitTestVisible="False"/>
+        </DataTemplate>
+    </UserControl.Resources>
     <Grid RowSpacing="4">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

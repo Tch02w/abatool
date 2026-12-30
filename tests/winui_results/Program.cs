@@ -124,6 +124,22 @@ static async Task ExplicitResultRoutesAsync()
 
 static void CheckTablePreview()
 {
+    Check(ResultTableTarget.TryParse(" 500003 ", "by", out var last, out _) && last == new ResultTableTarget(500003, 77)
+        && last.PageOffset(12) == 499992, "Long table target and mixed case Excel letters");
+    Check(ResultTableTarget.TryParse("50", "", out var first, out _) && first.Column is null
+        && first.PageOffset(50) == 0 && first.Validate(0, 50, 4) is null, "Optional column and last visible row");
+    Check(ResultTableTarget.TryParse("51", "027", out var second, out _) && second.Column == 27
+        && second.PageOffset(50) == 50 && second.Validate(50, 1, 27) is null, "First row after page boundary");
+    Check(ResultTableTarget.TryParse("1048576", "XFD", out var corner, out _) && corner.Column == 16384,
+        "Excel worksheet boundary");
+    Check(last.Validate(499992, 10, 77) is not null && last.Validate(499992, 11, 76) is not null
+        && last.Validate(499992, 11, 77) is null, "Short final page and narrower table");
+    foreach (var bad in new[] { "", "0", "-1", "+1", "1.0", "3e4", "9223372036854775807", "500,003" })
+        Check(!ResultTableTarget.TryParse(bad, "A", out _, out _), $"Invalid row {bad}");
+    foreach (var bad in new[] { "0", "A1", "1.5", "一", "x z", "-5", "ZZZZZZZZZ", "2147483648" })
+        Check(!ResultTableTarget.TryParse("25", bad, out _, out _), $"Invalid column {bad}");
+    Check(first.Validate(0, 50, 0) is not null, "Cannot mark a page containing only blank records");
+    Console.WriteLine("22 result cell navigation checks passed");
     var empty = new ResultTablePreview([], []);
     Check(empty.ColumnCount == 0 && !empty.HasNext && empty.ToClipboardText() == "", "Empty preview");
     var headerOnly = new ResultTablePreview(["时间"], []);

@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+[表格定位和放大预览](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已实现。开发机工作簿及长 CSV 定位通过，待成品复测。
+
 [多成员等待组](ACTIVE_TASKS/TASK-002-migration.md#多成员编辑准确续接点)已支持单组改序、全选、全不选与还原。[运行前提示、七个结果目录与关闭重开](../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-8e073e8)已验证。现场环境仍按[交付核对](../06-testing/COMPLETION_AUDIT.md)补验。
 
 [等待组更新与会话选择](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑准确续接点)已通过[五组原生实测与旧版数据对照](../06-testing/VALIDATION.md#2467d8a-等待组与自选输出)。[资源列表三处刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#2467d8a-资源表表头与刷新)和[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-2467d8a)通过。

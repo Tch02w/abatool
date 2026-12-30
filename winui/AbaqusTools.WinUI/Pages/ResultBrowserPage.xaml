@@ -104,7 +104,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <Border
+            <Border x:Name="ScopeCard"
                 Padding="12"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -142,7 +142,7 @@
                 </Grid>
             </Border>
 
-            <Grid Grid.Column="1" RowSpacing="10">
+            <Grid x:Name="ResultPane" Grid.Column="1" RowSpacing="10">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="3*" />
@@ -209,7 +209,7 @@
                     </Grid>
                 </Border>
 
-                <Border
+                <Border x:Name="FileListCard"
                     Grid.Row="1"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -296,7 +296,7 @@
                     </Grid>
                 </Border>
 
-                <Border
+                <Border x:Name="PreviewCard" KeyDown="OnPreviewKeyDown"
                     Grid.Row="2"
                     Padding="{StaticResource WorkbenchCardPadding}"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -313,6 +313,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="PreviewTitleText" FontSize="16" FontWeight="SemiBold" Text="预览"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -322,7 +324,28 @@
                                 <ComboBox x:Name="WorksheetPicker" MaxWidth="220" AutomationProperties.Name="工作表"
                                           SelectionChanged="OnWorksheetChanged" />
                             </StackPanel>
-                            <StackPanel x:Name="PreviewRowPager" Grid.Column="2" Orientation="Horizontal"
+                            <Button x:Name="LocateButton" Grid.Column="2" Content="定位" Visibility="Collapsed"
+                                    Style="{StaticResource SubtleButtonStyle}" MinHeight="28" Padding="8,2"
+                                    ToolTipService.ToolTip="按行号和列号定位表格内容">
+                                <Button.Flyout>
+                                    <Flyout x:Name="LocateFlyout" Placement="Bottom" Opened="OnLocateOpened">
+                                        <StackPanel Width="246" Spacing="8">
+                                            <TextBlock Text="定位到表格位置" FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="LocateHint" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"/>
+                                            <TextBox x:Name="LocateRow" Header="行号" InputScope="Number" MaxLength="24"
+                                                     KeyDown="OnLocateKeyDown"/>
+                                            <TextBox x:Name="LocateColumn" Header="列（可选）" MaxLength="16"
+                                                     PlaceholderText="例如 27 或 AA" KeyDown="OnLocateKeyDown"/>
+                                            <TextBlock x:Name="LocateError" Visibility="Collapsed" TextWrapping="Wrap"
+                                                       AutomationProperties.LiveSetting="Polite"
+                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+                                            <Button x:Name="LocateConfirm" Content="转到" Click="OnLocateConfirm"
+                                                    HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
+                                        </StackPanel>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <StackPanel x:Name="PreviewRowPager" Grid.Column="3" Orientation="Horizontal"
                                         VerticalAlignment="Center" Spacing="2" Visibility="Collapsed">
                                 <Button x:Name="FirstRows" Style="{StaticResource PreviewPageButtonStyle}"
                                         AutomationProperties.Name="预览首页" ToolTipService.ToolTip="预览首页" Click="OnPreviewPageClicked">
@@ -341,6 +364,11 @@
                                     <PathIcon Width="12" Height="12" Data="M 10.5,0 L 12,0 12,12 10.5,12 Z M 2,0 L 1,1 6,6 1,11 2,12 8,6 Z" />
                                 </Button>
                             </StackPanel>
+                            <Button x:Name="ExpandPreviewButton" Grid.Column="4" Click="OnExpandPreview"
+                                    Style="{StaticResource PreviewPageButtonStyle}" Visibility="Collapsed"
+                                    AutomationProperties.Name="放大预览" ToolTipService.ToolTip="放大预览">
+                                <FontIcon x:Name="ExpandPreviewIcon" FontSize="14" Glyph="&#xE740;"/>
+                            </Button>
                         </Grid>
                         <Grid Grid.Row="1" Margin="0,6,0,0">
                             <TextBox

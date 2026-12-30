@@ -52,6 +52,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private ResultPreviewResponse? _displayedTable;
     private bool _updatingWorksheets;
     private bool _tablePending;
+    private bool _expandedPreview;
     private IReadOnlyList<ResultScopeNode> _scopeNodes = [];
     private readonly ResultExplorerAdapter _explorerAdapter;
 
@@ -1086,6 +1087,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private async Task LoadPreviewAsync(ResultRecordItem record)
     {
         var request = ++_previewRequest;
+        ExpandPreviewButton.Visibility = Visibility.Visible;
         HideTablePreview();
         PreviewTitleText.Text = $"预览 · {record.Name}";
         PreviewImage.Source = null;
@@ -1154,6 +1156,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         _displayedTable = table;
         var paged = table is { FileRevision: not null, PageSize: > 0 } && (table.RowOffset > 0 || table.Truncated);
         PreviewRowPager.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
+        LocateButton.IsEnabled = table is { FileRevision: not null, PageSize: > 0 } && PreviewTable.HasCells;
+        LocateButton.Visibility = LocateButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        if (!LocateButton.IsEnabled) LocateFlyout.Hide();
         FirstRows.IsEnabled = PreviousRows.IsEnabled = table is { RowOffset: > 0 };
         NextRows.IsEnabled = LastRows.IsEnabled = table is { Truncated: true };
         WorksheetPicker.MaxWidth = paged ? 164 : 220;
@@ -1204,14 +1209,48 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         await ChangeTableAsync(displayed, displayed.SelectedWorksheet, offset, ReferenceEquals(sender, LastRows));
     }
 
+    private void OnLocateOpened(object sender, object args)
+    {
+        if (_displayedTable is not { } displayed || _tablePending) { LocateFlyout.Hide(); return; }
+        LocateHint.Text = displayed.SelectedWorksheet is null
+            ? "从第 1 条数据开始计数，表头和单元格内换行不单独计数。"
+            : "行号与 Excel 一致，包括标题行和空行。";
+        LocateRow.Text = (PreviewTable.Target?.Row ?? displayed.RowOffset + 1).ToString();
+        LocateColumn.Text = PreviewTable.Target?.Column?.ToString() ?? "";
+        LocateError.Visibility = Visibility.Collapsed;
+        LocateRow.Focus(FocusState.Programmatic);
+        LocateRow.SelectAll();
+    }
+
+    private void OnLocateKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter) return;
+        e.Handled = true;
+        OnLocateConfirm(sender, e);
+    }
+
+    private async void OnLocateConfirm(object sender, RoutedEventArgs e)
+    {
+        if (_tablePending || _displayedTable is not { PageSize: > 0, FileRevision: not null } displayed) return;
+        if (!ResultTableTarget.TryParse(LocateRow.Text, LocateColumn.Text, out var target, out var error))
+        {
+            LocateError.Text = error;
+            LocateError.Visibility = Visibility.Visible;
+            return;
+        }
+        LocateFlyout.Hide();
+        await ChangeTableAsync(displayed, displayed.SelectedWorksheet, target.PageOffset(displayed.PageSize), target: target);
+    }
+
     private async Task ChangeTableAsync(ResultPreviewResponse displayed, string? worksheet,
-        long? rowOffset = null, bool lastPage = false)
+        long? rowOffset = null, bool lastPage = false, ResultTableTarget? target = null)
     {
         if (SelectedRecords().FirstOrDefault() is not { } record
             || !string.Equals(displayed.Path, record.Path, StringComparison.OrdinalIgnoreCase)) return;
         bool paging = rowOffset.HasValue || lastPage;
         var request = ++_previewRequest;
         _tablePending = true;
+        LocateButton.IsEnabled = false;
         FirstRows.IsEnabled = PreviousRows.IsEnabled = NextRows.IsEnabled = LastRows.IsEnabled = false;
         if (!paging)
         {
@@ -1226,11 +1265,12 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             var pending = ReadFilePreviewAsync(record, worksheet, displayed, rowOffset, lastPage);
             if (paging && await Task.WhenAny(pending, Task.Delay(200)) != pending && request == _previewRequest)
             {
-                PreviewTitleText.Text = lastPage ? "正在读取末页…" : $"正在读取第 {rowOffset + 1} 行起的数据…";
+                PreviewTitleText.Text = target is { } requested ? $"正在定位第 {requested.Row} 行…"
+                    : lastPage ? "正在读取末页…" : $"正在读取第 {rowOffset + 1} 行起的数据…";
             }
             var preview = await pending;
             if (request != _previewRequest) return;
-            PreviewTable.Show(preview, keepColumns: paging);
+            PreviewTable.Show(preview, keepColumns: paging, target: target);
             _displayedTable = preview;
             RestoreDisplayedTable();
         }
@@ -1238,8 +1278,10 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         {
             if (request != _previewRequest) return;
             RestoreDisplayedTable();
-            ShowWarning(error is ControlPlaneException problem ? problem.ToDisplayMessage() : error.Message,
-                paging ? "无法读取预览页" : "无法切换工作表");
+            var message = error is ControlPlaneException problem ? problem.ToDisplayMessage() : error.Message;
+            if (target is { } position && error is ControlPlaneException { Code: "RESULT_PAGE_UNAVAILABLE" })
+                message = $"表中没有第 {position.Row} 行。";
+            ShowWarning(message, target.HasValue ? "无法定位" : paging ? "无法读取预览页" : "无法切换工作表");
         }
     }
 
@@ -1411,8 +1453,43 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         return ResultList.SelectedItems.OfType<ResultRecordItem>().Where(_records.Contains).ToArray();
     }
 
+    private void OnExpandPreview(object sender, RoutedEventArgs e) => SetExpandedPreview(!_expandedPreview);
+
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Escape || !_expandedPreview || LocateFlyout.IsOpen || WorksheetPicker.IsDropDownOpen) return;
+        e.Handled = true;
+        SetExpandedPreview(false);
+    }
+
+    private void SetExpandedPreview(bool expanded)
+    {
+        if (_expandedPreview == expanded) return;
+        _expandedPreview = expanded;
+        // Keep the same visual tree and selection. Only the space assigned to the preview changes.
+        ScopeCard.Visibility = FileListCard.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumn(ResultPane, expanded ? 0 : 1);
+        Grid.SetColumnSpan(ResultPane, expanded ? 2 : 1);
+        Grid.SetRow(PreviewCard, expanded ? 1 : 2);
+        Grid.SetRowSpan(PreviewCard, expanded ? 2 : 1);
+        ExpandPreviewIcon.Glyph = expanded ? "\uE73F" : "\uE740";
+        var label = expanded ? "还原预览" : "放大预览";
+        AutomationProperties.SetName(ExpandPreviewButton, label);
+        ToolTipService.SetToolTip(ExpandPreviewButton, label);
+        UpdateResultToolbar();
+        PreviewTable.RevealTarget();
+    }
+
+    private void UpdateResultToolbar()
+    {
+        DirectToolbar.Visibility = !_expandedPreview && _direct is not null ? Visibility.Visible : Visibility.Collapsed;
+        FilterPanel.Visibility = !_expandedPreview && _direct is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void ResetPreview()
     {
+        SetExpandedPreview(false);
+        ExpandPreviewButton.Visibility = Visibility.Collapsed;
         _previewRequest++;
         HideTablePreview();
         PreviewTitleText.Text = "预览";
@@ -1463,8 +1540,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         RecycleButton.IsEnabled = idle && _direct is null && selected.Count > 0 && selected.All(record =>
             !record.Internal && !record.IsDirectory && ResultFileRecycle.IsExport(record.Path));
         DirectBrowseButton.IsEnabled = idle && _selectedScope?.Kind is "batch" or "odb";
-        DirectToolbar.Visibility = _direct is null ? Visibility.Collapsed : Visibility.Visible;
-        FilterPanel.Visibility = _direct is null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateResultToolbar();
         DirectRefreshButton.IsEnabled = DirectExitButton.IsEnabled = idle;
         DirectBuildIndexButton.IsEnabled = idle && _selectedScope?.CanRefreshIndex == true;
         DirectBuildIndexButton.Content = _selectedScope?.IndexState == "missing" ? "创建索引" : "刷新索引";

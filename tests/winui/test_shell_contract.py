@@ -173,6 +173,24 @@ def test_direct_result_toolbar_can_build_the_same_index_as_the_filtered_view():
         assert _named_element(panel, name).get("Click") == "OnBuildIndexClicked"
 
 
+def test_preview_navigation_is_separate_from_the_file_pager_and_reuses_the_preview():
+    page = ET.parse(WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml").getroot()
+    pane = _named_element(page, "ResultPane")
+    card = _named_element(pane, "PreviewCard")
+    assert card.get("KeyDown") == "OnPreviewKeyDown"
+    assert _named_element(card, "ExpandPreviewButton").get("Click") == "OnExpandPreview"
+    assert _named_element(card, "LocateConfirm").get("Click") == "OnLocateConfirm"
+    for field in ("LocateRow", "LocateColumn"):
+        assert _named_element(card, field).get("KeyDown") == "OnLocateKeyDown"
+    actions = ["WorksheetPanel", "LocateButton", "PreviewRowPager", "ExpandPreviewButton"]
+    assert [_named_element(card, name).get("Grid.Column") for name in actions] == ["1", "2", "3", "4"]
+    assert len(page.findall(".//{*}ResultPreviewTable")) == 1
+    for name in ("PreviewTable", "PreviewTextBox", "PreviewImageScrollViewer"):
+        assert _named_element(card, name) is _named_element(page, name)
+    assert _named_element(pane, "FileListCard").get("Grid.Row") == "1"
+    assert card.get("Grid.Row") == "2"
+
+
 def test_result_sort_headers_match_record_columns_and_offer_secondary_orders():
     page = ET.parse(WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml").getroot()
     headers = _named_element(page, "SortHeaders")

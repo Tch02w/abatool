@@ -10,7 +10,11 @@
 
 首次旧版对照的临时脚本加载顺序造成循环导入，预加载控制面后再替换三个旧模块。见[同表交替计时](../../06-testing/VALIDATION.md#长-excel-表相邻翻页)和 `compare.json`。工作区 WinUI 配合项目控制面通过同样 23 个位置，每处核对指定行的五列，再回首页和切换至「概览」。见 `native-4e47f47d/real.json` 和 `verified.json`，前后台均已退出，工作簿摘要不变。
 
-下一步从干净提交构建开发机候选包，复验相同原生操作。
+[开发机候选包 9126d8f](../../05-development/RELEASE.md#开发机候选包-9126d8f)的文件清单、26 个脚本和 7 份 Wiki 正文已核对，见 `bundle-verified.json`。[原生结果浏览](../../06-testing/VALIDATION.md#9126d8f-原生结果浏览)和[隔离安装](../../05-development/INSTALLATION.md#开发机候选包-9126d8f)通过。`docs-before/result.xml` 中 76 项文档、安装清单和 README 检查通过。
+
+- 打包版首次准备最小窗口测试时，`minimum-de23d9ac` 在启动前因临时脚本重用输出路径变量而停止，单独命名 CSV 写入器后修正。另一条测试命令准备时参数尚未写入，均未启动应用。复验见 `minimum-eb831590` 和 `native-d0f1b5c9` 的 `real.json`、`verified.json`。两套环境中 23 个位置的行号与值一致。最小窗口复核 GJA 隔离样例的 12 行历程数据、长 CSV 末条和 GIF。
+- `mixed-cell-check` 首次构造坏引用时，首页已返回预期异常，未完成全部对照。改从文件属性取测试版本，`mixed-compare/check.json` 记录 954 个对照结果，含 360 个预期错误。
+- 测试前后台及检查进程均已确认结束。10 个过程脚本和旧版模块副本核对摘要后归档于 `GPTWork/Temp/result-read-1230-tools/result-read-1230`，恢复时将脚本复制回测试根目录，在新的子目录写回执。安装回执见 `GPTWork/installer-lifecycle-e3e17ea3e2da/verification.json`。后续从[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)中 N08 的实体鼠标长时间操作和其他实际结果格式接续。
 
 ## 合并校验顺序与逐帧进度
 

@@ -16,7 +16,9 @@
 
 三批均命中两份结构缓存，后两批也命中两份预扫描缓存。时间取子操作回执，不含前面的结构读取与用户操作。自动选帧仅选中序号 36，模型加载方向始终为 1。六个成员目录都只发布数据，未生成 PNG、GIF。工作簿均只有 `Summary`、`Timeline`、`Load_Raw`。加载点 CSV 与[六分量强制重扫基准](#9db0cff-加载点方向和动画校验)按列比对，表头及所有行一致。逐格核对 Excel 的七列时间与帧信息、两列分量，其中分量共 444 个值（两份副本各 222 个），数值容差为相对 1e-12、绝对 1e-14。
 
-记录在 `GPTWork/gif-verify-1230/native-axis-81d185dd` 的 `resource-rows.json`、`real.json`、`desktop-results.json`、`verified.json`、各方向队列及子操作回执。窗口正常退出，控制面描述文件已移除。重新打开的是输出选择对话框，未检验重启应用后这三批草稿的恢复。
+记录在 `GPTWork/gif-verify-1230/native-axis-81d185dd` 的 `resource-rows.json`、`real.json`、`desktop-results.json`、`verified.json`、各方向队列及子操作回执。窗口正常退出，控制面描述文件已移除。
+
+**重启应用后恢复。** 在相同隔离配置下两次启动独立包，每次重新发现原 ODB 根目录。第一次验证方向 3，接着保存 U1、RF1、桩身位移逐帧极值、桩身位移静图和混凝土 Mises 应力 GIF。临时改选方向 2 后取消，退出。第二次核对上述五项仍勾选，另七项未选，最后恢复方向 3。两次均未运行提取，输入及已发布结果目录下 124 份文件的相对路径和 SHA-256 与重启前一致。见同一目录的 `reload-one.json`、`reload-two.json` 和 `workspace-proof.json`。本项仅核对正常退出后的选择恢复。
 
 ## 9db0cff 加载点方向和动画校验
 

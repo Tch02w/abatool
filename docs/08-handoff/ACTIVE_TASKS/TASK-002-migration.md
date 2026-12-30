@@ -12,7 +12,9 @@
 
 [目录包](../../05-development/RELEASE.md#开发机候选包-9db0cff)和[开发机升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-9db0cff)通过。三个测试控制面均空闲退出，临时脚本按摘要归档于 `GPTWork/Temp/gif-verify-1230-tools`。未移动 ODB，未替换正式安装。
 
-[同一窗口验收](../../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)通过。分离按钮、保存与取消、重开对话框、正式队列和磁盘发布按方向 2、1、3 连续执行。两份同源副本共 444 个加载点数值核对一致。直接在沙箱读取发布目录内的 `metadata.json` 报 PermissionError，随后以获准的只读方式核验输出并写入独立回执。记录目录 `native-axis-81d185dd`，桌面控制器 129372、WinUI 192256 和后台 184156 均已退出，三份过程脚本按摘要归档至 `GPTWork/Temp/gif-verify-1230-desktop-tools`。下一项可在退出并重新启动后验证最近工作区选择恢复。其他现场项目见[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+[同一窗口验收](../../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)通过。分离按钮、保存与取消、重开对话框、正式队列和磁盘发布按方向 2、1、3 连续执行。两份同源副本共 444 个加载点数值核对一致。直接在沙箱读取发布目录内的 `metadata.json` 报 PermissionError，随后以获准的只读方式核验输出并写入独立回执。记录目录 `native-axis-81d185dd`，桌面控制器 129372、WinUI 192256 和后台 184156 均已退出，三份过程脚本按摘要归档至 `GPTWork/Temp/gif-verify-1230-desktop-tools`。
+
+两次完整重启后已核验同一目录的输出选择。第一次恢复方向 3，另存五个混合选项。第二次逐个核对十二个选项，并恢复测试前选择。原路径下 124 份文件的 SHA-256 不变。回执见同一目录的 `workspace-proof.json`。桌面控制器、窗口、后台进程两组分别为 179556、197096、196588 和 200132、62268、133672，均已退出。过程脚本存放在 `GPTWork/Temp/gif-verify-1230-reload-tools`。文档导航、安装清单和 README 复查通过 76 项，65 份文档内核对 2,707 处锚点。GitHub 主分支已核实先前的 `9db0cff`、`d38f85e` 和 `ae0843b`。下一项可验证切换不同根目录时的选择隔离。其他现场项目见[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 并行绘图与土体切片
 

@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，[加载点方向与极值列](ACTIVE_TASKS/TASK-004-ui-interaction.md#方向预设与极值列)完成深浅主题原生验证。[GIF 像素校验](ACTIVE_TASKS/TASK-002-migration.md#动画像素校验准确续接点)通过[五份旧动画的四轮对照](../06-testing/VALIDATION.md#gif-像素校验与方向选择)，两组校验耗时缩短约 20%。[9db0cff 的方向数据与 4K 对照](../06-testing/VALIDATION.md#9db0cff-加载点方向和动画校验)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-9db0cff)均通过。另通过[同一窗口三批方向导出与资源刷新](../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)。
+2026-12-30，[加载点方向与极值列](ACTIVE_TASKS/TASK-004-ui-interaction.md#方向预设与极值列)完成深浅主题原生验证。[GIF 像素校验](ACTIVE_TASKS/TASK-002-migration.md#动画像素校验准确续接点)通过[五份旧动画的四轮对照](../06-testing/VALIDATION.md#gif-像素校验与方向选择)，两组校验耗时缩短约 20%。[9db0cff 的方向数据与 4K 对照](../06-testing/VALIDATION.md#9db0cff-加载点方向和动画校验)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-9db0cff)均通过。另通过[同一窗口三批方向导出、资源刷新和两次重启恢复](../06-testing/VALIDATION.md#9db0cff-原生方向切换与资源刷新)。
 
 2026-12-30，[TASK-002 并行绘图](ACTIVE_TASKS/TASK-002-migration.md#并行绘图准确续接点)完成[两份源码验收副本的图像与数值核对](../06-testing/VALIDATION.md#并行绘图与土体切片核对)。已验证 4K 绘图、共用编码线程、调低上限及两种取消时机。[4826f5d 独立包六对对照](../06-testing/VALIDATION.md#4826f5d-并行绘图对照)在两份模型上分别缩短整批中位耗时 18.2% 和 16.1%，峰值工作集均上升。[开发机隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-4826f5d)通过。
 

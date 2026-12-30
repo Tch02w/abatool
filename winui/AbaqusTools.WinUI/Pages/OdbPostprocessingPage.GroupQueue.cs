@@ -286,13 +286,29 @@ public sealed partial class OdbPostprocessingPage
         finally { _groupQueueReadBusy = false; }
     }
 
+    private bool IsVisibleQueue(OdbPostprocessGroupQueueSnapshot queue) =>
+        OdbDiscoveryReconciler.ShowQueue(queue, DisplayedRoot);
+
+    private void RefreshQueueForDirectory()
+    {
+        // Keep the bookmark, but never present a finished queue as a result of a different project.
+        ResetPostprocessLog();
+        PostprocessPhaseText.Text = "读取结构并完成配置后即可运行";
+        PostprocessProgress.Value = 0;
+        PostprocessPercentText.Text = "0%";
+        if (!_queueUnconfirmed && _groupQueue is { IsTerminal: true } queue && IsVisibleQueue(queue))
+            ApplyGroupQueue(queue, refreshPresentation: true);
+    }
+
     private async Task RefreshGroupLogAsync(OdbPostprocessGroupQueueSnapshot queue)
     {
+        if (!IsVisibleQueue(queue)) return;
         try
         {
             await _groupLogs.ReadAsync(queue,
                 (childId, token) => App.Current.ControlPlane.GetOdbPostprocessOperationAsync(childId, token),
-                () => IsLoaded && !_queueUnconfirmed && !_postprocessBusy && _queueBookmark?.OperationId == _groupQueue?.OperationId
+                () => IsLoaded && !_queueUnconfirmed && !_postprocessBusy && IsVisibleQueue(queue)
+                    && _queueBookmark?.OperationId == _groupQueue?.OperationId
                     ? _groupQueue : null,
                 (group, child) =>
                 {
@@ -328,7 +344,7 @@ public sealed partial class OdbPostprocessingPage
         }
     }
 
-    private void ApplyGroupQueue(OdbPostprocessGroupQueueSnapshot queue, bool deferLog = false)
+    private void ApplyGroupQueue(OdbPostprocessGroupQueueSnapshot queue, bool deferLog = false, bool refreshPresentation = false)
     {
         VerifyQueueIdentity(queue);
         if (_queueBookmark?.OperationId != queue.OperationId || (_groupQueue?.OperationId == queue.OperationId
@@ -342,12 +358,17 @@ public sealed partial class OdbPostprocessingPage
             ClearLiveParallelism();
         if (!queue.IsActive) _groupQueueTimer.Stop();
         if (!_postprocessBusy && !deferLog) _ = RefreshGroupLogAsync(queue);
-        if (!changed)
+        if (!changed && !refreshPresentation)
         {
             if (wasUnconfirmed) RefreshInteractionState();
             return;
         }
-        if (PathKey(RootTextBox.Text).Equals(PathKey(queue.Root), StringComparison.OrdinalIgnoreCase))
+        if (!IsVisibleQueue(queue))
+        {
+            RefreshInteractionState();
+            return;
+        }
+        if (OdbDiscoveryReconciler.MatchingRoot(DisplayedRoot ?? RootTextBox.Text, queue.Root) is not null)
             _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result);
         _updatingQueueChoices = true;
         try
@@ -414,7 +435,8 @@ public sealed partial class OdbPostprocessingPage
         // Pending workspace drafts gate local edits. Frozen queue entries can still be managed.
         var canControl = !_groupQueueCommandBusy && !_queueUnconfirmed && !_draftActionBusy && !_updatingSelection
             && !_postprocessBusy && !_compatibilityBusy && !_discoveryBusy && !_upgradeBusy;
-        GroupQueuePanel.Visibility = queue is not null || _queueUnconfirmed ? Visibility.Visible : Visibility.Collapsed;
+        GroupQueuePanel.Visibility = _queueUnconfirmed || (queue is not null && IsVisibleQueue(queue))
+            ? Visibility.Visible : Visibility.Collapsed;
         GroupQueueRecoveryHint.Visibility = _queueUnconfirmed ? Visibility.Visible : Visibility.Collapsed;
         GroupQueueEditHint.Visibility = !_queueUnconfirmed && queue is { IsTerminal: false } ? Visibility.Visible : Visibility.Collapsed;
         RunPostprocessButton.Content = queue is { IsTerminal: false } ? "追加到队列" : "运行后处理";

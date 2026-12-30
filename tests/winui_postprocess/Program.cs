@@ -281,6 +281,30 @@ var otherRoot = OdbDiscoveryReconciler.Reconcile([added], [row], [], false);
 Check(otherRoot.SelectedRows.Count == 1 && otherRoot.Rows[0].PostprocessJob is null, "New root inherited unrelated configuration");
 Console.WriteLine("7 directory refresh checks passed");
 
+var displayed = Path.Combine(Path.GetTempPath(), "项目甲", "models");
+var otherModels = Path.Combine(Path.GetTempPath(), "项目乙", "models");
+foreach (var typed in new[] { displayed, $"  {displayed}  ", Path.Combine(displayed, "."),
+    displayed + Path.DirectorySeparatorChar, displayed.ToUpperInvariant() })
+    Check(OdbDiscoveryReconciler.MatchingRoot(typed, displayed) == displayed,
+        "Equivalent directory must keep the displayed owner, including its spelling");
+foreach (var typed in new[] { null, "", " ", ".", "models",
+    otherModels, Path.GetDirectoryName(displayed), Path.Combine(displayed, "sub"), displayed + "\0" })
+    Check(OdbDiscoveryReconciler.MatchingRoot(typed, displayed) is null, "Unconfirmed directory accepted");
+Check(OdbDiscoveryReconciler.MatchingRoot(displayed, null) is null, "Input without a discovery cannot own rows");
+var identicalNames = OdbDiscoveryReconciler.Reconcile([same], [row], [], false);
+Check(identicalNames.Rows.Single().ComparisonGroups.Count == 0 && identicalNames.Rows[0].PostprocessJob is null
+    && identicalNames.SelectedRows.Count == 1, "A new workspace must not inherit groups or selection even for overlapping files");
+Console.WriteLine("16 source directory isolation checks passed");
+foreach (var status in new[] { "queued", "running", "cancelling", "suspended", "partial", "succeeded", "failed", "cancelled" })
+{
+    var queue = new OdbPostprocessGroupQueueSnapshot { Root = displayed, Status = status };
+    Check(OdbDiscoveryReconciler.ShowQueue(queue, null) && OdbDiscoveryReconciler.ShowQueue(queue, displayed),
+        "Current or recovered queue unavailable");
+    Check(OdbDiscoveryReconciler.ShowQueue(queue, otherModels) == (status is "queued" or "running" or "cancelling" or "suspended"),
+        "An unrelated directory must only retain unfinished queues");
+}
+Console.WriteLine("16 queue presentation checks passed");
+
 var stateDirectory = Path.Combine(Path.GetTempPath(), "abatool-workspace-test-" + Guid.NewGuid().ToString("N"));
 try
 {

@@ -19,6 +19,7 @@ public sealed partial class OdbPostprocessingPage
     private async void OnUpgradeClicked(object sender, RoutedEventArgs e)
     {
         if (GroupQueueBlocksOtherOperations || _discoveryBusy || _compatibilityBusy || _postprocessBusy || UpgradeBlocksEditing) return;
+        if (CurrentSourceRoot is not { } root) return;
         var rows = SelectedOdbRows();
         if (rows.Length == 0 || rows.Any(row => row.CompatibilityStatus != "upgrade_required"))
         {
@@ -37,7 +38,7 @@ public sealed partial class OdbPostprocessingPage
                 return;
             }
             var preview = await App.Current.ControlPlane.PreviewOdbUpgradeAsync(
-                RootTextBox.Text.Trim(), rows.Select(row => row.Path).ToArray());
+                root, rows.Select(row => row.Path).ToArray());
             if (!await ConfirmUpgradeAsync(preview)) return;
             _pendingUpgradePreview = preview;
             _pendingUpgradeRequestId = Guid.NewGuid();
@@ -151,6 +152,7 @@ public sealed partial class OdbPostprocessingPage
     {
         RootTextBox.Text = preview.Root;
         _lastDiscoveryRoot = null; // A selected subset must not overwrite the full saved workspace.
+        _recoveredRowsRoot = preview.Root;
         ReplaceOdbRows(preview.Entries.Select(entry =>
         {
             var row = new OdbFileRow(CreateRecoveryDiscoveryItem(preview.Root, entry.SourcePath));

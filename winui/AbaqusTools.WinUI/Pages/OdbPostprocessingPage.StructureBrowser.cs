@@ -10,7 +10,7 @@ public sealed partial class OdbPostprocessingPage
 {
     private async void OnStructureBrowserClicked(object sender, RoutedEventArgs e)
     {
-        if (GroupQueueBlocksOtherOperations) return;
+        if (GroupQueueBlocksOtherOperations || CurrentSourceRoot is not { } root) return;
         var rows = SelectedOdbRows();
         if (rows.Length != 1 || rows[0].ScanDetails is not { } scan) return;
         if (scan.StructureCatalog.ParametersOnly)
@@ -178,7 +178,7 @@ public sealed partial class OdbPostprocessingPage
         var selectedFrames = allFrames.IsChecked is true ? selectedStep.Frames : new[] { (OdbFrameDescriptor)frames.SelectedItem };
         await RunRegionExtractionAsync(new OdbRegionExtractionRequest
         {
-            Root = RootTextBox.Text.Trim(), Path = scan.Path,
+            Root = root, Path = scan.Path,
             Region = new() { ["scope"] = selectedRegion.Scope, ["instance"] = selectedRegion.Instance,
                 ["kind"] = selectedRegion.Kind, ["name"] = selectedRegion.Name },
             Method = selectedMethod.Key,
@@ -205,6 +205,7 @@ public sealed partial class OdbPostprocessingPage
     private async Task RunRegionExtractionAsync(OdbRegionExtractionRequest request, OdbFileRow row)
     {
         if (_postprocessBusy || _compatibilityBusy || _discoveryBusy || UpgradeBlocksEditing) return;
+        if (OdbDiscoveryReconciler.MatchingRoot(CurrentSourceRoot, request.Root) is null || FindRow(row.Path) != row) return;
         _activePathKeys.Clear();
         _activePathKeys.Add(PathKey(row.Path));
         row.MarkProcessing("排队中", "正在提取所选对象");

@@ -77,12 +77,16 @@
                     Click="OnOpenResultsClicked"
                     Content="打开结果浏览"
                     IsEnabled="False" />
-                <CheckBox
-                    x:Name="RecursiveCheckBox"
-                    Grid.Row="1"
-                    Margin="0,8,0,0"
-                    Content="递归扫描子目录"
-                    IsChecked="True" />
+                <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <CheckBox x:Name="RecursiveCheckBox" Content="递归扫描子目录" IsChecked="True" />
+                    <Grid x:Name="PendingRootPanel" Grid.Column="1" ColumnDefinitions="*,Auto"
+                          ColumnSpacing="8" Visibility="Collapsed">
+                        <TextBlock x:Name="PendingRootText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTipService.ToolTip="{Binding Text, ElementName=PendingRootText}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <Button x:Name="RestoreRootButton" Grid.Column="1" Content="还原路径" Click="OnRestoreRootClicked" />
+                    </Grid>
+                </Grid>
                 <StackPanel
                     Grid.Row="1"
                     Grid.Column="2"

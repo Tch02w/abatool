@@ -30,6 +30,12 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private bool _openingResults;
     private bool _updatingSelection;
     private string? _lastDiscoveryRoot;
+    // A recovered operation may own a subset of rows, never a complete workspace.
+    private string? _recoveredRowsRoot;
+    private string? _groupInputRoot;
+    private string? DisplayedRoot => _lastDiscoveryRoot ?? _recoveredRowsRoot;
+    private string? CurrentSourceRoot => OdbDiscoveryReconciler.MatchingRoot(RootTextBox.Text, DisplayedRoot);
+    private bool HasPendingRoot => DisplayedRoot is not null && CurrentSourceRoot is null;
     private bool _updatingRunScopes;
     private string _imageUnit = "px";
     private string? _scopeCatalogRoot;
@@ -90,6 +96,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         var session = App.Current.Session;
         if (session.State.Pages.TryGetValue("odb-postprocessing", out var saved))
         {
+            saved.TryGetValue("RootTextBox", out _groupInputRoot);
             _queueSelection.Restore(saved);
             saved.TryGetValue("CompatibilityRequestId", out _compatibilityRequestId);
             saved.TryGetValue("CompatibilityInputKey", out _compatibilityInputKey);
@@ -101,6 +108,12 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (!SaveWorkspace(forClose: true)) throw new IOException("后处理配置未能保存，关闭已取消。");
         }, captureContext: fields =>
         {
+            if (HasPendingRoot || (_groupInputRoot is not null &&
+                OdbDiscoveryReconciler.MatchingRoot(RootTextBox.Text, _groupInputRoot) is null))
+            {
+                fields.Remove("GroupNameTextBox");
+                fields.Remove("GroupOperationComboBox");
+            }
             _queueSelection.Capture(fields);
             if (_compatibilityRequestId is not null) fields["CompatibilityRequestId"] = _compatibilityRequestId;
             if (_compatibilityInputKey is not null) fields["CompatibilityInputKey"] = _compatibilityInputKey;
@@ -286,6 +299,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         // An operation request contains only selected paths, not a complete workspace.
         // Do not persist this partial view; the next discovery must reload saved drafts.
         _lastDiscoveryRoot = null;
+        _recoveredRowsRoot = request.Root;
         ParallelWorkersNumberBox.Value = Math.Clamp(request.ParallelWorkers, 1, (int)ParallelWorkersNumberBox.Maximum);
         ReplaceOdbRows(request.Paths.Select(path => new OdbFileRow(CreateRecoveryDiscoveryItem(request.Root, path))));
         _activePathKeys.Clear();
@@ -392,6 +406,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RootTextBox.Text = request.Root;
         // Compatibility recovery is also a partial view, not an editable workspace snapshot.
         _lastDiscoveryRoot = null;
+        _recoveredRowsRoot = request.Root;
 
         ReplaceOdbRows(request.Paths.Select(path =>
         {
@@ -468,6 +483,34 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         await DiscoverAsync();
     }
 
+    private void OnRestoreRootClicked(object sender, RoutedEventArgs e)
+    {
+        if (DisplayedRoot is not { } root || !RootTextBox.IsEnabled) return;
+        RootTextBox.Text = root;
+        RootTextBox.Focus(FocusState.Programmatic);
+    }
+
+    private void ResetRootInputs(string nextRoot)
+    {
+        // A failed discovery, a same-directory refresh or undoing a path edit
+        // must leave the current selection and one-shot options intact.
+        if (DisplayedRoot is { } current && OdbDiscoveryReconciler.MatchingRoot(nextRoot, current) is null)
+        {
+            ModelFilterTextBox.Text = "";
+            ForceRescanCheckBox.IsChecked = false;
+            UpgradeDetailsExpander.Visibility = Visibility.Collapsed;
+            UpgradeProgress.Visibility = Visibility.Collapsed;
+            UpgradeStatusText.Text = "旧版 ODB 请先检查兼容性，再确认备份并升级。";
+        }
+        if (_groupInputRoot is not null && OdbDiscoveryReconciler.MatchingRoot(nextRoot, _groupInputRoot) is null)
+        {
+            GroupNameTextBox.Text = "";
+            GroupNameTextBox.Description = null;
+            GroupOperationComboBox.SelectedIndex = 0;
+        }
+        _groupInputRoot = nextRoot;
+    }
+
     private async void OnRootTextBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter && !_compatibilityBusy && !_postprocessBusy)
@@ -515,7 +558,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (canApply?.Invoke() is false || App.Current.Session.IsClosing) return false;
 
             var sameRoot = _lastDiscoveryRoot is not null
-                && string.Equals(PathKey(_lastDiscoveryRoot), PathKey(result.Root), StringComparison.OrdinalIgnoreCase)
+                && OdbDiscoveryReconciler.MatchingRoot(result.Root, _lastDiscoveryRoot) is not null
                 && !_unreadableWorkspaces.Contains(PathKey(result.Root));
             var refreshed = OdbDiscoveryReconciler.Reconcile(result.Odbs, previousRows, selectedPaths, sameRoot);
             OdbPostprocessWorkspace? saved = null;
@@ -579,6 +622,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             foreach (var row in refreshed.Rows)
                 if (savedRows.TryGetValue(PathKey(row.Path), out var previous)) row.RestoreSettings(previous);
             _unavailableRows = savedRows.Where(p => !discoveredPaths.Contains(p.Key)).Select(p => p.Value).ToList();
+            ResetRootInputs(result.Root);
             ReplaceOdbRows(refreshed.Rows);
 
             // Old workspaces sometimes kept a group only on its members. Keep
@@ -594,9 +638,13 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 ? previous.Selected : (sameRoot || saved is null) && discoverySelection.Contains(row)).ToArray();
             await RestoreOdbSelectionAsync(restoredSelection);
 
+            var previousRoot = DisplayedRoot;
             RootTextBox.Text = result.Root;
             _lastDiscoveryRoot = result.Root;
+            _recoveredRowsRoot = null;
             _resultLocations.DiscoveryAccepted(result.Root);
+            if (OdbDiscoveryReconciler.MatchingRoot(previousRoot, result.Root) is null)
+                RefreshQueueForDirectory();
             ResultCountText.Text = $"{result.Count} 个";
             DiscoveryMetadataText.Text = $"游标 {result.EventCursor} · {FormatDiscoveryId(result.DiscoveryId)}";
             EmptyState.Visibility = result.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -621,14 +669,14 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
         catch (ControlPlaneException exception)
         {
-            if (_lastDiscoveryRoot is not null) RootTextBox.Text = _lastDiscoveryRoot;
+            if (DisplayedRoot is { } previous) RootTextBox.Text = previous;
             DiscoveryMetadataText.Text = "扫描失败";
             EmptyStateTitle.Text = "未能发现 ODB";
             ShowError(exception.ToDisplayMessage(), "ODB 发现失败");
         }
         catch (Exception exception)
         {
-            if (_lastDiscoveryRoot is not null) RootTextBox.Text = _lastDiscoveryRoot;
+            if (DisplayedRoot is { } previous) RootTextBox.Text = previous;
             DiscoveryMetadataText.Text = "扫描失败";
             EmptyStateTitle.Text = "未能发现 ODB";
             ShowError("ODB 发现失败。" + Environment.NewLine + exception.Message, "ODB 发现失败");
@@ -692,14 +740,14 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
                 group.Members.Count.ToString()))
             .ToList();
         _explorerAdapter.Update(
-            RootTextBox.Text.Trim(),
+            DisplayedRoot ?? RootTextBox.Text.Trim(),
             $"ODB {_odbItems.Count} · 分组 {groups.Count}",
             groups);
     }
 
     private void SelectExplorerOdb(ExplorerItem item)
     {
-        if (DraftPending || _draftActionBusy || _discoveryBusy || _updatingSelection) return;
+        if (DraftPending || _draftActionBusy || _discoveryBusy || _updatingSelection || HasPendingRoot) return;
         // Inspecting a live item may update the details card, but must not shrink
         // the batch or discard selections hidden behind the current filter.
         if (_postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing)
@@ -759,7 +807,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (_lastDiscoveryRoot is null || _unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot))
                 || _discoveryBusy || _postprocessBusy || _compatibilityBusy || UpgradeBlocksEditing
                 || DraftPending || _draftActionBusy || App.Current.Session.IsClosing
-                || !string.Equals(PathKey(RootTextBox.Text), PathKey(_lastDiscoveryRoot), StringComparison.OrdinalIgnoreCase))
+                || HasPendingRoot)
                 throw new InvalidOperationException("请先回到已读取的工作区，处理待恢复草稿或等待当前操作结束。");
             var next = CaptureEditableWorkspace(CaptureOutputOptions());
             change(next);
@@ -951,7 +999,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     internal async Task OpenResultsAsync()
     {
-        if (_openingResults || App.Current.Commands.Locked) return;
+        if (_openingResults || App.Current.Commands.Locked || HasPendingRoot) return;
         if (_updatingSelection) return;
         if (_discoveryBusy || _postprocessBusy)
         {
@@ -1007,7 +1055,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return;
         }
 
-        var root = RootTextBox.Text.Trim();
+        if (CurrentSourceRoot is not { } root) return;
         _scanProgress = new OdbScanProgress(selected);
         _activePathKeys.Clear();
         foreach (var row in selected)
@@ -1669,6 +1717,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private OdbPostprocessRunCreateRequest? BuildQueueRequest(OdbFileRow[] rows, IReadOnlyList<OdbExecutionGroup> selectedGroups)
     {
+        if (CurrentSourceRoot is not { } root) return null;
         var blocker = rows.Length == 0 ? "请选择要运行的模型。" : OdbScopedRunPlan.FirstBlocker(rows);
         if (blocker is not null)
         {
@@ -1700,7 +1749,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             ShowWarning(error.Message, "输出设置无效");
             return null;
         }
-        return OdbScopedRunPlan.BuildRequest(RootTextBox.Text, rows, selectedGroups, options,
+        return OdbScopedRunPlan.BuildRequest(root, rows, selectedGroups, options,
             ForceRescanCheckBox.IsChecked is true, _groupMemberOrder, _legendOverridesByGroup);
     }
 
@@ -1992,10 +2041,9 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return;
         }
 
-        var root = RootTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(root))
+        if (CurrentSourceRoot is not { } root)
         {
-            ShowError("ODB 根目录为空，请重新运行发现。", "无法开始兼容性检查");
+            ShowError("请先发现 ODB 或还原路径。", "无法开始兼容性检查");
             return;
         }
 
@@ -2177,10 +2225,11 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             return row;
         }
 
-        if (!Path.IsPathFullyQualified(path)
-            && !string.IsNullOrWhiteSpace(RootTextBox.Text))
+        // A late response for another directory must not find a same-named model here.
+        if (Path.IsPathFullyQualified(path)) return null;
+        if (DisplayedRoot is { } root)
         {
-            var rootedPath = Path.Combine(RootTextBox.Text.Trim(), path);
+            var rootedPath = Path.Combine(root, path);
             if (_odbByPath.TryGetValue(PathKey(rootedPath), out row))
             {
                 return row;
@@ -2188,6 +2237,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
 
         var fileName = Path.GetFileName(path);
+        if (fileName != path) return null;
         var matchingRows = _odbItems
             .Where(candidate => string.Equals(candidate.Name, fileName, StringComparison.OrdinalIgnoreCase))
             .Take(2)
@@ -2236,7 +2286,9 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     private void RefreshInteractionState()
     {
         if (_queueUnconfirmed || _groupQueueCommandBusy) ClearLiveParallelism();
-        var idle = !_discoveryBusy && !_updatingSelection && !_compatibilityBusy && !_postprocessBusy && !UpgradeBlocksEditing && !DraftPending && !_draftActionBusy && !_groupQueueCommandBusy;
+        var canEditRoot = !_discoveryBusy && !_updatingSelection && !_compatibilityBusy && !_postprocessBusy && !UpgradeBlocksEditing && !DraftPending && !_draftActionBusy && !_groupQueueCommandBusy;
+        var pending = HasPendingRoot;
+        var idle = canEditRoot && !pending;
         var canStartOtherOperation = idle && !GroupQueueBlocksOtherOperations;
         RefreshDraftActions();
         var hasItems = _odbItems.Count > 0;
@@ -2245,25 +2297,24 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         var selectedRows = SelectedOdbRows();
         var selectedCount = selectedRows.Length;
 
-        BrowseButton.IsEnabled = canStartOtherOperation;
+        BrowseButton.IsEnabled = canEditRoot && !GroupQueueBlocksOtherOperations;
+        PendingRootPanel.Visibility = pending && !_discoveryBusy ? Visibility.Visible : Visibility.Collapsed;
+        if (pending) PendingRootText.Text = $"尚未切换，当前列表来自 {DisplayedRoot}";
+        RestoreRootButton.IsEnabled = BrowseButton.IsEnabled;
         GroupOrderButton.IsEnabled = idle && _odbItems.Any(row => row.ComparisonGroups.Count > 0);
         CreateGroupsButton.IsEnabled = idle && _lastDiscoveryRoot is not null
             && !_unreadableWorkspaces.Contains(PathKey(_lastDiscoveryRoot));
         ImportLegacyButton.Visibility = _legacyWorkspace is not null && _lastDiscoveryRoot is not null ? Visibility.Visible : Visibility.Collapsed;
-        ImportLegacyButton.IsEnabled = canStartOtherOperation && CreateGroupsButton.IsEnabled
-            && string.Equals(OdbPostprocessResultLocations.FullPath(RootTextBox.Text),
-                OdbPostprocessResultLocations.FullPath(_lastDiscoveryRoot), StringComparison.OrdinalIgnoreCase);
+        ImportLegacyButton.IsEnabled = canStartOtherOperation && CreateGroupsButton.IsEnabled;
         GroupExecutionOrderButton.IsEnabled = CreateGroupsButton.IsEnabled
-            && string.Equals(OdbPostprocessResultLocations.FullPath(RootTextBox.Text),
-                OdbPostprocessResultLocations.FullPath(_lastDiscoveryRoot), StringComparison.OrdinalIgnoreCase)
             && _runScopeChoices?.Where(scope => scope.Kind == OdbRunScopeKind.NamedGroup).Skip(1).Any() == true;
         ManageGroupsButton.IsEnabled = CreateGroupsButton.IsEnabled
             && (GroupOrderButton.IsEnabled || _groupMemberOrder.Count != 0 || _legendOverridesByGroup.Count != 0);
-        DiscoverButton.IsEnabled = canStartOtherOperation;
-        RootTextBox.IsEnabled = canStartOtherOperation;
-        RecursiveCheckBox.IsEnabled = canStartOtherOperation;
+        DiscoverButton.IsEnabled = BrowseButton.IsEnabled;
+        RootTextBox.IsEnabled = BrowseButton.IsEnabled;
+        RecursiveCheckBox.IsEnabled = BrowseButton.IsEnabled;
         OdbList.IsEnabled = idle;
-        ModelFilterTextBox.IsEnabled = !_discoveryBusy && !_updatingSelection && !_draftActionBusy;
+        ModelFilterTextBox.IsEnabled = !pending && !_discoveryBusy && !_updatingSelection && !_draftActionBusy;
         SelectAllButton.IsEnabled = idle && selectedVisible < visibleCount;
         SelectNoneButton.IsEnabled = idle && selectedVisible > 0;
         InvertSelectionButton.IsEnabled = idle && visibleCount > 0;
@@ -2296,12 +2347,11 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         RunOrderPreviewButton.Visibility = runScope.Groups.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         RunScopeComboBox.IsEnabled = idle;
         RunPostprocessButton.IsEnabled = idle && runScope.CanRun;
-        OpenResultsButton.IsEnabled = !_discoveryBusy && !_updatingSelection && !_postprocessBusy && !string.IsNullOrWhiteSpace(RootTextBox.Text);
+        OpenResultsButton.IsEnabled = !pending && !_discoveryBusy && !_updatingSelection && !_postprocessBusy && !string.IsNullOrWhiteSpace(RootTextBox.Text);
         ParallelWorkersNumberBox.IsEnabled = idle;
         GroupNameTextBox.IsEnabled = idle;
         GroupOperationComboBox.IsEnabled = idle;
-        OutputSelectionButton.IsEnabled = CreateGroupsButton.IsEnabled
-            && string.Equals(PathKey(RootTextBox.Text), PathKey(_lastDiscoveryRoot!), StringComparison.OrdinalIgnoreCase);
+        OutputSelectionButton.IsEnabled = CreateGroupsButton.IsEnabled;
         FullTimehistoryCheckBox.IsEnabled = idle;
         RebarMethodComboBox.IsEnabled = idle;
         ExpectedRebarCountNumberBox.IsEnabled = idle;

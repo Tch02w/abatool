@@ -17,7 +17,7 @@ public sealed partial class OdbPostprocessingPage
 
     private void OnModelFilterChanged(object sender, TextChangedEventArgs args)
     {
-        if (_explorerAdapter is null || OdbList is null || ModelFilterTextBox is null || _updatingSelection) return;
+        if (_explorerAdapter is null || OdbList is null || ModelFilterTextBox is null || _updatingSelection || _discoveryBusy) return;
         RefreshFilteredRows();
         RefreshInteractionState();
     }

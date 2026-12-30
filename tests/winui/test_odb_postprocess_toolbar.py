@@ -29,6 +29,31 @@ def test_all_actions_and_filter_share_one_row_above_full_width_progress():
     assert nodes["OdbList"].get("ContextRequested") == "OnOdbContextRequested"
 
 
+def test_pending_odb_directory_uses_existing_header_space_and_preserves_discovery():
+    pages = Path(__file__).resolve().parents[2] / "winui/AbaqusTools.WinUI/Pages"
+    page = ET.parse(pages / "OdbPostprocessingPage.xaml")
+    key = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    nodes = {n.get(key): n for n in page.iter() if n.get(key)}
+    parents = {child: node for node in page.iter() for child in node}
+    notice = nodes["PendingRootPanel"]
+    assert parents[notice] is parents[nodes["RecursiveCheckBox"]]
+    assert notice.get("Visibility") == "Collapsed"
+    assert nodes["PendingRootText"].get("TextTrimming") == "CharacterEllipsis"
+    assert nodes["RestoreRootButton"].get("Click") == "OnRestoreRootClicked"
+
+    source = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "var idle = canEditRoot && !pending;" in source
+    assert "DiscoverButton.IsEnabled = BrowseButton.IsEnabled;" in source
+    for file in ("xaml.cs", "StructureBrowser.cs", "Upgrade.cs"):
+        body = (pages / ("OdbPostprocessingPage." + file)).read_text(encoding="utf-8")
+        assert "CurrentSourceRoot is not { } root" in body
+    assert "BuildRequest(RootTextBox.Text" not in source
+    assert source.index("DiscoverOdbsAsync(") < source.index("ResetRootInputs(result.Root);") < source.index("ReplaceOdbRows(refreshed.Rows)")
+    queue = (pages / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
+    callback = queue.split("_groupLogs.ReadAsync(queue,", 1)[1].split("(group, child) =>", 1)[0]
+    assert "IsVisibleQueue(queue)" in callback
+
+
 def test_force_rescan_is_consumed_only_when_request_is_recognized():
     pages = Path(__file__).resolve().parents[2] / "winui/AbaqusTools.WinUI/Pages"
     page = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8-sig")

@@ -6,6 +6,19 @@ public sealed record OdbDiscoveryRows(IReadOnlyList<OdbFileRow> Rows, IReadOnlyL
 
 public static class OdbDiscoveryReconciler
 {
+    // A path being edited is not yet the owner of the selected models. In
+    // particular, a relative path must never resolve against the process CWD.
+    public static string? MatchingRoot(string? input, string? displayedRoot)
+    {
+        var owner = OdbPostprocessResultLocations.FullPath(displayedRoot);
+        return owner is not null && string.Equals(owner, OdbPostprocessResultLocations.FullPath(input),
+            StringComparison.OrdinalIgnoreCase) ? owner : null;
+    }
+
+    // Active and suspended queues remain accessible for cancellation and recovery.
+    public static bool ShowQueue(OdbPostprocessGroupQueueSnapshot queue, string? displayedRoot) =>
+        !queue.IsTerminal || displayedRoot is null || MatchingRoot(queue.Root, displayedRoot) is not null;
+
     public static OdbDiscoveryRows Reconcile(
         IEnumerable<OdbDiscoveryItem> items, IEnumerable<OdbFileRow> previous,
         IEnumerable<string> selectedPaths, bool sameRoot)

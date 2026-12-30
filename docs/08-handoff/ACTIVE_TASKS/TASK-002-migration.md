@@ -6,7 +6,11 @@
 
 ### 动画像素校验准确续接点
 
-`GPTWork/gif-verify-1230` 存放本轮记录。首次读取上轮隔离输出被沙箱拒绝，授权后仅复制五份测试 GIF 与清单并核实图像摘要。初次 pytest 列出了不存在的 `test_gif_playback.py`，未执行用例。按索引改用 `test_animation.py` 及 `test_render_reuse.py` 等实际套件，`focused-real` 通过 247 项。四轮旧版文件交替校验均通过。原生检查详见 [TASK-004](TASK-004-ui-interaction.md#方向预设与极值列)。 后处理、分组接口、旧入口及 WinUI 回归 `backend-regression` 通过 1,458 项。文档、安装清单和 README 通过 76 项。下一项核对独立包全程出图和方向切换后真实 CSV 与工作簿的分量。
+`GPTWork/gif-verify-1230` 存放本轮记录。首次读取上轮隔离输出被沙箱拒绝，授权后仅复制五份测试 GIF 与清单并核实图像摘要。初次 pytest 列出了不存在的 `test_gif_playback.py`，未执行用例。按索引改用 `test_animation.py` 及 `test_render_reuse.py` 等实际套件，`focused-real` 通过 247 项。四轮旧版文件交替校验均通过。原生检查详见 [TASK-004](TASK-004-ui-interaction.md#方向预设与极值列)。 后处理、分组接口、旧入口及 WinUI 回归 `backend-regression` 通过 1,458 项。文档、安装清单和 README 通过 76 项。
+
+[9db0cff 独立包控制面与出图](../../06-testing/VALIDATION.md#9db0cff-加载点方向和动画校验)覆盖 4 批数据与 4 批图像。按方向提取与强制重读对比 222 个分量值一致。4K 逐帧校验中位数缩短 24.5%。另读回 5 份旧动画。首次改速验收把两种尺寸的同名位移动画放入同一目录，测试在创建副本前被防覆盖断言拦住。已核实此前三个副本全部恢复原摘要，随后按分辨率分目录复测全部 5 份，见 `retime-proof.json`。
+
+[目录包](../../05-development/RELEASE.md#开发机候选包-9db0cff)和[开发机升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-9db0cff)通过。三个测试控制面均空闲退出，临时脚本按摘要归档于 `GPTWork/Temp/gif-verify-1230-tools`。未移动 ODB，未替换正式安装。下次可将原生方向菜单的保存、关闭后重开和正式队列组合为一次连续桌面验收。其他现场项目见[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 并行绘图与土体切片
 

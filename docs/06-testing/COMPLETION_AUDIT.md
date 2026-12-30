@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+[27f493a 两种窗口复验](VALIDATION.md#27f493a-原生复验)核对了单条作业编辑、GPU 草稿、滚动和历史 STA 选区。开发机[目录包](../05-development/RELEASE.md#开发机候选包-27f493a)与[隔离安装](../05-development/INSTALLATION.md#开发机候选包-27f493a)已验证。未安装正式版本，实体设备与工程运行仍按下表分别验收。
+
 [作业概览](VALIDATION.md#dfa6d22-作业概览与执行选项)核对日志选区和新增文件。[草稿与队列](VALIDATION.md#队列编辑窗口和-gpu-草稿)已在开发机验证命令预览和保存，仍需真实 GPU 及多进程求解环境。
 
 [567d466 结果浏览](VALIDATION.md#567d466-结果预览复测)核对工作簿和含多行字段的 CSV、预览放大与还原、越界与文件变更。开发机[随包八页自检](../05-development/RELEASE.md#开发机候选包-567d466)及[独立安装标识升级与卸载](../05-development/INSTALLATION.md#开发机候选包-567d466)已通过。

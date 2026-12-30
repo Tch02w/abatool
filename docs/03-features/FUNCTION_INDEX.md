@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F021 [Excel 连续翻页](POSTPROCESSING.md#预览长表的首末页f021)的相邻行来自 `modules/postprocessor/result_catalog.py` 的 `_ParsedBlock`、`_worksheet_window`、`_following_windows` 和 `read_workbook_preview`。文件重选时由 `modules/control_plane/result_preview_cache.py` 的 `TablePreviewCache.selection`、`forget`、`put` 与 `modules/control_plane/results.py` 的 `preview_result` 拦截迟到的缓存写入。覆盖测试为 `tests/control_plane/test_result_preview_cache.py` 和 `tests/postprocessor/test_result_xlsx_preview.py`，参见[工作表读取对照](../06-testing/VALIDATION.md#长-excel-表相邻翻页)。
+
 F012/F013 的[历程预检和场输出计数](ODB_MERGE.md#历程预检和场输出计数)在 `modules/postprocessor/abaqus_scripts/validate_odb_merge.py` 的 `verify`、`_verify_continued_history`、`_array`，进度处理在 `modules/submitter/odb_merge_execution.py` 的 `execute_odb_merge`，日志接收时间见 `modules/control_plane/odb_merge_operations.py` 的 `_on_log`。回归见 `tests/postprocessor/test_merge_validation.py`、`tests/submitter/test_odb_merge_execution.py`、`tests/control_plane/test_odb_merge_operations_api.py`、`tests/control_plane/test_odb_merge_recovery.py`。
 
 F012 [目标切换与共用步骤](ODB_RESULT_BATCH.md#选择目标与共用步骤)见 `winui/AbaqusTools.WinUI/Controls/OdbResultGraphEditor.xaml.cs` 的 `SelectNode`、`RequestPlansAsync`、`UpdateNodeLabels`，`Services/OdbResultGraphContracts.cs` 的 `OdbResultBatchPlan.DisplaySteps` 和 `Pages/OdbMergePage.ResultGraph.cs` 的 `DisplayGraphPlan`、`ApplyBatchSnapshot`（均位于同一 WinUI 项目）。回归见 `tests/winui_batch/Program.cs` 的 `UniqueDisplayStepsAsync` 和 `tests/winui/test_shell_contract.py` 的 `test_result_graph_switch_only_invalidates_a_plan_based_on_the_editing_node`。

@@ -629,7 +629,16 @@ def _visible_worksheets(archive: zipfile.ZipFile, main_ns: str) -> dict[str, str
     return visible
 
 
-def _xml_items(stream: BinaryIO, main_ns: str, part: str) -> Generator[ElementTree.Element]:
+@dataclass
+class _ParsedBlock:
+    """Cursor shared with the XML reader. Draining it cannot read another block."""
+
+    remaining: Iterator[ElementTree.Element] = field(default_factory=lambda: iter(()))
+
+
+def _xml_items(
+    stream: BinaryIO, main_ns: str, part: str, parsed: _ParsedBlock | None = None,
+) -> Generator[ElementTree.Element]:
     """Yield complete worksheet rows or shared strings without per-cell Python events."""
     # Keep a reference to the document element while the native TreeBuilder
     # is still parsing. The wrapper is never fed to the XML parser, so the
@@ -673,19 +682,31 @@ def _xml_items(stream: BinaryIO, main_ns: str, part: str) -> Generator[ElementTr
         if count > 0:
             complete = parent[:count]
             del parent[:count]
-            yield from complete
+            if parsed is None:
+                yield from complete
+            else:
+                parsed.remaining = iter(complete)
+                yield from parsed.remaining
             del complete
         if done:
             return
 
 
+_NEIGHBOR_PAGES = 3
+_WorksheetWindow = tuple[int, int, list[ElementTree.Element | None]]
+
+
 def _worksheet_window(
     items: Iterable[ElementTree.Element], main_ns: str, max_rows: int, offset: int | None,
-    preceding: deque[tuple[int, int, list[ElementTree.Element | None]]] | None = None,
+    preceding: deque[_WorksheetWindow] | None = None, *, last: int = 0, maximum_column: int = 0,
 ) -> tuple[list[ElementTree.Element | None], int, int]:
     """Keep the requested window and optionally a bounded tail for back navigation."""
     start = offset or 0
-    last = maximum_column = 0
+    # Explicit API pages include one lookahead row. Only retain the prefix
+    # close to the target. A last-page request does not know the target yet.
+    page_size = max_rows if offset is None else max_rows - 1
+    if offset and preceding is not None:
+        start = max(0, offset - _NEIGHBOR_PAGES * page_size)
     rows: list[ElementTree.Element | None] = []
     cell_tag = f"{{{main_ns}}}c"
     dimension_tag = f"{{{main_ns}}}dimension"
@@ -711,13 +732,15 @@ def _worksheet_window(
                 maximum_column = max(maximum_column, col)
         if number <= start:
             continue
-        if offset is None and number > start + max_rows:
+        if (offset is None or start < offset) and number > start + page_size:
             # Match the normal offset reader's one-row lookahead, including
             # columns first encountered at the start of the next page.
-            if (preceding is not None and start and number == start + max_rows + 1
-                    and len(rows) == max_rows and (maximum_column + 1) * max_rows <= 16_384):
+            if (preceding is not None and start and number == start + page_size + 1
+                    and len(rows) == page_size and (maximum_column + 1) * page_size <= 16_384):
                 preceding.append((start, maximum_column, rows + [node]))
-            start = ((number - 1) // max_rows) * max_rows
+            start = ((number - 1) // page_size) * page_size
+            if offset is not None:
+                start = min(start, offset)
             rows.clear()
         # Jump gaps arithmetically, even if the last cell is on row 1048576.
         if number > start + len(rows) + 1:
@@ -726,7 +749,32 @@ def _worksheet_window(
             rows.append(node)
         if offset is not None and len(rows) == max_rows:
             break
+    if offset is not None and start < offset:
+        return [], maximum_column, offset
     return rows, maximum_column, start
+
+
+def _following_windows(
+    block: _ParsedBlock, main_ns: str, limit: int, window: _WorksheetWindow,
+) -> Iterator[_WorksheetWindow]:
+    """Use only complete rows already parsed, preserving each page's lookahead."""
+    start, width, rows = window
+    for _ in range(_NEIGHBOR_PAGES):
+        if len(rows) != limit or rows[-1] is None or (width + 1) * (limit - 1) > 16_384:
+            return
+        start += limit - 1
+        try:
+            # The first row of this page was the previous page's lookahead.
+            rows, width, _ = _worksheet_window(
+                chain((rows[-1],), block.remaining), main_ns, limit, start,
+                last=start, maximum_column=width,
+            )
+        except ValueError:
+            # A malformed later row must fail only when that page is requested.
+            return
+        if len(rows) != limit or (width + 1) * (limit - 1) > 16_384:
+            return
+        yield start, width, rows
 
 
 def _worksheet_values(
@@ -772,9 +820,9 @@ def _worksheet_values(
 
 def read_workbook_preview(
     path: Path, max_rows: int = 50, worksheet: str | None = None, *, row_offset: int | None = 0,
-    preceding: list[WorkbookPreview] | None = None,
+    preceding: list[WorkbookPreview] | None = None, neighbors: list[WorkbookPreview] | None = None,
 ) -> WorkbookPreview:
-    """Read one visible worksheet and only the shared strings used by its preview."""
+    """Read one sheet. Explicit offsets with neighbors include one lookahead in max_rows."""
     main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     with zipfile.ZipFile(path) as archive:
         visible = _visible_worksheets(archive, main_ns)
@@ -782,20 +830,22 @@ def read_workbook_preview(
             raise WorksheetUnavailable("所选工作表不存在或已隐藏，请重新选择此文件以刷新工作表列表。")
         selected = worksheet if worksheet is not None else next(iter(visible), None)
         sheet_path = visible[selected] if selected is not None else "xl/worksheets/sheet1.xml"
-        recent = deque(maxlen=3) if preceding is not None and row_offset is None else None
-        with archive.open(sheet_path) as stream, closing(_xml_items(stream, main_ns, "worksheet")) as items:
+        extra = neighbors if neighbors is not None else preceding if row_offset is None else None
+        recent = deque(maxlen=_NEIGHBOR_PAGES) if extra is not None else None
+        block = _ParsedBlock() if neighbors is not None and row_offset and max_rows > 1 else None
+        with archive.open(sheet_path) as stream, closing(_xml_items(stream, main_ns, "worksheet", block)) as items:
             nodes, maximum_column, start = _worksheet_window(items, main_ns, max_rows, row_offset, recent)
         shared: dict[int, str] = {}
         headers, rows = _worksheet_values(nodes, maximum_column, main_ns, archive, shared)
-        if recent and preceding is not None:
-            for prior_start, width, prior_nodes in recent:
+        if recent is not None and extra is not None:
+            following = _following_windows(block, main_ns, max_rows, (start, maximum_column, nodes)) if block else ()
+            for number, width, page_nodes in chain(recent, following):
                 try:
-                    # Never read extra shared strings or reject a good last page
-                    # because a skipped cell is invalid. Re-read on demand instead.
-                    names, data = _worksheet_values(prior_nodes, width, main_ns, None, shared)
+                    # Unavailable shared strings and invalid cells are checked on demand.
+                    names, data = _worksheet_values(page_nodes, width, main_ns, None, shared)
                 except (ValueError, KeyError):
                     continue
-                preceding.append(WorkbookPreview(list(visible), selected, names, data[:-1], prior_start))
+                extra.append(WorkbookPreview(list(visible), selected, names, data[:-1], number))
     return WorkbookPreview(list(visible), selected, headers, rows, start)
 
 

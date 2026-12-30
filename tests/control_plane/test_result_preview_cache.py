@@ -6,7 +6,7 @@ import io
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipExtFile, ZipFile
 
 import pytest
 from openpyxl import Workbook
@@ -136,7 +136,7 @@ def test_uncached_deep_page_seeks_to_a_logical_record(tmp_path, encoding, monkey
 def test_deep_csv_mixed_decoders_forward_seek_and_end_of_file(tmp_path):
     path = tmp_path / "无标记.csv"
     # Both decoders accept the prefix but produce different Chinese text.
-    path.write_bytes("a\r\n".encode() + "中文\r\n".encode() * 1600 + "中文\r\n".encode("gb18030") * 1600)
+    path.write_bytes(b"a\r\n" + "中文\r\n".encode() * 1600 + "中文\r\n".encode("gb18030") * 1600)
     cache = TablePreviewCache()
     query = request(path, 16)
     query["fileRevision"] = results.preview_result(query)["fileRevision"]
@@ -232,6 +232,140 @@ def test_csv_reselection_discards_inflight_offsets_and_pages(tmp_path, monkeypat
         results.preview_result(target, cache=cache)
     assert not cache.csv_indexes("same-revision")[1]
     assert results.preview_result(target, cache=cache)["rows"][-1] == ["3999"]
+
+
+@pytest.mark.parametrize("nav", [{"lastPage": True}, {"rowOffset": 30}])
+def test_xlsx_reselection_rejects_late_pages_even_with_preserved_metadata(tmp_path, monkeypatch, nav):
+    path = tmp_path / "same.xlsx"
+
+    def replace_sheet(prefix):
+        book = Workbook()
+        for i in range(80):
+            book.active.append([prefix, i])
+        book.save(path)
+
+    replace_sheet("旧")
+    cache = TablePreviewCache()
+    query = request(path, 5)
+    monkeypatch.setattr(results, "_preview_revision", lambda *args: "same-revision")
+    args = query | {"fileRevision": "same-revision", **nav}
+    original = results.read_workbook_preview
+
+    def reselect(*a, **kw):
+        reply = original(*a, **kw)
+        replace_sheet("新")
+        with monkeypatch.context() as current:
+            current.setattr(results, "read_workbook_preview", original)
+            assert results.preview_result(query, cache=cache)["rows"][0][0] == "新"
+        return reply
+
+    with monkeypatch.context() as patch:
+        patch.setattr(results, "read_workbook_preview", reselect)
+        results.preview_result(args, cache=cache)
+    for offset in range(5, 80, 5):
+        assert cache.get("same-revision", None, 5, offset) is None
+    assert results.preview_result(args, cache=cache)["rows"][0][0] == "新"
+
+
+def test_xlsx_deep_jump_reuses_neighbors_in_both_directions_without_extra_reads(tmp_path, monkeypatch):
+    path = tmp_path / "中段.xlsx"
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    xml = f'<worksheet xmlns="{ns}"><sheetData>'
+    xml += "".join(f'<row><c><v>{i}</v></c></row>' for i in range(1, 4001))
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", xml + "</sheetData></worksheet>")
+    query = request(path, 5)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    offsets = range(1985, 2020, 5)
+    references = {i: results.preview_result(query | {"rowOffset": i}) for i in offsets}
+    cache = TablePreviewCache()
+    actual_read = ZipExtFile.read
+    reads = []
+
+    def spy(stream, *args, **kwargs):
+        block = actual_read(stream, *args, **kwargs)
+        reads.append(len(block))
+        return block
+
+    monkeypatch.setattr(ZipExtFile, "read", spy)
+    target = query | {"rowOffset": 2000}
+    results.preview_result(target)
+    direct = reads.copy()
+    reads.clear()
+    assert results.preview_result(target, cache=cache) == references[2000]
+    assert reads == direct
+    for start in offsets:
+        assert results.preview_result(query | {"rowOffset": start}, cache=cache) == references[start]
+    assert reads == direct
+
+
+def test_xlsx_mid_sheet_neighbor_width_and_invalid_cells_are_local(tmp_path):
+    path = tmp_path / "width.xlsx"
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", f"""<worksheet xmlns="{ns}"><sheetData>
+        <row r="1"><c><v>1</v></c></row><row r="4"><c r="B4"><v>4</v></c></row>
+        <row r="5"><c r="C5"><v>5</v></c></row><row r="6"/><row r="7"><c r="D7"><v>7</v></c></row>
+        <row r="8"><c r="D8"><v>8</v></c></row><row r="9"><c r="E9"><v>9</v></c></row>
+        <row r="10"><c r="F10"><v>10</v></c></row><row r="11"><c><v>11</v></c></row>
+        <row r="12"><c t="s"><v>-1</v></c></row><row r="13"/><row r="14"/>
+        </sheetData></worksheet>""")
+    query = request(path, 2)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    cache = TablePreviewCache()
+    results.preview_result(query | {"rowOffset": 6}, cache=cache)
+    for start in (2, 4, 6, 8):
+        expected = results.preview_result(query | {"rowOffset": start})
+        assert cache.get(query["fileRevision"], None, 2, start) is not None
+        assert results.preview_result(query | {"rowOffset": start}, cache=cache) == expected
+    assert cache.get(query["fileRevision"], None, 2, 10) is None
+    with pytest.raises(results.ApiProblem) as invalid:
+        results.preview_result(query | {"rowOffset": 10}, cache=cache)
+    assert invalid.value.code == "RESULT_PREVIEW_FAILED"
+    assert "负数" in invalid.value.details["reason"]
+    with pytest.raises(results.ApiProblem) as error:
+        results.preview_result(query | {"rowOffset": 16}, cache=cache)
+    assert error.value.code == "RESULT_PAGE_UNAVAILABLE"
+
+
+@pytest.mark.parametrize("size", [1, 2, 4, 7, 25, 100])
+def test_xlsx_explicit_page_reuse_matches_sparse_direct_reads(tmp_path, size):
+    path = tmp_path / "稀疏.xlsx"
+    book = Workbook()
+    sheet = book.active
+    for i in range(1, 622):
+        if i % 9 and not 190 <= i < 305:
+            sheet.cell(i, min(35, i // 30 + 1), f"行{i}")
+    last = sheet.max_row
+    assert last == 620
+    book.save(path)
+    query = request(path, size)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    cache = TablePreviewCache()
+    for target in (1, 310, 180, 303, last, 422, 60):
+        start = ((target - 1) // size) * size
+        for delta in (0, -1, -2, -3, 1, 2, 3):
+            pos = start + delta * size
+            if 0 <= pos < last:
+                args = query | {"rowOffset": pos}
+                assert results.preview_result(args, cache=cache) == results.preview_result(args)
+
+
+def test_xlsx_later_invalid_row_does_not_invalidate_requested_page(tmp_path):
+    path = tmp_path / "顺序.xlsx"
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{ns}"><sheetData>'
+                         + "<row><c><v>1</v></c></row>" * 21
+                         + '<row r="21"/></sheetData></worksheet>')
+    query = request(path, 4)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    cache = TablePreviewCache()
+    target = query | {"rowOffset": 16}
+    assert results.preview_result(target, cache=cache) == results.preview_result(target)
+    with pytest.raises(results.ApiProblem) as error:
+        results.preview_result(query | {"rowOffset": 20}, cache=cache)
+    assert "顺序" in error.value.details["reason"]
 
 
 def test_xlsx_sheets_and_page_sizes_do_not_share_rows(tmp_path, monkeypatch):

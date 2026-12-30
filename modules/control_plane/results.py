@@ -798,22 +798,25 @@ def preview_result(
                             raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
                     return base | cached
             limit = max_rows if offset is None else max_rows + 1
-            previous = []
+            neighbors = []
             collect = cache is not None and offset is None
             selection = indexes = None
             if suffix == ".xlsx":
-                books = [] if collect else None
-                book = read_workbook_preview(path, limit, worksheet, row_offset=offset, preceding=books)
+                books = None
+                if cache is not None and offset != 0:
+                    selection = cache.selection()
+                    books = []
+                book = read_workbook_preview(path, limit, worksheet, row_offset=offset, neighbors=books)
                 headers, rows, start = book.headers, book.rows, book.row_offset
                 if books:
-                    previous = [(item.row_offset, item.headers, item.rows) for item in books]
+                    neighbors = [(item.row_offset, item.headers, item.rows) for item in books]
             else:
                 records = deque(maxlen=3) if collect else None
                 if cache is not None and offset != 0:
                     selection, indexes = cache.csv_indexes(revision)
                 headers, rows, start = read_csv_page(path, limit, offset, records, indexes)
                 if records:
-                    previous = [(number, headers, page) for number, page in records]
+                    neighbors = [(number, headers, page) for number, page in records]
             if _preview_revision(path, path.stat()) != revision:
                 raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
             if start and not rows:
@@ -828,7 +831,7 @@ def preview_result(
             if cache is not None:
                 if indexes is not None:
                     cache.remember_csv(revision, selection, indexes)
-                for number, names, data in previous:
+                for number, names, data in neighbors:
                     page = table | {"headers": names, "rows": data, "rowOffset": number, "truncated": True}
                     cache.put(worksheet, page, selection=selection)
                 cache.put(worksheet, table, selection=selection)

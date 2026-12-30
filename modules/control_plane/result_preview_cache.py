@@ -33,6 +33,11 @@ class TablePreviewCache:
                 if key[0] == revision:
                     self._bytes -= len(self._pages.pop(key)[0])
 
+    def selection(self) -> int:
+        """Guard delayed workbook reads against an intervening file selection."""
+        with self._lock:
+            return self._selection
+
     def csv_indexes(self, revision: str) -> tuple[int, dict[str, CsvRowIndex]]:
         """Give the reader its own working copies. Never hold a lock during file I/O."""
         with self._lock:

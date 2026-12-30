@@ -3,22 +3,51 @@
 from __future__ import annotations
 
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psutil
 
-from modules.common.json_io import load_json_mapping
 from modules.postprocessor.config import load_defaults
 from modules.submitter.app_paths import JOBLIST_PATH
 from modules.submitter.app_settings import load_app_settings
-from modules.submitter.constants import ACTIVE_STATUSES
 from modules.submitter.cpu_policy import local_cpu_policy
+from modules.submitter.queue_store import load_joblist_snapshot
 
 from .contracts import SCHEMA_VERSION
+from .job_queues import project_queue_counts
 
-_CPU_PERCENT_INITIALIZED = False
+
+class LocalHardwareSampler:
+    """Keep psutil's per-thread CPU baseline across unrelated HTTP connections."""
+
+    def __init__(self) -> None:
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-resources")
+        self._last_at = 0.0
+        self._last = None
+
+    def read(self):
+        return self._worker.submit(self._read).result()
+
+    def _read(self):
+        age = time.monotonic() - self._last_at
+        if self._last is None or age >= 0.25:
+            # Re-prime after a long idle interval instead of averaging across it.
+            self._last = _hardware_sample(prime=self._last is None or age > 10)
+            self._last_at = time.monotonic()
+        return self._last
+
+    def close(self) -> None:
+        self._worker.shutdown(wait=True)
+
+
+def _hardware_sample(*, prime: bool):
+    cpu = psutil.cpu_percent(interval=0.1 if prime else None)
+    memory = psutil.virtual_memory()
+    return cpu, memory, datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _abaqus_snapshot() -> tuple[str, str, bool]:
@@ -44,44 +73,21 @@ def _abaqus_snapshot() -> tuple[str, str, bool]:
     return command, release, available
 
 
-def _queue_snapshot(joblist_path: str | Path | None = None) -> tuple[list[str], int, int]:
-    payload = load_json_mapping(JOBLIST_PATH if joblist_path is None else Path(joblist_path))
-    raw_items = payload.get("queue_items", [])
-    if not isinstance(raw_items, list):
-        return [], 0, 0
-    active_jobs: list[str] = []
-    waiting_jobs = 0
-    total_jobs = 0
-    for raw_item in raw_items:
-        if not isinstance(raw_item, dict):
-            continue
-        total_jobs += 1
-        status = str(raw_item.get("status") or "")
-        name = str(raw_item.get("job_name") or "未命名作业")
-        if status in ACTIVE_STATUSES:
-            active_jobs.append(name)
-        elif "等待" in status or status in {"待运行", "待确认"}:
-            waiting_jobs += 1
-    return active_jobs, waiting_jobs, total_jobs
-
-
-def capture_local_resource(command: str = "", *, joblist_path: str | Path | None = None) -> dict[str, Any]:
-    global _CPU_PERCENT_INITIALIZED
-    memory = psutil.virtual_memory()
+def capture_local_resource(
+    command: str = "", *, joblist_path: str | Path | None = None, queue: dict[str, Any] | None = None,
+    sampler: LocalHardwareSampler | None = None,
+) -> dict[str, Any]:
+    cpu_percent, memory, captured_at = sampler.read() if sampler is not None else _hardware_sample(prime=True)
     logical_cpus = psutil.cpu_count(logical=True) or 1
-    cpu_percent = psutil.cpu_percent(
-        interval=None if _CPU_PERCENT_INITIALIZED else 0.05
-    )
-    _CPU_PERCENT_INITIALIZED = True
     cpu_percent = max(0.0, min(100.0, float(cpu_percent)))
-    active_jobs, waiting_jobs, total_jobs = _queue_snapshot(joblist_path)
+    if queue is None:
+        saved = load_joblist_snapshot(joblist_path or JOBLIST_PATH, restore_active_state=False)
+        queue = project_queue_counts(saved.queue_items)
     abaqus_command, abaqus_release, abaqus_available = _abaqus_snapshot()
     return {
         **local_cpu_policy(command),
         "schemaVersion": SCHEMA_VERSION,
-        "capturedAt": datetime.now(UTC)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z"),
+        "capturedAt": captured_at,
         "resourceId": "local",
         "name": "本机",
         "status": "online",
@@ -91,14 +97,11 @@ def capture_local_resource(command: str = "", *, joblist_path: str | Path | None
         "memoryUsedBytes": int(memory.used),
         "memoryTotalBytes": int(memory.total),
         "memoryPercent": round(float(memory.percent), 1),
-        "runningJobs": len(active_jobs),
-        "waitingJobs": waiting_jobs,
-        "totalJobs": total_jobs,
-        "activeJobs": active_jobs,
+        **queue,
         "abaqusCommand": abaqus_command,
         "abaqusRelease": abaqus_release,
         "abaqusAvailable": abaqus_available,
     }
 
 
-__all__ = ["capture_local_resource"]
+__all__ = ["LocalHardwareSampler", "capture_local_resource"]

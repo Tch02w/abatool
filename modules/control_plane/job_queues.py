@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from modules.submitter.app_paths import JOBLIST_PATH
+from modules.submitter.constants import ACTIVE_STATUSES
 from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state
 
-from .contracts import SCHEMA_VERSION, utc_now_text
+from .contracts import SCHEMA_VERSION, ApiProblem, utc_now_text
 
 _EDIT_FIELDS = (
     "item_id", "job_id", "inp_path", "source_inp_path", "job_name", "cores", "memory",
@@ -174,12 +175,29 @@ def project_job_queues(
     }
 
 
+def project_queue_counts(items: list[QueueItem]) -> dict[str, Any]:
+    """Keep the resource view independent of UI fields, candidates and job logs."""
+    active = []
+    waiting = 0
+    for item in items:
+        status = item.status.strip()
+        if status in ACTIVE_STATUSES:
+            active.append(item.job_name.strip() or Path(item.inp_path).stem or "未命名作业")
+        elif "等待" in status or status in {"待运行", "待确认"}:
+            waiting += 1
+    return {
+        "totalJobs": len(items), "runningJobs": len(active), "waitingJobs": waiting, "activeJobs": active,
+    }
+
+
 def read_job_queues(path: str | Path | None = None) -> dict[str, Any]:
-    candidates, queue_items, _error = load_joblist_state(
+    candidates, queue_items, error = load_joblist_state(
         path or JOBLIST_PATH,
         restore_active_state=False,
     )
+    if error:
+        raise ApiProblem(500, "JOB_QUEUE_STATE_UNREADABLE", "无法读取本地作业队列", details={"reason": error})
     return project_job_queues(candidates, queue_items)
 
 
-__all__ = ["edit_revision", "project_job_queues", "read_job_queues"]
+__all__ = ["edit_revision", "project_job_queues", "project_queue_counts", "read_job_queues"]

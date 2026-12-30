@@ -182,9 +182,33 @@ internal static class WorkbenchCommandChecks
         state.Changed -= Changed;
     }
 
+    public static async Task RunResourceErrorApiAsync(ControlPlaneHost host)
+    {
+        var partial = await host.GetLocalResourceAsync(abaqusCommand: "abq2021.bat");
+        if (partial.HasQueueCounts || partial.QueueStatus != "队列暂不可读" || !partial.QueueHint.Contains("joblist.json")
+            || partial.TotalJobs is not null || partial.MemoryTotalBytes <= 0 || partial.JobCpuLimit != partial.LogicalCpus)
+            throw new Exception("Lost hardware or supplied invalid counts during queue damage");
+        foreach (var invalid in new LocalResourceSnapshot[]
+        {
+            new(),
+            new() { TotalJobs = 0, WaitingJobs = 0, RunningJobs = 0, QueueError = "invalid" },
+            new() { TotalJobs = 2, WaitingJobs = 0, RunningJobs = 1 },
+            new() { TotalJobs = 1, WaitingJobs = 1, RunningJobs = 1, ActiveJobs = ["A"] },
+            new() { TotalJobs = 0, WaitingJobs = -1, RunningJobs = 0 }
+        })
+            if (invalid.HasQueueCounts || invalid.QueueStatus.Contains('0') || string.IsNullOrEmpty(invalid.QueueHint))
+                throw new Exception("Incomplete counts appeared authoritative");
+        var empty = new LocalResourceSnapshot { TotalJobs = 0, WaitingJobs = 0, RunningJobs = 0 };
+        if (!empty.HasQueueCounts || empty.QueueStatus != "队列 0 · 运行 0 · 等待 0" || empty.QueueHint != "")
+            throw new Exception("Valid empty queue not recognized");
+    }
+
     public static async Task RunPollApiAsync(ControlPlaneHost host, bool legacy)
     {
         var state = new WorkbenchCommandState();
+        var local = await host.GetLocalResourceAsync();
+        if (!local.HasQueueCounts || local.QueueStatus != "队列 1 · 运行 0 · 等待 1")
+            throw new Exception("Incorrect queue counters for a waiting job");
         var overview = await host.GetLocalQueueRuntimeAsync(logFor: "sample");
         var before = state.QueueRevision;
         var observed = await host.GetLocalQueueCommandStateAsync() ?? throw new Exception("Missing command state");

@@ -345,7 +345,8 @@ def test_native_shell_exposes_the_four_menu_groups_and_honest_statuses() -> None
         "后处理(P)",
     ]
     assert [item.get("AccessKey") for item in menu_items] == ["F", "J", "S", "P"]
-    assert "队列 0 · 运行 0 · 等待 0" in text
+    assert "队列待读取" in text
+    assert "队列 0 · 运行 0 · 等待 0" not in text
     assert "远端 ○ 未连接" in text
     assert "Abaqus ○ 待检测" in text
     assert "迁移中" not in text
@@ -814,7 +815,7 @@ def test_resource_navigation_is_separate_from_sample_updates() -> None:
     local = code.split("public void ApplySnapshot(LocalResourceSnapshot snapshot)", 1)[1].split(
         "public void ShowResourceError", 1
     )[0]
-    assert "row.ActiveJobs.SequenceEqual(snapshot.ActiveJobs)" in local
+    assert "row.ActiveJobs.SequenceEqual(snapshot.HasQueueCounts ? snapshot.ActiveJobs : [])" in local
     assert "row.UpdateFrom(ResourceNodeRow.FromLocal(snapshot))" in local
     assert "ReferenceEquals(ResourceList.SelectedItem, row)" in local
     assert "_explorerAdapter.RefreshValues();" in local

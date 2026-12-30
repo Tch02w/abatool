@@ -126,7 +126,12 @@ public sealed partial class MainWindow : Window
             LatestLocalResource = snapshot;
             ApplyLocalResourceSnapshot(snapshot);
             if (App.Current.Commands.LocalRefreshBusy)
-                ShowFeedback("本机资源已刷新", LocalResourceStatusText.Text, InfoBarSeverity.Success);
+            {
+                if (snapshot.HasQueueCounts)
+                    ShowFeedback("本机资源已刷新", LocalResourceStatusText.Text, InfoBarSeverity.Success);
+                else
+                    ShowFeedback("本机资源已刷新，队列暂不可读", snapshot.QueueHint, InfoBarSeverity.Warning);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -134,7 +139,10 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            LatestLocalResource = null;
             LocalResourceStatusText.Text = "本机资源不可用";
+            QueueStatusText.Text = "队列暂不可读";
+            ToolTipService.SetToolTip(QueueStatusText, exception.Message);
             if (App.Current.Commands.LocalRefreshBusy)
                 ShowFeedback("本机资源刷新失败", exception.Message, InfoBarSeverity.Error);
             if (ContentFrame.Content is ComputeResourcesPage page)
@@ -148,8 +156,11 @@ public sealed partial class MainWindow : Window
     {
         LocalResourceStatusText.Text =
             $"本机 CPU {snapshot.BusyCpus}/{snapshot.LogicalCpus} · 内存 {snapshot.MemoryPercent:0}%";
-        QueueStatusText.Text =
-            $"队列 {snapshot.TotalJobs} · 运行 {snapshot.RunningJobs} · 等待 {snapshot.WaitingJobs}";
+        if (QueueStatusText.Text != snapshot.QueueStatus)
+            QueueStatusText.Text = snapshot.QueueStatus;
+        var hint = snapshot.HasQueueCounts ? null : snapshot.QueueHint;
+        if (!Equals(ToolTipService.GetToolTip(QueueStatusText), hint))
+            ToolTipService.SetToolTip(QueueStatusText, hint);
         AbaqusStatusText.Text = snapshot.AbaqusAvailable
             ? string.IsNullOrWhiteSpace(snapshot.AbaqusRelease)
                 ? "Abaqus ● 可用"

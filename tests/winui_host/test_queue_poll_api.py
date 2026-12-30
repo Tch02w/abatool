@@ -17,6 +17,18 @@ from tests.winui_host import test_shutdown_api
 queue_client = test_shutdown_api.close_client
 
 
+def test_resource_counters_never_turn_unreadable_data_into_zeroes(tmp_path, queue_client):
+    with running_control_plane(tmp_path) as runtime:
+        path = tmp_path / "joblist.json"
+        path.write_bytes(b'{"queue_items": [')
+        result = subprocess.run(
+            ["dotnet", str(queue_client), "--resource-error-api", str(runtime.descriptor_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert path.read_bytes() == b'{"queue_items": ['
+
+
 @pytest.mark.parametrize("legacy", [False, True])
 def test_command_poll_native_client_and_legacy_fallback(tmp_path, monkeypatch, queue_client, legacy):
     from modules.control_plane.contracts import ApiProblem

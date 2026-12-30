@@ -1,5 +1,13 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 本机硬件与队列统计
+
+`GET /api/v1/local-resources` 读取本机硬件与当前实例正式队列。成功时保留 `totalJobs`、`runningJobs`、`waitingJobs` 和 `activeJobs`。活动状态取提交器的 `ACTIVE_STATUSES`。其他状态含“等待”或等于“待运行”“待确认”计入等待。已完成等其他状态只计入总数。
+
+当队列读取失败，默认返回 HTTP 500 和 `JOB_QUEUE_STATE_UNREADABLE`。能处理缺失统计的客户端可以发送单个 `X-Abaqus-Queue-Status: optional` 请求头。这时队列异常返回 HTTP 200、硬件字段及 `queueError`，省略上面四个队列字段。硬件自身的错误仍按失败处理。重启动结果预览读取损坏的队列也报 `JOB_QUEUE_STATE_UNREADABLE`。
+
+同一服务用固定采样线程保持 CPU 时间基准。首次及空闲超过 10 秒后取 100 毫秒样本。250 毫秒内可复用同一份 CPU、内存和 `capturedAt`。此时间只表示硬件采样时刻。队列版本每次独立读取，无新增配置或取消动作，关闭后台时回收采样线程。
+
 ## 队列菜单与资源状态
 
 `GET /api/v1/local-queue-command-state` 沿用本机鉴权，无查询参数。成功返回 `schemaVersion=1`、调度开关 `active`、字符串数组 `activeItemIds`、布尔值 `hasPendingTerminationTargets`。最后一项只统计正式队列中非外部的「待运行」或「等待前置」作业。仅用于菜单可用性，整队操作仍需后台重新生成并校验确认清单。

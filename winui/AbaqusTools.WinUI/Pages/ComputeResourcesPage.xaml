@@ -94,7 +94,7 @@
                                 <ComboBoxItem Content="在线" Tag="online" />
                                 <ComboBoxItem Content="未连接" Tag="offline" />
                             </ComboBox>
-                            <TextBlock x:Name="QueueSummaryText" Grid.Column="1" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="队列作业：0" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="QueueSummaryText" Grid.Column="1" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="队列待读取" TextTrimming="CharacterEllipsis" />
                         </Grid>
                         <Button x:Name="RefreshButton" Grid.Column="1" Click="OnRefreshClicked" Content="刷新所选资源" />
                         <Button x:Name="AddServerButton" Grid.Column="2" Click="OnAddServerClicked" Style="{StaticResource AccentButtonStyle}" Content="添加服务器" />
@@ -186,12 +186,12 @@
                             <TextBlock Style="{StaticResource WorkbenchFieldLabelStyle}" Text="连接状态" /><TextBlock x:Name="DetailStatusText" Grid.Column="1" Text="未选择" />
                             <TextBlock Grid.Row="1" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="CPU" /><TextBlock x:Name="DetailCpuText" Grid.Row="1" Grid.Column="1" Text="未获取" TextWrapping="Wrap" />
                             <TextBlock Grid.Row="2" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="内存" /><TextBlock x:Name="DetailMemoryText" Grid.Row="2" Grid.Column="1" Text="未获取" TextWrapping="Wrap" />
-                            <TextBlock Grid.Row="3" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="运行 / 等待" /><TextBlock x:Name="DetailQueueText" Grid.Row="3" Grid.Column="1" Text="0 / 0" />
+                            <TextBlock Grid.Row="3" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="运行 / 等待" /><TextBlock x:Name="DetailQueueText" Grid.Row="3" Grid.Column="1" Text="—" />
                             <TextBlock Grid.Row="4" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="计算目录" /><TextBlock x:Name="DetailRootText" Grid.Row="4" Grid.Column="1" Text="尚未获取" TextWrapping="Wrap" />
                             <TextBlock Grid.Row="5" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="Abaqus" /><TextBlock x:Name="DetailAbaqusText" Grid.Row="5" Grid.Column="1" Text="本机配置" TextWrapping="Wrap" />
                             <TextBlock Grid.Row="6" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="主机指纹" /><TextBlock x:Name="DetailFingerprintText" Grid.Row="6" Grid.Column="1" Text="—" TextWrapping="Wrap" />
                             <TextBlock Grid.Row="7" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="更新时间" /><TextBlock x:Name="DetailUpdatedText" Grid.Row="7" Grid.Column="1" Text="—" />
-                            <TextBlock Grid.Row="8" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="活动作业" /><TextBlock x:Name="DetailJobsText" Grid.Row="8" Grid.Column="1" Text="无" TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="8" Style="{StaticResource WorkbenchFieldLabelStyle}" Text="活动作业" /><TextBlock x:Name="DetailJobsText" Grid.Row="8" Grid.Column="1" Text="—" TextWrapping="Wrap" />
                         </Grid>
                     </ScrollViewer>
                     <StackPanel Grid.Row="3" Spacing="8">

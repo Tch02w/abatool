@@ -82,7 +82,8 @@ try
         await WorkbenchCommandChecks.RunAsync();
         return 0;
     }
-    if (args.Length == 2 && args[0] is "--command-state-api" or "--command-target-api" or "--command-poll-api" or "--legacy-poll-api")
+    if (args.Length == 2 && args[0] is "--command-state-api" or "--command-target-api" or "--command-poll-api"
+        or "--legacy-poll-api" or "--resource-error-api")
     {
         var descriptor = JsonSerializer.Deserialize<ControlPlaneDescriptor>(await File.ReadAllTextAsync(args[1]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
@@ -92,6 +93,7 @@ try
         try
         {
             if (args[0] == "--command-target-api") await WorkbenchCommandChecks.RunTargetApiAsync(host);
+            else if (args[0] == "--resource-error-api") await WorkbenchCommandChecks.RunResourceErrorApiAsync(host);
             else if (args[0] is "--command-poll-api" or "--legacy-poll-api")
                 await WorkbenchCommandChecks.RunPollApiAsync(host, args[0] == "--legacy-poll-api");
             else await WorkbenchCommandChecks.RunApiAsync(host);

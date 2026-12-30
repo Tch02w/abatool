@@ -72,7 +72,7 @@ from .remote_transfers import (
     RemoteTransferRequest,
     source_operation_id,
 )
-from .resources import capture_local_resource
+from .resources import LocalHardwareSampler, capture_local_resource
 from .restart_chains import read_restart_chains
 from .restart_result_plans import build_restart_result_plan
 from .result_indexing import (
@@ -115,6 +115,7 @@ class ControlPlaneContext:
     local_overview: OverviewChanges = field(default_factory=OverviewChanges)
     remote_overview: OverviewChanges = field(default_factory=OverviewChanges)
     remote_resources: OverviewChanges = field(default_factory=OverviewChanges)
+    local_hardware: LocalHardwareSampler = field(default_factory=LocalHardwareSampler)
 
     def prepare_odb_shutdown(self, *, reserve: bool = True) -> dict[str, Any]:
         # Retain the v1 route for older clients, but fence every managed worker.
@@ -314,8 +315,15 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 if set(query) - {"abaqusCommand"} or len(query.get("abaqusCommand", [])) > 1:
                     raise ApiProblem(400, "INVALID_QUERY", "无效的本机资源查询")
                 command = query.get("abaqusCommand", [""])[0]
+                try:
+                    queue = self.context.job_queue_service.resource_counts()
+                except ApiProblem as problem:
+                    if (problem.code != "JOB_QUEUE_STATE_UNREADABLE"
+                            or self.headers.get_all("X-Abaqus-Queue-Status") != ["optional"]):
+                        raise
+                    queue = {"queueError": problem.message}
                 self._send_json(HTTPStatus.OK, capture_local_resource(
-                    command, joblist_path=self.context.job_queue_service.path,
+                    command, queue=queue, sampler=self.context.local_hardware,
                 ), trace_id)
                 return
             if target.path == "/api/v1/job-queues" and not target.query:
@@ -1699,6 +1707,7 @@ class ControlPlaneRuntime:
                 return
             self._closed = True
             self.httpd.server_close()
+            self.httpd.context.local_hardware.close()
             self.httpd.context.postprocess_group_queue.close()
             self.httpd.context.odb_result_batch_manager.close()
             self.remote_job_manager.close()

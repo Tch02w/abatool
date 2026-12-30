@@ -226,7 +226,7 @@
                     Grid.Column="2"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    Text="队列 0 · 运行 0 · 等待 0" />
+                    Text="队列待读取" />
                 <TextBlock
                     x:Name="RemoteStatusText"
                     Grid.Column="3"

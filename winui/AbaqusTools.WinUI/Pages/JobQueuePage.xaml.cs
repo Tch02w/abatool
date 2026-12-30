@@ -105,10 +105,12 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
         }
         catch (ControlPlaneException exception)
         {
+            MarkQueueUnavailable(exception.ToDisplayMessage());
             ShowError(exception.ToDisplayMessage());
         }
         catch (Exception exception)
         {
+            MarkQueueUnavailable(exception.Message);
             ShowError(exception.Message);
         }
         finally
@@ -608,26 +610,26 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
                     $"队列已读取 · {runtime.Queue.QueueCount} 个正式作业");
             }
         }
-        catch (ControlPlaneException exception)
-        {
-            if (showError)
-            {
-                ShowError(exception.ToDisplayMessage());
-            }
-            if (App.Current.Commands.QueueObservationIsCurrent(revision)) App.Current.Commands.InvalidateQueue();
-        }
         catch (Exception exception)
         {
-            if (showError)
-            {
-                ShowError(exception.Message);
-            }
-            if (App.Current.Commands.QueueObservationIsCurrent(revision)) App.Current.Commands.InvalidateQueue();
+            if (!IsLoaded || App.Current.Session.IsClosing || !App.Current.Commands.QueueObservationIsCurrent(revision)) return;
+            var reason = exception is ControlPlaneException error ? error.ToDisplayMessage() : exception.Message;
+            MarkQueueUnavailable(reason);
+            if (showError) ShowError(reason);
         }
         finally
         {
             _runtimeRefreshBusy = false;
         }
+    }
+
+    private void MarkQueueUnavailable(string reason)
+    {
+        _runtimeRevision = "0";
+        App.Current.Commands.InvalidateQueue();
+        FormalQueueSummaryText.Text = _hasReadQueue ? "队列暂不可读 · 保留上次列表" : "队列暂不可读";
+        if (!Equals(ToolTipService.GetToolTip(FormalQueueSummaryText), reason))
+            ToolTipService.SetToolTip(FormalQueueSummaryText, reason);
     }
 
     private void ApplyRuntime(LocalQueueRuntimeSnapshot runtime)
@@ -689,6 +691,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
             $"候选：{snapshot.CandidateCount} · 已选 {snapshot.SelectedCandidateCount} · 异常 {snapshot.InvalidCandidateCount}";
         if (CandidateSummaryText.Text != candidateSummary) CandidateSummaryText.Text = candidateSummary;
         var queueSummary = FormatQueueSummary(snapshot);
+        ToolTipService.SetToolTip(FormalQueueSummaryText, null);
         if (FormalQueueSummaryText.Text != queueSummary) FormalQueueSummaryText.Text = queueSummary;
         if (string.IsNullOrWhiteSpace(ExternalWorkDirTextBox.Text))
         {

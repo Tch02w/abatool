@@ -2294,6 +2294,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             request.Headers.Connection.Add("keep-alive");
         if (preferNoWait)
             request.Headers.Add("Prefer", "wait=0");
+        if (typeof(T) == typeof(LocalResourceSnapshot))
+            request.Headers.Add("X-Abaqus-Queue-Status", "optional");
         // Optional read preference. Older backends ignore it and return full snapshots.
         if (logFor is not null)
             request.Headers.Add("X-Abaqus-Log-For", logFor.Length == 0 ? "none" : "id=" + Uri.EscapeDataString(logFor));

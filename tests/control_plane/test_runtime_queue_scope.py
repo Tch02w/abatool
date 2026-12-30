@@ -64,6 +64,18 @@ def test_read_models_use_the_runtime_queue(tmp_path, queues, consumer):
             assert plan["steps"][0]["originalOdb"] == str(tmp_path / "base.odb")
 
 
+def test_restart_preview_reports_corruption_instead_of_missing_job(tmp_path, queues):
+    queues.write_bytes(b'{"queue_items":[')
+    with running_control_plane(tmp_path, joblist_path=queues) as runtime:
+        response = api_request(runtime, "/api/v1/restart-result-plans", method="POST", payload={
+            "schemaVersion": 1, "itemId": "restart", "outputDirectory": str(tmp_path / "out"),
+        })
+        assert response[0] == 500
+        assert json_response(response)["error"]["code"] == "JOB_QUEUE_STATE_UNREADABLE"
+    assert queues.read_bytes() == b'{"queue_items":['
+    assert not list((tmp_path / "out").iterdir())
+
+
 def test_restart_batch_revalidates_against_the_runtime_queue(tmp_path, queues, monkeypatch):
     # Build the selected queue's preview independently, then restore the foreign default.
     with monkeypatch.context() as scoped:

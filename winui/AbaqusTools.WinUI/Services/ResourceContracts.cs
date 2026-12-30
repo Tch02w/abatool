@@ -47,16 +47,33 @@ public sealed class LocalResourceSnapshot
     public double MemoryPercent { get; init; }
 
     [JsonPropertyName("runningJobs")]
-    public int RunningJobs { get; init; }
+    public int? RunningJobs { get; init; }
 
     [JsonPropertyName("waitingJobs")]
-    public int WaitingJobs { get; init; }
+    public int? WaitingJobs { get; init; }
 
     [JsonPropertyName("totalJobs")]
-    public int TotalJobs { get; init; }
+    public int? TotalJobs { get; init; }
+
+    [JsonPropertyName("queueError")]
+    public string? QueueError { get; init; }
 
     [JsonPropertyName("activeJobs")]
     public IReadOnlyList<string> ActiveJobs { get; init; } = [];
+
+    [JsonIgnore]
+    public bool HasQueueCounts => string.IsNullOrWhiteSpace(QueueError)
+        && RunningJobs is >= 0 && WaitingJobs is >= 0 && TotalJobs is >= 0
+        && RunningJobs == ActiveJobs?.Count && WaitingJobs <= TotalJobs - RunningJobs;
+
+    [JsonIgnore]
+    public string QueueStatus => HasQueueCounts
+        ? $"队列 {TotalJobs} · 运行 {RunningJobs} · 等待 {WaitingJobs}"
+        : "队列暂不可读";
+
+    [JsonIgnore]
+    public string QueueHint => HasQueueCounts ? "" : string.IsNullOrWhiteSpace(QueueError)
+        ? "队列统计不完整，稍后自动重试。" : QueueError;
 
     [JsonPropertyName("abaqusCommand")]
     public string AbaqusCommand { get; init; } = string.Empty;

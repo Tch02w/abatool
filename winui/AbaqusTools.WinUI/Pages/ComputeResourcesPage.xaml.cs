@@ -52,12 +52,15 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         ToolTipService.SetToolTip(LocalStatusText, null);
         CpuSummaryText.Text = snapshot.CpuDisplay;
         CpuProgress.Value = snapshot.CpuPercent;
-        QueueSummaryText.Text = $"队列作业：{snapshot.TotalJobs}";
+        QueueSummaryText.Text = snapshot.HasQueueCounts ? $"队列作业：{snapshot.TotalJobs}" : snapshot.QueueStatus;
+        var hint = snapshot.HasQueueCounts ? null : snapshot.QueueHint;
+        if (!Equals(ToolTipService.GetToolTip(QueueSummaryText), hint))
+            ToolTipService.SetToolTip(QueueSummaryText, hint);
         if (_resourceRowsInitialized)
         {
             if ((ResourceStatusFilter.SelectedItem as ComboBoxItem)?.Tag as string == "offline") return;
             if (ResourceNodes.FirstOrDefault() is { IsLocal: true } row
-                && row.ActiveJobs.SequenceEqual(snapshot.ActiveJobs))
+                && row.ActiveJobs.SequenceEqual(snapshot.HasQueueCounts ? snapshot.ActiveJobs : []))
             {
                 row.UpdateFrom(ResourceNodeRow.FromLocal(snapshot));
                 ResourceItem(row);
@@ -71,8 +74,13 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
 
     public void ShowResourceError(string message)
     {
-        UpdateButtons();
+        _localSnapshot = null;
+        RebuildRows();
         LocalStatusText.Text = "资源读取失败";
+        CpuSummaryText.Text = "未获取";
+        CpuProgress.Value = 0;
+        QueueSummaryText.Text = "队列暂不可读";
+        ToolTipService.SetToolTip(QueueSummaryText, message);
         ToolTipService.SetToolTip(LocalStatusText, message);
     }
 
@@ -1168,6 +1176,9 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         DetailCpuText.Text = row.CpuDisplay;
         DetailMemoryText.Text = row.MemoryDisplay;
         DetailQueueText.Text = row.QueueDisplay;
+        var hint = row.IsLocal && !row.HasQueueCounts ? _localSnapshot?.QueueHint : null;
+        if (!Equals(ToolTipService.GetToolTip(DetailQueueText), hint))
+            ToolTipService.SetToolTip(DetailQueueText, hint);
         DetailRootText.Text = string.IsNullOrWhiteSpace(row.ComputeRoot)
             ? "尚未配置"
             : row.ComputeRoot;
@@ -1176,9 +1187,8 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
             ? "—"
             : row.Fingerprint;
         DetailUpdatedText.Text = row.UpdatedDisplay;
-        DetailJobsText.Text = row.ActiveJobs.Count == 0
-            ? "无"
-            : string.Join("、", row.ActiveJobs);
+        DetailJobsText.Text = !row.HasQueueCounts ? "暂不可用"
+            : row.ActiveJobs.Count == 0 ? "无" : string.Join("、", row.ActiveJobs);
         UpdateButtons();
     }
 
@@ -1243,6 +1253,7 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
         AbaqusDisplay = next.AbaqusDisplay;
         Fingerprint = next.Fingerprint;
         UpdatedDisplay = next.UpdatedDisplay;
+        HasQueueCounts = next.HasQueueCounts;
         ActiveJobs = next.ActiveJobs;
         IsConnected = next.IsConnected;
     }
@@ -1255,7 +1266,8 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
     public string StatusDisplay { get; set; } = string.Empty;
     public string CpuDisplay { get; set; } = "未获取";
     public string MemoryDisplay { get; set; } = "未获取";
-    public string QueueDisplay { get; set; } = "0 / 0";
+    public string QueueDisplay { get; set; } = "—";
+    public bool HasQueueCounts { get; set; }
     public string ComputeRoot { get; set; } = string.Empty;
     public string AbaqusDisplay { get; set; } = string.Empty;
     public string Fingerprint { get; set; } = string.Empty;
@@ -1282,10 +1294,11 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
                 StatusDisplay = "在线",
                 CpuDisplay = snapshot.CpuDisplay,
                 MemoryDisplay = snapshot.MemoryDisplay,
-                QueueDisplay = $"{snapshot.RunningJobs} / {snapshot.WaitingJobs}",
+                HasQueueCounts = snapshot.HasQueueCounts,
+                QueueDisplay = snapshot.HasQueueCounts ? $"{snapshot.RunningJobs} / {snapshot.WaitingJobs}" : "暂不可读",
                 AbaqusDisplay = snapshot.AbaqusDisplay,
                 UpdatedDisplay = snapshot.CapturedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-                ActiveJobs = snapshot.ActiveJobs,
+                ActiveJobs = snapshot.HasQueueCounts ? snapshot.ActiveJobs : [],
                 IsLocal = true,
                 IsConnected = true,
             };
@@ -1302,6 +1315,7 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
             StatusDisplay = connected ? "在线" : "未连接",
             CpuDisplay = resource?.CpuDisplay ?? "未获取",
             MemoryDisplay = resource?.MemoryDisplay ?? "未获取",
+            HasQueueCounts = resource is not null,
             QueueDisplay = resource is null
                 ? "—"
                 : $"{resource.RunningJobs} / {resource.WaitingJobs}",

@@ -55,7 +55,6 @@ from modules.submitter.queue_store import (
     JoblistSnapshot,
     joblist_transaction,
     load_joblist_if_changed,
-    load_joblist_state,
     save_joblist_state,
 )
 from modules.submitter.restart_dependency import RestartDependencyLifecycle
@@ -66,7 +65,12 @@ from modules.submitter.restart_topology import (
 
 from .contracts import SCHEMA_VERSION, ApiProblem
 from .job_drafts import LocalJobDraftPreviewRequest
-from .job_queues import edit_revision, project_job_queues, refresh_memory_samples
+from .job_queues import (
+    edit_revision,
+    project_job_queues,
+    project_queue_counts,
+    refresh_memory_samples,
+)
 
 LOGGER = logging.getLogger(__name__)
 ExternalJobScanner = Callable[[str, list[dict]], tuple[list[dict], list[int]]]
@@ -234,6 +238,12 @@ class JobQueueService:
         self.path = Path(path) if path is not None else Path(JOBLIST_PATH)
         self._lock = threading.RLock()
         self._active_write: JoblistSnapshot | None = None
+        self._file_seen = threading.Event()
+        if self.path.is_file():
+            self._file_seen.set()
+        self._counts_lock = threading.Lock()
+        self._counts_revision: str | None = None
+        self._counts: dict[str, Any] | None = None
         self._poll_revision: str | None = None
         self._poll_projection: dict[str, Any] | None = None
         self._poll_samples: dict[str, list[tuple[int, float]]] = {}
@@ -260,15 +270,44 @@ class JobQueueService:
         finally:
             self._lock.release()
 
+    def _observe_revision(self, revision: str) -> None:
+        # A brand-new profile has no file. Once observed, disappearance must
+        # not clear a running queue or allow a new command to overwrite it.
+        if revision != "missing":
+            self._file_seen.set()
+        elif self._file_seen.is_set():
+            raise InvalidJoblist("原队列文件已缺失，请检查文件位置并恢复原文件。")
+
+    def _read_changes(self, previous: str | None = None) -> JoblistSnapshot | None:
+        try:
+            current = load_joblist_if_changed(self.path, previous)
+            if current is not None:
+                self._observe_revision(current.revision)
+            elif previous == "missing":
+                self._observe_revision(previous)
+            return current
+        except OSError as exc:
+            if isinstance(exc, InvalidJoblist):
+                self._file_seen.set()
+            raise self._read_error(str(exc)) from exc
+
+    def resource_counts(self) -> dict[str, Any]:
+        # A concurrent writer atomically replaces the document. Read only
+        # committed bytes without contending with the dispatcher or its menu.
+        with self._counts_lock:
+            current = self._read_changes(self._counts_revision)
+            if current is not None:
+                self._counts = project_queue_counts(current.queue_items)
+                self._counts_revision = current.revision
+            assert self._counts is not None
+            return dict(self._counts, activeJobs=list(self._counts["activeJobs"]))
+
     def poll_snapshot(self, *, wait: bool) -> dict[str, Any] | None:
         """Internal, read-only projection. Recheck disk content even when metadata is unchanged."""
         if not self._lock.acquire(blocking=wait):
             return None
         try:
-            try:
-                current = load_joblist_if_changed(self.path, self._poll_revision)
-            except OSError as exc:
-                raise self._read_error(str(exc)) from exc
+            current = self._read_changes(self._poll_revision)
             if current is not None:
                 samples = {
                     key: [(i, item.memory_observed_at) for i, item in enumerate(rows)
@@ -369,7 +408,9 @@ class JobQueueService:
         with self._lock, ExitStack() as stack:
             try:
                 current = stack.enter_context(joblist_transaction(self.path))
+                self._observe_revision(current.revision)
             except InvalidJoblist as exc:
+                self._file_seen.set()
                 raise self._read_error(str(exc)) from exc
             except OSError as exc:
                 raise self._write_error(exc) from exc
@@ -382,6 +423,7 @@ class JobQueueService:
     def _save(self, candidates: list[QueueItem], queue_items: list[QueueItem]) -> None:
         try:
             save_joblist_state(candidates, queue_items, self.path, transaction=self._active_write)
+            self._file_seen.set()
         except JoblistConflict as exc:
             raise ApiProblem(409, "JOB_QUEUE_REVISION_CONFLICT", str(exc)) from exc
         except OSError as exc:
@@ -390,16 +432,12 @@ class JobQueueService:
     @staticmethod
     def _read_error(reason: str) -> ApiProblem:
         return ApiProblem(500, "JOB_QUEUE_STATE_UNREADABLE",
-                          f"无法读取本地作业队列，已保留原文件。{reason}", details={"reason": reason})
+                          f"无法读取本地作业队列，未改写文件。{reason}", details={"reason": reason})
 
     def _load(self) -> tuple[list[QueueItem], list[QueueItem]]:
-        candidates, queue_items, error = load_joblist_state(
-            self.path,
-            restore_active_state=False,
-        )
-        if error:
-            raise self._read_error(error)
-        return candidates, queue_items
+        current = self._read_changes()
+        assert current is not None
+        return current.candidates, current.queue_items
 
     def _dispatch(
         self,

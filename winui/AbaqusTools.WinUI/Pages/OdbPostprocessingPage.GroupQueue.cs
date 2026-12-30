@@ -23,6 +23,7 @@ public sealed partial class OdbPostprocessingPage
         });
     private readonly DispatcherTimer _groupQueueTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly GroupQueuePollSchedule _groupQueueSchedule = new();
+    private readonly OdbQueuedGroupSession _queueSelection = new();
     private bool _updatingQueueChoices;
     private QueueBookmark? _queueBookmark;
     private OdbPostprocessGroupQueueSnapshot? _groupQueue;
@@ -352,7 +353,7 @@ public sealed partial class OdbPostprocessingPage
         }
         if (PathKey(RootTextBox.Text).Equals(PathKey(queue.Root), StringComparison.OrdinalIgnoreCase))
             _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result);
-        var chosen = (GroupQueueEntries.SelectedItem as GroupChoice)?.Id;
+        var chosen = _queueSelection.Resolve(queue);
         var choices = queue.Groups.Select((item, index) => new GroupChoice(item.GroupId,
             $"{index + 1}. {item.Name} · {QueueStatus(item.Status)}" +
             (item.SharingWarnings > 0 ? " · 分担缺项" : ""))).ToArray();
@@ -362,8 +363,7 @@ public sealed partial class OdbPostprocessingPage
             try
             {
                 GroupQueueEntries.ItemsSource = choices;
-                GroupQueueEntries.SelectedItem = choices.FirstOrDefault(item => item.Id == chosen)
-                    ?? choices.FirstOrDefault(item => item.Id == queue.CurrentGroupId) ?? choices.FirstOrDefault();
+                GroupQueueEntries.SelectedItem = choices.First(item => item.Id == chosen);
             }
             finally { _updatingQueueChoices = false; }
         }
@@ -405,6 +405,8 @@ public sealed partial class OdbPostprocessingPage
     private void OnGroupQueueSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingQueueChoices || GroupQueueDetail is null) return;
+        if (_groupQueue is { } queue && SelectedQueueGroup is { } entry)
+            _queueSelection.Select(queue, entry.GroupId);
         UpdateQueueGroupDetail();
         RefreshInteractionState();
     }
@@ -442,7 +444,8 @@ public sealed partial class OdbPostprocessingPage
     }
 
     private async Task<bool> ChangeGroupQueueAsync(OdbPostprocessGroupQueueSnapshot queue,
-        PostprocessGroupQueueAction action, OdbPostprocessRunCreateRequest? run = null, string? groupId = null)
+        PostprocessGroupQueueAction action, OdbPostprocessRunCreateRequest? run = null, string? groupId = null,
+        OdbPostprocessGroupQueueItem? edited = null)
     {
         if (_queueUnconfirmed || _groupQueueCommandBusy || _groupQueue?.OperationId != queue.OperationId) return false;
         _groupQueueCommandEpoch++;
@@ -450,10 +453,20 @@ public sealed partial class OdbPostprocessingPage
         RefreshInteractionState();
         try
         {
-            var updated = await App.Current.ControlPlane.ChangePostprocessGroupQueueAsync(
-                queue.OperationId, action, Guid.NewGuid(), queue.Version, run, groupId);
+            var host = App.Current.ControlPlane;
+            Task<OdbPostprocessGroupQueueSnapshot> Send(long version) =>
+                host.ChangePostprocessGroupQueueAsync(queue.OperationId, action, Guid.NewGuid(), version, run, groupId);
+            var updated = edited is null ? await Send(queue.Version)
+                : await OdbQueuedGroupSession.SavePendingAsync(queue, edited, _groupQueue, Send,
+                    () => host.GetPostprocessGroupQueueAsync(queue.OperationId));
             ApplyGroupQueue(updated);
             StartGroupQueuePolling();
+            if (edited is not null && run is not null &&
+                updated.Groups.FirstOrDefault(item => item.GroupId == edited.GroupId)?.Run?.ForceRescan != run.ForceRescan)
+            {
+                ShowWarning("请核对该组的强制重扫设置，并确认后台版本。", "等待组返回的设置与请求不一致");
+                return false;
+            }
             return true;
         }
         catch (Exception error)

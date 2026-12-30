@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+[等待组更新与会话选择](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑准确续接点)已修复，待真实窗口核对。
+
 [按变量交叉复用色标](../06-testing/VALIDATION.md#按变量交叉复用色标)已完成七批实测。[队列状态回退](ACTIVE_TASKS/TASK-002-migration.md#取消反馈准确续接点)已修复。[四轮计时](../06-testing/VALIDATION.md#取消后的窗口恢复计时)、[整批停止](../06-testing/VALIDATION.md#整批停止与已发布结果保护)、[00558e7 原生复验](../06-testing/VALIDATION.md#00558e7-分组图例与自选输出)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-00558e7)通过。
 
 ## 后处理停止与文件释放

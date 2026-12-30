@@ -89,6 +89,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         var session = App.Current.Session;
         if (session.State.Pages.TryGetValue("odb-postprocessing", out var saved))
         {
+            _queueSelection.Restore(saved);
             saved.TryGetValue("CompatibilityRequestId", out _compatibilityRequestId);
             saved.TryGetValue("CompatibilityInputKey", out _compatibilityInputKey);
         }
@@ -99,6 +100,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             if (!SaveWorkspace(forClose: true)) throw new IOException("后处理配置未能保存，关闭已取消。");
         }, captureContext: fields =>
         {
+            _queueSelection.Capture(fields);
             if (_compatibilityRequestId is not null) fields["CompatibilityRequestId"] = _compatibilityRequestId;
             if (_compatibilityInputKey is not null) fields["CompatibilityInputKey"] = _compatibilityInputKey;
         });

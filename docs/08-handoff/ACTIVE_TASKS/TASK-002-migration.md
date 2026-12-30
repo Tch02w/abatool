@@ -1,5 +1,15 @@
 # TASK-002：后续迁移、完善与整理
 
+## 等待组编辑与会话选择
+
+F017、F022、F030。修复更新组时重扫开关被旧值覆盖、同路径 ODB 替换后被重新登记、工作区缺失时同步清空成员、队列版本前进导致未变组编辑失效和重开丢选中项。见[功能定位](../../03-features/FUNCTION_INDEX.md)、[操作](../../repowiki/postprocessor.md#如何核对等待组的设置)及[接口](../../api-contract.md#修改等待组)。
+
+### 等待组编辑准确续接点
+
+2026-12-30，项目解释器执行 `python -m pytest tests/control_plane/test_postprocess_group_queue.py -k "test_pending_settings or test_pending_edit or test_fifo_live" --basetemp=GPTWork/pending-group-1230/after/temp`。修改前 4 项失败，开关两个方向、实际派发及文件替换检查均复现，修改后 4 项通过。仅改写 G 盘合成样例。日志为 `GPTWork/pending-group-1230/before/test.log` 和 `after/test.log`。原生后处理客户端检查覆盖重开恢复、并发修改保护和有界重试，x64 Release 构建通过。
+
+`pending-reg` 队列、后处理接口、动态并行、工具栏、原生 HTTP 与关闭等 159 项通过（82.31 秒）。Ruff 通过。文档路径检查首次把带参数的文件名当成完整路径，已在任务记录写明 pytest 调用，`docs2` 路径、发布与安装检查 76 项通过。下一步用新构建包核对同一组在页面切换、前组完成和重开后的实际状态。
+
 ## 队列取消反馈与交叉色标
 
 F020、F030 [七批交叉色标](../../06-testing/VALIDATION.md#按变量交叉复用色标)通过。F017、F022 修复读子任务期间错过取消通知、退出后仍等待下一轮刷新和当前组取消期间仍显示运行中的问题。见[功能定位](../../03-features/FUNCTION_INDEX.md)与[取消操作](../../repowiki/postprocessor.md#取消后处理再继续)。

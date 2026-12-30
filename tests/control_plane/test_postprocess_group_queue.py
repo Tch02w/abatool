@@ -321,13 +321,51 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
         assert (repaired / "summary.xlsx").read_bytes().startswith(b"PK")
 
 
+@pytest.mark.parametrize(("old_force", "new_force"), [(False, True), (True, False)])
+def test_pending_settings_replace_the_target_only_and_survive_reload(source, monkeypatch, old_force, new_force):
+    with manager(source, None) as queues:
+        # Leave the last committed, undispatched revision for the recovery manager.
+        monkeypatch.setattr(queues, "_start", lambda oid: None)
+        monkeypatch.setattr(queues, "cancel", lambda oid: None)
+        payload = run(source, "A", "B", "C")
+        payload["forceRescan"] = old_force
+        initial = queues.create(payload)
+        oid = initial["operationId"]
+        update = run(source, "B")
+        update["forceRescan"] = new_force
+        update["groups"][0]["legendOverrides"] = {"PILE_U_MAG": {"mode": "manual", "min": 0, "max": 150}}
+        update["outputSelection"] = {"data": ["RF3"], "staticFields": [], "animationFields": ["PILE_U_MAG"]}
+        request = command(initial, run=update)
+        edited = queues.command(oid, "update-pending", request)
+        assert queues.command(oid, "update-pending", request) == edited
+        assert [g["groupId"] for g in edited["groups"]] == [g["groupId"] for g in initial["groups"]]
+        assert edited["groups"][::2] == initial["groups"][::2]
+        target = edited["groups"][1]["run"]
+        assert target["forceRescan"] is new_force
+        assert target["outputSelection"] == update["outputSelection"]
+        assert target["groups"][0]["legendOverrides"] == update["groups"][0]["legendOverrides"]
+    with manager(source, None) as restored:
+        assert restored.get(oid)["groups"][1]["run"] == target
+
+
+def test_pending_edit_cannot_repin_an_odb_replaced_since_submission(source, monkeypatch):
+    with manager(source, None) as queues:
+        monkeypatch.setattr(queues, "_start", lambda oid: None)
+        initial = queues.create(run(source, "A", "B"))
+        oid = initial["operationId"]
+        source.write_bytes(b"replacement model")
+        with pytest.raises(ApiProblem, match="ODB"):
+            queues.command(oid, "update-pending", command(initial, run=run(source, "B")))
+        assert queues.get(oid) == initial
+
+
 def test_fifo_live_append_update_skip_and_stale_commands(source):
     waiting, release = threading.Event(), threading.Event()
     started = []
 
     def runner(plan, progress, log, controller):
         group = plan.groups[0]
-        started.append((group.name, plan.jobs[source].load_direction))
+        started.append((group.name, plan.jobs[source].load_direction, plan.options.force_rescan))
         if group.name == "A":
             waiting.set()
             # Hold A until the test has durably appended, edited and skipped.
@@ -351,6 +389,7 @@ def test_fifo_live_append_update_skip_and_stale_commands(source):
         with pytest.raises(ApiProblem, match="已变化"):
             queues.command(oid, "clear-pending", stale_clear)
         update = run(source, "B")
+        update["forceRescan"] = True
         update["jobs"][0]["loadDirection"] = "3"
         state = queues.command(oid, "update-pending", command(state, run=update))
         assert state["groups"][1]["run"]["jobs"][0]["loadDirection"] == "3"
@@ -359,7 +398,7 @@ def test_fifo_live_append_update_skip_and_stale_commands(source):
         state = queues.command(oid, "skip-pending", command(state, expectedGroupId=state["groups"][2]["groupId"]))
         release.set()
         done = until(queues, oid, timeout=PUBLISH_IDLE_SECONDS)
-        assert started == [("A", "1+3"), ("B", "3"), ("D", "1+3")]
+        assert started == [("A", "1+3", False), ("B", "3", True), ("D", "1+3", False)]
         assert done["status"] == "partial"
         assert [g["status"] for g in done["groups"]] == ["succeeded", "succeeded", "skipped", "succeeded"]
         assert len(done["result"]["resultRoots"]) == 1 and done["result"]["outputCount"] == 3

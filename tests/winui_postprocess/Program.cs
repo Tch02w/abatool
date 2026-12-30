@@ -5,6 +5,7 @@ PostprocessResultLocationChecks.Run();
 PostprocessEmptyGroupChecks.Run();
 OdbModelFilterChecks.Run();
 await PostprocessGroupLogChecks.RunAsync();
+await QueuedGroupSessionChecks.RunAsync();
 OdbScanProgressChecks.Run();
 OdbLiveParallelismChecks.Run();
 

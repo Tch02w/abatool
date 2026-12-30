@@ -118,6 +118,12 @@ Content-Type: application/json
 
 新生成的动画在 `processing_ms.gifWall` 记录整个 GIF 编码、解码核对和写入阶段的实际用时（毫秒）。`gifEncode` 和 `gifVerify` 保留各变量累计耗时，并行时会重叠。旧回执没有 `gifWall`，读取时不把缺失值补成零。透明处理与动画调度见[多变量图像整理](03-features/POSTPROCESSING.md#多变量图像整理)。
 
+## 修改等待组
+
+`POST /api/v1/odb-postprocess-group-queues/{operationId}/update-pending` 使用 `schemaVersion=1`、新命令的 `clientRequestId`、`expectedVersion` 和完整 `run`。按命名组或独立模型键匹配尚未启动的组，保持组编号、批次、原队列位置不变。保存传入的 `run.forceRescan`，需要沿用旧值的调用方应提交原组请求中的值。旧后台可能返回原设置，客户端应核对回执。
+
+保留在同组的原成员须与入队时的文件身份匹配。旧记录使用大小、修改时间和内容采样，新记录再核对卷与文件编号。新增成员在更新时记录身份，派发前再次核对。队列版本过期、目标已不在等待或原文件发生变化时，返回 HTTP 409 和 `POSTPROCESS_QUEUE_CONFLICT`。拒绝的更新不改变已保存的任何组。
+
 ## 撤回未受理的提取请求
 
 仅在用户确认原进程已经退出、完整历史未找到原队列后调用 `POST /api/v1/odb-postprocess-group-queues/withdraw-missing`。必填 `schemaVersion` 为 1、原 `clientRequestId`、绝对目录 `root` 及 `operationId`。从未收到队列编号时传空串，否则传原 32 位小写十六进制编号。成功返回 HTTP 200，含上述四个字段及 `withdrawn: true`。客户端核对全部字段后才允许归档。

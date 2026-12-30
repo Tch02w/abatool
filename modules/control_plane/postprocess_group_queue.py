@@ -191,11 +191,14 @@ def _pin(source):
     return [source.size, source.mtime_ns, source.fingerprint, source.device, source.file_id]
 
 
+def _same_source(current, saved):
+    # Journals written before this change only persisted length, mtime and content sample.
+    return saved == current or saved == current[:3]
+
+
 def _verified_source(path, saved):
     source = capture_odb_identity(path)
-    current = _pin(source)
-    # Journals written before this change only persisted length, mtime and content sample.
-    if saved != current and saved != current[:3]:
+    if not _same_source(_pin(source), saved):
         raise ValueError(f"原 ODB 文件、内容或修改时间已变化：{path}")
     return source
 
@@ -490,7 +493,13 @@ class PostprocessGroupQueueManager:
                 if row is None or row["status"] != "queued":
                     raise _conflict("只能更新仍在排队的对比组，请刷新")
                 gid = row["groupId"]
-                draft["forceRescan"] = record["drafts"][gid]["forceRescan"]
+                # An edit replaces the submitted settings, but must never silently
+                # authorize a replacement model at a previously frozen path.
+                original = {_key(path): pin for path, pin in record["sources"][gid].items()}
+                for path, pin in pins.items():
+                    saved = original.get(_key(path))
+                    if saved is not None and not _same_source(pin, saved):
+                        raise _conflict(f"等待组的 ODB 已变化，请重新读取并入队：{path}")
                 row.update(name=raw["name"], members=raw["members"])
             elif key in live:
                 continue

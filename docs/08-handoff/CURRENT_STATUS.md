@@ -2,7 +2,7 @@
 
 ## CAE 进程与后处理速度
 
-[Abaqus 2025 连续处理](../03-features/POSTPROCESSING.md#同一模型连续使用-cae)已完成[交叉计时、两模型并发与取消重试](../06-testing/VALIDATION.md#同一模型连续使用-cae-实测)。[开发交接](ACTIVE_TASKS/TASK-002-migration.md#同一模型连续使用-cae)记录本轮范围。待新版原生包和安装验证。
+[Abaqus 2025 连续处理](../03-features/POSTPROCESSING.md#同一模型连续使用-cae)已完成[交叉计时、两模型并发与取消重试](../06-testing/VALIDATION.md#同一模型连续使用-cae-实测)。[开发交接](ACTIVE_TASKS/TASK-002-migration.md#同一模型连续使用-cae)记录本轮范围。[1d5655e 原生窗口](../06-testing/VALIDATION.md#1d5655e-原生进程复用与出图)和[隔离安装](../05-development/INSTALLATION.md#开发机候选包-1d5655e)已在开发机复验。
 
 ## 多步时间轴与预扫描进度
 

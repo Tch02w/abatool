@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，[TASK-002 并行绘图](ACTIVE_TASKS/TASK-002-migration.md#并行绘图准确续接点)完成[两份源码验收副本的图像与数值核对](../06-testing/VALIDATION.md#并行绘图与土体切片核对)。已验证 4K 绘图、共用编码线程、调低上限及两种取消时机。
+2026-12-30，[TASK-002 并行绘图](ACTIVE_TASKS/TASK-002-migration.md#并行绘图准确续接点)完成[两份源码验收副本的图像与数值核对](../06-testing/VALIDATION.md#并行绘图与土体切片核对)。已验证 4K 绘图、共用编码线程、调低上限及两种取消时机。[4826f5d 独立包六对对照](../06-testing/VALIDATION.md#4826f5d-并行绘图对照)在两份模型上分别缩短整批中位耗时 18.2% 和 16.1%，峰值工作集均上升。[开发机隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-4826f5d)通过。
 
 2026-12-30，[TASK-002 静力场时间轴](ACTIVE_TASKS/TASK-002-migration.md#静力场时间轴准确续接点)已完成[五批源码队列核对](../06-testing/VALIDATION.md#静力场时间轴批读核对)，覆盖单步与四步、损伤原始场和历程与图像分别选择。[独立包四对首次提取](../06-testing/VALIDATION.md#95ee74d-首次提取对照)整批中位数缩短 10.7%。两份六步重启动副本预扫描内容与旧版一致。[隔离升级](../05-development/INSTALLATION.md#开发机候选包-95ee74d)通过，独立 Windows 仍待验。
 

@@ -8,7 +8,9 @@
 
 [两份模型的串并行验证](../../06-testing/VALIDATION.md#并行绘图与土体切片核对)均使用 `GPTWork/hires-render-1230`。第一轮 `stop.py` 在取消后要求后台自身的控制台也立即退出，断言失败。核对 `stop/closed.json` 及记录的创建时间，后台正常关闭后 7 个进程均已退出。复测 `stopboth.py` 分开检查取消时的 CAE 与空闲关闭后的全部登记进程，核对两路确已写帧、动态调低上限和重试。 随后 `stop4.py` 验证 4K 交接过程中取消不会改动既有成果。相关后台均已按空闲协议关闭。
 
-后处理、分组队列和 API、旧入口及 WinUI 回归通过 1,439 项，含模拟 4K 单线程时另一条绘图任务仍在运行的交接检查。文档导航、安装清单和 README 通过 76 项。五个 Python 文件通过语法和 Ruff 检查。测试记录见 `encoder-regression/result.xml` 和 `docs-before/result.xml`。下一步用新旧独立包比较相同参数，分别记录峰值工作集与各阶段实际耗时。
+后处理、分组队列和 API、旧入口及 WinUI 回归通过 1,439 项，含模拟 4K 单线程时另一条绘图任务仍在运行的交接检查。文档导航、安装清单和 README 通过 76 项。五个 Python 文件通过语法和 Ruff 检查。测试记录见 `encoder-regression/result.xml` 和 `docs-code/result.xml`。
+
+[独立包六对正式队列](../../06-testing/VALIDATION.md#4826f5d-并行绘图对照)均未命中缓存。1500 × 1000 三变量整批中位数缩短 18.2%，4K 两变量缩短 16.1%，峰值工作集分别增加约 193 和 475 MiB。4K 旧版回退到单进程，不能把差异都归因于编码交接。[目录包](../../05-development/RELEASE.md#开发机候选包-4826f5d)和[开发机隔离升级与卸载](../../05-development/INSTALLATION.md#开发机候选包-4826f5d)通过。12 个验收后台已核对退出，10 份过程脚本按摘要核对后移至 `GPTWork/Temp/hires-render-1230-tools`，未移动 ODB，未替换正式安装。下一项可测 4K 逐帧解码校验的耗时与内存，保留原有像素、顺序和时长核验。独立 Windows、真实 GPU/MPI 及网络异常仍按[业务清单](../../06-testing/COMPLETION_AUDIT.md#业务验收)执行。
 
 ## 静力场时间轴批读
 

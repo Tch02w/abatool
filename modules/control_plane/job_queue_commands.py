@@ -291,6 +291,10 @@ class JobQueueService:
                 self._file_seen.set()
             raise self._read_error(str(exc)) from exc
 
+    def read_formal_items(self) -> list[QueueItem]:
+        """Read a detached, committed graph input without waiting for dispatch."""
+        return self._load()[1]
+
     def resource_counts(self) -> dict[str, Any]:
         # A concurrent writer atomically replaces the document. Read only
         # committed bytes without contending with the dispatcher or its menu.

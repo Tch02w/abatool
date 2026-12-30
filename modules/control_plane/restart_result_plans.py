@@ -79,6 +79,7 @@ def _parent(
 
 def build_restart_result_plan(
     payload: Mapping[str, Any], *, joblist_path: str | Path | None = None,
+    formal_reader: job_queues.FormalQueueReader | None = None,
 ) -> dict[str, Any]:
     unknown_fields = sorted(set(payload) - _FIELDS)
     if unknown_fields:
@@ -99,8 +100,11 @@ def build_restart_result_plan(
     if not item_id:
         raise ApiProblem(400, "MISSING_ITEM_ID", "请选择重启动作业节点")
 
-    queue = job_queues.read_job_queues() if joblist_path is None else job_queues.read_job_queues(joblist_path)
-    items = list(queue["queueItems"])
+    if formal_reader is not None:
+        items = job_queues.project_formal_items(formal_reader())
+    else:
+        queue = job_queues.read_job_queues() if joblist_path is None else job_queues.read_job_queues(joblist_path)
+        items = list(queue["queueItems"])
     target = next(
         (
             item

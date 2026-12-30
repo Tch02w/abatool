@@ -173,6 +173,10 @@ public sealed partial class MainWindow : Window
         {
             page.ApplySnapshot(snapshot);
         }
+        else if (ContentFrame.Content is RestartChainPage chains)
+        {
+            chains.ObserveQueueAvailability(snapshot.HasQueueCounts);
+        }
     }
 
     public void UpdateSelectedInputPath(string path)

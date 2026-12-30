@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .contracts import MAX_CLIENT_REQUEST_ID_LENGTH, ApiProblem, utc_now_text
+from .job_queues import FormalQueueReader
 from .odb_merge_operations import OdbMergeOperationRequest
 from .operation_journal import OperationJournal
 from .restart_result_plans import build_restart_result_plan
@@ -281,10 +282,14 @@ def validate_record(record):
 
 
 class OdbResultBatchManager:
-    def __init__(self, merge_manager, graph_service, journal_path, *, joblist_path=None):
+    def __init__(
+        self, merge_manager, graph_service, journal_path, *,
+        joblist_path=None, formal_reader: FormalQueueReader | None = None,
+    ):
         self._merge = merge_manager
         self._graph = graph_service
         self._joblist_path = joblist_path
+        self._formal_reader = formal_reader
         self._lock = threading.RLock()
         # Writers mutate their working records in place. Pollers may only see
         # independent snapshots of successful journal commits.
@@ -390,7 +395,7 @@ class OdbResultBatchManager:
                                 Path(expected["finalOutputOdb"]).parent
                             ),
                         },
-                        joblist_path=self._joblist_path,
+                        joblist_path=self._joblist_path, formal_reader=self._formal_reader,
                     )
                 except (KeyError, TypeError) as error:
                     raise ApiProblem(

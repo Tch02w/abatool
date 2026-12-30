@@ -15,22 +15,22 @@
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center" Spacing="2">
                             <TextBlock Style="{StaticResource WorkbenchSectionTitleStyle}" Text="依赖拓扑 · 重启动计算图谱" />
-                            <TextBlock x:Name="ChainSummaryText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="0 条链 · 0 个节点 · 0 个重启动作业" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ChainSummaryText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="正在读取重启动依赖…" TextWrapping="Wrap" />
                         </StackPanel>
                         <Button x:Name="ZoomOutButton" Grid.Column="1" Margin="8,0,0,0" Click="OnZoomOutClicked" Content="−" ToolTipService.ToolTip="缩小" />
                         <Button x:Name="ZoomInButton" Grid.Column="2" Margin="6,0,0,0" Click="OnZoomInClicked" Content="＋" ToolTipService.ToolTip="放大" />
                         <Button x:Name="RefreshButton" Grid.Column="3" Margin="8,0,0,0" Click="OnRefreshClicked" Content="刷新依赖" />
-                        <Button Grid.Column="4" Margin="8,0,0,0" Click="OnRefreshClicked" Content="校验全部" Style="{StaticResource AccentButtonStyle}" />
+                        <Button x:Name="ValidateAllButton" Grid.Column="4" Margin="8,0,0,0" Click="OnRefreshClicked" Content="校验全部" Style="{StaticResource AccentButtonStyle}" />
                     </Grid>
                     <Grid Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}">
                         <ScrollViewer x:Name="RestartGraphScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                       ZoomMode="Enabled" MinZoomFactor="0.65" MaxZoomFactor="1.5">
                             <Canvas x:Name="RestartGraphCanvas" MinWidth="860" MinHeight="520" Background="Transparent" />
                         </ScrollViewer>
-                        <StackPanel x:Name="EmptyChainPanel" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Spacing="8">
+                        <StackPanel x:Name="EmptyChainPanel" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Spacing="8">
                             <FontIcon FontSize="34" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE8D7;" />
-                             <TextBlock FontSize="16" Text="正式队列中尚无重启动依赖" />
-                            <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="加入带 oldjob 的作业后，将按计算依赖显示分支图谱。" />
+                            <TextBlock x:Name="EmptyChainTitle" FontSize="16" TextWrapping="Wrap" />
+                            <TextBlock x:Name="EmptyChainHint" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
                 </Grid>

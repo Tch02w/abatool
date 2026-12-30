@@ -17,6 +17,8 @@ from tests.control_plane.test_odb_result_batches import publish, wait
 
 @pytest.fixture
 def queues(tmp_path, monkeypatch):
+    if tmp_path.resolve().drive.casefold() == "c:":
+        pytest.skip("ODB fixtures require a non-system temporary directory")
     selected = tmp_path / "selected.json"
     foreign = tmp_path / "foreign.json"
     (tmp_path / "out").mkdir()
@@ -62,6 +64,56 @@ def test_read_models_use_the_runtime_queue(tmp_path, queues, consumer):
             plan = json_response(response)
             assert plan["valid"] and len(plan["steps"]) == 1
             assert plan["steps"][0]["originalOdb"] == str(tmp_path / "base.odb")
+
+
+@pytest.mark.parametrize("first_reader", ["restart-chains", "restart-result-plans"])
+def test_restart_readers_share_queue_history_and_reject_stale_batch(tmp_path, queues, first_reader):
+    held = queues.rename(tmp_path / "held.json")
+    original = held.read_bytes()
+    preview = {"schemaVersion": 1, "itemId": "restart", "outputDirectory": str(tmp_path / "out")}
+    plan = build_restart_result_plan(preview, joblist_path=held)
+    assert plan["valid"]
+    request = {
+        "schemaVersion": 1, "clientRequestId": "stale-restart",
+        "source": {"kind": "restart", "expectedPlan": plan},
+        "options": {"includeHistory": True, "compressResult": False, "copyOriginal": False},
+    }
+    posts = {"restart-result-plans": preview, "odb-result-batches": request}
+
+    with running_control_plane(tmp_path, joblist_path=queues) as runtime:
+        def read(endpoint):
+            payload = posts.get(endpoint)
+            return api_request(runtime, "/api/v1/" + endpoint, method="POST" if payload else "GET", payload=payload)
+
+        assert json_response(read("restart-chains"))["nodeCount"] == 0
+        held.rename(queues)
+        # Only this endpoint sees the file before it disappears. A simultaneous
+        # dispatch must not block a read of the last committed document.
+        with runtime.job_queue_service._lock:
+            first = read(first_reader)
+            assert first[0] == 200
+            if first_reader == "restart-chains":
+                assert json_response(first)["nodeCount"] == 1
+            else:
+                assert json_response(first) == plan
+        queues.rename(held)
+        for endpoint in ("restart-chains", *posts, "local-resources", "job-queues"):
+            failed = read(endpoint)
+            assert failed[0] == 500, (endpoint, failed)
+            assert json_response(failed)["error"]["code"] == "JOB_QUEUE_STATE_UNREADABLE"
+        assert not queues.exists() and held.read_bytes() == original
+        assert not runtime.httpd.context.odb_result_batch_manager.list_snapshots()
+
+        held.rename(queues)
+        assert json_response(read("restart-chains"))["nodeCount"] == 1
+        assert json_response(read("restart-result-plans")) == plan
+        save_json_mapping(queues, {"queue_items": []})
+        assert json_response(read("restart-chains"))["nodeCount"] == 0
+        for endpoint in posts:
+            missing = read(endpoint)
+            assert missing[0] == 404
+            assert json_response(missing)["error"]["code"] == "RESTART_JOB_NOT_FOUND"
+    assert not list((tmp_path / "out").iterdir())
 
 
 def test_restart_preview_reports_corruption_instead_of_missing_job(tmp_path, queues):

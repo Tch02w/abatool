@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state
 
 from .contracts import SCHEMA_VERSION, ApiProblem, utc_now_text
+
+FormalQueueReader = Callable[[], list[QueueItem]]
 
 _EDIT_FIELDS = (
     "item_id", "job_id", "inp_path", "source_inp_path", "job_name", "cores", "memory",
@@ -153,6 +156,11 @@ def _project_list(raw_items: object) -> list[dict[str, Any]]:
     return projected
 
 
+def project_formal_items(items: list[QueueItem]) -> list[dict[str, Any]]:
+    """Project detached restart inputs without copying PID tables or counting candidates."""
+    return _project_list([vars(item) for item in items])
+
+
 def project_job_queues(
     candidate_items: list[QueueItem],
     formal_items: list[QueueItem],
@@ -200,4 +208,7 @@ def read_job_queues(path: str | Path | None = None) -> dict[str, Any]:
     return project_job_queues(candidates, queue_items)
 
 
-__all__ = ["edit_revision", "project_job_queues", "project_queue_counts", "read_job_queues"]
+__all__ = [
+    "FormalQueueReader", "edit_revision", "project_formal_items", "project_job_queues",
+    "project_queue_counts", "read_job_queues",
+]

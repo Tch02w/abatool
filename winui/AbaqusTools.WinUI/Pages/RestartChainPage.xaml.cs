@@ -13,6 +13,10 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
 {
     private readonly ObservableCollection<RestartChainNode> _nodes = [];
     private bool _refreshBusy;
+    private bool _graphUnavailable;
+    private bool _waitingForQueue;
+    private long _graphEpoch;
+    private bool CanUseGraph => IsLoaded && !_graphUnavailable && !_refreshBusy;
     private RestartChainNode? _selectedNode;
     private Button? _selectedGraphButton;
     private bool _planPending;
@@ -38,6 +42,37 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
         await RefreshAsync("重启动依赖校验完成");
     }
 
+    // Reuse the shell's queue health signal. Healthy polling must not rebuild the diagram.
+    public void ObserveQueueAvailability(bool available)
+    {
+        if (!IsLoaded) return;
+        if (!available)
+        {
+            if (!_waitingForQueue) MarkGraphUnavailable(queueError: true);
+        }
+        else if (_waitingForQueue && !_refreshBusy)
+        {
+            _waitingForQueue = false;
+            _ = RefreshAsync();
+        }
+    }
+
+    private void MarkGraphUnavailable(bool queueError)
+    {
+        _graphEpoch++;
+        _graphUnavailable = true;
+        _waitingForQueue = queueError;
+        var message = queueError ? "队列暂不可读" : "依赖暂不可读";
+        ChainSummaryText.Text = _nodes.Count == 0 ? message : $"{message} · 上次图谱只读";
+        EmptyChainPanel.Visibility = _nodes.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyChainTitle.Text = message;
+        EmptyChainHint.Text = "请检查队列文件和读取权限，恢复后可点“刷新依赖”。";
+        CycleCheckText.Text = MissingCheckText.Text = PathCheckText.Text = OrderCheckText.Text = "待重新校验";
+        UpdateExplorer(null);
+        UpdateNodeDetails();
+        App.Current.MainWindow.ReportPageStatus(ChainSummaryText.Text);
+    }
+
     private async Task RefreshAsync(string? feedbackTitle = null)
     {
         if (_refreshBusy)
@@ -46,10 +81,14 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
         }
 
         _refreshBusy = true;
-        RefreshButton.IsEnabled = false;
+        var epoch = ++_graphEpoch;
+        RefreshButton.IsEnabled = ValidateAllButton.IsEnabled = false;
+        UpdateNodeActions();
         try
         {
             var snapshot = await App.Current.ControlPlane.GetRestartChainsAsync();
+            if (!IsLoaded || epoch != _graphEpoch) return;
+            _graphUnavailable = _waitingForQueue = false;
             var selectedItemId = _selectedNode?.ItemId;
             _nodes.Clear();
             foreach (var node in snapshot.GraphNodes.Count > 0
@@ -65,6 +104,8 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
             RenderRestartGraph();
             UpdateExplorer(snapshot);
 
+            EmptyChainTitle.Text = "正式队列中尚无重启动依赖";
+            EmptyChainHint.Text = "加入带 oldjob 的作业后，将按计算依赖显示分支图谱。";
             EmptyChainPanel.Visibility = snapshot.NodeCount == 0
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -84,18 +125,17 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
             App.Current.MainWindow.ReportPageStatus(
                 snapshot.HasIssues ? "重启动依赖需要修正" : "重启动依赖校验完成");
         }
-        catch (ControlPlaneException exception)
-        {
-            ShowError(exception.ToDisplayMessage());
-        }
         catch (Exception exception)
         {
-            ShowError(exception.Message);
+            if (!IsLoaded || epoch != _graphEpoch) return;
+            MarkGraphUnavailable(exception is ControlPlaneException { Code: "JOB_QUEUE_STATE_UNREADABLE" });
+            ShowError(exception is ControlPlaneException api ? api.ToDisplayMessage() : exception.Message);
         }
         finally
         {
             _refreshBusy = false;
-            RefreshButton.IsEnabled = true;
+            RefreshButton.IsEnabled = ValidateAllButton.IsEnabled = true;
+            UpdateNodeActions();
         }
     }
 
@@ -169,7 +209,7 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
         RestartGraphCanvas.Height = Math.Max(520, 72 + maxRows * (nodeHeight + verticalGap));
     }
 
-    private void UpdateExplorer(RestartChainSnapshot snapshot)
+    private void UpdateExplorer(RestartChainSnapshot? snapshot)
     {
         var groups = _nodes
             .GroupBy(node => node.Stage)
@@ -187,16 +227,16 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
                         ? $"前置：{node.ParentJobName} · {node.JobStatus}"
                         : $"基础计算 · {node.JobStatus}",
                     Path = node.OutputOdb,
-                    Status = node.ValidationStatus,
-                    Badge = node.ValidationStatusDisplay,
+                    Status = snapshot is null ? "stale" : node.ValidationStatus,
+                    Badge = snapshot is null ? "上次读取" : node.ValidationStatusDisplay,
                     IconGlyph = node.IsRestart ? "\uE895" : "\uE9D5",
                 }),
                 group.Count().ToString()))
             .ToArray();
         _explorerAdapter.Update(
-            "计算依赖与结果生成保持分离",
-            $"{snapshot.ChainCount} 条链 · {_nodes.Count} 个图谱节点",
-            groups);
+            snapshot is null ? ChainSummaryText.Text : "计算依赖与结果生成保持分离",
+            snapshot is null ? "待重新校验" : $"{snapshot.ChainCount} 条链 · {_nodes.Count} 个图谱节点",
+            groups, snapshot is null ? ChainSummaryText.Text : "正式队列中尚无重启动作业");
     }
 
     private void SelectExplorerNode(ExplorerItem item)
@@ -273,26 +313,35 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
         }
         _selectedNode = node;
         _selectedGraphButton = button;
-        if (node is null)
-        {
-            SelectedStageText.Text = "选择计算节点后显示作业、输入文件、预期 ODB 与重启动依赖。";
-            GenerateFullResultButton.IsEnabled = false;
-            EditDependencyButton.IsEnabled = false;
-            LocateInQueueButton.IsEnabled = false;
-            return;
-        }
         if (button is not null)
         {
             button.BorderThickness = new Thickness(3);
             button.BorderBrush = ResourceBrush("AccentFillColorDefaultBrush");
         }
 
-        GenerateFullResultButton.IsEnabled = !_planPending && node.IsRestart
-            && string.Equals(node.ValidationStatus, "valid", StringComparison.Ordinal);
-        EditDependencyButton.IsEnabled = node.IsRestart;
-        LocateInQueueButton.IsEnabled = !string.IsNullOrWhiteSpace(node.ItemId);
-        SelectedStageText.Text =
-            $"作业：{node.JobName}\n前置作业：{node.ParentJobName}\n作业状态：{node.JobStatus}\n"
+        UpdateNodeDetails();
+    }
+
+    private void UpdateNodeActions()
+    {
+        var node = _selectedNode;
+        GenerateFullResultButton.IsEnabled = CanUseGraph && !_planPending
+            && node is { IsRestart: true, ValidationStatus: "valid" } && !string.IsNullOrWhiteSpace(node.ItemId);
+        EditDependencyButton.IsEnabled = CanUseGraph && node is { IsRestart: true };
+        LocateInQueueButton.IsEnabled = CanUseGraph && !string.IsNullOrWhiteSpace(node?.ItemId);
+    }
+
+    private void UpdateNodeDetails()
+    {
+        UpdateNodeActions();
+        if (_selectedNode is not RestartChainNode node)
+        {
+            SelectedStageText.Text = _graphUnavailable ? "请在重新校验后操作。"
+                : "选择计算节点后显示作业、输入文件、预期 ODB 与重启动依赖。";
+            return;
+        }
+        SelectedStageText.Text = (_graphUnavailable ? "上次读取 · 仅供查看\n" : "")
+            + $"作业：{node.JobName}\n前置作业：{node.ParentJobName}\n作业状态：{node.JobStatus}\n"
             + $"校验：{node.ValidationMessage}\n输入：{node.InpPath}\n依赖 ODB：{node.OldjobPath}\n"
             + $"阶段结果：{node.OutputOdb}";
     }
@@ -300,16 +349,18 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
     private async void OnGenerateFullResultClicked(object sender, RoutedEventArgs e)
     {
         var node = _selectedNode;
-        if (node is null || !node.IsRestart || string.IsNullOrWhiteSpace(node.ItemId))
+        if (!CanUseGraph || _planPending || node is not { IsRestart: true, ValidationStatus: "valid" }
+            || string.IsNullOrWhiteSpace(node.ItemId))
         {
             return;
         }
+        var epoch = _graphEpoch;
         _planPending = true;
-        GenerateFullResultButton.IsEnabled = false;
+        UpdateNodeActions();
         try
         {
             var plan = await App.Current.ControlPlane.CreateRestartResultPlanAsync(node.ItemId);
-            if (!IsLoaded || _selectedNode?.ItemId != node.ItemId)
+            if (!CanUseGraph || epoch != _graphEpoch || _selectedNode?.ItemId != node.ItemId)
                 return;
             if (!plan.Valid)
             {
@@ -320,18 +371,18 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
             }
             App.Current.MainWindow.NavigateToOdbMergePlan(plan);
         }
-        catch (ControlPlaneException exception)
-        {
-            ShowError(exception.ToDisplayMessage());
-        }
         catch (Exception exception)
         {
-            ShowError(exception.Message);
+            if (!IsLoaded || epoch != _graphEpoch || _selectedNode?.ItemId != node.ItemId) return;
+            if (exception is ControlPlaneException { Code: "JOB_QUEUE_STATE_UNREADABLE" })
+                MarkGraphUnavailable(queueError: true);
+            ShowError(exception is ControlPlaneException api ? api.ToDisplayMessage() : exception.Message,
+                "完整结果预览失败");
         }
         finally
         {
             _planPending = false;
-            ApplySelectedNode(_selectedNode, _selectedGraphButton);
+            UpdateNodeActions();
         }
     }
 
@@ -362,7 +413,7 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
 
     private async void OnEditDependencyClicked(object sender, RoutedEventArgs e)
     {
-        if (_selectedNode is not RestartChainNode node
+        if (!CanUseGraph || _selectedNode is not RestartChainNode { IsRestart: true } node
             || string.IsNullOrWhiteSpace(node.ItemId))
         {
             return;
@@ -436,12 +487,20 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
                 chooseButton.IsEnabled = false;
                 try
                 {
+                    if (!CanUseGraph)
+                    {
+                        error.Text = "依赖暂不可用，请在队列恢复并重新校验后再保存。";
+                        error.Visibility = Visibility.Visible;
+                        return;
+                    }
                     await App.Current.ControlPlane.UpdateRestartDependencyAsync(
                         node.ItemId, requestedPath, expectedEditRevision: node.EditRevision);
                     args.Cancel = false;
                 }
                 catch (Exception exception)
                 {
+                    if (exception is ControlPlaneException { Code: "JOB_QUEUE_STATE_UNREADABLE" })
+                        MarkGraphUnavailable(queueError: true);
                     rejectedPath = requestedPath;
                     error.Text = exception is ControlPlaneException api ? api.ToDisplayMessage() : exception.Message;
                     error.Visibility = Visibility.Visible;
@@ -470,7 +529,7 @@ public sealed partial class RestartChainPage : Page, IWorkbenchExplorerPage
 
     private void OnLocateInQueueClicked(object sender, RoutedEventArgs e)
     {
-        if (_selectedNode is RestartChainNode node
+        if (CanUseGraph && _selectedNode is RestartChainNode node
             && !string.IsNullOrWhiteSpace(node.ItemId))
         {
             App.Current.MainWindow.NavigateToQueueItem(node.ItemId);

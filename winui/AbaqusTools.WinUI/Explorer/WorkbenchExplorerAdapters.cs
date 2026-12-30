@@ -588,7 +588,7 @@ public sealed class RestartChainExplorerAdapter : PageExplorerAdapterBase
 {
     public override string ContextKey => "restart-chain";
     public RestartChainExplorerAdapter(Func<Task> refresh, Action<ExplorerItem> select)
-        : base("重启动计算", "正式队列中尚无重启动作业", refresh, select) { }
+        : base("重启动计算", "正在读取重启动依赖…", refresh, select) { }
 }
 
 public sealed class OdbMergeExplorerAdapter : PageExplorerAdapterBase

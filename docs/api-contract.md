@@ -339,6 +339,8 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 
 ### 重启动链的上游诊断（F011）
 
+同一个后台曾经读到或保存过队列后，如果文件丢失或损坏，读取重启动链、请求重启动计划及用旧预览申请新批次均返回 HTTP 500 和 `JOB_QUEUE_STATE_UNREADABLE`。首次使用的空目录和已保存的空队列仍可读取空图，此时按不存在的作业请求预览返回 404 和 `RESTART_JOB_NOT_FOUND`。已接收请求的幂等重放、独立结果图和原有取消流程不变。详见[队列来源一致性](03-features/LOCAL_SCHEDULING.md#队列来源一致性)。
+
 `GET /api/v1/restart-chains` 按正式队列返回 `schemaVersion=1`。列表 `nodes` 包含重启动作业，`graphNodes` 还包含参与连线的基础作业。同一重启动作业在两处的 `validationStatus` 和 `validationMessage` 一致。
 
 | 状态 | 含义 |

@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from modules.submitter.app_paths import JOBLIST_PATH
+from modules.submitter.models import QueueItem
 from modules.submitter.queue_store import load_joblist_state
 from modules.submitter.restart_topology import RestartTopology
 
 from .contracts import SCHEMA_VERSION, ApiProblem
-from .job_queues import project_job_queues
+from .job_queues import project_formal_items
 
 
 def _cycle_ids(parent_by_child: dict[str, str]) -> set[str]:
@@ -76,8 +77,12 @@ def read_restart_chains(joblist_path: str | Path | None = None) -> dict[str, Any
     _, formal, error = load_joblist_state(joblist_path or JOBLIST_PATH, restore_active_state=False)
     if error:
         raise ApiProblem(500, "JOB_QUEUE_STATE_UNREADABLE", "无法读取重启动依赖所在的队列", details={"reason": error})
+    return project_restart_chains(formal)
+
+
+def project_restart_chains(formal: list[QueueItem]) -> dict[str, Any]:
     topology = RestartTopology(formal)
-    items = project_job_queues([], formal)["queueItems"]
+    items = project_formal_items(formal)
     by_id = {item["jobId"]: item for item in items if item["jobId"]}
     parent_by_child = topology.parents
     parent_name_by_child: dict[str, str] = {}
@@ -201,4 +206,4 @@ def read_restart_chains(joblist_path: str | Path | None = None) -> dict[str, Any
     }
 
 
-__all__ = ["read_restart_chains"]
+__all__ = ["project_restart_chains", "read_restart_chains"]

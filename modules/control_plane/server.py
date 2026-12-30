@@ -73,7 +73,7 @@ from .remote_transfers import (
     source_operation_id,
 )
 from .resources import LocalHardwareSampler, capture_local_resource
-from .restart_chains import read_restart_chains
+from .restart_chains import project_restart_chains
 from .restart_result_plans import build_restart_result_plan
 from .result_indexing import (
     ResultIndexBuilder,
@@ -407,7 +407,8 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             if target.path == "/api/v1/restart-chains" and not target.query:
-                self._send_json(HTTPStatus.OK, read_restart_chains(self.context.job_queue_service.path), trace_id)
+                formal = self.context.job_queue_service.read_formal_items()
+                self._send_json(HTTPStatus.OK, project_restart_chains(formal), trace_id)
                 return
             if target.path == "/api/v1/odb-result-graph" and not target.query:
                 self._send_json(HTTPStatus.OK, self.context.odb_result_graph_service.snapshot(), trace_id)
@@ -583,7 +584,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     HTTPStatus.OK,
                     build_restart_result_plan(
-                        self._read_json_object(), joblist_path=self.context.job_queue_service.path,
+                        self._read_json_object(), formal_reader=self.context.job_queue_service.read_formal_items,
                     ),
                     trace_id,
                 )
@@ -1602,7 +1603,7 @@ class ControlPlaneRuntime:
             odb_result_batch_manager = OdbResultBatchManager(
                 odb_merge_manager, odb_result_graph_service,
                 self.descriptor_path.with_name("odb-result-batches.sqlite3"),
-                joblist_path=job_queue_service.path,
+                formal_reader=job_queue_service.read_formal_items,
             )
             startup.callback(odb_result_batch_manager.close)
             postprocess_group_queue = PostprocessGroupQueueManager(

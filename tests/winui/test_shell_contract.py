@@ -1136,6 +1136,25 @@ def test_restart_chain_page_uses_the_control_plane_dependency_model() -> None:
     assert 'x:Name="CycleCheckText"' in xaml
 
 
+def test_restart_graph_keeps_last_nodes_read_only_until_a_new_snapshot_arrives() -> None:
+    page = (WINUI_ROOT / "Pages" / "RestartChainPage.xaml.cs").read_text(encoding="utf-8")
+    xaml = (WINUI_ROOT / "Pages" / "RestartChainPage.xaml").read_text(encoding="utf-8")
+    window = (WINUI_ROOT / "MainWindow.xaml.cs").read_text(encoding="utf-8")
+    assert "0 条链" not in xaml and 'x:Name="EmptyChainPanel" Visibility="Collapsed"' in xaml
+    assert "chains.ObserveQueueAvailability(snapshot.HasQueueCounts)" in window
+    health = page.split("public void ObserveQueueAvailability", 1)[1].split("private async Task RefreshAsync", 1)[0]
+    assert "_waitingForQueue && !_refreshBusy" in health and "_ = RefreshAsync();" in health
+    assert "_nodes.Clear()" not in health and "上次图谱只读" in health and "待重新校验" in health
+    assert "UpdateExplorer(null);" in health and "UpdateNodeDetails();" in health
+    for name in ("GenerateFullResultButton", "EditDependencyButton", "LocateInQueueButton"):
+        assert f"{name}.IsEnabled = CanUseGraph" in page
+    refresh = page.split("var snapshot = await App.Current.ControlPlane.GetRestartChainsAsync();", 1)[1]
+    assert refresh.index("epoch != _graphEpoch") < refresh.index("_nodes.Clear()")
+    preview = page.split("var plan = await App.Current.ControlPlane.CreateRestartResultPlanAsync", 1)[1]
+    assert preview.index("epoch != _graphEpoch") < preview.index("NavigateToOdbMergePlan(plan)")
+    assert 'Code: "JOB_QUEUE_STATE_UNREADABLE"' in preview
+
+
 def test_restart_graph_uses_scrollviewer_zoom_and_validates_in_the_open_editor() -> None:
     page = (WINUI_ROOT / "Pages" / "RestartChainPage.xaml.cs").read_text(encoding="utf-8")
     xaml = (WINUI_ROOT / "Pages" / "RestartChainPage.xaml").read_text(encoding="utf-8")

@@ -67,7 +67,14 @@ def test_postprocess_group_queue_poll_preserves_controls_and_updates_both_progre
     assert 'queue.IsCancelling ? "正在取消当前组"' in page
     assert 'queue.Status == "cancelling" ? "正在停止队列"' in page
     assert "if (_updatingQueueChoices || GroupQueueDetail is null)" in page
-    assert "!existing.SequenceEqual(choices)" in page
+    assert "GroupQueueEntries.ItemsSource =" not in page
+    assert "_queueSelection.UpdateChoices(queue," in page
+    assert "!GroupQueueEntries.IsDropDownOpen" in page
+    setup = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert setup.count("GroupQueueEntries.ItemsSource = _queueSelection.Choices;") == 1
+    xaml = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml").read_text(encoding="utf-8")
+    combo = xaml.split('x:Name="GroupQueueEntries"', 1)[1].split("/>", 1)[0]
+    assert 'DisplayMemberPath="Label"' in combo
 
 
 def test_legend_range_accessible_names_identify_the_field_and_bound() -> None:

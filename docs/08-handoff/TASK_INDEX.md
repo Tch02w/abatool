@@ -1,6 +1,8 @@
 # 任务索引
 
-2026-12-30 [TASK-002 等待组编辑与会话选择](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑与会话选择)通过重扫与原文件校验复测，待原生验收。
+2026-12-30 [TASK-002 展开提取队列时的选择](ACTIVE_TASKS/TASK-002-migration.md#展开提取队列时的选择)已改为保留原有选项，待原生复测。
+
+2026-12-30 [TASK-002 等待组编辑与会话选择](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑与会话选择)完成[五组自选输出、重开与数值对照](../06-testing/VALIDATION.md#2467d8a-等待组与自选输出)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-2467d8a)。[TASK-004 资源表三处刷新](ACTIVE_TASKS/TASK-004-ui-interaction.md#2467d8a-资源表表头与刷新)通过。
 
 2026-12-30 [TASK-002 队列取消反馈与交叉色标](ACTIVE_TASKS/TASK-002-migration.md#队列取消反馈与交叉色标)完成七批图像比对、[合并写入后的四轮计时](../06-testing/VALIDATION.md#取消后的窗口恢复计时)、[整批停止](../06-testing/VALIDATION.md#整批停止与已发布结果保护)、[原生图例与自选输出](../06-testing/VALIDATION.md#00558e7-分组图例与自选输出)和[隔离升级](../05-development/INSTALLATION.md#开发机候选包-00558e7)。
 

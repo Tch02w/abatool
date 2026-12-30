@@ -62,6 +62,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
     public OdbPostprocessingPage()
     {
         InitializeComponent();
+        GroupQueueEntries.ItemsSource = _queueSelection.Choices;
         InitializePostprocessLog();
         ParallelWorkersNumberBox.Maximum = Math.Max(1, Environment.ProcessorCount);
         RebarToleranceNumberBox.NumberFormatter = new Controls.PlainDecimalFormatter();

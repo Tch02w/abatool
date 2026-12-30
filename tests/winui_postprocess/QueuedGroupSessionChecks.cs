@@ -31,6 +31,21 @@ internal static class QueuedGroupSessionChecks
         var selection = new OdbQueuedGroupSession();
         var first = Queue(1);
         if (selection.Resolve(first) != "a") throw new Exception("No saved entry must follow the active group.");
+        static string Label(OdbPostprocessGroupQueueItem row, int number) => $"{number}. {row.Status}";
+        var active = selection.UpdateChoices(first, Label);
+        var pending = selection.Choices[1];
+        var changes = 0;
+        var notifications = 0;
+        selection.Choices.CollectionChanged += (_, _) => changes++;
+        pending.PropertyChanged += (_, args) => { if (args.PropertyName == "Label") notifications++; };
+        selection.UpdateChoices(Queue(2), Label);
+        selection.UpdateChoices(Queue(3, status: "running"), Label);
+        if (changes != 0 || notifications != 1 || pending.Label != "2. running"
+            || selection.Choices[1] != pending || selection.Choices[0] != active)
+            throw new Exception("A status-only update invalidated a queue item or notified unchanged labels.");
+        selection.UpdateChoices(Queue(4, id: "new"), Label);
+        if (selection.Choices[0] == active || selection.Choices[1] == pending)
+            throw new Exception("A different queue reused the previous menu items.");
         selection.Select(first, "b");
         var saved = new Dictionary<string, string>();
         selection.Capture(saved);

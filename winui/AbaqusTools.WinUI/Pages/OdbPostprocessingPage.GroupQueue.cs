@@ -8,10 +8,6 @@ namespace AbaqusTools.WinUI.Pages;
 public sealed partial class OdbPostprocessingPage
 {
     private sealed record QueueBookmark(string Root, string RequestId, string? OperationId);
-    private sealed record GroupChoice(string Id, string Label)
-    {
-        public override string ToString() => Label;
-    }
 
     private readonly RecoveryDraftFile<QueueBookmark> _queueFile = new(
         Path.Combine(WorkbenchProfile.Current.StateDirectory, "postprocess-group-queue.json"),
@@ -353,20 +349,17 @@ public sealed partial class OdbPostprocessingPage
         }
         if (PathKey(RootTextBox.Text).Equals(PathKey(queue.Root), StringComparison.OrdinalIgnoreCase))
             _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result);
-        var chosen = _queueSelection.Resolve(queue);
-        var choices = queue.Groups.Select((item, index) => new GroupChoice(item.GroupId,
-            $"{index + 1}. {item.Name} · {QueueStatus(item.Status)}" +
-            (item.SharingWarnings > 0 ? " · 分担缺项" : ""))).ToArray();
-        if (GroupQueueEntries.ItemsSource is not GroupChoice[] existing || !existing.SequenceEqual(choices))
+        _updatingQueueChoices = true;
+        try
         {
-            _updatingQueueChoices = true;
-            try
-            {
-                GroupQueueEntries.ItemsSource = choices;
-                GroupQueueEntries.SelectedItem = choices.First(item => item.Id == chosen);
-            }
-            finally { _updatingQueueChoices = false; }
+            var chosen = _queueSelection.UpdateChoices(queue, static (item, number) =>
+                $"{number}. {item.Name} · {QueueStatus(item.Status)}" +
+                (item.SharingWarnings > 0 ? " · 分担缺项" : ""));
+            if (GroupQueueEntries.SelectedItem != chosen &&
+                (!GroupQueueEntries.IsDropDownOpen || GroupQueueEntries.SelectedItem is null))
+                GroupQueueEntries.SelectedItem = chosen;
         }
+        finally { _updatingQueueChoices = false; }
         UpdateQueueGroupDetail();
         var waiting = queue.Groups.Count(item => item.Status == "queued");
         var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
@@ -400,7 +393,7 @@ public sealed partial class OdbPostprocessingPage
     }
 
     private OdbPostprocessGroupQueueItem? SelectedQueueGroup => _groupQueue?.Groups.FirstOrDefault(
-        item => item.GroupId == (GroupQueueEntries.SelectedItem as GroupChoice)?.Id);
+        item => item.GroupId == (GroupQueueEntries.SelectedItem as OdbQueuedGroupChoice)?.Id);
 
     private void OnGroupQueueSelectionChanged(object sender, SelectionChangedEventArgs e)
     {

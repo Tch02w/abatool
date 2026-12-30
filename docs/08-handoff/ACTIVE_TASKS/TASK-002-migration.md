@@ -8,7 +8,15 @@ F017、F022、F030。修复更新组时重扫开关被旧值覆盖、同路径 O
 
 2026-12-30，项目解释器执行 `python -m pytest tests/control_plane/test_postprocess_group_queue.py -k "test_pending_settings or test_pending_edit or test_fifo_live" --basetemp=GPTWork/pending-group-1230/after/temp`。修改前 4 项失败，开关两个方向、实际派发及文件替换检查均复现，修改后 4 项通过。仅改写 G 盘合成样例。日志为 `GPTWork/pending-group-1230/before/test.log` 和 `after/test.log`。原生后处理客户端检查覆盖重开恢复、并发修改保护和有界重试，x64 Release 构建通过。
 
-`pending-reg` 队列、后处理接口、动态并行、工具栏、原生 HTTP 与关闭等 159 项通过（82.31 秒）。Ruff 通过。文档路径检查首次把带参数的文件名当成完整路径，已在任务记录写明 pytest 调用，`docs2` 路径、发布与安装检查 76 项通过。下一步用新构建包核对同一组在页面切换、前组完成和重开后的实际状态。
+`pending-reg` 队列、后处理接口、动态并行、工具栏、原生 HTTP 与关闭等 159 项通过（82.31 秒）。`variable-regression` 的完整后处理测试目录、后处理接口、分组队列、动态并行和界面契约 1,270 项通过（170.74 秒）。按两份 `result.xml` 的类名和用例名去重后共 1,298 项。Ruff 通过。文档路径检查首次把带参数的文件名当成完整路径，已在任务记录写明 pytest 调用，`docs2` 路径、发布与安装检查 76 项通过。[2467d8a 的五组实测与上版对照](../../06-testing/VALIDATION.md#2467d8a-等待组与自选输出)、[隔离安装升级卸载](../../05-development/INSTALLATION.md#开发机候选包-2467d8a)和[资源表三处刷新](TASK-004-ui-interaction.md#2467d8a-资源表表头与刷新)均通过。
+
+本轮在 `GPTWork/pending-group-1230` 运行 `edit.py`、`reopen.py` 和 `cells.py`。校验公共数值时受限环境读取测试目录返回 WinError 5，已由创建文件的同一本机身份只读复查，未改权限。两个后处理窗口、三个资源窗口、安装检查及对应控制面均退出。八份过程脚本按 SHA-256 核对，归档在 `GPTWork/Temp/pending-group-1230-tools`。接着测试原生编辑窗口与同机第二个 HTTP 客户端同时修改同一组的情况。独立 Windows、混合 DPI、现场断线和长时作业等条件见[迁移核对表](../../06-testing/COMPLETION_AUDIT.md)。
+
+### 展开提取队列时的选择
+
+在 2467d8a 的 `native-race-72c2c9bd` 中，原生窗口编辑第四组，第二个本机客户端先改为 U3、RF3，旧窗口保存时收到冲突提示，重新编辑正确显示数据 2、静图 0、GIF 0。随后切到「仅保留数据」，展开提取队列准备选第五组。在第一组结束时，自动化取得的选项失效，`race.ps1` 第 234 行的 Select 抛出 ElementNotAvailableException。见 `ui.log`、`failure-tree.txt`。后台五组自行完成，旧测试窗口停在关闭确认。核对队列完成后，已撤销该弹框并正常关闭。即时退出检查过早，随后确认窗口、后台和连接描述均已消失，源文件摘要不变。见 `after-close-choice.json`。第五组的修改在本轮未执行。
+
+F017、F022 改用稳定的选项集合，轮询只通知发生变化的标签。新增客户端检查，验证状态变化保留选项对象、新队列替换对象，Release 构建和客户端通过。`stable-tests` 中 104 项通过、1 项仍在要求旧版整体数组比较，已改为检查单次绑定与下拉展开保护。`stable-rerun` 105 项通过，`stable-docs` 文档、安装与发布 76 项通过。下一步复测打开下拉列表并跨过前组结束的选择。
 
 ## 队列取消反馈与交叉色标
 

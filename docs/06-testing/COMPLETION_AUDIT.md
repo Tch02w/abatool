@@ -1,5 +1,7 @@
 # 完整迁移交付核对
 
+[等待组编辑、切页、重开与变量输出比对](VALIDATION.md#2467d8a-等待组与自选输出)覆盖五组顺序执行和一次跨组切换的保存。另已核对[窄窗口资源表](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#2467d8a-资源表表头与刷新)及[独立标识下的升级与卸载](../05-development/INSTALLATION.md#开发机候选包-2467d8a)。新旧版本的单模型数值对照不涵盖其他模型和外部环境。
+
 [队列取消反馈](VALIDATION.md#取消后的窗口恢复计时)、[整批停止](VALIDATION.md#整批停止与已发布结果保护)、[按变量交叉复用色标](VALIDATION.md#按变量交叉复用色标)和[00558e7 原生图例与自选输出](VALIDATION.md#00558e7-分组图例与自选输出)已核对。开发机[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-00558e7)通过，独立 Windows 和正式安装另验。
 
 [后处理停止与重跑](VALIDATION.md#后处理取消与重跑)、[未完成结果过滤](VALIDATION.md#动画中断与结果树)和[d2e7752 成品实测](VALIDATION.md#d2e7752-原生取消与重跑)覆盖双模型不同阶段取消、原生单组取消重试和三组顺序接续。开发机上完成[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-d2e7752)。其余环境要求仍见下表。

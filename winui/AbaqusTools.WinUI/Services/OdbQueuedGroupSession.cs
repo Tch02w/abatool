@@ -1,10 +1,60 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+
 namespace AbaqusTools.WinUI.Services;
+
+public sealed class OdbQueuedGroupChoice(string id, string label) : INotifyPropertyChanged
+{
+    public string Id { get; } = id;
+    public string Label { get; private set; } = label;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public override string ToString() => Label;
+
+    internal void Update(string value)
+    {
+        if (Label == value) return;
+        Label = value;
+        PropertyChanged?.Invoke(this, new(nameof(Label)));
+    }
+}
 
 /// <summary>Remember a queue entry, never the transient index or a reusable group name.</summary>
 internal sealed class OdbQueuedGroupSession
 {
     private string? _operation;
     private string? _group;
+    private string? _displayedOperation;
+
+    public ObservableCollection<OdbQueuedGroupChoice> Choices { get; } = [];
+
+    // The server appends entries and keeps completed groups in place. A reset on
+    // every status change would dismiss the popup and invalidate focused items.
+    public OdbQueuedGroupChoice UpdateChoices(OdbPostprocessGroupQueueSnapshot queue,
+        Func<OdbPostprocessGroupQueueItem, int, string> label)
+    {
+        if (_displayedOperation != queue.OperationId)
+        {
+            Choices.Clear();
+            _displayedOperation = queue.OperationId;
+        }
+        var index = 0;
+        foreach (var entry in queue.Groups)
+        {
+            var text = label(entry, index + 1);
+            if (index < Choices.Count && Choices[index].Id == entry.GroupId)
+                Choices[index].Update(text);
+            else
+            {
+                var replacement = new OdbQueuedGroupChoice(entry.GroupId, text);
+                if (index < Choices.Count) Choices[index] = replacement;
+                else Choices.Add(replacement);
+            }
+            index++;
+        }
+        while (Choices.Count > index) Choices.RemoveAt(Choices.Count - 1);
+        var chosen = Resolve(queue);
+        return Choices.First(item => item.Id == chosen);
+    }
 
     public void Restore(IReadOnlyDictionary<string, string> fields)
     {

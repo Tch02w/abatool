@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-2026-12-30，[重启动队列读取](ACTIVE_TASKS/TASK-002-migration.md#重启动队列读取准确续接点)已完成源码修复、211 项回归及发布构建，待独立包验收。
+2026-12-30，[重启动队列读取](ACTIVE_TASKS/TASK-002-migration.md#重启动队列读取准确续接点)已通过[三次原生窗口检查](../06-testing/VALIDATION.md#35a919c-重启动图谱及队列恢复)和[开发机安装升级](../05-development/INSTALLATION.md#开发机候选包-35a919c)。随包脚本另通过[工程多节点对照](../06-testing/VALIDATION.md#35a919c-多节点集合与加载点对照)。独立无开发工具 Windows、混合 DPI、物理断网与长期求解仍待验收。
 
 2026-12-30，[等待组编辑状态](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑状态准确续接点)已通过[独立包七组验收](../06-testing/VALIDATION.md#888fe59-等待组启动时的三个编辑窗口)和[开发机升级卸载](../05-development/INSTALLATION.md#开发机候选包-888fe59)。尚未完成独立 Windows、混合 DPI 和真实长时运行的全部验证。
 

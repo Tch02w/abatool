@@ -6,13 +6,27 @@ import hashlib
 import pytest
 
 from modules.common.json_io import save_json_mapping
+from modules.control_plane.job_queues import project_formal_items, project_job_queues
 from modules.control_plane.restart_result_plans import build_restart_result_plan
+from modules.submitter.models import QueueItem
 from tests.control_plane.test_api import (
     api_request,
     json_response,
     running_control_plane,
 )
 from tests.control_plane.test_odb_result_batches import publish, wait
+
+
+def test_restart_projection_preserves_queue_fields_and_detaches_dependencies():
+    items = [
+        QueueItem(job_name="Base", item_id="root", pids=[42], pid_create_times={"42": 12.0}),
+        QueueItem(job_name="Next", item_id="child", run_mode="restart",
+                  dependency_job_ids=["root"], oldjob_name="Base", memory="75%", cores=4),
+    ]
+    projected = project_formal_items(items)
+    assert projected == project_job_queues([], items)["queueItems"]
+    projected[1]["dependencyJobIds"].clear()
+    assert items[1].dependency_job_ids == ["root"]
 
 
 @pytest.fixture

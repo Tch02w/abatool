@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 重启动队列读取](ACTIVE_TASKS/TASK-002-migration.md#重启动队列读取准确续接点)和 [TASK-004 图谱状态](ACTIVE_TASKS/TASK-004-ui-interaction.md#重启动图谱状态)已完成源码回归，待验收。
+2026-12-30 [TASK-002 重启动队列读取](ACTIVE_TASKS/TASK-002-migration.md#重启动队列读取准确续接点)和 [TASK-004 图谱状态](ACTIVE_TASKS/TASK-004-ui-interaction.md#重启动图谱状态)已通过[开发机独立包验收](../06-testing/VALIDATION.md#35a919c-重启动图谱及队列恢复)。[TASK-001 多节点集合](ACTIVE_TASKS/TASK-001-postprocessing.md#多节点预扫描实测)完成真实工程副本对照。
 
 2026-12-30 [TASK-002 等待组状态核对](ACTIVE_TASKS/TASK-002-migration.md#等待组编辑状态准确续接点)及 [TASK-004 编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#等待组编辑时的状态变化)已完成 [888fe59 打包验收](../06-testing/VALIDATION.md#888fe59-等待组启动时的三个编辑窗口)。
 

@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 35a919c
+
+2026-12-30，干净提交 `35a919ce640c073b83b662dafabbc76a6c13fd22` 的目录包位于 `GPTWork/release-win-x64-82a04e3c61d8/AbaqusTools`。清单 SHA-256 为 `1715def240377367e72e09e76c8e7a2d8afa144f89e836af9cbe28dd541338cc`。1,708 个文件的摘要全部匹配，另核对 26 个 Abaqus 脚本和 7 篇 Wiki 与源码一致，包内 ODB 为 0。见 `GPTWork/restart-snapshot-1230/verified-bundle.json`、[重启动图谱实测](../06-testing/VALIDATION.md#35a919c-重启动图谱及队列恢复)和[安装升级](INSTALLATION.md#开发机候选包-35a919c)。
+
 ## 开发机候选包 888fe59
 
 2026-12-30，从干净提交 `888fe596263ab1f727ccd3d0dc4bb302873269ca` 构建独立包 `GPTWork/release-win-x64-4514e45c4c01/AbaqusTools`，发布清单 SHA-256 为 `a22f7768a51c132ef208e0ed42ca56c35686defed675dc4c1f49e7cca0f211e0`。1,708 个文件的摘要逐一核对通过，26 个 Abaqus 脚本和 7 篇 Wiki 与源码一致，未打包 ODB。见 `GPTWork/pending-editor-1230/verified-bundle.json` 及[开发机升级验证](INSTALLATION.md#开发机候选包-888fe59)。

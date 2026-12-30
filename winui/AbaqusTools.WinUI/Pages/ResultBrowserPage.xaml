@@ -146,7 +146,8 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="3*" />
-                    <RowDefinition Height="2*" />
+                    <!-- Preserve the sheet picker, paging controls, column headings and a wrapped data row. -->
+                    <RowDefinition Height="2*" MinHeight="192" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>

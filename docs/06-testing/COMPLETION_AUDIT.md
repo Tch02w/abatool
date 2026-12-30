@@ -219,6 +219,12 @@ GJB-16 大文件合并在目标替换前后分别退出过一次。重开后可�
 | N07 ODB 后处理 | GJA、GJB 和已知值实体覆盖有筋、无筋、组内统一色标、GIF 解码及实体截面。1500 × 1000 的两个模型合计 142 帧逐帧解码与旧版一致。正式包 c876875 用 GJB-15 的 V10D 步导出九个 GIF，99 帧与本次渲染图一致，100 个截面的 800 个工作簿数值与 CSV 一致。两种三向斜切面的两帧共 72 个力和力矩分量已同解析值核对。已有模型分组、输出尺寸与隐藏 GIF 输入恢复、官方旧版 ODB 升级中断及重开的证据。从后处理页使用菜单或 Ctrl+8 已能选择并打开当前工程的结果目录，两次原生检查各通过 14 项。[数值与设置](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md) · [旧版升级](NATIVE_ACCEPTANCE.md#旧版-odb-升级) · [结果菜单](../08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md) | 扩展到其他有独立工程或解析依据的对象、分析步和截面。 |
 | N08 结果浏览 | [长表连续翻页](VALIDATION.md#b96d9ce-长表预览)及内容更新后的重新读取通过。已验目录草稿、跨页选区、宽表复制、系统目录选择、补建索引和取消或部分失败后的导出恢复。本轮 9 项原生检查核对两个时间目录各自的只读索引、内部项的操作限制、PNG 预览和 GIF 的红绿蓝三帧。已在 GJA-32 的十表工作簿中查看荷载分担表第 77 列，另核对空表和换文件后才到达的旧响应。16,000 条索引的首页、中页、末页与旧响应摘要一致。Windows 并发读者释放旧索引后可发布新版，取消或持续占用超时保留旧文件。[索引、分页与原生预览](../08-handoff/ACTIVE_TASKS/TASK-001-postprocessing.md#已建索引的分页内存与只读诊断) · [导出中止与部分失败](NATIVE_ACCEPTANCE.md#结果导出取消和部分失败) | [句柄对照](VALIDATION.md#长表翻页的句柄对照)后的实体鼠标长时操作、其他结果格式和工程规模的长期连续操作。 |
 
+## 现场环境复查
+
+2026-12-30。按 11 月 28 日抽样报告的生成时间，检查 G 盘工程目录中新建或修改的 DAT、MSG、LOG、STA。排除虚拟环境、版本控制、过程目录、后处理结果及路径联接。本次 44 份文件、11 个作业均找到成功标记，取样未发现失败标记。10 个作业各为单机单 MPI rank、8 线程，另 1 个为单机单 rank、16 线程。每份文件最多读开头 64 KiB、末尾 24 KiB，合计读取 2,139,829 字节。没有发现多 rank 或 GPU 使用证据。这里按文件时间选样，不能把 11 个作业直接加到原有样本数中。只读文本日志，未打开原始模型或提交求解。
+
+当前三块屏幕有效 DPI 均为 96，两块 2560 × 1440、一块 1440 × 2560。未改变系统缩放。此环境不能证明不同 DPI 下的跨屏行为。见 `GPTWork/table-jump-1230/new-logs.json`、`log-evidence.json` 和 `screen-density.json`。
+
 ## 历史库与后台启动失败
 
 11 月 28 日在 G 盘隔离目录内以当前工作树运行 `tests/control_plane/test_operation_journal.py`、`tests/submitter/test_scheduler_repository.py` 以及 `tests/control_plane/test_api.py` 中的 `test_failed_startup_releases_services_and_allows_retry`。共 12 项通过，回执为 `GPTWork/storage-audit-docs-20261128-48a6d46e/regression.xml`。[存储和恢复约定](../03-features/LOCAL_SCHEDULING.md#已有调度库首次建库和后台启动失败)

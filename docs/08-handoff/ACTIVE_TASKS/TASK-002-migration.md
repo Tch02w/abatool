@@ -6,7 +6,7 @@
 
 ### 表格定位准确续接点
 
-过程目录为 `GPTWork/table-jump-1230`。运行 `dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --no-restore -c Release` 通过，新增 22 项目标解析及范围校验，见 `cs-final.log`。项目解释器运行结果 API、缓存、XLSX、WinUI 宿主、导出与壳层测试 144 项通过，见 `expand-reg/test.log`。初测 `native-e6a21551` 读取了工作表中 AA99 的值，但自动化使用了未暴露的父控件名，无法获取边界。改用 `ColumnsScroll` 和 `RowsScroll` 后，`native-c53a5a5e` 对照原工作簿和含引号内换行的 500,003 条记录 CSV 通过，窗口及后台均已退出。待目录包复验和升级检查。
+过程目录为 `GPTWork/table-jump-1230`。运行 `dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --no-restore -c Release` 通过，新增 22 项目标解析及范围校验，见 `cs-final.log`。项目解释器运行结果 API、缓存、XLSX、WinUI 宿主、导出与壳层测试 144 项通过，见 `expand-reg/test.log`。初测 `native-e6a21551` 读取了工作表中 AA99 的值，但自动化使用了未暴露的父控件名，无法获取边界。改用 `ColumnsScroll` 和 `RowsScroll` 后，`native-c53a5a5e` 对照原工作簿和含引号内换行的 500,003 条记录 CSV 通过，窗口及后台均已退出。[初版目录包复验](../../06-testing/VALIDATION.md#结果表格定位与预览放大)通过常规窗口测试，但 1258 × 673 的普通预览没有可见行。预览区改为至少 192 个逻辑像素。开发机复测 `minimum-da570358` 中列表 616 × 144，表格数据区高 62 像素，还原后高 56 像素，AA99 和跨行 CSV 末条均完整可见，GIF 预览可放大与还原。进程和运行描述均已清理。构建零警告零错误，相关回归 144 项通过，见 `min-ui.log` 和 `min-reg/test.log`。待本次修复的成品复测及升级验证。
 
 ## 多成员等待组
 

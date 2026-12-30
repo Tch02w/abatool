@@ -189,6 +189,8 @@ def test_preview_navigation_is_separate_from_the_file_pager_and_reuses_the_previ
         assert _named_element(card, name) is _named_element(page, name)
     assert _named_element(pane, "FileListCard").get("Grid.Row") == "1"
     assert card.get("Grid.Row") == "2"
+    preview_row = pane.findall("{*}Grid.RowDefinitions/{*}RowDefinition")[2]
+    assert int(preview_row.attrib["MinHeight"]) >= 190
 
 
 def test_result_sort_headers_match_record_columns_and_offer_secondary_orders():

@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 结果表格定位与放大](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已完成开发机初测，待目录包核验。
+2026-12-30 [TASK-002 结果表格定位与放大](ACTIVE_TASKS/TASK-002-migration.md#表格定位准确续接点)已修复最小窗口只显示表头的问题，待新目录包核验。
 
 2026-12-30 [TASK-002 运行前提示与多成员等待组](ACTIVE_TASKS/TASK-002-migration.md#多成员等待组)已通过[双模型原生实测与重开](../06-testing/VALIDATION.md#8e073e8-自选变量与多成员等待组)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-8e073e8)。
 

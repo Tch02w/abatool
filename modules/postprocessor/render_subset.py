@@ -2,7 +2,45 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
+import itertools
+from pathlib import Path
+
+from .numeric_integrity import SELECTED, TIMELINE
 from .render_integrity import FIELD_SETS
+
+
+def selection_digest_reader(config, files):
+    """Reconstruct v2 selection CSVs from the current, verified full timeline."""
+    raw = (Path(config["source_output_dir"]) / TIMELINE).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != files[TIMELINE]:
+        raise ValueError("完整时间轴已更改")
+    reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+    header = next(reader, [])
+    column = header.index("SequenceIndex")
+    rows = list(reader)
+    for index, row in enumerate(rows):
+        if len(row) != len(header) or int(row[column]) != index:
+            raise ValueError("完整时间轴无效")
+
+    def digest(indices):
+        # write_selected emits CSV rows in canonical timeline order, not
+        # expression order. The first and last entries drive camera setup.
+        if not indices or any(type(i) is not int or not 0 <= i < len(rows) for i in indices):
+            raise ValueError("选帧序号无效")
+        if any(a >= b for a, b in itertools.pairwise(indices)):
+            raise ValueError("选帧与时间轴顺序不一致")
+        stream = io.StringIO(newline="")
+        writer = csv.writer(stream)
+        writer.writerow(header)
+        writer.writerows(rows[i] for i in indices)
+        return hashlib.sha256(stream.getvalue().encode("utf-8-sig")).hexdigest()
+
+    if digest(config["selected_sequence_indices"]) != files[SELECTED]:
+        raise ValueError("选帧表与完整时间轴不一致")
+    return digest
 
 
 def view_prefixes(slots, missing):

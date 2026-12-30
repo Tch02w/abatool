@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[改选静图帧后复用全程动画](POSTPROCESSING.md#改选静图帧后复用全程动画)由 `modules/postprocessor/render_subset.py` 的 `selection_digest_reader` 还原新旧选帧表摘要，`modules/postprocessor/render_reuse.py` 的 `RenderCache.field_sources` 核对原始批次，`modules/postprocessor/render_fields.py` 的 `_matching` 检查前序视角。测试见 `tests/postprocessor/test_render_fields.py` 中的 `test_new_still_selection_reuses_only_unaffected_animation`、`test_selection_change_rejects_incompatible_animation` 及[实际输出对照](../06-testing/VALIDATION.md#改选静图帧与动画核对)。
+
 F021 [Excel 连续翻页](POSTPROCESSING.md#预览长表的首末页f021)的相邻行来自 `modules/postprocessor/result_catalog.py` 的 `_ParsedBlock`、`_worksheet_window`、`_following_windows` 和 `read_workbook_preview`。文件重选时由 `modules/control_plane/result_preview_cache.py` 的 `TablePreviewCache.selection`、`forget`、`put` 与 `modules/control_plane/results.py` 的 `preview_result` 拦截迟到的缓存写入。覆盖测试为 `tests/control_plane/test_result_preview_cache.py` 和 `tests/postprocessor/test_result_xlsx_preview.py`，参见[工作表读取对照](../06-testing/VALIDATION.md#长-excel-表相邻翻页)。
 
 F012/F013 的[历程预检和场输出计数](ODB_MERGE.md#历程预检和场输出计数)在 `modules/postprocessor/abaqus_scripts/validate_odb_merge.py` 的 `verify`、`_verify_continued_history`、`_array`，进度处理在 `modules/submitter/odb_merge_execution.py` 的 `execute_odb_merge`，日志接收时间见 `modules/control_plane/odb_merge_operations.py` 的 `_on_log`。回归见 `tests/postprocessor/test_merge_validation.py`、`tests/submitter/test_odb_merge_execution.py`、`tests/control_plane/test_odb_merge_operations_api.py`、`tests/control_plane/test_odb_merge_recovery.py`。

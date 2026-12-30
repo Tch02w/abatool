@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 手动改帧时复用动画](ACTIVE_TASKS/TASK-002-migration.md#手动改帧准确续接点)已完成[单变量动画和两张静图验证](../06-testing/VALIDATION.md#改选静图帧与动画核对)，独立包待验。
+
 2026-12-30 [TASK-002 工程表单节点配对缓存](ACTIVE_TASKS/TASK-002-migration.md#单节点配对缓存准确续接点)已核对新旧预扫描数据、纯数据输出与缺项回退。[独立后台兼容性](../06-testing/VALIDATION.md#11e79d6-配对缓存与旧版兼容性)和隔离升级已通过。
 
 2026-12-30 [TASK-002 改选变量时复用工程表](ACTIVE_TASKS/TASK-002-migration.md#自选工程表准确续接点)已核对 18 份 CSV、19 张工作表和钢筋直径变化，[独立后台三组实测](../06-testing/VALIDATION.md#a929b3b-改选变量与混合出图)、[四步选帧](../06-testing/VALIDATION.md#四步无纵筋验收副本改选工程表)和开发机升级通过。

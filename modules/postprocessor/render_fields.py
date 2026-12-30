@@ -103,6 +103,12 @@ def _matching(cache, plan, check, include_peers):
     ):
         drawn = meta["group_render_receipt"].get("drawn")
         projected = _with_group_name(old, config["comparison_group"])
+        changed_selection = old.get("selected_sequence_indices") != config.get("selected_sequence_indices")
+        if changed_selection:
+            # field_sources verified both selection tables and the initial
+            # frame. The animation itself reads only the full timeline.
+            projected["selected_sequence_indices"] = config["selected_sequence_indices"]
+            projected["manual_sequence_expression"] = config["manual_sequence_expression"]
         prior = view_prefixes({
             (kind, name)
             for kind, values in meta["applied_legend_ranges"].items()
@@ -116,6 +122,14 @@ def _matching(cache, plan, check, include_peers):
                 continue
             if prior.get(field) != views[field]:
                 continue
+            if changed_selection:
+                if role != "animation":
+                    continue
+                if (old["selected_sequence_indices"][-1] != config["selected_sequence_indices"][-1]
+                        and any(still for _, still, _ in views[field])):
+                    # A preceding still leaves the camera on its selected
+                    # end frame before the next variable's fitView().
+                    continue
             if field in projected[ranges] and _signature(projected, slot) == signature:
                 fields.add(slot)
         if fields:

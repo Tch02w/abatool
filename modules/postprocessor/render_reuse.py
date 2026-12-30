@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
@@ -15,11 +16,11 @@ from .cache import cache_entry_dir, load_json_cache, save_json_cache, stable_con
 from .config import abaqus_script, save_json
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
-from .numeric_integrity import file_digest
+from .numeric_integrity import SELECTED, TIMELINE, file_digest
 from .output_selection import normalize_selection
 from .paths import APP_NAME
 from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
-from .render_subset import narrow_output, projected_config
+from .render_subset import narrow_output, projected_config, selection_digest_reader
 from .result_assets import (
     GROUP_MEMBER_MANIFEST_NAME,
     INCOMPLETE_OUTPUT_MARKER,
@@ -27,6 +28,7 @@ from .result_assets import (
 )
 
 _INVALID = (
+    csv.Error,
     OSError,
     ValueError,
     TypeError,
@@ -83,9 +85,9 @@ def render_snapshot(config):
     """Bind all visual inputs, including the worker code and ordered time rows."""
     selective = bool(config.get("output_selection"))
     data = Path(config["source_output_dir"])
-    deps = ["data/timeline_alignment.csv"]
-    if (data / "data/selected_timeline_alignment.csv").is_file():
-        deps.append("data/selected_timeline_alignment.csv")
+    deps = [TIMELINE]
+    if (data / SELECTED).is_file():
+        deps.append(SELECTED)
     if not config.get("output_selection"):
         deps.append("rebar/rebar_element_stress_force_timehistory.csv")
     return {
@@ -389,6 +391,8 @@ class RenderCache:
         directory = cache_entry_dir(self.root, "render", self.source.fingerprint)
         if not groups or not directory.is_dir() or directory.is_symlink() or directory.is_junction():
             return
+        indices = self.config.get("selected_sequence_indices")
+        selection_digest = None
         for entry in directory.iterdir():
             check_cancelled()
             if not re.fullmatch("[0-9a-f]{64}", entry.name) or entry.is_symlink() or entry.is_junction():
@@ -413,8 +417,21 @@ class RenderCache:
                     selective = self.snapshot["render_pipeline_version"] == 2
                     if selective != bool(old.get("output_selection")):
                         continue
-                    key = stable_config_hash(dict(self.snapshot, inputs=_input_hash(old, visual_only=selective)))
-                    if key != entry.name:
+                    candidate = dict(self.snapshot, inputs=_input_hash(old, visual_only=selective))
+                    previous = old.get("selected_sequence_indices")
+                    if previous != indices:
+                        # The CAE viewport starts at the first selected frame.
+                        # Never open a timeline using a path from an old job.
+                        if not (
+                            selective and self.config.get("frame_mode") == old.get("frame_mode") == "manual"
+                            and indices and previous and indices[0] == previous[0]
+                            and self.config["output_selection"]["animationFields"]
+                        ):
+                            continue
+                        if selection_digest is None:
+                            selection_digest = selection_digest_reader(self.config, self.snapshot["files"])
+                        candidate["files"] = {**self.snapshot["files"], SELECTED: selection_digest(previous)}
+                    if stable_config_hash(candidate) != entry.name:
                         continue
                     _verify_group_origin(src, receipt, meta, old, self.source, original=old)
                     if old.get("unavailable_fields") != meta["unavailable_fields"]:

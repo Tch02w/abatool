@@ -2,12 +2,14 @@
 
 import json
 from contextlib import nullcontext
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from modules.postprocessor.config import save_json
+from modules.postprocessor.paths import result_root_for_odb
 from modules.postprocessor.postprocess_core import finalize_render_output
 from modules.postprocessor.process_runner import ProcessCancelled
 from modules.postprocessor.render_fields import _worker_config, render_by_field
@@ -212,6 +214,87 @@ def test_standalone_changing_still_limits_does_not_repaint_animation(tmp_path):
     assert drawn == {"staticFields": [FIELD], "animationFields": []}
     assert manifest["files"][GIF] == prior["files"][GIF]
     assert (old / GIF).read_bytes() == (out / GIF).read_bytes()
+
+
+def manual_selection_case(tmp_path, *, later=False, defect=None):
+    odb = tmp_path / "model.odb"
+    odb.write_bytes(b"model")
+    group = result_root_for_odb(odb) / "未分组"
+    old, out = (group / batch / "model" for batch in ("original", "current"))
+    rule = {"min": 0, "max": 12, "comparison_group": "model"}
+    animated = [FIELD, "PILE_CON_S_MISES"] if later else [FIELD]
+    previous = {
+        "output_dir": str(old), "source_output_dir": str(old / "asset"), "odb_path": str(odb),
+        "render_request_id": "original", "comparison_group": "model", "require_fixed_legends": False,
+        "frame_mode": "manual", "manual_sequence_expression": "0,2", "selected_sequence_indices": [0, 2],
+        "output_selection": {"data": [], "staticFields": [FIELD], "animationFields": animated},
+        "settings": {"animation_fps": 25}, "pile_display_set": "PILE", "pile_concrete_set": "C",
+        "unavailable_fields": {FIELD: {"field_absent": [1]}},
+        "legend_ranges": {FIELD: dict(rule)}, "animation_legend_ranges": {k: dict(rule) for k in animated},
+    }
+    config = deepcopy(previous)
+    config.update(
+        output_dir=str(out), source_output_dir=str(out / "asset"), render_request_id="current",
+        manual_sequence_expression="0", selected_sequence_indices=[0],
+    )
+    if defect == "first":
+        config.update(manual_sequence_expression="2", selected_sequence_indices=[2])
+    elif defect == "range":
+        config["animation_legend_ranges"][FIELD]["max"] += 1
+    elif defect == "auto":
+        config["frame_mode"] = "auto"
+    elif defect == "missing":
+        config["unavailable_fields"] = {}
+    header = "SequenceIndex,StepIndex,StepName,FrameIndex\r\n"
+    rows = [f'{i},0,"Load, A",{i}\r\n' for i in range(3)]
+    for job in (previous, config):
+        data = Path(job["source_output_dir"]) / "data"
+        data.mkdir(parents=True)
+        timeline = header + "".join(rows)
+        if job is config and defect == "timeline":
+            timeline = timeline.replace("1,0,", "1,1,")
+        selected = header + "".join(rows[i] for i in job["selected_sequence_indices"])
+        (data / "timeline_alignment.csv").write_bytes(timeline.encode("utf-8-sig"))
+        (data / "selected_timeline_alignment.csv").write_bytes(selected.encode("utf-8-sig"))
+    save_json(old / "job_config.json", previous)
+    draw_fields(previous, old / "job_config.json", previous)
+    meta = json.loads((old / "metadata.json").read_bytes())
+    for key in ("legend_ranges", "animation_legend_ranges"):
+        meta[key] = previous[key]
+    save_json(old / "metadata.json", meta)
+    if defect == "old_table":
+        (old / "asset/data/selected_timeline_alignment.csv").write_bytes(b"damaged")
+    cache = cache_for(tmp_path, previous)
+    write_group_member_manifest(
+        old, asset_dir=old / "asset", comparison_group="model", odb_path=odb,
+        content_fingerprint=cache.source.fingerprint, numeric_config_hash="data",
+    )
+    cache.remember()
+    return old, out, config
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_new_still_selection_reuses_only_unaffected_animation(tmp_path, later):
+    old, out, config = manual_selection_case(tmp_path, later=later)
+    cache = cache_for(tmp_path, config)
+    assert cache.restore(noop) is None
+    manifest, drawn = render_by_field(
+        cache, lambda path, job: draw_fields(config, path, job), noop, nullcontext, include_peers=False,
+    )
+    assert drawn == {"staticFields": [FIELD], "animationFields": ["PILE_CON_S_MISES"] if later else []}
+    assert manifest["animations"][FIELD] == 2
+    assert (old / GIF).read_bytes() == (out / GIF).read_bytes()
+    assert not (old / GIF).samefile(out / GIF)
+    verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize("defect", ["first", "range", "auto", "missing", "timeline", "old_table"])
+def test_selection_change_rejects_incompatible_animation(tmp_path, defect):
+    _, out, config = manual_selection_case(tmp_path, defect=defect)
+    assert render_by_field(
+        cache_for(tmp_path, config), pytest.fail, noop, nullcontext, include_peers=False,
+    ) is None
+    assert not (out / GIF).exists()
 
 
 @pytest.mark.parametrize("full", [False, True])

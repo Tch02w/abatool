@@ -26,8 +26,72 @@ internal static class QueuedGroupSessionChecks
         };
     }
 
+    private static void CheckMemberDraft()
+    {
+        var root = Path.GetFullPath("mock-queue");
+        var a = Path.Combine(root, "first", "same.odb");
+        var b = Path.Combine(root, "second", "same.odb");
+        var c = Path.Combine(root, "third.odb");
+        var plan = new OdbPostprocessRunCreateRequest
+        {
+            Root = root, ForceRescan = true, AnimationFps = 18,
+            Jobs = [new() { Path = b, LoadDirection = "3" }, new() { Path = a, LoadDirection = "1" }],
+            Groups = [new() { Name = "G", Id = "saved", Members = [a, b],
+                LegendOverrides = new Dictionary<string, OdbLegendOverride> { ["PILE_U_MAG"] = new() { Maximum = 150 } } }],
+        };
+        var addition = new OdbPostprocessJobDraft { Path = c, LoadDirection = "1+3" };
+        var draft = new OdbPendingGroupDraft(plan, [addition, new() { Path = b.ToUpperInvariant() }]);
+        var rows = draft.Members;
+        if (draft.IncludedCount != 2 || rows.Count != 3 || rows[2].Included
+            || rows[0].RelativePath == rows[1].RelativePath || rows[0].FullPath != a || rows[1].FullPath != b)
+            throw new Exception("The queued order, relative paths or optional candidates are incorrect.");
+        var moved = rows[2];
+        var changes = 0;
+        moved.PropertyChanged += (_, _) => changes++;
+        moved.Included = true;
+        moved.Included = true;
+        rows[0].Included = false;
+        draft.Move(2, -1);
+        draft.Move(1, -1);
+        draft.Move(0, -1);
+        draft.Move(-1, 1);
+        draft.Move(2, 1);
+        if (changes != 1 || rows[0] != moved || draft.IncludedCount != 2)
+            throw new Exception("Selection must follow the member when reordering.");
+        var edit = rows[2].Job.Clone();
+        edit.RebarDiameterMm = 24;
+        rows[2].ReplaceJob(edit);
+        var request = draft.BuildRequest(root, "original")!;
+        if (!request.Groups.Single().Members.SequenceEqual([c, b])
+            || !request.Jobs.Select(j => j.Path).SequenceEqual([c, b])
+            || !request.Jobs.Select(j => j.LoadDirection).SequenceEqual(["1+3", "3"])
+            || request.Jobs[1].RebarDiameterMm != 24 || request.Groups[0].Id != "original"
+            || request.Groups[0].LegendOverrides["PILE_U_MAG"].Maximum != 150
+            || request.AnimationFps != 18 || !request.ForceRescan)
+            throw new Exception("Reordering must preserve per-member settings and frozen output options.");
+        edit.RebarDiameterMm = 19;
+        moved.Job.LoadDirection = "1";
+        if (plan.Jobs[0].RebarDiameterMm != 32 || addition.LoadDirection != "1+3" ||
+            request.Jobs[0].LoadDirection != "1+3" || rows[2].Job.RebarDiameterMm != 24)
+            throw new Exception("Pending edits leaked into another snapshot.");
+        foreach (var row in rows) row.Included = false;
+        if (draft.BuildRequest(root, "original") is not null)
+            throw new Exception("An empty selection needs skip confirmation.");
+        rows[1].Included = true;
+        if (draft.BuildRequest(root, "original")!.Jobs.Single().Path != a)
+            throw new Exception("Returning from skip must keep members available.");
+        var restored = new OdbPendingGroupDraft(plan, [addition]).BuildRequest(root, "saved")!;
+        if (!restored.Groups[0].Members.SequenceEqual([a, b]) || restored.Jobs[1].RebarDiameterMm != 32)
+            throw new Exception("Reset must recover the saved order and parameters.");
+        var solo = plan with { Groups = [plan.Groups[0] with { Standalone = true, Members = [a] }], Jobs = [plan.Jobs[1]] };
+        if (new OdbPendingGroupDraft(solo, [addition]).Members.Count != 1)
+            throw new Exception("A standalone model cannot absorb other candidates.");
+        Console.WriteLine("Pending membership, per-path settings, reset and skip checks passed.");
+    }
+
     internal static async Task RunAsync()
     {
+        CheckMemberDraft();
         var selection = new OdbQueuedGroupSession();
         var first = Queue(1);
         if (selection.Resolve(first) != "a") throw new Exception("No saved entry must follow the active group.");

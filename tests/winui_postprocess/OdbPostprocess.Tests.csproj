@@ -15,6 +15,7 @@
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbScopedRunPlan.cs" Link="OdbScopedRunPlan.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessGroupQueueContracts.cs" Link="OdbPostprocessGroupQueueContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbQueuedGroupSession.cs" Link="OdbQueuedGroupSession.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPendingGroupDraft.cs" Link="OdbPendingGroupDraft.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessGroupLogReader.cs" Link="OdbPostprocessGroupLogReader.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessParameterComparison.cs" Link="OdbPostprocessParameterComparison.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs" Link="OdbPostprocessWorkspaceStore.cs" />

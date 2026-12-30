@@ -359,6 +359,46 @@ def test_pending_edit_cannot_repin_an_odb_replaced_since_submission(source, monk
         assert queues.get(oid) == initial
 
 
+def test_edit_members_orders_jobs_by_path_and_keeps_other_groups_on_reload(source, monkeypatch):
+    other = source.parent / "other" / source.name
+    other.parent.mkdir()
+    other.write_bytes(b"same file name in another folder")
+    extra = source.with_name("extra.odb")
+    extra.write_bytes(b"added source")
+    with manager(source, None) as queues:
+        monkeypatch.setattr(queues, "_start", lambda oid: None)
+        monkeypatch.setattr(queues, "cancel", lambda oid: None)
+        initial = run(source, "A", "B", "C")
+        initial["jobs"].extend(run(other, "B")["jobs"])
+        initial["groups"][1]["members"].append(str(other))
+        state = queues.create(initial)
+        oid = state["operationId"]
+        target = state["groups"][1]
+        revision = run(source, "B")
+        revision["jobs"] += run(other, "B")["jobs"] + run(extra, "B")["jobs"]
+        for job, direction in zip(revision["jobs"], ("1", "3", "1+3"), strict=True):
+            job["loadDirection"] = direction
+        revision["groups"][0]["members"] = [str(extra), str(other), str(source)]
+        updated = queues.command(oid, "update-pending", command(state, run=revision))
+        current = updated["groups"][1]
+        assert current["groupId"] == target["groupId"] and current["batchId"] == target["batchId"]
+        assert updated["groups"][::2] == state["groups"][::2]
+        assert [(j["path"], j["loadDirection"]) for j in current["run"]["jobs"]] == [
+            (str(extra), "1+3"), (str(other), "3"), (str(source), "1"),
+        ]
+        revision["jobs"].pop(0)
+        revision["groups"][0]["members"].remove(str(source))
+        trimmed = queues.command(oid, "update-pending", command(updated, run=revision))
+        skipped = queues.command(oid, "skip-pending", command(trimmed, expectedGroupId=state["groups"][2]["groupId"]))
+        assert skipped["groups"][1]["members"] == [str(extra), str(other)]
+        assert skipped["groups"][2]["status"] == "skipped"
+    with manager(source, None) as restored:
+        saved = restored.get(oid)["groups"]
+        assert saved[0] == state["groups"][0]
+        assert saved[1]["run"] == trimmed["groups"][1]["run"]
+        assert saved[2]["status"] == "skipped" and not saved[2]["childOperationId"]
+
+
 def test_fifo_live_append_update_skip_and_stale_commands(source):
     waiting, release = threading.Event(), threading.Event()
     started = []

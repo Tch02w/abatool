@@ -19,7 +19,12 @@ from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import SELECTED, TIMELINE, file_digest
 from .output_selection import normalize_selection
 from .paths import APP_NAME
-from .render_integrity import MANIFEST, render_image_paths, verify_render_manifest
+from .render_integrity import (
+    MANIFEST,
+    MANUAL_VIEW_BASIS,
+    render_image_paths,
+    verify_render_manifest,
+)
 from .render_subset import narrow_output, projected_config, selection_digest_reader
 from .result_assets import (
     GROUP_MEMBER_MANIFEST_NAME,
@@ -177,6 +182,7 @@ def _verify_group_origin(src, receipt, meta, config, source, *, original=None):
         or receipt["odb_path"] != str(source.path) or receipt["content_fingerprint"] != source.fingerprint
         or original["output_dir"] != str(src)
         or original["render_request_id"] != meta["group_render_receipt"]["request_id"]
+        or meta.get("manual_view_basis") != original.get("manual_view_basis")
         or _input_hash(original, visual_only=visual_only) != _input_hash(expected, visual_only=visual_only)
     ):
         raise ValueError("原组任务与渲染回执不符")
@@ -192,6 +198,8 @@ def _verify_group_origin(src, receipt, meta, config, source, *, original=None):
 def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False, group_dir=None, source=None):
     start = perf_counter()
     src, manifest, meta, receipt = _original(out, ref, group_dir=group_dir)
+    if meta.get("manual_view_basis") != config.get("manual_view_basis"):
+        raise ValueError("原图的手动取景方式不匹配")
     if group_dir is not None:
         _verify_group_origin(src, receipt, meta, config, source)
         for key in ("comparison_group", "legend_ranges", "animation_legend_ranges"):
@@ -420,11 +428,13 @@ class RenderCache:
                     candidate = dict(self.snapshot, inputs=_input_hash(old, visual_only=selective))
                     previous = old.get("selected_sequence_indices")
                     if previous != indices:
-                        # The CAE viewport starts at the first selected frame.
-                        # Never open a timeline using a path from an old job.
+                        # Legacy jobs initialized the viewport on the first
+                        # selected frame. Require a verified common basis.
+                        basis = self.config.get("manual_view_basis")
                         if not (
                             selective and self.config.get("frame_mode") == old.get("frame_mode") == "manual"
-                            and indices and previous and indices[0] == previous[0]
+                            and indices and previous and old.get("manual_view_basis") == basis
+                            and (basis == MANUAL_VIEW_BASIS or indices[0] == previous[0])
                             and self.config["output_selection"]["animationFields"]
                         ):
                             continue

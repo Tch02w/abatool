@@ -532,8 +532,65 @@ def test_optional_damage_frames_and_last_static_follow_real_frame_availability(
         scope["render"](spec)
 
 
+@pytest.mark.parametrize("skip", [False, True])
+@pytest.mark.parametrize("mode", ["still", "paired", "animation_with_cached_still", "last"])
+def test_manual_view_handoff_uses_first_available_frame(tmp_path, skip, mode):
+    field = "PILE_U_MAG"
+    frames = [{"StepName": "Load", "FrameIndex": n, "SequenceIndex": n} for n in range(4)]
+    anchor = {"field": field, "static": True}
+    cached = mode == "animation_with_cached_still"
+    animate = mode in ("paired", "animation_with_cached_still")
+    events = []
+
+    def display(spec, row):
+        n = row["FrameIndex"]
+        events.append(n)
+        return n != 0 or not skip
+
+    def ignore(*args, **kwargs):
+        pass
+
+    scope = functions(
+        "render_group_contours_core.py", {"render"},
+        config={
+            "manual_view_basis": "timeline_v1",
+            "viewport_anchors": [anchor] if cached else [],
+            "output_selection": {
+                "staticFields": [] if cached else [field],
+                "animationFields": [field] if animate else [],
+            },
+        },
+        viewport=SimpleNamespace(
+            view=SimpleNamespace(setViewpoint=ignore, fitView=lambda: events.append("fit")),
+            odbDisplay=SimpleNamespace(
+                setValues=ignore, display=SimpleNamespace(setValues=ignore),
+                displayGroup=SimpleNamespace(replace=ignore),
+            ),
+        ),
+        dgo=SimpleNamespace(LeafFromElementSets=ignore), os=os,
+        OFF=False, CONTOURS_ON_DEF="DEF", frame_root=str(tmp_path), contour_dir=str(tmp_path),
+        full_timeline=frames, selected_timeline=[frames[2]], unavailable_sequences={},
+        last_view=field if mode == "last" else "PILE_CON_S_MISES",
+        settings={"camera_view_vector": (0, 1, 0), "camera_up_vector": (0, 0, 1)},
+        display_frame=display, primary_variable=ignore, time=SimpleNamespace(perf_counter=lambda: 0.0),
+        render_seconds={"limits": 0.0}, log=ignore, notify_frame=ignore,
+        print_png=lambda base, kind: events.append(kind),
+        check_member_scan=ignore, set_animation_limits=ignore, set_static_limits=ignore,
+        legend_ranges={}, animation_legend_ranges={},
+    )
+    result = scope["render"]({"name": field, "variable": "U", "set": "pile"})
+    assert result == (anchor if cached else None)
+    assert events.count("fit") == 1
+    assert events.count("still") == int(not cached)
+    assert events.count("frames") == (4 - int(skip) if animate else 0)
+    if not cached:
+        assert events[events.index("still") - 1] == 2
+    assert events[-1] == ("still" if mode == "last" else int(skip))
+
+
 @pytest.mark.parametrize("still", [True, False])
-def test_parallel_viewport_fits_first_valid_frame_without_publishing(tmp_path, still):
+@pytest.mark.parametrize("stable", [True, False])
+def test_parallel_viewport_fits_first_valid_frame_without_publishing(tmp_path, still, stable):
     events = []
     anchor = {"field": "PILE_U_MAG", "static": still}
     timeline = list(range(5))
@@ -563,9 +620,12 @@ def test_parallel_viewport_fits_first_valid_frame_without_publishing(tmp_path, s
         settings={"camera_view_vector": (0, 1, 0), "camera_up_vector": (0, 0, 1)},
         display_frame=display, primary_variable=lambda *args: None,
     )
+    if stable:
+        scope["config"]["manual_view_basis"] = "timeline_v1"
     spec = {"name": "PILE_U_MAG", "variable": "U", "set": "pile"}
     assert scope["render"](spec) == anchor
-    assert events == [0, 1, "fit", *([2] if still else [4, 3])]
+    transition = ([] if stable else [2]) if still else [4, 3]
+    assert events == [0, 1, "fit", *transition]
     assert not list(tmp_path.iterdir())
 
 

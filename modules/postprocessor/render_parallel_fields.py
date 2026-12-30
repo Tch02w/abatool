@@ -188,6 +188,9 @@ def _collect(config, plan, jobs, check):
     )
     if "viewport_anchors" in config:
         meta["group_render_receipt"]["viewport_anchors"] = config["viewport_anchors"]
+    if "manual_view_basis" in config:
+        # Each individual receipt was checked by source_pngs above.
+        meta["manual_view_basis"] = config["manual_view_basis"]
     check()
     save_json(out / "metadata.json", meta)
 

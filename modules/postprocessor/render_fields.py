@@ -13,7 +13,13 @@ from .config import save_json, write_worker_request
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, retime_copy, timing
 from .numeric_integrity import file_digest
-from .render_integrity import FIELD_SETS, MANIFEST, image_plan, verify_render_manifest
+from .render_integrity import (
+    FIELD_SETS,
+    MANIFEST,
+    MANUAL_VIEW_BASIS,
+    image_plan,
+    verify_render_manifest,
+)
 from .render_reuse import _INVALID, _check_fixed_limits, _input_hash, _with_group_name
 from .render_subset import view_prefixes
 
@@ -106,7 +112,7 @@ def _matching(cache, plan, check, include_peers):
         changed_selection = old.get("selected_sequence_indices") != config.get("selected_sequence_indices")
         if changed_selection:
             # field_sources verified both selection tables and the initial
-            # frame. The animation itself reads only the full timeline.
+            # view. The animation itself reads only the full timeline.
             projected["selected_sequence_indices"] = config["selected_sequence_indices"]
             projected["manual_sequence_expression"] = config["manual_sequence_expression"]
         prior = view_prefixes({
@@ -125,10 +131,10 @@ def _matching(cache, plan, check, include_peers):
             if changed_selection:
                 if role != "animation":
                     continue
-                if (old["selected_sequence_indices"][-1] != config["selected_sequence_indices"][-1]
+                if (config.get("manual_view_basis") != MANUAL_VIEW_BASIS
+                        and old["selected_sequence_indices"][-1] != config["selected_sequence_indices"][-1]
                         and any(still for _, still, _ in views[field])):
-                    # A preceding still leaves the camera on its selected
-                    # end frame before the next variable's fitView().
+                    # Legacy views remained on the previous still's end frame.
                     continue
             if field in projected[ranges] and _signature(projected, slot) == signature:
                 fields.add(slot)

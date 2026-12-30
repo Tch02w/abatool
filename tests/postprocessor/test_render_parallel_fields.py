@@ -266,6 +266,8 @@ def worker(path, stream, error):
             "status": "succeeded",
         },
     }
+    if "manual_view_basis" in job and not (S in actual["animation"] and error == "basis"):
+        meta["manual_view_basis"] = job["manual_view_basis"]
     if "viewport_anchors" in job and error != "anchor":
         meta["group_render_receipt"]["viewport_anchors"] = job["viewport_anchors"]
     if S in actual["animation"]:
@@ -307,10 +309,12 @@ def begin(job, error=None):
     )
 
 
-@pytest.mark.parametrize("mode", ["selected", "full", "low_memory"])
+@pytest.mark.parametrize("mode", ["selected", "full", "low_memory", "manual"])
 def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatch):
     job = request_data
     out = Path(job["output_dir"])
+    if mode == "manual":
+        job.update(frame_mode="manual", manual_view_basis="timeline_v1")
     if mode == "full":
         job.pop("output_selection")
         job["legend_ranges"] = job["animation_legend_ranges"]
@@ -343,6 +347,7 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     assert len(result["files"]) == (59 if mode == "full" else 5)
     verify_render_manifest(out, selection=job.get("output_selection"))
     merged = json.loads((out / "metadata.json").read_bytes())
+    assert merged.get("manual_view_basis") == job.get("manual_view_basis")
     assert merged["group_render_receipt"]["request_id"] == "parent"
     assert len({p["requestId"] for p in merged["group_render_receipt"]["parts"]}) == 2
     assert [p["viewportAnchors"] for p in merged["group_render_receipt"]["parts"]] == [
@@ -358,6 +363,7 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
         "missing",
         "viewport",
         "anchor",
+        "basis",
         "legend",
         "receipt",
         "sequences",
@@ -367,6 +373,8 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     ],
 )
 def test_failed_half_never_publishes(request_data, error):
+    if error == "basis":
+        request_data.update(frame_mode="manual", manual_view_basis="timeline_v1")
     exc = {"cancel": ProcessCancelled, "crash": RuntimeError}.get(error, ValueError)
     with pytest.raises(exc), begin(request_data, error):
         pytest.fail("invalid render was exposed to the finalizer")

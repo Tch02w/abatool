@@ -27,7 +27,7 @@ def selection_digest_reader(config, files):
 
     def digest(indices):
         # write_selected emits CSV rows in canonical timeline order, not
-        # expression order. The first and last entries drive camera setup.
+        # expression order. Legacy camera setup also depends on this order.
         if not indices or any(type(i) is not int or not 0 <= i < len(rows) for i in indices):
             raise ValueError("选帧序号无效")
         if any(a >= b for a, b in itertools.pairwise(indices)):

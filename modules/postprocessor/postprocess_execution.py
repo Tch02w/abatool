@@ -64,6 +64,7 @@ from .preflight import job_scan_issues
 from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
 from .render_fields import render_by_field
+from .render_integrity import MANUAL_VIEW_BASIS
 from .render_parallel_fields import can_share_model, render_frames
 from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
@@ -849,6 +850,10 @@ def _execute_group(
             selection is None or selection["staticFields"] or selection["animationFields"]
         )
         payload["require_fixed_legends"] = not group.standalone
+        if render_requested and selection and payload["frame_mode"] == "manual":
+            # Only genuine custom renders opt in. Subsets of a full export
+            # also receive output_selection, but keep the full export camera.
+            payload["manual_view_basis"] = MANUAL_VIEW_BASIS
         if not group.standalone:
             payload["legend_scan_sequences"] = member_legend_coverage(prepared[path]["range_scan"])
         payload["render_request_id"] = uuid4().hex

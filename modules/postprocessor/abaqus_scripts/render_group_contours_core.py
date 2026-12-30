@@ -100,9 +100,13 @@ else:
     ]
 if not selected_timeline:
     raise RuntimeError("Numeric cache has no selected timeline rows: {0}".format(source_output_dir))
-timeline = selected_timeline
-
 selection = config.get("output_selection")
+manual_view_basis = config.get("manual_view_basis")
+if manual_view_basis is not None and (
+    manual_view_basis != "timeline_v1" or not selection or config.get("frame_mode") != "manual"
+):
+    raise ValueError("Invalid manual viewport basis")
+timeline = full_timeline if manual_view_basis else selected_timeline
 longitudinal = longitudinal_elements(config, source_output_dir)
 
 settings = config["settings"]
@@ -432,6 +436,10 @@ specs = tuple(spec for spec in specs if not (
     spec.get("longitudinal") and config.get("reinforcement_mode", "required") == "none"
 ))
 
+if manual_view_basis:
+    requested_views = set(selection["staticFields"]) | set(selection["animationFields"])
+    last_view = next((spec["name"] for spec in reversed(specs) if spec["name"] in requested_views), None)
+
 
 render_seconds = {"fieldLookup": 0.0, "frameSwitch": 0.0, "limits": 0.0, "frames": 0.0, "still": 0.0}
 
@@ -541,6 +549,7 @@ def render(spec):
     # Anchor the camera on the same first available frame for a still-only
     # request as for a full animation. Do not re-fit on a deformed end frame.
     fitted = False
+    stable_view = config.get("manual_view_basis") == "timeline_v1"
     render_timeline = full_timeline
     frame_count = len(render_timeline) - len(unavailable_sequences.get(spec["name"], ()))
     for animation_index, item in enumerate(render_timeline):
@@ -551,7 +560,11 @@ def render(spec):
             viewport.odbDisplay.display.setValues(plotState=state)
             viewport.view.fitView()
             fitted = True
+            first_view = item
             if position_only:
+                if stable_view and anchor["static"]:
+                    # A still now restores the fitted frame before the next view.
+                    return anchor
                 # Reproduce the serial fit and final frame without writing
                 # the already available field or the other worker's field.
                 last = (selected_timeline[-1],) if anchor["static"] else reversed(full_timeline)
@@ -583,9 +596,9 @@ def render(spec):
             raise
     if not still:
         if animate and anchor and anchor["static"]:
-            # The still was restored separately. Its selected frame is the
-            # last state before fitting the next field, even for a partial run.
-            if not display_frame(spec, selected_timeline[-1]):
+            # The still was restored separately. Replay the corresponding
+            # view transition even if this worker only drew the animation.
+            if not fitted or not display_frame(spec, first_view if stable_view else selected_timeline[-1]):
                 raise RuntimeError("No final selected frame for " + spec["name"])
             return anchor
         return
@@ -607,6 +620,11 @@ def render(spec):
                 spec["name"], traceback.format_exc()
             ))
             raise
+        # Keep the next fit independent of the chosen still's deformation.
+        # The last output needs no transition. Do not re-fit or re-print.
+        if (stable_view and spec["name"] != last_view and static_item != first_view
+                and not display_frame(spec, first_view)):
+            raise RuntimeError("Cannot restore fitted frame for " + spec["name"])
     log("RENDER {0}: {1} frames".format(spec["name"], len(written)))
 
 
@@ -656,6 +674,8 @@ metadata.update(
     }
 )
 odb.close()
+if manual_view_basis:
+    metadata["manual_view_basis"] = manual_view_basis
 metadata["applied_legend_ranges"] = applied_legends
 if config.get("render_request_id"):
     metadata["group_render_receipt"] = {"request_id": config["render_request_id"], "status": "succeeded"}

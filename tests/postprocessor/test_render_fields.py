@@ -49,6 +49,7 @@ def draw_fields(config, request, job):
         root / "metadata.json",
         {
             "comparison_group": job["comparison_group"],
+            "manual_view_basis": job.get("manual_view_basis"),
             "unavailable_fields": job["unavailable_fields"],
             "applied_legend_ranges": applied,
             "group_render_receipt": {
@@ -216,7 +217,7 @@ def test_standalone_changing_still_limits_does_not_repaint_animation(tmp_path):
     assert (old / GIF).read_bytes() == (out / GIF).read_bytes()
 
 
-def manual_selection_case(tmp_path, *, later=False, defect=None):
+def manual_selection_case(tmp_path, *, later=False, defect=None, stable=False):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     group = result_root_for_odb(odb) / "未分组"
@@ -232,6 +233,8 @@ def manual_selection_case(tmp_path, *, later=False, defect=None):
         "unavailable_fields": {FIELD: {"field_absent": [1]}},
         "legend_ranges": {FIELD: dict(rule)}, "animation_legend_ranges": {k: dict(rule) for k in animated},
     }
+    if stable:
+        previous["manual_view_basis"] = "timeline_v1"
     config = deepcopy(previous)
     config.update(
         output_dir=str(out), source_output_dir=str(out / "asset"), render_request_id="current",
@@ -239,6 +242,8 @@ def manual_selection_case(tmp_path, *, later=False, defect=None):
     )
     if defect == "first":
         config.update(manual_sequence_expression="2", selected_sequence_indices=[2])
+    elif defect == "mixed_basis":
+        config.pop("manual_view_basis")
     elif defect == "range":
         config["animation_legend_ranges"][FIELD]["max"] += 1
     elif defect == "auto":
@@ -259,6 +264,8 @@ def manual_selection_case(tmp_path, *, later=False, defect=None):
     save_json(old / "job_config.json", previous)
     draw_fields(previous, old / "job_config.json", previous)
     meta = json.loads((old / "metadata.json").read_bytes())
+    if defect == "missing_basis":
+        meta.pop("manual_view_basis")
     for key in ("legend_ranges", "animation_legend_ranges"):
         meta[key] = previous[key]
     save_json(old / "metadata.json", meta)
@@ -291,6 +298,31 @@ def test_new_still_selection_reuses_only_unaffected_animation(tmp_path, later):
 @pytest.mark.parametrize("defect", ["first", "range", "auto", "missing", "timeline", "old_table"])
 def test_selection_change_rejects_incompatible_animation(tmp_path, defect):
     _, out, config = manual_selection_case(tmp_path, defect=defect)
+    assert render_by_field(
+        cache_for(tmp_path, config), pytest.fail, noop, nullcontext, include_peers=False,
+    ) is None
+    assert not (out / GIF).exists()
+
+
+@pytest.mark.parametrize("change", [None, "first"])
+def test_timeline_view_reuses_later_animation_across_manual_selections(tmp_path, change):
+    old, out, config = manual_selection_case(tmp_path, later=True, stable=True, defect=change)
+    manifest, drawn = render_by_field(
+        cache_for(tmp_path, config), lambda path, job: draw_fields(config, path, job),
+        noop, nullcontext, include_peers=False,
+    )
+    assert drawn == {"staticFields": [FIELD], "animationFields": []}
+    assert manifest["animations"] == {FIELD: 2, "PILE_CON_S_MISES": 3}
+    for field in manifest["animations"]:
+        path = f"animations/{field}.gif"
+        assert (old / path).read_bytes() == (out / path).read_bytes()
+    assert json.loads((out / "metadata.json").read_bytes())["manual_view_basis"] == "timeline_v1"
+    verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize("defect", ["mixed_basis", "missing_basis", "timeline", "old_table", "auto", "missing"])
+def test_timeline_view_requires_consistent_receipts(tmp_path, defect):
+    _, out, config = manual_selection_case(tmp_path, later=True, stable=True, defect=defect)
     assert render_by_field(
         cache_for(tmp_path, config), pytest.fail, noop, nullcontext, include_peers=False,
     ) is None

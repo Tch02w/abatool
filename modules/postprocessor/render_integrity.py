@@ -16,6 +16,7 @@ from PIL import Image, ImageSequence
 from .image_tasks import no_check
 
 MANIFEST = "render_postprocess_manifest.json"
+MANUAL_VIEW_BASIS = "timeline_v1"
 WHITE = ("frames", "contours")
 TRANSPARENT = ("frames_transparent", "contours_transparent")
 
@@ -48,6 +49,8 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
     receipt = metadata["group_render_receipt"]
     if receipt["request_id"] != config["render_request_id"] or receipt["status"] != "succeeded":
         raise ValueError("云图渲染回执与本次请求不一致")
+    if metadata.get("manual_view_basis") != config.get("manual_view_basis"):
+        raise ValueError("手动选帧的取景方式与请求不一致")
     absent = metadata["unavailable_fields"]
     if "unavailable_fields" in config and config["unavailable_fields"] != absent:
         raise ValueError("云图缺失场记录与预扫描不一致")

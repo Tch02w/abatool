@@ -10,7 +10,7 @@
 
 21dc4e9 已完成[手工合并、复制中断与两次重开](../../06-testing/VALIDATION.md#21dc4e9-合并与复制中断)。首轮 `exercise.py` 未捕获半秒内完成的第一段复制，按正常接口取消并核对原件。第二轮 `ioexercise.py` 因 Windows 控制台宿主拦下中断，已按原操作编号取消并正常关闭。最终 `hostexercise.py` 核对目标进程、系统控制台宿主和本次准备标记后，仅中断测试后台。中断现场保留在 `protectedhost/output`，旧目标和输入摘要一致，重开后不重跑。原生窗口两次预览和执行时重名通过。未启动求解。
 
-同期完成[自选输出和计算资源实测](../../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、416 项后处理回归及[隔离升级卸载](../../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。本轮测试窗口、控制端与后台已退出，无活动任务需要等待。12 份一次性检查脚本已按摘要归档到 `GPTWork/Temp/merge-path-1230-tools`，原测试回执与副本保留。下一项可在隔离配置复验批量窗口日志选择和折叠。独立 Windows、物理断网、异缩放显示器和工程现场的剩余范围见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+同期完成[自选输出和计算资源实测](../../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、416 项后处理回归及[隔离升级卸载](../../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。本轮测试窗口、控制端与后台已退出，无活动任务需要等待。12 份一次性检查脚本已按摘要归档到 `GPTWork/Temp/merge-path-1230-tools`，原测试回执与副本保留。[批量合并日志复验](../../06-testing/VALIDATION.md#两步合并时的日志选区)已完成。首次 `batch.py` 的日志比较错误在 `batch1/batch.json`，仅重开同一历史记录，通过 `again.py` 验证 14 行文本、两份回执和文件摘要，见 `batch1/verified.json`。两次测试进程均已退出，追加的 6 份脚本归入 `GPTWork/Temp/merge-batch-1230-tools`。下一步可用图编辑器从空图创建多分支计划，核对原生操作与控制面生成的顺序。独立 Windows、物理断网、异缩放显示器和工程现场的剩余范围见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 新建作业、队列和概览
 

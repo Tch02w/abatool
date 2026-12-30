@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 63a1d91
+
+2026-12-30，从干净提交 `63a1d91b28b65fc5b600a4ec83eea56e69fae0f1` 构建 `GPTWork/release-win-x64-0c0d9e8863ee/AbaqusTools`。清单 SHA-256 为 `17f8d9cfc87f4d904339cf038fbc7035364f6214bfb9b2ab7c1c3e1e2277fe15`。已逐一核验 1,708 个文件、其中 26 个 Abaqus 脚本及随包后处理 Wiki。回执见 `GPTWork/pending-group-1230/bundle-stable-verification.json`。参见[分组队列复验](../06-testing/VALIDATION.md#63a1d91-展开队列时的更新与冲突)及[独立安装标识](INSTALLATION.md#开发机候选包-63a1d91)。
+
 ## 开发机候选包 2467d8a
 
 2026-12-30，从干净提交 `2467d8a4965492d472e997a9a23e413587e6d206` 构建 `GPTWork/release-win-x64-ea641757715c/AbaqusTools`。清单 SHA-256 为 `5134c08d1c55510d5e72aa183879919bee93aae0ab0af266a32c3e209bf6665c`。逐项核对 1,708 个文件，其中 26 个 Abaqus 脚本及后处理 Wiki 与源码一致。回执为 `GPTWork/pending-group-1230/bundle-final-verification.json`。见[五组自选输出与重开](../06-testing/VALIDATION.md#2467d8a-等待组与自选输出)及[开发机隔离升级](INSTALLATION.md#开发机候选包-2467d8a)。

@@ -2,6 +2,12 @@
 
 [安装、升级与卸载步骤](#使用) · [数据与失败处理](#数据与失败处理) · [新电脑自检](../repowiki/user-guide.md#在新电脑上检查工作台) · [开发者构建与核验](#构建与核验)
 
+## 开发机候选包 63a1d91
+
+2026-12-30，[目录包 63a1d91](RELEASE.md#开发机候选包-63a1d91)的未签名安装程序为 `GPTWork/installer-win-x64-79e608fd82a6/AbaqusTools-0.1.0-win-x64-setup.exe`，共 127,535,816 字节。SHA-256 为 `db412031df8064065033f0841a518e72027c0506385b5f349568aaa964683b3c`。未安装正式标识。
+
+在开发机 G 盘用独立测试标识从 2467d8a 的 `installer-win-x64-fd78c7e65ae3` 升级至 `installer-win-x64-dc09ac308e2e`。64 项宿主检查与 9 项生命周期检查通过，涉及目录及运行中保护、文件校验、升级、接口和桌面八页启动、关闭与卸载。升级前 2 份、卸载前 15 份隔离用户数据的摘要保持一致。未启动求解，未强制清理，无测试进程及注册项残留。见 `GPTWork/installer-lifecycle-6c08d04938fb/verification.json`。独立净机、正式标识与签名仍需另验。
+
 ## 开发机候选包 2467d8a
 
 2026-12-30，[目录包 2467d8a](RELEASE.md#开发机候选包-2467d8a)生成的未签名程序为 `GPTWork/installer-win-x64-0381bf83f112/AbaqusTools-0.1.0-win-x64-setup.exe`，共 127,534,242 字节，SHA-256 为 `4df1e90253580a58fc254e6f863161373944ded3d82ba977af6586ad565407e2`。未安装正式标识。

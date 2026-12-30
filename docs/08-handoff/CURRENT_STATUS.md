@@ -4,7 +4,7 @@
 
 [按变量交叉复用色标](../06-testing/VALIDATION.md#按变量交叉复用色标)已完成七批实测。[队列状态回退](ACTIVE_TASKS/TASK-002-migration.md#取消反馈准确续接点)已修复。[四轮计时](../06-testing/VALIDATION.md#取消后的窗口恢复计时)、[整批停止](../06-testing/VALIDATION.md#整批停止与已发布结果保护)、[00558e7 原生复验](../06-testing/VALIDATION.md#00558e7-分组图例与自选输出)及[开发机隔离升级](../05-development/INSTALLATION.md#开发机候选包-00558e7)通过。
 
-[提取队列展开时的选择](ACTIVE_TASKS/TASK-002-migration.md#展开提取队列时的选择)已修复，待新版窗口复测。
+[提取队列展开时的选择](ACTIVE_TASKS/TASK-002-migration.md#展开提取队列时的选择)已通过[跨组刷新、编辑冲突及自选输出复测](../06-testing/VALIDATION.md#63a1d91-展开队列时的更新与冲突)。[开发机升级与卸载](../05-development/INSTALLATION.md#开发机候选包-63a1d91)通过。
 
 ## 后处理停止与文件释放
 

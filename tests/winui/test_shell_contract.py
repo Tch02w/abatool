@@ -122,6 +122,25 @@ def test_postprocess_group_queue_rejects_pending_mutations_while_suspended() -> 
     assert "error.StatusCode == 404 && _queueBookmark is null" in queue
 
 
+def test_pending_editor_observes_page_queue_while_all_three_dialogs_are_open() -> None:
+    pages = WINUI_ROOT / "Pages"
+    editor = (pages / "OdbPostprocessingPage.GroupEditor.cs").read_text(encoding="utf-8")
+    page = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    queue = (pages / "OdbPostprocessingPage.GroupQueue.cs").read_text(encoding="utf-8")
+    assert "_refreshPendingDialog?.Invoke();" in queue
+    assert "DispatcherTimer" not in editor
+    assert "var latest = _queueUnconfirmed ? null : _groupQueue;" in editor
+    assert "edit.BlockReason(latest)" in editor
+    assert "dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false" in editor
+    assert 'AutomationProperties.SetAutomationId(status, "PendingGroupStatus")' in editor
+    assert "finally { _refreshPendingDialog = null; }" in editor
+    assert "await ShowPendingDialogAsync(dialog, edit, form, mainEditor: true)" in editor
+    assert "await ShowPendingDialogAsync(skip, edit)" in editor
+    assert "await ShowJobConfigurationDialogAsync(row, selected.Job, edit)" in editor
+    assert "await ShowPendingDialogAsync(dialog, pendingEdit, pendingForm)" in page
+    assert "await ShowRecoverableDialogAsync(dialog, fields" in page
+
+
 def test_postprocess_legend_errors_keep_the_dialog_and_draft() -> None:
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
     editor = page.split("private async void OnLegendClicked", 1)[1].split("private async void OnManageGroupsClicked", 1)[0]

@@ -8,6 +8,55 @@ namespace AbaqusTools.WinUI.Pages;
 
 public sealed partial class OdbPostprocessingPage
 {
+    // Use the page's accepted queue snapshots. Opening a modal must not start another poller.
+    private Action? _refreshPendingDialog;
+
+    private async Task<ContentDialogResult> ShowPendingDialogAsync(ContentDialog dialog,
+        OdbPendingGroupEdit edit, Control? form = null, bool mainEditor = false)
+    {
+        var status = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(status, "PendingGroupStatus");
+        AutomationProperties.SetLiveSetting(status, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        var heading = new StackPanel { Spacing = 4 };
+        heading.Children.Add(new TextBlock { Text = (string)dialog.Title, FontSize = 20,
+            TextTrimming = TextTrimming.CharacterEllipsis });
+        heading.Children.Add(status);
+        dialog.Title = heading;
+
+        OdbPostprocessGroupQueueSnapshot? seen = null;
+        void Refresh()
+        {
+            var latest = _queueUnconfirmed ? null : _groupQueue;
+            if (status.Text.Length > 0 && ReferenceEquals(latest, seen)) return;
+            seen = latest;
+            var reason = edit.BlockReason(latest);
+            // A previously blocked draft must be reopened even if the queue resumes.
+            if (reason is null && !dialog.IsPrimaryButtonEnabled) return;
+            var message = reason ?? "等待中 · 队列继续运行，请在本组开始前保存。";
+            if (status.Text == message) return;
+            status.Text = message;
+            status.Opacity = reason is null ? 0.75 : 1;
+            if (reason is null) return;
+            dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
+            dialog.DefaultButton = ContentDialogButton.None;
+            if (mainEditor) dialog.CloseButtonText = "关闭";
+            if (form is not null) form.IsEnabled = false;
+        }
+        dialog.Closing += (_, args) =>
+        {
+            if (args.Result == ContentDialogResult.None) return;
+            Refresh();
+            if (!dialog.IsPrimaryButtonEnabled) args.Cancel = true;
+        };
+        _refreshPendingDialog = Refresh;
+        try
+        {
+            Refresh();
+            return await dialog.ShowAsync();
+        }
+        finally { _refreshPendingDialog = null; }
+    }
+
     private async void OnEditQueuedGroupClicked(object sender, RoutedEventArgs e)
     {
         if (_groupQueue is not { } queue || !AcceptsPendingChanges(queue)
@@ -19,6 +68,7 @@ public sealed partial class OdbPostprocessingPage
     private async Task EditQueuedGroupAsync(OdbPostprocessGroupQueueSnapshot queue, OdbPostprocessGroupQueueItem entry,
         OdbPostprocessRunCreateRequest initial)
     {
+        var edit = new OdbPendingGroupEdit(queue, entry);
         var plan = initial;
         var syncedForceRescan = false;
         var sameRoot = _lastDiscoveryRoot is not null && string.Equals(PathKey(queue.Root), PathKey(_lastDiscoveryRoot),
@@ -50,7 +100,7 @@ public sealed partial class OdbPostprocessingPage
             var group = plan.Groups.Single();
             var panel = new StackPanel { Spacing = 8 };
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = "只修改本次队列。勾选要提取的成员，点击文件名可选中一行。取消全部勾选可跳过该组。" });
+                Text = "勾选要提取的成员。点击文件名选中行，清空勾选可跳过本组。" });
             var list = new ListView { MaxHeight = 230, SelectionMode = ListViewSelectionMode.Single,
                 ItemTemplate = (DataTemplate)Resources["PendingMemberTemplate"], ItemsSource = draft.Members,
                 SelectedItem = selected };
@@ -97,8 +147,9 @@ public sealed partial class OdbPostprocessingPage
                 Text = group.LegendOverrides.Count == 0 ? "图例范围自动计算" : string.Join(Environment.NewLine, ranges) };
             AutomationProperties.SetAutomationId(legend, "PendingGroupLegends");
             panel.Children.Add(legend);
+            var form = new ContentControl { Content = panel, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = $"编辑等待组 · {entry.Name}",
-                Content = new ScrollViewer { Content = panel, MaxHeight = 560, Padding = new Thickness(0, 0, 12, 0),
+                Content = new ScrollViewer { Content = form, MaxHeight = 560, Padding = new Thickness(0, 0, 12, 0),
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
                 PrimaryButtonText = "保存到等待组", SecondaryButtonText = "编辑选中成员参数…",
                 CloseButtonText = "取消", IsSecondaryButtonEnabled = list.SelectedItem is not null };
@@ -110,7 +161,7 @@ public sealed partial class OdbPostprocessingPage
                 down.IsEnabled = draft.CanMove(list.SelectedIndex, 1);
                 all.IsEnabled = n < draft.Members.Count;
                 none.IsEnabled = n > 0;
-                dialog.IsSecondaryButtonEnabled = list.SelectedItem is not null;
+                dialog.IsSecondaryButtonEnabled = dialog.IsPrimaryButtonEnabled && list.SelectedItem is not null;
                 dialog.PrimaryButtonText = n > 0 ? "保存到等待组" : "跳过此组…";
             }
             void Move(int delta)
@@ -147,7 +198,7 @@ public sealed partial class OdbPostprocessingPage
             foreach (var member in draft.Members) member.PropertyChanged += OnChecked;
             RefreshActions();
             ContentDialogResult result;
-            try { result = await dialog.ShowAsync(); }
+            try { result = await ShowPendingDialogAsync(dialog, edit, form, mainEditor: true); }
             finally { foreach (var member in draft.Members) member.PropertyChanged -= OnChecked; }
             selected = list.SelectedItem as OdbPendingMember ?? selected;
             if (reset)
@@ -172,7 +223,7 @@ public sealed partial class OdbPostprocessingPage
             {
                 var row = (sameRoot ? FindRow(selected.FullPath) : null)
                     ?? new OdbFileRow(CreateRecoveryDiscoveryItem(queue.Root, selected.FullPath));
-                var edited = await ShowJobConfigurationDialogAsync(row, selected.Job);
+                var edited = await ShowJobConfigurationDialogAsync(row, selected.Job, edit);
                 if (edited is not null) selected.ReplaceJob(edited);
                 continue;
             }
@@ -182,7 +233,7 @@ public sealed partial class OdbPostprocessingPage
             {
                 var skip = new ContentDialog { XamlRoot = XamlRoot, Title = $"跳过等待组 · {entry.Name}？",
                     Content = "该组没有启用成员。其他等待组将继续按队列顺序执行。", PrimaryButtonText = "跳过此组", CloseButtonText = "返回编辑" };
-                if (await skip.ShowAsync() != ContentDialogResult.Primary) continue;
+                if (await ShowPendingDialogAsync(skip, edit) != ContentDialogResult.Primary) continue;
                 await ChangeGroupQueueAsync(queue, PostprocessGroupQueueAction.SkipPending, groupId: entry.GroupId, edited: entry);
             }
             else

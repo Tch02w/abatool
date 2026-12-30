@@ -431,6 +431,7 @@ public sealed partial class OdbPostprocessingPage
 
     private void UpdateGroupQueueControls()
     {
+        _refreshPendingDialog?.Invoke();
         var queue = _groupQueue;
         // Pending workspace drafts gate local edits. Frozen queue entries can still be managed.
         var canControl = !_groupQueueCommandBusy && !_queueUnconfirmed && !_draftActionBusy && !_updatingSelection
@@ -462,7 +463,11 @@ public sealed partial class OdbPostprocessingPage
         PostprocessGroupQueueAction action, OdbPostprocessRunCreateRequest? run = null, string? groupId = null,
         OdbPostprocessGroupQueueItem? edited = null)
     {
-        if (_queueUnconfirmed || _groupQueueCommandBusy || _groupQueue?.OperationId != queue.OperationId) return false;
+        if (_queueUnconfirmed || _groupQueueCommandBusy || _groupQueue?.OperationId != queue.OperationId)
+        {
+            if (edited is not null) ShowWarning("请刷新队列状态并重新选择该组。", "等待组设置未保存");
+            return false;
+        }
         _groupQueueCommandEpoch++;
         _groupQueueCommandBusy = true;
         RefreshInteractionState();

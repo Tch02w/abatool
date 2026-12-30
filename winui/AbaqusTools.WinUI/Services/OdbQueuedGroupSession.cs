@@ -89,16 +89,11 @@ internal sealed class OdbQueuedGroupSession
         Func<long, Task<OdbPostprocessGroupQueueSnapshot>> send,
         Func<Task<OdbPostprocessGroupQueueSnapshot>> refresh)
     {
+        var edit = new OdbPendingGroupEdit(original, entry);
         void Verify(OdbPostprocessGroupQueueSnapshot latest)
         {
-            if (latest.OperationId != original.OperationId || latest.ClientRequestId != original.ClientRequestId
-                || latest.Version < original.Version || latest.Status is not ("queued" or "running")
-                || latest.Groups.FirstOrDefault(item => item.GroupId == entry.GroupId) is not
-                    { Status: "queued", Run: { } run } target
-                || target.GroupKey != entry.GroupKey || entry.Status != "queued" || entry.Run is null
-                || (!ReferenceEquals(entry.Run, run) && OdbPostprocessDraftRecovery.Fingerprint(entry.Run)
-                    != OdbPostprocessDraftRecovery.Fingerprint(run)))
-                throw new InvalidOperationException($"“{entry.Name}”已开始执行或设置已变化，请核对后重新编辑。");
+            if (edit.BlockReason(latest) is { } reason)
+                throw new InvalidOperationException($"“{entry.Name}”{reason}");
         }
 
         Verify(current);
@@ -110,5 +105,41 @@ internal sealed class OdbQueuedGroupSession
             Verify(latest);
             return await send(latest.Version);
         }
+    }
+}
+
+/// <summary>The open dialog and optimistic save must agree about the exact group being edited.</summary>
+internal sealed class OdbPendingGroupEdit(OdbPostprocessGroupQueueSnapshot original, OdbPostprocessGroupQueueItem entry)
+{
+    private string? _initialFingerprint;
+
+    // A parent revision also advances when unrelated groups make progress.
+    // Only a change to this plan, its identity or its eligibility blocks saving.
+    public string? BlockReason(OdbPostprocessGroupQueueSnapshot? latest)
+    {
+        if (latest is null || latest.Version < original.Version)
+            return "队列状态待确认。请关闭窗口并刷新队列状态。";
+        if (latest.OperationId != original.OperationId || latest.ClientRequestId != original.ClientRequestId
+            || latest.Groups.FirstOrDefault(item => item.GroupId == entry.GroupId) is not { } target
+            || target.GroupKey != entry.GroupKey)
+            return "队列或目标组已变化。请关闭窗口并重新选择。";
+        if (target.Status != "queued")
+            return target.Status switch
+            {
+                "running" => "该组已开始执行，本次修改未保存。",
+                "succeeded" => "该组已完成，本次修改未保存。",
+                "skipped" => "该组已跳过，本次修改未保存。",
+                "cancelled" or "cancelling" => "该组已取消或正在取消，本次修改未保存。",
+                "failed" or "interrupted" => "该组执行失败或中断，本次修改未保存。",
+                _ => "该组已不在等待中，本次修改未保存。",
+            };
+        if (latest.Status is not ("queued" or "running"))
+            return "队列已暂停或停止，本次修改未保存。";
+        if (entry.Status != "queued" || entry.Run is null || target.Run is null
+            || (!ReferenceEquals(entry.Run, target.Run)
+                && (_initialFingerprint ??= OdbPostprocessDraftRecovery.Fingerprint(entry.Run))
+                    != OdbPostprocessDraftRecovery.Fingerprint(target.Run)))
+            return "该组设置已变化。请关闭窗口并重新编辑。";
+        return null;
     }
 }

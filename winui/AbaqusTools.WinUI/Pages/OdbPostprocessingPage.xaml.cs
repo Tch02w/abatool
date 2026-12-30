@@ -1466,7 +1466,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
     }
 
-    private async Task<OdbPostprocessJobDraft?> ShowJobConfigurationDialogAsync(OdbFileRow row, OdbPostprocessJobDraft? queued = null)
+    private async Task<OdbPostprocessJobDraft?> ShowJobConfigurationDialogAsync(OdbFileRow row,
+        OdbPostprocessJobDraft? queued = null, OdbPendingGroupEdit? pendingEdit = null)
     {
         var current = (queued ?? row.PostprocessJob!).Clone();
         var scan = row.ScanDetails ?? new OdbPostprocessScanItem
@@ -1562,6 +1563,8 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         }
         frameMode.SelectionChanged += (_, _) => UpdateManualFrames();
         UpdateManualFrames();
+        var pendingForm = pendingEdit is null ? null : new ContentControl
+            { Content = fields, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -1570,7 +1573,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             {
                 MaxHeight = 620,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = fields,
+                Content = pendingForm is null ? fields : pendingForm,
             },
             PrimaryButtonText = "保存参数",
             CloseButtonText = "取消",
@@ -1605,10 +1608,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             ["钢构件集合"] = steel, ["土体集合"] = soil, ["配筋"] = reinforcement,
             ["纵筋集合"] = rebar, ["纵筋材料"] = material, ["纵筋直径"] = diameter, ["断裂前帧"] = prefracture,
         };
-        var response = queued is null
+        var response = pendingEdit is null
             ? await ShowRecoverableDialogAsync(dialog, fields, "提取参数", PathKey(row.Path),
                 new { current, scan.Steps, scan.AssemblyNodeSets, scan.AssemblyElementSets }, inputControls)
-            : await dialog.ShowAsync();
+            : await ShowPendingDialogAsync(dialog, pendingEdit, pendingForm);
         if (response != ContentDialogResult.Primary)
         {
             return null;

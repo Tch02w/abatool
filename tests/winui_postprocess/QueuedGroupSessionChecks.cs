@@ -122,6 +122,25 @@ internal static class QueuedGroupSessionChecks
 
         var sent = new List<long>();
         var entry = first.Groups[1];
+        var edit = new OdbPendingGroupEdit(first, entry);
+        if (edit.BlockReason(first) is not null || edit.BlockReason(Queue(2)) is not null)
+            throw new Exception("Unrelated progress must leave the target editable.");
+        foreach (var (observed, text) in new (OdbPostprocessGroupQueueSnapshot?, string)[]
+        {
+            (null, "待确认"), (Queue(0), "待确认"),
+            (Queue(2, id: "different"), "队列或目标组"), (Queue(2, target: "other"), "队列或目标组"),
+            (Queue(2, max: 150), "设置已变化"), (Queue(2, paths: ["two", "one"]), "设置已变化"),
+            (Queue(2, force: true), "设置已变化"), (Queue(2, parentStatus: "suspended"), "暂停"),
+            (Queue(2, parentStatus: "cancelling"), "停止"), (Queue(2, status: "running"), "开始执行"),
+            (Queue(3, status: "skipped"), "已跳过"), (Queue(3, status: "interrupted"), "中断"),
+            (Queue(3, status: "cancelled"), "取消"), (Queue(3, status: "failed"), "失败"),
+            (Queue(3, status: "succeeded", parentStatus: "succeeded"), "已完成"),
+        })
+        {
+            if (edit.BlockReason(observed)?.Contains(text, StringComparison.Ordinal) != true)
+                throw new Exception($"Missing pending dialog status: {text}.");
+        }
+        Console.WriteLine("Pending dialog status and unrelated group progress checks passed.");
         var result = await OdbQueuedGroupSession.SavePendingAsync(first, entry, Queue(2), version =>
         {
             sent.Add(version);

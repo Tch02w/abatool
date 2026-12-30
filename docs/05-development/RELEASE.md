@@ -6,6 +6,12 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 505950b
+
+2026-12-30，提交 `505950bfbdd13631d3d9194f771c9e1c24fbb1cc` 对应 `GPTWork/release-win-x64-5653f1e39548/AbaqusTools`。清单 SHA-256 为 `d7725da379c04962e02e79b62dd2fea2f4327fface397fbb282d9e05b644a3f8`。核对 1,708 个文件、26 个 Abaqus 脚本及两份随包 Wiki，见 `GPTWork/merge-check-1230/bundle-check-verification.json`。
+
+已完成[工程合并与重开](../06-testing/VALIDATION.md#505950b-合并进度与日志)、[按变量输出和资源表核对](../06-testing/VALIDATION.md#505950b-按变量输出与资源表)及[开发机隔离升级和八页启动](INSTALLATION.md#开发机候选包-505950b)。合并改动的适用条件和计时范围见[校验顺序对照](../06-testing/VALIDATION.md#合并校验顺序对照)。[独立电脑的自检步骤](../repowiki/user-guide.md#在新电脑上检查工作台)仍待执行。
+
 ## 开发机候选包 a9dcd91
 
 2026-12-30，干净提交 `a9dcd91673d956df3f3089a9aa106584d4fa19e7` 对应 `GPTWork/release-win-x64-45406f140af0/AbaqusTools`。清单 SHA-256 为 `f7193656b01f156330d053f656cd452ef1db209e25d4479a65b395f68f75b4d2`。按清单逐个核对 1,708 个文件，另核对 26 个 Abaqus 脚本及两份随包 Wiki 与源码一致，见 `GPTWork/graph-native-1230/bundle-graph-verification.json`。

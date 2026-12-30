@@ -8,7 +8,14 @@
 
 下列路径均相对于 `GPTWork/merge-check-1230`。旧版 `before/test.log` 中新增检查 8 项失败，包括首个额外零点遮住其他通道错误、日志漏计保留帧及进度。修复后 `after/result.xml` 的 86 项通过。日志改动前 `time-before/test.log` 两项失败。修改后 `regression/result.xml` 的 252 项通过，包含旧库重读、最近 200 行、只收到帧计数不能发布、取消清理与进度。七个 Python 文件通过 Ruff 及格式检查。
 
-[两轮只读实测](../../06-testing/VALIDATION.md#合并校验顺序对照)完成。使用 G 盘上一轮 GJB-16 输入的副本和重建结果。未启动求解。下一步在打包的原生界面核对进度、日志时间、最终回执和重开。
+[两轮只读实测](../../06-testing/VALIDATION.md#合并校验顺序对照)完成。使用 G 盘上一轮 GJB-16 输入的副本和重建结果。未启动求解。[开发机候选包 505950b](../../05-development/RELEASE.md#开发机候选包-505950b)已通过[原生操作和独立回读](../../06-testing/VALIDATION.md#505950b-合并进度与日志)及[隔离升级和卸载](../../05-development/INSTALLATION.md#开发机候选包-505950b)。首次启动检查引用了过期路径变量，未启动程序。随后 `execute1/failure-tree.txt` 记录侧栏与主面板均有同一步骤，验收脚本按全窗口计数误判为两步。确认未提交，输出目录为空，相关进程已退出。将脚本限定为主面板后用独立目录 `execute2` 验收。
+
+- `execute2/receipt-checked.json` 对应一次完成的批次。UI 采集到 40 个递增进度值。另见 `terminal.json`、`graph-ui.json` 和 `recheck-ui.json` 的 43 行时间日志。四份文件和原批次保持不变，见 `restored-verified.json`。
+- 用 Abaqus Python 只读核对结果并将 `execute2/readback.json` 与 `GPTWork/graph-native-1230/execute1/readback.json` 的首个结果逐步比较，帧时间、通道与采样匹配。手工合并的重名保护及 12 行时间日志见 `manual1/verified.json`、`manual1/merge.json`。合并相关窗口、后台与回读进程均已退出。
+
+同一候选包的[图像选项交换和资源表刷新](../../06-testing/VALIDATION.md#505950b-按变量输出与资源表)已通过。见 `native-members-24721c44/assets-confirmed.json` 和 `grid1/alignment.json`。初次只读核验受共享数据目录的访问权限限制，取得读取权限后完成全部文件比对，没有重复提取。`selection-resources/result.xml` 的 325 项通过，覆盖变量选择、渲染、组队列和资源。`docs-checked/result.xml` 中导航、安装清单与 README 共 76 项通过。安装回执见 `GPTWork/installer-lifecycle-eec29cc720e6/verification.json`。
+
+本轮原生窗口、进程及验收脚本均已结束。21 个过程脚本按摘要核对后归档到 `GPTWork/Temp/merge-check-1230-tools/merge-check-1230`，原工程输入和验证产物保留原位。后续从[业务验收](../../06-testing/COMPLETION_AUDIT.md#业务验收)的现场条件接续。在具备独立 Windows 和混合 DPI 设备前保留 PySide6 回滚入口。
 
 ## 分支图目标与共用步骤
 

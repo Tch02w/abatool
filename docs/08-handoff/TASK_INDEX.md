@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 合并校验顺序与逐帧进度](ACTIVE_TASKS/TASK-002-migration.md#合并校验顺序与逐帧进度)已完成代码修改。提前检查重启动历程，按实际核对的帧数显示进度，新日志保留接收时间。待复测开发机目录包。
+2026-12-30 [TASK-002 合并校验顺序与逐帧进度](ACTIVE_TASKS/TASK-002-migration.md#合并校验顺序与逐帧进度)已在 [505950b 开发机候选包](../05-development/RELEASE.md#开发机候选包-505950b)完成[工程合并、逐帧进度、带时间日志和重开](../06-testing/VALIDATION.md#505950b-合并进度与日志)及[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-505950b)。另已复核[按变量分别输出应力静图和位移动画](../06-testing/VALIDATION.md#应力静图与位移动画)、[资源表四种宽度的刷新](../06-testing/VALIDATION.md#资源刷新时的六列表头)。
 
 2026-12-30 [TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在 [a9dcd91 开发机候选包](../05-development/RELEASE.md#开发机候选包-a9dcd91)完成[原生编辑、GJB-16 双末端合并和重开](../06-testing/VALIDATION.md#a9dcd91-原生分支图与双末端合并)。另已复验[分开选择静图和动画](../06-testing/VALIDATION.md#a9dcd91-分别选择静图与动画)、[资源表刷新](../06-testing/VALIDATION.md#a9dcd91-资源表的列对齐和刷新)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-a9dcd91)。
 

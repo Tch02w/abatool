@@ -91,7 +91,7 @@ def model():
     }
     state.session, state.region, state.odb, state.data = session, region, odb, data
 
-    def run(use_batch=True):
+    def run(use_batch=True, *, index_step=None, plots_only=False):
         siblings = {}
 
         def batch(*args):
@@ -107,10 +107,11 @@ def model():
 
         rows = selected_values.timeline(
             odb,
-            config,
+            dict(config, output_selection={"data": []}) if plots_only else config,
             lambda row, f, out: state.observed.append(row["SequenceIndex"]),
             siblings=siblings,
             batch=batch if use_batch else None,
+            index_step=index_step,
         )
         assert session.currentViewportName == "Original"
         assert data.activeFrames == ("initial",)
@@ -119,6 +120,156 @@ def model():
 
     state.run = run
     return state
+
+
+@pytest.fixture
+def indexed(model):
+    model.opened = []
+    records, entries = [], []
+    model.odb.diagnosticData = NS(steps=records)
+    model.display = NS(name=model.odb.name, fieldSteps=entries)
+
+    class Frames(list):
+        def __getitem__(self, i):
+            model.opened.append((self.name, i))
+            return super().__getitem__(i)
+
+    for n, (name, step) in enumerate(model.odb.steps.items(), 1):
+        step.number = n
+        step.frames = Frames(step.frames)
+        step.frames.name = name
+        stamps = tuple(f.frameValue for f in step.frames)
+        labels = [
+            f"Increment    {f.incrementNumber}: Step Time = {f.frameValue:.1f}"
+            for f in step.frames
+        ]
+        entries.append([name, "", step.totalTime, 1, 1, 0, "", labels, stamps, 0, ()])
+        increments = [
+            NS(
+                number=f.incrementNumber,
+                isConverged=True,
+                stepTimeCompleted=f.frameValue,
+            )
+            for f in step.frames
+            if f.incrementNumber
+        ]
+        records.append(
+            NS(number=n, isRiks=False, isPerturbation=False, increments=increments)
+        )
+
+    def lookup(i, name, first):
+        return cae_load_series.indexed_step(
+            model.odb, model.display, i, name, first, model.log.append
+        )
+
+    model.lookup = lookup
+    return model
+
+
+@pytest.mark.parametrize("plots_only", [True, False])
+def test_index_skips_only_interiors_and_keeps_real_stop_time(indexed, plots_only):
+    expected = indexed.run(False, plots_only=plots_only)
+    indexed.opened.clear()
+    indexed.observed.clear()
+    assert indexed.run(index_step=indexed.lookup, plots_only=plots_only) == expected
+    assert indexed.opened == [("Lift", 0), ("Lift", 2), ("More", 1), ("More", 3)]
+    assert indexed.observed == list(range(6))
+    assert sum("时间轴批读" in line for line in indexed.log) == 2
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "path",
+        "name",
+        "count",
+        "period",
+        "step",
+        "unsupported",
+        "sparse",
+        "riks",
+        "label",
+        "number",
+        "nonfinite",
+        "unsaved",
+        "collision",
+        "skipped",
+        "anchor_time",
+        "anchor_increment",
+        "duplicate",
+        "layout",
+        "domain",
+    ],
+)
+def test_index_rejects_ambiguous_step_without_losing_rows(indexed, problem):
+    entry = indexed.display.fieldSteps[0]
+    record = indexed.odb.diagnosticData.steps[0]
+    increments = record.increments
+    if problem == "path":
+        indexed.display.name = "other"
+    elif problem == "name":
+        entry[0] = "other"
+    elif problem == "count":
+        entry[7].pop()
+    elif problem == "period":
+        entry[2] = 0
+    elif problem == "step":
+        record.number = 9
+    elif problem == "unsupported":
+        indexed.odb.jobData.version = "Abaqus/Standard 2024"
+    elif problem == "sparse":
+        record.increments = [None] * 1025
+    elif problem == "riks":
+        record.isRiks = True
+    elif problem == "label":
+        entry[7][1] = "Increment    18: Step Time = 0.2500"
+    elif problem == "number":
+        increments[0].number = 18
+    elif problem == "nonfinite":
+        entry[8] = (0.0, float("nan"), 1.0)
+    elif problem == "unsaved":
+        increments[0].stepTimeCompleted = 0.3
+    elif problem == "collision":
+        increments.insert(
+            1, NS(number=18, isConverged=True, stepTimeCompleted=0.25 + 1e-10)
+        )
+    elif problem == "skipped":
+        increments[0].isConverged = False
+    elif problem == "anchor_time":
+        indexed.frames["Lift", 2].frameValue = 1.01
+    elif problem == "anchor_increment":
+        indexed.frames["Lift", 0].incrementNumber = 81
+    elif problem == "duplicate":
+        entry[8] = (0.0, 0.25, 0.25)
+    elif problem == "layout":
+        del indexed.odb.diagnosticData
+    elif problem == "domain":
+        indexed.odb.steps["Lift"].domain = "FREQUENCY"
+    assert indexed.lookup(0, "Lift", 0) is None
+    assert indexed.run(index_step=indexed.lookup) == indexed.run(False)
+    assert ("Lift", 1) in indexed.opened
+    assert not any("时间轴批读 · Lift" in line for line in indexed.log)
+
+
+def test_index_never_substitutes_missing_fields_on_xy_retry(indexed):
+    del indexed.data.steps["More"].frames["Frame: 2"].rawFieldVariables["RF"]
+    assert indexed.run(index_step=indexed.lookup) == indexed.run(False)
+    assert any("加载点批读未通过" in line for line in indexed.log)
+    assert indexed.observed == list(range(6)) * 2
+    del indexed.frames["More", 2].fieldOutputs["RF"]
+    with pytest.raises(ValueError, match="Missing RF at sequence 4"):
+        indexed.run(index_step=indexed.lookup)
+
+
+def test_index_does_not_hide_io_failures(indexed):
+    class Unreadable:
+        @property
+        def steps(self):
+            raise OSError("read error")
+
+    indexed.odb.diagnosticData = Unreadable()
+    with pytest.raises(OSError, match="read error"):
+        indexed.lookup(0, "Lift", 0)
 
 
 def test_batch_uses_raw_increment_and_restart_offset_without_publishing_siblings(model):

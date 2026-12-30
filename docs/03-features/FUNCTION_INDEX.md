@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[静力场时间轴批读](POSTPROCESSING.md#静力场时间轴批读)由 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb` 启用。同目录 `cae_load_series.py` 的 `indexed_step`、`_indexed_step` 核对每个分析步，`selected_values.py` 的 `timeline` 和 `iter_timed_frames` 负责跨步时间与回退。回归见 `tests/postprocessor/test_cae_load_series.py` 和 `tests/postprocessor/test_worker_frames.py`。
+
 F017、F020、F022、F030 的[手动选帧与固定取景](POSTPROCESSING.md#改选静图帧后复用全程动画)由 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 在数值发布后指定。该包的 `abaqus_scripts/render_group_contours_core.py` 的 `render` 恢复首个有效帧，`render_integrity.py` 的 `_expected_pngs`、`render_parallel_fields.py` 的 `_collect`、`render_reuse.py` 的 `_verify_group_origin` 和 `render_fields.py` 的 `_matching` 核对取景依据。回归见 `tests/postprocessor/test_damage_availability.py`、`tests/postprocessor/test_render_fields.py` 和 `tests/postprocessor/test_render_parallel_fields.py`，另有[多步与串并行对照](../06-testing/VALIDATION.md#手动选帧与双动画取景)。
 
 F017、F020、F022、F030 的[改选静图帧后复用全程动画](POSTPROCESSING.md#改选静图帧后复用全程动画)由 `modules/postprocessor/render_subset.py` 的 `selection_digest_reader` 还原新旧选帧表摘要，`modules/postprocessor/render_reuse.py` 的 `RenderCache.field_sources` 核对原始批次，`modules/postprocessor/render_fields.py` 的 `_matching` 检查前序视角。测试见 `tests/postprocessor/test_render_fields.py` 中的 `test_new_still_selection_reuses_only_unaffected_animation`、`test_selection_change_rejects_incompatible_animation` 及[实际输出对照](../06-testing/VALIDATION.md#改选静图帧与动画核对)。

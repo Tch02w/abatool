@@ -246,10 +246,11 @@ def attach_engineering_frames(steps, names, rows, *, tails=None):
         row["frame"] = frame
 
 
-def iter_timed_frames(steps, names, start, end, *, tails=None):
-    """Yield one timestamp row and live ODB frame per canonical sequence.
+def iter_timed_frames(steps, names, start, end, *, tails=None, index_step=None):
+    """Yield one timestamp row and a frame per canonical sequence.
 
-    Callers decide which frames to retain. A start inside the analysis still
+    CAE pre-scans can omit interior frame handles after verifying a whole
+    step. All raw consumers keep every handle. A start inside the analysis still
     includes time from earlier steps, even when their frames are not emitted.
     """
     sequence = 0
@@ -260,16 +261,22 @@ def iter_timed_frames(steps, names, start, end, *, tails=None):
         last_time = None
         if step_index >= start:
             # Avoid materializing the duplicate frame at a step boundary.
-            for index in range(1 if step_index > start else 0, count):
-                frame = frames[index]
-                time = float(frame.frameValue)
+            first = int(step_index > start)
+            indexed = index_step(step_index, name, first) if index_step else None
+            for index in range(first, count):
+                if indexed is None:
+                    frame = frames[index]
+                    time = float(frame.frameValue)
+                    increment = int(frame.incrementNumber)
+                else:
+                    time, increment, frame = indexed[index]
                 last_time = time
                 row = {
                     "SequenceIndex": sequence,
                     "StepIndex": step_index,
                     "StepName": name,
                     "FrameIndex": index,
-                    "IncrementNumber": int(frame.incrementNumber),
+                    "IncrementNumber": increment,
                     "StepTime": time,
                     "TotalTime": offset + time,
                 }
@@ -348,7 +355,7 @@ def _read_pair(sequence, outputs, region, load_set, pair):
 
 
 def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None,
-             batch=None, pair=None):
+             batch=None, pair=None, index_step=None):
     """Pass the live frame and any already needed load repository to the observer."""
     if pair is not None:
         pair.clear()
@@ -383,7 +390,7 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
     catalog = []
     tails = viewport_tails(display, config, steps, names, start)
     if vectors and batch is not None:
-        frames = iter_timed_frames(steps, names, start, end, tails=tails)
+        frames = iter_timed_frames(steps, names, start, end, tails=tails, index_step=index_step)
         collected = batch(region, vectors, names[start : end + 1], frames, progress)
         if collected is not None:
             selected = {key for fields in vectors.values() for key in fields}
@@ -395,7 +402,9 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
                 if observe is not None:
                     observe(row, None, None)
             return collected
-    for row, frame in iter_timed_frames(steps, names, start, end, tails=tails):
+    # A rejected XY batch needs real fields on every frame, including interiors.
+    for row, frame in iter_timed_frames(steps, names, start, end, tails=tails,
+                                        index_step=None if vectors else index_step):
         row["ranges"] = {}
         outputs = frame.fieldOutputs if vectors else None
         if observe is not None:

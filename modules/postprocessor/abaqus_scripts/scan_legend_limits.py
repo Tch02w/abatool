@@ -261,11 +261,13 @@ def scan_open_odb(odb, config, reader, log):
         else:
             if outputs is None:
                 if frame is None:
-                    # A cached timestamp cannot establish field availability.
+                    # A verified timestamp cannot establish field availability.
                     # Check the actual raw frame whenever the view is inconclusive.
                     frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
                     if (float(frame.frameValue) != row["StepTime"]
                             or int(frame.incrementNumber) != row["IncrementNumber"]):
+                        if verified is None:
+                            raise ValueError("原始帧与预扫描时间轴不一致，请核对源 ODB 后重试")
                         raise ValueError("原始帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
                 outputs = frame.fieldOutputs
             fields = frozenset(outputs.keys())
@@ -284,10 +286,14 @@ def scan_open_odb(odb, config, reader, log):
         return cae_load_series.try_read(session, viewport, odb, region, vectors, steps,
                                         frames, progress, NODAL, COMPONENT, log)
 
+    def index_step(index, name, first):
+        return cae_load_series.indexed_step(odb, viewport.odbDisplay, index, name, first, log)
+
     siblings = {}
     allow_batch = use_view and str(config["settings"].get("local_abaqus_release")) == "2025"
     catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings,
-                              display=viewport.odbDisplay, log=log, batch=batch if allow_batch else None)
+                              display=viewport.odbDisplay, log=log, batch=batch if allow_batch else None,
+                              index_step=index_step if allow_batch else None)
     total = len(catalog)
     log("帧目录 {} 帧 · {} 个云图变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
         total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))

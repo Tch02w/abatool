@@ -1,12 +1,130 @@
 """Verified CAE nodal XY reads for single assembly loading points.
 
-Only the requested vectors are batched. Frame numbers, increments and times
-still come from live frames. A rejected batch never contributes partial rows.
+Only the requested vectors are batched. The optional static-step index also
+serves plots without loading points. A rejected batch contributes no rows.
 """
 
 import math
+import os
+import re
 import struct
 from time import perf_counter
+
+
+def _indexed_step(odb, display, index, name, first):
+    """Join saved frame times to converged increments in the same live ODB."""
+    job = odb.jobData
+    if (
+        str(job.analysisCode) != "ABAQUS_STANDARD"
+        or str(job.version) != "Abaqus/Standard 2025"
+        or str(job.precision) != "SINGLE_PRECISION"
+        or os.path.normcase(os.path.abspath(display.name))
+        != os.path.normcase(os.path.abspath(odb.name))
+    ):
+        return None
+    steps = odb.steps
+    step = steps[name]
+    frames = step.frames
+    size = len(frames)
+    if (
+        size - first <= 2
+        or str(step.domain) != "TIME"
+        or str(step.procedure) != "*STATIC"
+        or len(step.loadCases)
+    ):
+        return None
+    catalog = display.fieldSteps
+    diagnostics = odb.diagnosticData.steps
+    if len(catalog) != len(steps) or len(diagnostics) != len(steps):
+        return None
+    entry = catalog[index]
+    record = diagnostics[index]
+    if (
+        len(entry) != 11
+        or entry[0] != name
+        or entry[2] != step.totalTime
+        or record.number != step.number
+        or record.isRiks
+        or record.isPerturbation
+    ):
+        return None
+    labels, times = entry[7:9]
+    if (
+        not isinstance(times, tuple)
+        or len(times) != size
+        or len(labels) != size
+        or times[0] != 0.0
+        or any(type(t) is not float or not math.isfinite(t) for t in times)
+        or any(times[i - 1] >= times[i] for i in range(1, size))
+    ):
+        return None
+
+    # A long run may have millions of increments and very few saved frames.
+    # Bound the extra work and retain only matching times. A single-precision
+    # collision at ANY saved time invalidates the entire step.
+    increments = record.increments
+    if len(increments) > max(1024, size * 32):
+        return None
+    wanted = set(times)
+    numbers = {0.0: 0}
+    for inc in increments:
+        if not inc.isConverged:
+            continue
+        stamp = struct.unpack("f", struct.pack("f", inc.stepTimeCompleted))[0]
+        if stamp in wanted:
+            if stamp in numbers:
+                return None
+            numbers[stamp] = inc.number
+    if len(numbers) != size:
+        return None
+    result = {}
+    previous = -1
+    for i, stamp in enumerate(times):
+        number = numbers[stamp]
+        # Descriptions alone are editable and contain rounded times. They
+        # may veto a number, never supply one or adjust a timestamp.
+        match = re.match(r"^Increment\s+([0-9]+):\s+Step Time\s*=", labels[i])
+        if (
+            type(number) is not int
+            or number <= previous
+            or not match
+            or match[1] != str(number)
+        ):
+            return None
+        previous = number
+        if i < first:
+            continue
+        frame = None
+        if i in (first, size - 1):
+            frame = frames[i]
+            if frame.frameValue != stamp or frame.incrementNumber != number:
+                return None
+        result[i] = stamp, number, frame
+    return result
+
+
+def indexed_step(odb, display, index, name, first, log):
+    """An optional CAE catalog. Unavailable metadata means use raw frames."""
+    try:
+        result = _indexed_step(odb, display, index, name, first)
+    except Exception as error:
+        if not isinstance(
+            error,
+            (
+                AttributeError,
+                LookupError,
+                TypeError,
+                ValueError,
+                OverflowError,
+                RuntimeError,
+                struct.error,
+            ),
+        ) and type(error).__name__ not in {"OdbError", "VisError", "AbaqusException"}:
+            raise
+        return None
+    if result is not None:
+        log(f"时间轴批读 · {name} · {len(result)} 帧 · 收敛增量与首尾原帧已核对")
+    return result
 
 
 def _extract(session, viewport, odb, data, active, variables, node, nodal):

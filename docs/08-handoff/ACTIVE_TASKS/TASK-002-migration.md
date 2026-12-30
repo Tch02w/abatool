@@ -8,7 +8,13 @@
 
 回执相对于 `GPTWork/graph-native-1230`。在 21dc4e9 中由空图录入 GJB-16 四个阶段，保存，未勾选时检查 U100D，再切换 U40D_V20D。`before1/graph-ui.json` 记录执行仍可用，目标仍为 U100D。`before1/failure-tree.txt` 记录两个末端的计划重复列出共享阶段。试验脚本第一次用 ItemsControl 查找步骤失败，窗口正常退出，未执行合并。复测改为读取公开文本控件。修复前 `switch-before` 和 `batch-before.log` 分别记录行为约定缺失和展示函数尚未定义。
 
-`ui-graph.log` 的 WinUI Release 编译 0 警告、0 错误。`graph-first/result.xml` 的 233 个相关 Python 测试、`batch-after.log` 的 14 个 C# 检查均通过。开发版 `work1/graph-ui.json` 覆盖无勾选切换、显式勾选后查看其他节点、变更勾选，以及检查全部末端后查看根节点。实际三个步骤与预期一致，检查结束后输出目录为空，测试前后台已退出。下一步在新目录包中核验已有 GJB-16 副本上的两个末端和三份校验回执。所有 ODB 留在 G 盘，不启动求解。
+`ui-graph.log` 的 WinUI Release 编译 0 警告、0 错误。`graph-first/result.xml` 的 233 个相关 Python 测试、`batch-after.log` 的 14 个 C# 检查均通过。开发版 `work1/graph-ui.json` 覆盖无勾选切换、显式勾选后查看其他节点、变更勾选，以及检查全部末端后查看根节点。实际三个步骤与预期一致，检查结束后输出目录为空，测试前后台已退出。[a9dcd91 的 GJB-16 合并与只读复核](../../06-testing/VALIDATION.md#a9dcd91-原生分支图与双末端合并)通过。全部 ODB 均留在 G 盘，未启动求解。
+
+首次运行 `graphc.py` 的原生窗口检查和合并已成功，但脚本在窗口退出后立即核对两个 PID 的断言失败。复查窗口、后台和控制进程均已退出，连接描述已清除。未重复合并。由 `recheck.py` 在退出后限时等待，并只重开原配置。图、批次、两个结果与 12 份文件均一致。前后两次关闭及其他测试实例的退出均已核实。见 `execute1/graph-ui.json`、`execute1/recheck-ui.json`、`execute1/restored-verified.json`。
+
+同包已复验[按变量分开选择静图与动画](../../06-testing/VALIDATION.md#a9dcd91-分别选择静图与动画)及[三屏表头对齐](../../06-testing/VALIDATION.md#a9dcd91-资源表的列对齐和刷新)。首次读取独立运行的数值子目录时遇到 WinError 5，改用同一测试目录只读核对，未再次提取。安装流程见[9 项升级及卸载验证](../../05-development/INSTALLATION.md#开发机候选包-a9dcd91)。
+
+后处理选择回归 `selection-matrix/result.xml` 的 416 项和构建前文档与打包检查 `docs-before/result.xml` 的 76 项通过。无运行中的测试任务。19 份一次性检查脚本已校验 SHA-256 并迁入 `GPTWork/Temp/graph-native-1230-tools`，所有回执和副本留在原处。下一步用独立 Windows 验证随包运行库，在不同缩放比例的显示器上检查图谱和表格。其余现场条件见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 合并编号与复制中断
 
@@ -20,7 +26,7 @@
 
 21dc4e9 已完成[手工合并、复制中断与两次重开](../../06-testing/VALIDATION.md#21dc4e9-合并与复制中断)。首轮 `exercise.py` 未捕获半秒内完成的第一段复制，按正常接口取消并核对原件。第二轮 `ioexercise.py` 因 Windows 控制台宿主拦下中断，已按原操作编号取消并正常关闭。最终 `hostexercise.py` 核对目标进程、系统控制台宿主和本次准备标记后，仅中断测试后台。中断现场保留在 `protectedhost/output`，旧目标和输入摘要一致，重开后不重跑。原生窗口两次预览和执行时重名通过。未启动求解。
 
-同期完成[自选输出和计算资源实测](../../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、416 项后处理回归及[隔离升级卸载](../../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。本轮测试窗口、控制端与后台已退出，无活动任务需要等待。12 份一次性检查脚本已按摘要归档到 `GPTWork/Temp/merge-path-1230-tools`，原测试回执与副本保留。[批量合并日志复验](../../06-testing/VALIDATION.md#两步合并时的日志选区)已完成。首次 `batch.py` 的日志比较错误在 `batch1/batch.json`，仅重开同一历史记录，通过 `again.py` 验证 14 行文本、两份回执和文件摘要，见 `batch1/verified.json`。两次测试进程均已退出，追加的 6 份脚本归入 `GPTWork/Temp/merge-batch-1230-tools`。下一步可用图编辑器从空图创建多分支计划，核对原生操作与控制面生成的顺序。独立 Windows、物理断网、异缩放显示器和工程现场的剩余范围见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
+同期完成[自选输出和计算资源实测](../../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、416 项后处理回归及[隔离升级卸载](../../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。本轮测试窗口、控制端与后台已退出，无活动任务需要等待。12 份一次性检查脚本已按摘要归档到 `GPTWork/Temp/merge-path-1230-tools`，原测试回执与副本保留。[批量合并日志复验](../../06-testing/VALIDATION.md#两步合并时的日志选区)已完成。首次 `batch.py` 的日志比较错误在 `batch1/batch.json`，仅重开同一历史记录，通过 `again.py` 验证 14 行文本、两份回执和文件摘要，见 `batch1/verified.json`。两次测试进程均已退出，追加的 6 份脚本归入 `GPTWork/Temp/merge-batch-1230-tools`。后续实测见[分支图准确续接点](#分支图准确续接点)。独立 Windows、物理断网、异缩放显示器和工程现场的剩余范围见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 新建作业、队列和概览
 

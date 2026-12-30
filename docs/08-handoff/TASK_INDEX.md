@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在开发版复验。无勾选时切换编辑节点会清除旧计划。两个末端共用一个阶段时按三个独立步骤显示。待复测新目录包和实际合并。
+2026-12-30 [TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在 [a9dcd91 开发机候选包](../05-development/RELEASE.md#开发机候选包-a9dcd91)完成[原生编辑、GJB-16 双末端合并和重开](../06-testing/VALIDATION.md#a9dcd91-原生分支图与双末端合并)。另已复验[分开选择静图和动画](../06-testing/VALIDATION.md#a9dcd91-分别选择静图与动画)、[资源表刷新](../06-testing/VALIDATION.md#a9dcd91-资源表的列对齐和刷新)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-a9dcd91)。
 
 2026-12-30 [TASK-002 合并编号与复制中断](ACTIVE_TASKS/TASK-002-migration.md#合并编号与复制中断)已在 [21dc4e9](../06-testing/VALIDATION.md#21dc4e9-合并与复制中断) 的原生窗口及冻结后台复验。同步核对[按变量选择和资源刷新](../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、[合并运行输出](../06-testing/VALIDATION.md#两步合并时的日志选区)。
 

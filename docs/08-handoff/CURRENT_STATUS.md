@@ -1,6 +1,6 @@
 # 当前状态与接续点
 
-[TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在开发版复验。无勾选时切换编辑节点会清除旧计划。两个末端共用一个阶段时按三个独立步骤显示。待复测新目录包和实际合并。
+2026-12-30，[TASK-002 分支图目标与共用步骤](ACTIVE_TASKS/TASK-002-migration.md#分支图目标与共用步骤)已在 [a9dcd91 开发机候选包](../05-development/RELEASE.md#开发机候选包-a9dcd91)完成[原生编辑、GJB-16 双末端合并和重开](../06-testing/VALIDATION.md#a9dcd91-原生分支图与双末端合并)。另已复验[分开选择静图和动画](../06-testing/VALIDATION.md#a9dcd91-分别选择静图与动画)、[资源表刷新](../06-testing/VALIDATION.md#a9dcd91-资源表的列对齐和刷新)及[隔离升级](../05-development/INSTALLATION.md#开发机候选包-a9dcd91)。未通过独立 Windows 和其余现场条件前保留 PySide6 回滚入口，详见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 2026-12-30，[21dc4e9 候选包](../05-development/RELEASE.md#开发机候选包-21dc4e9)已通过[手工合并、复制中断和重开](../06-testing/VALIDATION.md#21dc4e9-合并与复制中断)及[独立测试标识升级与卸载](../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。已复验[自选输出和资源表](../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、[两步合并日志和重开](../06-testing/VALIDATION.md#两步合并时的日志选区)。[TASK-002 续接记录](ACTIVE_TASKS/TASK-002-migration.md#合并编号准确续接点)区分已验证和仍待现场检查的部分。
 

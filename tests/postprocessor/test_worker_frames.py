@@ -15,8 +15,10 @@ from modules.postprocessor.abaqus_scripts.extract_job_worker_base import (
 )
 from modules.postprocessor.abaqus_scripts.selected_values import (
     TIME,
+    attach_engineering_frames,
     iter_timed_frames,
     timeline,
+    viewport_tails,
 )
 
 
@@ -45,6 +47,139 @@ def test_canonical_clock_reads_boundaries_once_and_keeps_prior_offsets():
     assert [row["SequenceIndex"] for row in rows] == [0, 1, 2, 3]
     lightweight = timeline(SimpleNamespace(steps=steps), {"start_step": "A", "end_step": "C"})
     assert lightweight == [dict(row, ranges={}) for row in rows]
+
+
+def test_prior_steps_use_saved_timestamps_without_opening_frames(tmp_path):
+    reads = []
+
+    class Frames(list):
+        def __getitem__(self, i):
+            frame = super().__getitem__(i)
+            reads.append(frame.incrementNumber)
+            return frame
+
+    def step(*frames):
+        return SimpleNamespace(
+            domain="TIME",
+            frames=Frames(SimpleNamespace(incrementNumber=i, frameValue=t) for i, t in frames),
+        )
+
+    steps = {
+        "Previous": step((0, 0.0), (3, 0.902222216129303)),
+        "Empty": step(),
+        "A": step((10, 0.0), (20, 0.3)),
+        "B": step((30, 0.0), (40, 0.5)),
+    }
+    names = list(steps)
+    odb = SimpleNamespace(steps=steps)
+    path = str(tmp_path / "model.odb")
+    cfg = {"odb_path": path, "start_step": "A", "end_step": "B", "settings": {"local_abaqus_release": "2025"}}
+    catalog = tuple(
+        (key, "", 0.0, 999.0, 999.0, 0, "", ("Increment 931: Step Time = 99",) * len(v.frames),
+         tuple(f.frameValue for f in v.frames), 0, ())
+        for key, v in steps.items()
+    )
+    display = SimpleNamespace(name=path, fieldSteps=catalog)
+    expected = timeline(odb, cfg)
+    assert reads == [3, 10, 20, 40]
+    reads.clear()
+    actual = timeline(odb, cfg, display=display)
+    assert reads == [10, 20, 40]
+    assert actual == expected
+    assert actual[0]["TotalTime"] == 0.902222216129303
+    assert actual[2]["IncrementNumber"] == 40
+
+    reads.clear()
+    tails = viewport_tails(display, cfg, steps, names, 3)
+    assert tails == {"Previous": 0.902222216129303, "A": 0.3}
+    attach_engineering_frames(steps, names, [actual[-1]], tails=tails)
+    assert reads == [40]
+    with pytest.raises(ValueError, match="工程表原始帧"):
+        attach_engineering_frames(steps, names, [actual[-1]], tails=dict(tails, A=0.4))
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["path", "release", "domain", "missing", "layout", "step", "step-count", "frame-count",
+     "labels", "string", "nan", "negative", "api"],
+)
+def test_invalid_view_reopens_actual_tail(tmp_path, problem):
+    class Unavailable:
+        @property
+        def fieldSteps(self):
+            raise RuntimeError("no frame catalog")
+
+    path = str(tmp_path / "source.odb")
+    cfg = {"odb_path": path, "start_step": "B", "end_step": "B", "settings": {"local_abaqus_release": "2025"}}
+    frame = SimpleNamespace(incrementNumber=5, frameValue=0.5)
+    steps = {k: SimpleNamespace(domain="TIME", frames=[frame]) for k in ("A", "B")}
+    entry = ["A", "", 0.0, 1.0, 1.0, 0, "", ("",), (1.0,), 0, ()]
+    catalog = [entry, ["B", *entry[1:]]]
+    display = SimpleNamespace(name=path, fieldSteps=catalog)
+    if problem == "path":
+        display.name += ".other"
+    elif problem == "release":
+        cfg["settings"]["local_abaqus_release"] = "2024"
+    elif problem == "domain":
+        steps["A"].domain = "FREQUENCY"
+    elif problem == "missing":
+        del display.fieldSteps
+    elif problem == "layout":
+        entry.pop()
+    elif problem == "step":
+        entry[0] = "Wrong"
+    elif problem == "step-count":
+        catalog.pop()
+    elif problem == "frame-count":
+        entry[7:9] = [("", ""), (0.0, 1.0)]
+    elif problem == "labels":
+        entry[7] = ()
+    elif problem == "api":
+        display = Unavailable()
+        display.name = path
+    else:
+        entry[8] = ({"nan": float("nan"), "string": "1.0", "negative": -1.0}[problem],)
+    assert viewport_tails(display, cfg, steps, list(steps), 1) == {}
+    rows = timeline(SimpleNamespace(steps=steps), cfg, display=display)
+    assert rows[0]["TotalTime"] == 1.0
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_timeline_progress_counts_only_completed_frames_in_selected_steps(monkeypatch, reuse):
+    def step(*times):
+        return SimpleNamespace(frames=[
+            SimpleNamespace(frameValue=t, incrementNumber=i) for i, t in enumerate(times)
+        ])
+
+    steps = {
+        "Prior": step(0, 0.5),
+        "A": step(0, 1),
+        "Empty": step(),
+        "B\nLoad": step(0, 0.25, 0.5),
+        "Later": step(0, 2),
+    }
+    odb = SimpleNamespace(steps=steps)
+    config = {"start_step": "A", "end_step": "B\nLoad"}
+    expected = timeline(odb, config)
+    verified = [[row[k] for k in TIME] for row in expected] if reuse else None
+    log = []
+    clock = "modules.postprocessor.abaqus_scripts.selected_values.perf_counter"
+    monkeypatch.setattr(clock, iter([0, 1, 5.25, 6, 10.5]).__next__)
+    assert timeline(odb, config, verified=verified, log=log.append) == expected
+    assert log == [
+        "时间轴已核对 2/4 帧 · A · 步内帧号 1 · 已用 5.2 秒",
+        "时间轴已核对 4/4 帧 · B Load · 步内帧号 2 · 已用 10.5 秒",
+    ]
+
+    def fail_on_second(row, *_):
+        if row["SequenceIndex"] == 1:
+            raise ValueError("missing field")
+
+    log.clear()
+    monkeypatch.setattr(clock, iter([0, 1, 6]).__next__)
+    with pytest.raises(ValueError, match="missing field"):
+        timeline(odb, config, fail_on_second, verified=verified, log=log.append)
+    assert not log
 
 
 def test_sparse_selection_retains_physical_order_and_canonical_section_ids():

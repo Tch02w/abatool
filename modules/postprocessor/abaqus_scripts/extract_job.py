@@ -305,6 +305,7 @@ try:
         collect_history,
         iter_timed_frames,
         loading_point_vectors,
+        viewport_tails,
     )
 finally:
     sys.path.pop(0)
@@ -314,7 +315,8 @@ if verified is not None:
     full_timeline = _verified_timeline(steps, step_names, start_step_index, end_step_index, verified, None)
 else:
     full_timeline = []
-    for row, frame in iter_timed_frames(steps, step_names, start_step_index, end_step_index):
+    tails = viewport_tails(viewport.odbDisplay, config, steps, step_names, start_step_index)
+    for row, frame in iter_timed_frames(steps, step_names, start_step_index, end_step_index, tails=tails):
         row["frame"] = frame
         full_timeline.append(row)
 frame_mode = str(config.get("frame_mode", "all"))
@@ -327,7 +329,8 @@ if verified is not None:
     # depth table still covers every selected sequence in physical order.
     if "REBAR" not in table_request:
         engineering_rows = [row for row in timeline if row["SequenceIndex"] in section_sequences]
-    attach_engineering_frames(steps, step_names, engineering_rows)
+    tails = viewport_tails(viewport.odbDisplay, config, steps, step_names, engineering_rows[-1]["StepIndex"])
+    attach_engineering_frames(steps, step_names, engineering_rows, tails=tails)
 timeline_headers = list(TIME)
 for filename, rows in (
     ("timeline_alignment.csv", full_timeline),

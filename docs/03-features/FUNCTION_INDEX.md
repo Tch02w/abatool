@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[多步时间轴与进度](POSTPROCESSING.md#多步时间轴与进度)位于 `modules/postprocessor/abaqus_scripts/selected_values.py` 的 `viewport_tails`、`iter_timed_frames`、`attach_engineering_frames`、`_frame_progress` 和 `write_channels`。调用处为同目录 `scan_legend_limits.py` 的 `scan_open_odb` 与 `extract_job.py` 的数值时间轴。回归入口为 `tests/postprocessor/test_worker_frames.py`，见[实际读帧对照](../06-testing/VALIDATION.md#多步时间轴实测)。
+
 F017、F020、F022、F030 的[自选工程表按帧读取](POSTPROCESSING.md#自选工程表按帧读取)从 `modules/postprocessor/postprocess_execution.py` 的 `_execute_group` 进入 `output_selection.py` 的 `prepare_section_request`。Abaqus 端见 `abaqus_scripts/extract_job.py` 的 `requested_tables` 和 `abaqus_scripts/selected_values.py` 的 `attach_engineering_frames`。合成与校验见 `output_selection.py` 的 `finalize_engineering_tables`、`cache.py` 的 `section_payload_errors`、`numeric_integrity.py` 的 `check_section_tables`。针对性回归见 `tests/postprocessor/test_engineering_selection.py`。
 
 F020、F022、F030 的[桩身截面报告](POSTPROCESSING.md#桩身截面报告)通过 `modules/postprocessor/abaqus_scripts/freebody_reports.py` 的 `report_viewport` 在 `extract_job.py` 的目标帧循环期间暂停专用视口重绘。适用范围、恢复和回退见 `tests/postprocessor/test_freebody_reports.py`。

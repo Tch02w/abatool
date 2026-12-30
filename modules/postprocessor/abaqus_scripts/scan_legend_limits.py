@@ -210,7 +210,6 @@ def scan_open_odb(odb, config, reader, log):
     requested = frozenset(variables)
     use_view = bool(requested) and requested.issubset({"U", "S", "PEEQ", "PEMAG"})
     view_hits = 0
-    last_update = time.perf_counter()
 
     damage_threshold = float(config["settings"]["damage_threshold"])
     damage_spec = next((s for s in specs if s[1] == "DAMAGET"), None)
@@ -252,7 +251,7 @@ def scan_open_odb(odb, config, reader, log):
         damage_seconds += time.perf_counter() - started
 
     def observe(row, frame, outputs):
-        nonlocal last_update, view_hits
+        nonlocal view_hits
         index = row["SequenceIndex"]
         if outputs is None and use_view and view_confirms_fields(viewport.odbDisplay, row, requested):
             view_hits += 1
@@ -273,16 +272,13 @@ def scan_open_odb(odb, config, reader, log):
                     missing.setdefault(index, {})[variable] = reason
                 elif variable == "DAMAGET":
                     inspect_damage(row, subset, source)
-        now = time.perf_counter()
-        if now - last_update >= 5:
-            log("帧目录已检查 {} 帧".format(index + 1))
-            last_update = now
 
     verified = config.get("verified_timeline") if use_view else None
     if verified is not None:
         log(f"复用时间轴 · 逐帧核对 {len(verified)} 帧的场输出")
     siblings = {}
-    catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings)
+    catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings,
+                              display=viewport.odbDisplay, log=log)
     total = len(catalog)
     log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
         total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))

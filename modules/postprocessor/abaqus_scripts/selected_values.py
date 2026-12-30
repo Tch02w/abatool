@@ -12,6 +12,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable
+from time import perf_counter
 from typing import Any
 
 TIME = (
@@ -146,7 +147,7 @@ def _load_components(row, outputs, vectors, region, load_set, siblings):
     row["load"] = components
 
 
-def _verified_timeline(steps, names, start, end, verified, observe):
+def _verified_timeline(steps, names, start, end, verified, observe, progress=None):
     """Recheck the live step layout, without opening every ODB frame object."""
     rows = []
     mismatch = "缓存时间轴与当前分析步或帧号不一致，请勾选“本次强制重扫”重新读取"
@@ -169,12 +170,53 @@ def _verified_timeline(steps, names, start, end, verified, observe):
             if observe is not None:
                 observe(row, None, None)
             rows.append(row)
+            if progress:
+                progress(row)
     if not rows or len(rows) != len(verified):
         raise ValueError(mismatch)
     return rows
 
 
-def attach_engineering_frames(steps, names, rows):
+def viewport_tails(display, config, steps, names, before):
+    """Read only elapsed times of earlier steps from a matching CAE 2025 view.
+
+    fieldSteps[8] contains numeric frame times. Step periods can exceed the
+    final saved time and frame descriptions can contain arbitrary text.
+    Return no shortcuts on a different layout, model or analysis domain.
+    """
+    if not before or display is None or str(config.get("settings", {}).get("local_abaqus_release")) != "2025":
+        return {}
+    try:
+        if os.path.normcase(os.path.abspath(display.name)) != os.path.normcase(os.path.abspath(config["odb_path"])):
+            return {}
+        catalog = display.fieldSteps
+        if len(catalog) != len(names) or any(s[0] != name for s, name in zip(catalog, names)):
+            return {}
+        tails = {}
+        for name, item in zip(names[:before], catalog):
+            step = steps[name]
+            if str(step.domain) != "TIME" or len(item) != 11:
+                return {}
+            times = item[8]
+            if not isinstance(times, tuple) or len(times) != len(step.frames) or len(item[7]) != len(times):
+                return {}
+            if times:
+                last = times[-1]
+                if type(last) is not float or not math.isfinite(last) or last < 0:
+                    return {}
+                tails[name] = last
+        return tails
+    except (AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError):
+        return {}
+
+
+def _step_end(name, frames, count, tails):
+    if tails and name in tails:
+        return tails[name]
+    return float(frames[count - 1].frameValue)
+
+
+def attach_engineering_frames(steps, names, rows, *, tails=None):
     """Reopen only the target frames and the step tails needed for total time.
 
     The caller has checked the complete step layout with _verified_timeline.
@@ -190,7 +232,7 @@ def attach_engineering_frames(steps, names, rows):
         while current < step:
             count = len(frames)
             if count:
-                offset += float(frames[count - 1].frameValue)
+                offset += _step_end(names[current], frames, count, tails)
             current += 1
             frames = steps[names[current]].frames
         frame = frames[row["FrameIndex"]]
@@ -204,7 +246,7 @@ def attach_engineering_frames(steps, names, rows):
         row["frame"] = frame
 
 
-def iter_timed_frames(steps, names, start, end):
+def iter_timed_frames(steps, names, start, end, *, tails=None):
     """Yield one timestamp row and live ODB frame per canonical sequence.
 
     Callers decide which frames to retain. A start inside the analysis still
@@ -236,10 +278,35 @@ def iter_timed_frames(steps, names, start, end):
         if step_index < end and count:
             # Only preceding steps and a one-frame continuation have no
             # retained timestamp. In that case the actual tail is required.
-            offset += last_time if last_time is not None else float(frames[count - 1].frameValue)
+            offset += last_time if last_time is not None else _step_end(name, frames, count, tails)
 
 
-def timeline(odb, config, observe=None, *, verified=None, siblings=None):
+def _frame_progress(steps, names, start, end, log):
+    """Count canonical frames only if a read lasts long enough to report."""
+    started = last = perf_counter()
+    total = None
+
+    def completed(row):
+        nonlocal last, total
+        now = perf_counter()
+        if now - last < 5:
+            return
+        if total is None:
+            total = sum(
+                max(0, len(steps[name].frames) - (index > start))
+                for index, name in enumerate(names[start : end + 1], start)
+            )
+        name = " ".join(row["StepName"].splitlines())
+        log(
+            f"时间轴已核对 {row['SequenceIndex'] + 1}/{total} 帧 · {name} · "
+            f"步内帧号 {row['FrameIndex']} · 已用 {now - started:.1f} 秒"
+        )
+        last = now
+
+    return completed
+
+
+def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None):
     """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
     names = list(steps.keys())
@@ -262,12 +329,14 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None):
                 key = field + str(i)
                 if key not in requested:
                     siblings[key] = []
+    progress = _frame_progress(steps, names, start, end, log) if log else None
     if vectors:
         region = odb.rootAssembly.nodeSets[config["load_set"]]
     elif verified is not None:
-        return _verified_timeline(steps, names, start, end, verified, observe)
+        return _verified_timeline(steps, names, start, end, verified, observe, progress)
     catalog = []
-    for row, frame in iter_timed_frames(steps, names, start, end):
+    tails = viewport_tails(display, config, steps, names, start)
+    for row, frame in iter_timed_frames(steps, names, start, end, tails=tails):
         row["ranges"] = {}
         outputs = frame.fieldOutputs if vectors else None
         if observe is not None:
@@ -275,6 +344,8 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None):
         if vectors:
             _load_components(row, outputs, vectors, region, config["load_set"], siblings)
         catalog.append(row)
+        if progress:
+            progress(row)
     if not catalog:
         raise ValueError("No frames in requested steps")
     return catalog
@@ -403,6 +474,13 @@ def add_history(odb, config, result):
         result["contact_history_v1"] = {"columns": columns, "rows": rows}
 
 
+def _report(message):
+    try:
+        os.write(1, (message + "\n").encode("utf-8", errors="replace"))
+    except OSError:
+        pass
+
+
 def write_channels(job, reply):
     from odbAccess import openOdb
 
@@ -410,13 +488,15 @@ def write_channels(job, reply):
         config = json.load(stream)
     if config.get("scan_fields"):
         raise ValueError("纯数据预扫描不能读取云图场值")
+    started = perf_counter()
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
         siblings = {}
         result = {
             "odb_path": config["odb_path"],
             "frame_catalog": timeline(
-                odb, config, verified=config.get("verified_timeline"), siblings=siblings
+                odb, config, verified=config.get("verified_timeline"), siblings=siblings,
+                log=lambda message: _report("预扫描 · " + message),
             ),
             "unavailable_fields": {},
             "auto_detection": {},
@@ -428,6 +508,9 @@ def write_channels(job, reply):
         odb.close()
     with open(reply, "x", encoding="utf-8") as stream:
         json.dump(result, stream, allow_nan=False)
+    elapsed = perf_counter() - started
+    if elapsed >= 5:
+        _report(f"预扫描 · 已写出 {len(result['frame_catalog'])} 帧 · 数据读取用时 {elapsed:.2f} 秒")
 
 
 def serve_scans(directory, write):
@@ -457,11 +540,7 @@ def main():
 
 
 def report_error(error):
-    try:
-        text = "预扫描失败 · " + " ".join(str(error).splitlines()) + "\n"
-        os.write(1, text.encode("utf-8", errors="replace"))
-    except OSError:
-        pass
+    _report("预扫描失败 · " + " ".join(str(error).splitlines()))
 
 
 if __name__ == "__main__":

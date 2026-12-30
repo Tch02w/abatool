@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 95ee74d
+
+2026-12-30，从干净提交 `95ee74de811aaebe98253b4fccef473b5ad8223e` 构建 `GPTWork/release-win-x64-23db86e78a96/AbaqusTools`。清单 SHA-256 为 `46ac7a6e33863a9fc76286179ab9f02943dd651f5d5d701328bc36461db70a74`。已核对目录文件集和 1,708 个文件的摘要，无 ODB。26 个后处理工作脚本和 7 篇 Wiki 与源码逐份一致，见 `GPTWork/first-render-1230/bundle-verified.json`。另见[首次提取与两份重启动验收](../06-testing/VALIDATION.md#95ee74d-首次提取对照)及[隔离安装](INSTALLATION.md#开发机候选包-95ee74d)。
+
 ## 开发机候选包 87a45e8
 
 2026-12-30，已按干净提交 `87a45e8fe84fe8f89f30881be91d86c437bf6788` 构建 `GPTWork/release-win-x64-4b5017038e09/AbaqusTools`。清单 SHA-256 为 `72f062e17518f1af79200dc3d2b45fb1d373e8d83317fb9e5514ff93ec0b49bb`。按清单核对 1,708 个文件和文件集，包中不含 ODB。26 个 Abaqus 工作脚本、7 篇 Wiki 已逐份对照来源摘要，记录在 `GPTWork/dual-speed-1230/bundle-verified.json`。另见[双动画计时](../06-testing/VALIDATION.md#87a45e8-双动画复测)和[隔离升级](INSTALLATION.md#开发机候选包-87a45e8)。

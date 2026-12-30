@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 静力场时间轴](ACTIVE_TASKS/TASK-002-migration.md#静力场时间轴准确续接点)已完成[同源验收副本核对](../06-testing/VALIDATION.md#静力场时间轴批读核对)，待验独立包和更多真实来源。
+2026-12-30 [TASK-002 静力场时间轴](ACTIVE_TASKS/TASK-002-migration.md#静力场时间轴准确续接点)已完成[同源验收副本核对](../06-testing/VALIDATION.md#静力场时间轴批读核对)，另完成[独立包四对提取和六步重启动](../06-testing/VALIDATION.md#95ee74d-首次提取对照)与[隔离升级](../05-development/INSTALLATION.md#开发机候选包-95ee74d)。仍需其他真实来源。
 
 2026-12-30 [TASK-002 手动选帧与多变量取景](ACTIVE_TASKS/TASK-002-migration.md#多变量取景准确续接点)已完成[双动画与跨步核对](../06-testing/VALIDATION.md#手动选帧与双动画取景)，[独立包四对计时和多步重绘](../06-testing/VALIDATION.md#87a45e8-双动画复测)、[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-87a45e8)已通过。
 

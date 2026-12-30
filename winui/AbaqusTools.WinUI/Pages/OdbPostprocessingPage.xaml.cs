@@ -1423,7 +1423,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             ["关键帧（自动）", "全部帧", "手动帧序号"],
             current.FrameMode switch { "all" => "全部帧", "manual" => "手动帧序号", _ => "关键帧（自动）" },
             "提取帧选择");
-        Controls.ParameterHelpButton.AddToHeader(frameMode, "extraction-frames");
+        var frameOptions = Controls.ParameterHelpButton.WithHeader(frameMode, "extraction-frames");
         AutomationProperties.SetAutomationId(frameMode, "ExtractionFrameMode");
         var manualFrames = new TextBox
         {
@@ -1480,9 +1480,9 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.72,
         });
-        foreach (var control in new Control[]
+        foreach (var control in new UIElement[]
         {
-            startStep, endStep, frameMode, manualFrames, direction, loadSet, pileType,
+            startStep, endStep, frameOptions, manualFrames, direction, loadSet, pileType,
             pileDisplay, concrete, steel, soil, reinforcement, rebar, material, diameter, prefracture,
         })
         {

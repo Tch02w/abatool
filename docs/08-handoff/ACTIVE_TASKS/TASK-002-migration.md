@@ -8,7 +8,9 @@ F017、F020、F022、F025、F030。核对原帧与场目录的独立计时，完
 
 ### 批读与原生选帧准确续接点
 
-项目虚拟环境下通过 247 项预扫描和时间轴聚焦检查，新增异常路径测试后运行后处理、控制面、WinUI 与公共组件组合回归，1,304 项通过，耗时 193.58 秒。加入选帧提示及切换测试后另跑 `tests/winui/test_shell_contract.py`、`tests/postprocessor/test_worker_frames.py` 和 `tests/postprocessor/test_cae_load_series.py`，107 项通过。三组结果有重叠，分别见 `xy-focus`、`pass-regression` 和 `pass-ui` 的 `test.log`。新增读取模块和测试文件 Ruff 检查通过。WinUI Release x64 构建零警告和错误，见 `build-ui.log`。待复验打包后的选帧模式切换、加载点批读和升级。
+项目虚拟环境下通过 247 项预扫描和时间轴聚焦检查，新增异常路径测试后运行后处理、控制面、WinUI 与公共组件组合回归，1,304 项通过，耗时 193.58 秒。加入选帧提示及切换测试后另跑 `tests/winui/test_shell_contract.py`、`tests/postprocessor/test_worker_frames.py` 和 `tests/postprocessor/test_cae_load_series.py`，107 项通过。三组结果有重叠，分别见 `xy-focus`、`pass-regression` 和 `pass-ui` 的 `test.log`。新增读取模块和测试文件 Ruff 检查通过。WinUI Release x64 构建零警告和错误，见 `build-ui.log`。首次文档检查将一段同时含三份测试路径的文本当成单一路径。分开标注后通过 76 项。另用项目的 .NET 后处理测试程序复核参数比较、选帧草稿、工作区恢复和输出设置，见 `cs-check.log`。两份大模型测试副本运行后摘要均与原记录一致，见 `source-check.json`。
+
+`b073711` 首次打包后，隔离桌面在 `Wait-For` 查找「提取帧选择：查看说明」时超时。`native-new-51d64a08/failure-tree.txt` 只有下拉框，缺独立帮助按钮。窗口与控制面已退出，没有执行导出。已将按钮移到下拉框前的标题行，保留控件名称和辅助说明。旧测试包升级验收通过，只适用于该次构建。待重新核对原生控件和安装升级。
 
 ## 荷载分担与截面合选
 

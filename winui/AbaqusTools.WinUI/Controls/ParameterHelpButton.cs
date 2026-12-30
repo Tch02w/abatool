@@ -202,8 +202,17 @@ public sealed class ParameterHelpButton : Button
     public static void AddToHeader(NumberBox field, string topic) =>
         field.Header = CreateHeader(field, field.Header, topic);
 
-    public static void AddToHeader(ComboBox field, string topic) =>
-        field.Header = CreateHeader(field, field.Header, topic);
+    public static StackPanel WithHeader(ComboBox field, string topic)
+    {
+        // A ComboBox automation peer hides interactive descendants of its
+        // header. Keep the help button in a sibling row so it can take focus.
+        var title = field.Header;
+        field.Header = null;
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(CreateHeader(field, title, topic));
+        panel.Children.Add(field);
+        return panel;
+    }
 
     private static Grid CreateHeader(Control field, object? original, string topic)
     {

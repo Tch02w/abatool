@@ -118,7 +118,10 @@ def test_frame_mode_explains_scope_and_keeps_the_manual_draft() -> None:
     assert "manualFrames.Visibility = manual ? Visibility.Visible : Visibility.Collapsed" in update
     assert "frameMode.SelectionChanged" in update and "manualFrames.Text =" not in update
     assert '["手动帧序号"] = manualFrames' in editor
-    assert 'AddToHeader(frameMode, "extraction-frames")' in editor
+    assert 'WithHeader(frameMode, "extraction-frames")' in editor
+    header = (WINUI_ROOT / "Controls" / "ParameterHelpButton.cs").read_text(encoding="utf-8")
+    assert "panel.Children.Add(CreateHeader(field, title, topic))" in header
+    assert "panel.Children.Add(field)" in header
     help_text = (WINUI_ROOT / "Services" / "ParameterHelpText.cs").read_text(encoding="utf-8")
     assert '"extraction-frames"' in help_text and "静图取所选末帧" in help_text
     layout = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml").read_text(encoding="utf-8")

@@ -73,6 +73,7 @@ def main() -> None:
                 "control-plane/_internal/modules/postprocessor/defaults.json",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_odb.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_odb_core.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/cae_session_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_limits.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/selected_values.py",

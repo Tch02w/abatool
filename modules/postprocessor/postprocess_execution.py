@@ -40,6 +40,7 @@ from .legends import (
 )
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
+from .member_cae import MemberCae
 from .numeric_publication import full_numeric_source, prepare_numeric_asset
 from .output_selection import (
     ENGINEERING,
@@ -384,6 +385,21 @@ def _apply_legend_overrides(
         )
 
 
+def _cae_for_member(options, controller, *, single):
+    """One slot can span a singleton scan, or just extraction and rendering."""
+    if str(options.settings.get("local_abaqus_release")) != "2025":
+        return nullcontext()
+    if single and options.parallel_field_rendering:
+        return nullcontext()
+    selection = options.selection
+    if selection is not None:
+        drawing = selection["staticFields"] or selection["animationFields"]
+        numeric = "FULL" in selection["data"] or not ENGINEERING.keys().isdisjoint(selection["data"])
+        if not drawing and not (single and numeric):
+            return nullcontext()
+    return MemberCae(options.abaqus_command, controller)
+
+
 def execute_postprocess_plan(
     plan: PostprocessPlan,
     progress: ProgressCallback | None = None,
@@ -438,16 +454,21 @@ def execute_postprocess_plan(
     for group_index, group in enumerate(groups):
         if controller.cancel_requested:
             raise ProcessCancelled("Process cancelled by user")
-        group_outputs = _execute_group(
-            plan,
-            group,
-            group_index,
-            lambda percent, phase, index=group_index: group_progress(index, percent, phase),
-            log,
-            controller,
-            finalizer_lock,
-            identities,
-        )
+        # A single ODB owns its slot across both dispatches. A group with
+        # several ODBs must release its scan pool before admitting extractions.
+        scope = _cae_for_member(plan.options, controller, single=True) if len(group.members) == 1 else nullcontext()
+        with scope as single_cae:
+            group_outputs = _execute_group(
+                plan,
+                group,
+                group_index,
+                lambda percent, phase, index=group_index: group_progress(index, percent, phase),
+                log,
+                controller,
+                finalizer_lock,
+                identities,
+                single_cae,
+            )
         outputs.extend(group_outputs)
         group_results.append(
             {
@@ -517,6 +538,7 @@ def _execute_group(
     controller: MultiProcessController,
     finalizer_lock: threading.Lock,
     identities: Mapping[Path, OdbSourceIdentity] | None = None,
+    single_cae: MemberCae | None = None,
 ) -> list[str]:
     members = tuple(Path(path).resolve() for path in group.members)
     # Each member needs an independent destination, including after Windows
@@ -565,7 +587,7 @@ def _execute_group(
                 scan_dir / "frame_catalog_and_ranges.json",
                 (lambda line: log(f"[{path.name}] {line}")) if log else None,
                 controller,
-                sessions,
+                single_cae if single_cae is not None and request.get("scan_fields") != [] else sessions,
             )
 
         range_scan, cached = prepare_prescan(
@@ -683,6 +705,12 @@ def _execute_group(
         ensure_windows_hidden(legends_path)
 
     def extract_one(path: Path) -> str:
+        if len(members) == 1:
+            return extract_member(path, single_cae)
+        with _cae_for_member(plan.options, controller, single=False) as cae:
+            return extract_member(path, cae)
+
+    def extract_member(path: Path, cae: MemberCae | None) -> str:
         check_cancelled()
         result_root = result_root_for_odb(path)
         output_dir = (
@@ -709,7 +737,10 @@ def _execute_group(
 
         def run_numeric(config):
             with timed("numericWorker"):
-                run_job(plan.options.abaqus_command, config, (lambda line: log(f"[{path.name}] {line}")) if log else None, controller)
+                run_job(
+                    plan.options.abaqus_command, config,
+                    (lambda line: tagged(path, line)) if log else None, controller, cae,
+                )
 
         def extract(config):
             nonlocal extracted
@@ -822,7 +853,7 @@ def _execute_group(
                 tagged(path, f"按对比组渲染所选图像，组={group.name}")
             def run_render(config_file, stream):
                 render_group_contours(
-                    plan.options.abaqus_command, config_file, stream.receive, controller,
+                    plan.options.abaqus_command, config_file, stream.receive, controller, cae,
                     notify_frames=stream.future is not None,
                 )
 
@@ -864,6 +895,9 @@ def _execute_group(
             with timed("groupPublish"):
                 save_json(output_dir / "render_postprocess_manifest.json",
                           {"files": {}, "dataOnly": True, "outputSelection": selection})
+        if cae is not None:
+            # A cache hit can skip the drawing command altogether.
+            cae.close()
         if manifest:
             costs = manifest.get("processing_ms", {})
             if "gifEncode" in costs:

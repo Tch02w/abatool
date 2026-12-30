@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .config import abaqus_script
+from .member_cae import MemberCae
 from .parallel_activity import ParallelActivity
 from .process_runner import ProcessCancelled, run_process, scan_field_ranges
 
@@ -91,7 +92,15 @@ def run_job(
     job_config_path: Path,
     log: LogCallback | None = None,
     controller: MultiProcessController | None = None,
+    session: MemberCae | None = None,
 ) -> None:
+    def receive(line):
+        if log:
+            log(_numeric_progress(line))
+
+    if session is not None:
+        session.request("numeric", job_config_path, receive)
+        return
     run_process(
         [
             abaqus_command,
@@ -101,7 +110,7 @@ def run_job(
             str(job_config_path),
         ],
         job_config_path.parent,
-        (lambda line: log(_numeric_progress(line))) if log else None,
+        receive if log else None,
         controller,
     )
 
@@ -111,6 +120,7 @@ def render_group_contours(
     job_config_path: Path,
     log: LogCallback | None = None,
     controller: MultiProcessController | None = None,
+    session: MemberCae | None = None,
     *,
     notify_frames: bool = False,
 ) -> None:
@@ -122,7 +132,11 @@ def render_group_contours(
         command.append("--notify-frames")
     process_error = None
     try:
-        run_process(command, job_config_path.parent, log, controller)
+        if session is not None and session.active:
+            session.request("render", job_config_path, log, notify=notify_frames)
+            session.close()
+        else:
+            run_process(command, job_config_path.parent, log, controller)
     except ProcessCancelled:
         raise
     except RuntimeError as exc:

@@ -236,7 +236,7 @@ def test_release_change_preserves_published_reference(pipeline, monkeypatch, act
         assert resolve_group_member_asset(run("reused")) == original
         assert len(calls) == 2
     else:
-        def stop(command, config, log, controller):
+        def stop(command, config, log, controller, session=None):
             if action == "cancel":
                 controller.cancel()
                 return

@@ -85,7 +85,7 @@ class ParallelActivity:
             self._results = {}
             self._queue_wait = 0.0
             self._phase_peak = 0
-            self._process_peak = 0
+            self._process_peak = len(self._roots)
             self._phase_rss = None
             self._phase_reads = {}
             self._active = 0
@@ -179,9 +179,13 @@ class ParallelActivity:
                     current = self._phase and self._phase_start == phase_start
                     rss = sum(memory for _, memory in samples.values())
                     for key, (size, _) in samples.items():
-                        self._reads[key] = max(size, self._reads.get(key, 0))
+                        # An ODB can keep its CAE process into the next stage.
+                        # IO counters cover the process lifetime, not one stage.
+                        previous = self._reads.get(key, 0)
+                        self._reads[key] = max(size, previous)
                         if current:
-                            self._phase_reads[key] = max(size, self._phase_reads.get(key, 0))
+                            delta = max(0, size - previous)
+                            self._phase_reads[key] = self._phase_reads.get(key, 0) + delta
                     self._rss = max(self._rss or 0, rss)
                     if current:
                         self._phase_rss = max(self._phase_rss or 0, rss)

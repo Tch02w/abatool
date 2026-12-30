@@ -23,7 +23,8 @@ MAX_PRESCAN_FILES = 4
 
 
 class _Session:
-    def __init__(self, command, cwd, controller, label):
+    def __init__(self, command, cwd, controller, label, *, marker="SCAN_RESULT|"):
+        self.marker = marker
         self.command = command
         self.controller = controller
         self.label = label
@@ -42,10 +43,10 @@ class _Session:
             proc.stdin.flush()
             for raw in proc.stdout:
                 line = _decode_process_line(raw, self.encodings).rstrip()
-                if line == "SCAN_RESULT|" + ticket:
+                if line == self.marker + ticket:
                     self.count += 1
                     return
-                if line.startswith("SCAN_RESULT|"):
+                if line.startswith(self.marker):
                     raise RuntimeError(f"{self.label}进程返回了其他任务的编号")
                 if line and not is_process_startup_noise(line):
                     log(line)

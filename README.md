@@ -39,6 +39,8 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 
 在「ODB 后处理」发现并勾选模型，进入「输出与计算设置 → 选择输出变量」，按变量分别勾选数据、静图和 GIF。保存后点「读取结构与默认参数」，核对分析步、集合、加载方向和分组，再点「运行后处理」。已有参数时也可直接修改输出选择。旧工作区默认保留完整输出。[快速读取与完整目录](docs/repowiki/postprocessor.md#读取绘图参数和浏览完整目录) · [从旧版继续处理](docs/repowiki/postprocessor.md#从-pyside-接着处理旧工程)
 
+在 Abaqus 2025 上，同一个模型的预扫描、工程表计算与绘图可共用一次 CAE 启动。查看[启动与打开模型分别耗时多久](docs/repowiki/postprocessor.md#判断-cae-启动和打开模型各用了多久)，或查阅[单模型和双模型实测](docs/06-testing/VALIDATION.md#同一模型连续使用-cae-实测)。
+
 从中间分析步开始时，Abaqus/CAE 2025 会核对已保存的步末时间，减少重复读帧。较慢的模型可在[运行日志中查看当前分析步和帧数](docs/repowiki/postprocessor.md#预扫描读到了哪一帧)。
 
 只需要少数时刻的截面结果时，按[自选工程表步骤](docs/repowiki/postprocessor.md#只算几个时刻的截面力)选帧计算。加载点、原始历程和动画仍保留各自的完整时间轴。参见[两份真实模型的分项计时](docs/06-testing/VALIDATION.md#自选工程表按帧对照)。更新绘图入口后，第一次生成同一组图时需要重绘。参见[完整提取和损伤计算实测](docs/06-testing/VALIDATION.md#完整提取与损伤分块对照)。

@@ -14,6 +14,8 @@ Python 3.14 control plane
 
 WinUI 只负责界面状态、用户输入和 DTO；业务校验、持久化、调度、SSH、文件操作和 Abaqus 进程管理由 Python 控制面承担。控制面不导入 Qt，因此可独立测试和安全关闭。
 
+后处理的[工作进程生存期](../02-architecture/SYSTEM_ARCHITECTURE.md#cae-进程的生存期)说明了同一模型如何减少重复启动、组内何时合并色标以及控制面如何核对每一步的结果。
+
 ## 目录职责
 
 | 目录 | 职责 |

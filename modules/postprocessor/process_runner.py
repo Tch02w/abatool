@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 from .config import abaqus_script
 
 if TYPE_CHECKING:
+    from .member_cae import MemberCae
     from .scan_sessions import PrescanSessions
 
 LogCallback = Callable[[str], None]
@@ -196,7 +197,7 @@ def scan_field_ranges(
     output_path: Path,
     log: LogCallback | None = None,
     controller: ProcessTracker | None = None,
-    sessions: PrescanSessions | None = None,
+    sessions: PrescanSessions | MemberCae | None = None,
 ) -> dict:
     """Publish only a new, complete response from this invocation of CAE or Python."""
     job = job_config_path.resolve(strict=True)

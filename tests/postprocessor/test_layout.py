@@ -32,6 +32,7 @@ def test_runtime_scripts_are_single_current_entries() -> None:
     for name in (
         "scan_odb.py",
         "odb_compatibility.py",
+        "cae_session_worker.py",
         "scan_legend_worker.py",
         "scan_legend_limits.py",
         "selected_values.py",

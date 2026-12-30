@@ -16,6 +16,36 @@ from modules.postprocessor.runner_parallel import MultiProcessController
 from modules.postprocessor.scan_timing import scan_summary
 
 
+def test_process_crossing_stage_boundary_counts_only_new_io(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    activity = ParallelActivity(1, 2)
+    process = SimpleNamespace(
+        pid=101, create_time=lambda: 17, children=lambda **kw: [], oneshot=nullcontext,
+        io_counters=lambda: SimpleNamespace(read_bytes=read_bytes),
+        memory_info=lambda: SimpleNamespace(rss=800),
+    )
+    monkeypatch.setattr(psutil, "Process", lambda pid: process)
+    # Drive the real sampler synchronously, one observation at a time.
+    activity._sampler = object()
+    monkeypatch.setattr(activity._stop, "wait", lambda seconds: activity._stop.set())
+    activity.begin("预扫描", 1)
+    activity.track(process)
+    read_bytes = 300
+    activity._sample()
+    activity.begin("提取与渲染", 1)
+    for read_bytes in (350, 350, 500):
+        activity._stop.clear()
+        activity._sample()
+    activity.untrack(process)
+    activity.finish()
+    summary = activity.snapshot()
+    assert [stage["peakProcesses"] for stage in summary["stages"]] == [1, 1]
+    assert [stage["readBytes"] for stage in summary["stages"]] == [300, 200]
+    assert summary["readBytes"] == 500 and summary["peakProcesses"] == 1
+
+
 def test_short_steps_keep_millisecond_precision_in_structure_and_batch_logs():
     scan = dict(elapsedMs=99, cacheHits=1, total=2, queueWaitMs=0,
                 taskMs={"scanLookup": 2, "scanPublish": 100})

@@ -175,8 +175,10 @@ def report(message):
 
 
 def scan(config, reader, log=report):
+    started = time.perf_counter()
     odb = session.openOdb(name=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
+        log(f"打开 ODB 用时 {time.perf_counter() - started:.2f} 秒")
         return scan_open_odb(odb, config, reader, log)
     finally:
         odb.close()

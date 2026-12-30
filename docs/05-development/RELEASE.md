@@ -6,6 +6,10 @@
 
 控制面使用项目的 Python 3.14。随包后处理脚本需符合 Abaqus 2025 自带的 Python 3.10 语法。Ruff 按文件目录设置目标版本。构建开始前用 3.10 语法规则解析脚本，另在含 Abaqus 的机器执行实际导入与提取检查。新增 `rebar_fields.py` 为必备负载。
 
+## 开发机候选包 a929b3b
+
+2026-12-30，代码提交 `a929b3b366fc93dce7e1e50e2e86e88e457860d9`。独立目录版位于 `GPTWork/release-win-x64-5f35ac249003/AbaqusTools`，清单 SHA-256 为 `ea711c47c2cf4f8ca006baa37899149cf005248a1b348f034d691faaf5b99fee`。逐文件核对 1,708 个文件和 26 个 Abaqus 脚本、7 篇 Wiki 正文。回执见 `GPTWork/render-pass-1230/bundle-verified.json`。
+
 ## 开发机候选包 9126d8f
 
 2026-12-30，干净提交 `9126d8faa3eeb9521aee3f2d85ffd715b8951de5` 对应 `GPTWork/release-win-x64-021b5b81bf65/AbaqusTools`。清单 SHA-256 为 `89d4c15f18aa7846aa22b27f4a061fa4df71ed03e74914a90229acad2d4e0bb5`。按清单逐一核对 1,708 个文件，并对照源码复核 26 个 Abaqus 脚本和 7 份 Wiki 正文，证据见 `GPTWork/result-read-1230/bundle-verified.json`。

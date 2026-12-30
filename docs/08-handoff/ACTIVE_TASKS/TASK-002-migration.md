@@ -6,7 +6,7 @@
 
 ### 自选工程表准确续接点
 
-[正式执行入口对照](../../06-testing/VALIDATION.md#自选工程表跨组合复用)保存在 `GPTWork/render-pass-1230`。两次执行进程均退出，七批只有数据，无求解。普通沙箱读取隐藏元数据返回 PermissionError，已在同目录获准复核全部数值资产，结果见 `verified.json`。针对选择、来源与完整性的 `smoke/result.xml` 219 项通过。扩大回归覆盖后处理目录与五个控制面测试文件，`suite/result.xml` 1,246 项通过。四个相关 Python 文件经 Ruff 检查通过。文档、安装清单与发布说明检查 `docs-before/result.xml` 76 项通过，65 份文档内 2,521 个锚点均可定位。下一项是用新候选包通过正式组队列同时核验改选数据、静图、GIF。
+[正式执行入口对照](../../06-testing/VALIDATION.md#自选工程表跨组合复用)保存在 `GPTWork/render-pass-1230`。两次执行进程均退出，七批只有数据，无求解。普通沙箱读取隐藏元数据返回 PermissionError，已在同目录获准复核全部数值资产，结果见 `verified.json`。针对选择、来源与完整性的 `smoke/result.xml` 219 项通过。扩大回归覆盖后处理目录与五个控制面测试文件，`suite/result.xml` 1,246 项通过。四个相关 Python 文件经 Ruff 检查通过。文档、安装清单与发布说明检查 `docs-before/result.xml` 76 项通过，65 份文档内 2,521 个锚点均可定位。已从 a929b3b [构建独立候选包](../../05-development/RELEASE.md#开发机候选包-a929b3b)，[正式组队列三次运行](../../06-testing/VALIDATION.md#a929b3b-改选变量与混合出图)及[隔离升级](../../05-development/INSTALLATION.md#开发机候选包-a929b3b)通过。普通沙箱单独打开 GIF 时也出现同样的权限错误，已获准在相同 G 盘目录完整解码。队列和升级进程正常退出，未启动求解。两份验收脚本归档至 `GPTWork/Temp/render-pass-1230-tools/render-pass-1230`。另在同提交完成[四步选帧与荷载分担缺项验收](../../06-testing/VALIDATION.md#四步无纵筋验收副本改选工程表)。四次后处理均已退出，记录见 `GPTWork/render-pass-1230/multi-verified.json`，脚本归档至 `GPTWork/Temp/render-pass-1230-multiframe-tools/render-pass-1230`。下一轮可针对有独立工程依据的其他截面和材料补测。跨显示器缩放和独立电脑等仍按[迁移缺口](../../06-testing/COMPLETION_AUDIT.md#业务验收)追踪。
 
 ## Excel 长表连续翻页
 

@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -391,8 +392,6 @@ def _apply_legend_overrides(
 def _cae_for_member(options, controller, *, single):
     """One slot can span a singleton scan, or just extraction and rendering."""
     if str(options.settings.get("local_abaqus_release")) != "2025":
-        return nullcontext()
-    if single and options.parallel_field_rendering:
         return nullcontext()
     selection = options.selection
     if selection is not None:
@@ -879,15 +878,19 @@ def _execute_group(
                        + " · 动画 " + ("、".join(chosen["animationFields"]) or "无"))
             else:
                 tagged(path, f"按对比组渲染所选图像，组={group.name}")
-            def run_render(config_file, stream):
+            def run_render(config_file, stream, *, session=None):
                 render_group_contours(
-                    plan.options.abaqus_command, config_file, stream.receive, controller, cae,
+                    plan.options.abaqus_command, config_file, stream.receive, controller, session,
                     notify_frames=stream.future is not None,
                 )
 
+            # An existing CAE owns one slot. Give its pipe to exactly one
+            # renderer, even when two workers are admitted for this model.
+            reuse = partial(run_render, session=cae) if cae is not None and cae.active else None
             with render_frames(
                 request_path, request, run_render, check_cancelled, lambda text: tagged(path, text),
                 timed, parallelism=workers, can_split=lambda: can_share_model(plan.options, members, activity),
+                reuse_render=reuse,
             ) as prepared_gifs:
                 check_cancelled()
                 require_odb_identity(Path(path), source)

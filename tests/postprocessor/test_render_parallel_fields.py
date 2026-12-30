@@ -172,6 +172,126 @@ def test_missing_second_pile_or_too_few_frames_never_starts_a_soil_view(request_
     assert field_batches(job) is None
 
 
+@pytest.mark.parametrize("fields", [[U, SOIL_S], [U, T, SOIL_S]])
+@pytest.mark.parametrize("still", [True, False])
+def test_manual_soil_lane_restores_pile_views_and_owns_the_live_session(
+    request_data, fields, still
+):
+    job = request_data
+    job.update(frame_mode="manual", manual_view_basis="timeline_v1")
+    job["settings"]["local_abaqus_release"] = "2025"
+    job["output_selection"].update(
+        staticFields=fields if still else [], animationFields=fields[::-1]
+    )
+    job["legend_ranges"] = job["animation_legend_ranges"] = {
+        field: {"min": -1, "max": 2} for field in fields
+    }
+    calls = {}
+    barrier = threading.Barrier(2, timeout=10)
+
+    def draw(path, stream, existing):
+        config = json.loads(path.read_bytes())
+        calls[config["render_request_id"]] = existing, config
+        barrier.wait()
+        worker(path, stream, None)
+
+    logs = []
+    out = Path(job["output_dir"])
+    with render_frames(
+        out / "job_config.json",
+        job,
+        lambda path, stream: draw(path, stream, False),
+        lambda: None,
+        logs.append,
+        lambda _: nullcontext(),
+        parallelism=2,
+        can_split=lambda: True,
+        reuse_render=lambda path, stream: draw(path, stream, True),
+    ) as prepared:
+        assert len(calls) == 2
+        assert sorted(existing for existing, _ in calls.values()) == [False, True]
+        for existing, config in calls.values():
+            if existing:
+                assert config["output_selection"]["animationFields"] == [SOIL_S]
+                assert config["viewport_anchors"] == [
+                    {"field": f, "static": still} for f in fields[:-1]
+                ]
+            else:
+                assert set(config["output_selection"]["animationFields"]) == set(
+                    fields[:-1]
+                )
+                assert not config.get("viewport_anchors")
+        result = finalize_render_output(
+            out,
+            25,
+            render_config=job,
+            prepared=prepared,
+            export_transparent_background_png=False,
+        )
+    assert result["animations"] == dict.fromkeys(fields, 13)
+    assert len(result["files"]) == len(fields) * (1 + still)
+    assert sum("沿用本模型" in line for line in logs) == 1
+    verify_render_manifest(out, selection=job["output_selection"])
+
+
+def test_shared_encoder_switches_before_slower_render_finishes(request_data, monkeypatch):
+    # Exercise 4K scheduling with tiny images and the actual encoder.
+    job = request_data
+    job.update(frame_mode="manual", manual_view_basis="timeline_v1")
+    job["settings"]["local_abaqus_release"] = "2025"
+    job["output_selection"].update(staticFields=[], animationFields=[U, SOIL_S])
+    monkeypatch.setattr(gif_stream, "_encoder_bytes", lambda size: gif_stream._MAX_BYTES)
+    monkeypatch.setattr(
+        gif_stream.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 << 30)
+    )
+    started = threading.Event()
+    order = []
+    encode = gif_stream.FrameStream._encode_fields
+
+    def observe(stream, *args):
+        order.append(stream.fields)
+        if SOIL_S in stream.fields:
+            started.set()
+        return encode(stream, *args)
+
+    def draw(path, stream):
+        if SOIL_S in stream.fields:
+            assert started.wait(10), "encoder waited for both renderers"
+        worker(path, stream, None)
+
+    monkeypatch.setattr(gif_stream.FrameStream, "_encode_fields", observe)
+    out = Path(job["output_dir"])
+    with render_frames(
+        out / "job_config.json",
+        job,
+        draw,
+        lambda: None,
+        lambda _: None,
+        lambda _: nullcontext(),
+        parallelism=2,
+        can_split=lambda: True,
+    ) as prepared:
+        assert order == [{U}, {SOIL_S}]
+        assert set(prepared.fields) == {U, SOIL_S}
+        assert len(prepared.sources) == 26
+        assert gif_stream._reserved == gif_stream._MAX_BYTES
+    assert gif_stream._reserved == 0
+
+
+@pytest.mark.parametrize("case", ["automatic", "previous", "short_cut", "no_pile"])
+def test_soil_lane_requires_replayable_pile_and_enough_frames(request_data, case):
+    job = request_data
+    if case != "automatic":
+        job.update(frame_mode="manual", manual_view_basis="timeline_v1")
+    job["settings"]["local_abaqus_release"] = "2024" if case == "previous" else "2025"
+    job["output_selection"].update(staticFields=[], animationFields=[U, SOIL_S])
+    if case == "short_cut":
+        job["unavailable_fields"][SOIL_S] = {"field_absent": [1, 2]}
+    if case == "no_pile":
+        job["output_selection"]["animationFields"] = [SOIL, SOIL_S]
+    assert field_batches(job) is None
+
+
 @pytest.mark.parametrize("still", [True, False])
 def test_second_view_repeats_first_fit_without_requesting_extra_output(
     request_data, still
@@ -222,12 +342,13 @@ def test_serial_fallback(request_data, case):
     with render_frames(
         path,
         job,
-        lambda p, _: calls.append(p),
+        lambda p, _: pytest.fail("started an extra renderer on serial fallback"),
         lambda: None,
         lambda _: None,
         lambda _: nullcontext(),
         parallelism=1,
         can_split=lambda: next(limits),
+        reuse_render=lambda p, _: calls.append(p),
     ):
         assert calls == [path]
 

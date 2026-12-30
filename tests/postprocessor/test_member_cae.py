@@ -214,7 +214,8 @@ def test_cancel_between_stages_closes_only_this_worker(pipeline):
     "version, split, single, data, draw, eligible",
     [
         ("2024", False, True, "FULL", True, False),
-        ("2025", True, True, "FULL", True, False),
+        ("2025", True, True, "FULL", True, True),
+        ("2025", True, True, "RF3", False, False),
         ("2025", True, False, "FULL", True, True),
         ("2025", False, True, "RF3", False, False),
         ("2025", False, True, "RF3", True, True),

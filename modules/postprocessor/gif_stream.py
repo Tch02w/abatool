@@ -99,6 +99,7 @@ class FrameStream:
         self.prefix = f"GIF_READY|{config['render_request_id']}|"
         self.events = queue.Queue(maxsize=256)
         self.aborted = threading.Event()
+        self.input_closed = False
         self.last_update = 0.0
         self.future = None
 
@@ -207,17 +208,24 @@ class FrameStream:
         elapsed = round(1000 * (perf_counter() - start - waiting))
         return EncodedField(target, playback, runs, actual, layout, elapsed)
 
+    def close_input(self):
+        """The producer has returned. Let a shared encoder pick up its next job."""
+        if self.input_closed:
+            return
+        self.input_closed = True
+        if self.future is not None and not self.future.done():
+            try:
+                self.events.put_nowait(None)
+            except queue.Full:
+                self.aborted.set()
+
     def finish(self):
         if self.future is None:
             return None
         self.check()
         start = perf_counter()
         try:
-            if not self.future.done():
-                try:
-                    self.events.put_nowait(None)
-                except queue.Full:
-                    self.aborted.set()
+            self.close_input()
             pending = self.future.result()
         except (_Incomplete, OSError, ValueError):
             self.check()
@@ -239,7 +247,7 @@ def _stream_size(stream):
 
 
 @contextmanager
-def stream_animation_batch(requests, check, *, parallelism):
+def stream_animation_batch(requests, check, *, parallelism, shared_first=0):
     """Reserve all encoders of one model before admitting optional GIF checks."""
     streams = [FrameStream(config, check, log) for config, log in requests]
     sizes = [_stream_size(stream) for stream in streams]
@@ -273,11 +281,13 @@ def stream_animation_batch(requests, check, *, parallelism):
         # Each assistant already sees every reserved encoder in _reserved.
         # Protect capacity only for other processes still to be admitted.
         pending = max(0, parallelism - len(streams))
-        # Signal every consumer before joining the pool or deleting any stage.
-        # _join_streams finishes them in submission order, also for a shared worker.
-        for stream, size, stage in zip(streams, sizes, stages, strict=True):
+        # Only change encoder order. Keep streams, request IDs and receipts
+        # in render order. Parallel producers close their own queues on return.
+        order = (1, 0) if shared and shared_first == 1 else range(len(streams))
+        for i in order:
+            stream = streams[i]
             stack.callback(stream.aborted.set)
-            stream.future = pool.submit(stream.encode, Path(stage), size, pending + 1)
+            stream.future = pool.submit(stream.encode, Path(stages[i]), sizes[i], pending + 1)
         yield streams
 
 

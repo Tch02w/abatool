@@ -15,7 +15,7 @@ from uuid import uuid4
 from .config import save_json, write_worker_request
 from .gif_stream import PendingAnimations, stream_animation_batch, stream_animations
 from .render_fields import _worker_config
-from .render_integrity import image_plan, source_pngs
+from .render_integrity import MANUAL_VIEW_BASIS, image_plan, source_pngs
 
 
 def can_share_model(options, members, activity):
@@ -31,36 +31,49 @@ _MIN_FRAMES = 12
 _PREVIOUS_LEFT = {"PILE_CON_S_MISES", "PILE_STEEL_S_MISES", "SOIL_PEEQ_XZ", "SOIL_PEMAG_XZ"}
 
 
-def _partition(plan):
+def _partition(plan, *, anchored_soil=False):
     """Balance the selected animations without splitting any field across workers."""
     frames = {field: len(plan.get(("animation", field), ())) for _, field in plan}
     total = sum(frames.values())
     pile = {field for field in frames if field.startswith("PILE_")}
-    if total < 2 * _MIN_FRAMES or len(pile) < 2:
+    if total < 2 * _MIN_FRAMES or not pile:
         return None
 
     # Only eleven fields. Keep both rebar quantities together so only one
-    # worker needs the longitudinal labels. A soil cut cannot start a viewport.
+    # worker needs the longitudinal labels.
     units = {}
     for field in frames:
         key = "rebar" if field.startswith("REBAR_") else field
         units.setdefault(key, []).append(field)
     soil = {f for f in frames if f.startswith("SOIL_")}
     soil_total = sum(frames[f] for f in soil)
+    # A single soil animation can replay the preceding pile fits in a
+    # manual view. Never initialize a fresh viewport directly on a cut.
+    separate_cut = (
+        anchored_soil
+        and len(soil) == 1
+        and soil_total >= _MIN_FRAMES
+        and frames.keys() == (pile | soil)
+    )
+    if len(pile) < 2 and not separate_cut:
+        return None
     preferred = _PREVIOUS_LEFT.intersection(frames)
     best = None
     for choices in product((False, True), repeat=len(units)):
         left = {f for group, take in zip(units.values(), choices, strict=True) if take for f in group}
-        if not pile.intersection(left) or pile.issubset(left):
+        cut_only = separate_cut and (left == soil or left == pile)
+        if not cut_only and (not pile.intersection(left) or pile.issubset(left)):
             continue
         count = sum(frames[f] for f in left)
         if min(count, total - count) < _MIN_FRAMES:
             continue
-        # With the same frame balance, distribute the expensive soil cuts,
-        # then minimize changes to the previously validated field assignment.
+        # Break equal frame counts by keeping the cut on the shorter
+        # side, then preserve the previously validated field assignment.
+        cut_count = sum(frames[f] for f in left & soil)
         score = (
             abs(total - 2 * count),
-            abs(soil_total - 2 * sum(frames[f] for f in left & soil)),
+            abs(soil_total - 2 * cut_count),
+            abs(total + soil_total - 2 * (count + cut_count)) if separate_cut else 0,
             len(preferred ^ left),
         )
         if best is None or score < best[0]:
@@ -78,7 +91,11 @@ def field_batches(config):
         for kind, field in plan
     ):
         return None
-    groups = _partition(plan)
+    anchored_soil = (
+        config.get("manual_view_basis") == MANUAL_VIEW_BASIS
+        and str(config.get("settings", {}).get("local_abaqus_release")) == "2025"
+    )
+    groups = _partition(plan, anchored_soil=anchored_soil)
     return (plan, groups) if groups else None
 
 
@@ -88,6 +105,18 @@ def _worker_jobs(config, plan, groups, check):
 
 def _frame_count(plan, fields):
     return sum(len(plan["animation", field]) for field in fields)
+
+
+def _reuse_priority(plan, job):
+    """Prefer the longer animation queue, counting an extra pass for cuts."""
+    fields = job["output_selection"]["animationFields"]
+    cuts = _frame_count(plan, (field for field in fields if field.startswith("SOIL_")))
+    return _frame_count(plan, fields) + cuts, cuts
+
+
+def _render_part(render, path, stream):
+    render(path, stream)
+    stream.close_input()
 
 
 def _collect(config, plan, jobs, check):
@@ -223,7 +252,18 @@ def _join_streams(streams):
 
 
 @contextmanager
-def render_frames(path, config, render, check, log, timed, *, parallelism, can_split):
+def render_frames(
+    path,
+    config,
+    render,
+    check,
+    log,
+    timed,
+    *,
+    parallelism,
+    can_split,
+    reuse_render=None,
+):
     """Keep encoder stages alive until the caller finishes the original member."""
     check()
     eligible = can_split()
@@ -241,7 +281,7 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
             log("并行上限已调低，本模型使用一个 CAE 进程绘图")
         with stream_animations(config, check, log, parallelism=parallelism) as stream:
             with timed("renderWorker"):
-                render(path, stream)
+                (reuse_render or render)(path, stream)
             check()
             with timed("gifDrain") if stream.future is not None else nullcontext():
                 prepared = stream.finish()
@@ -261,7 +301,10 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
 
             requests.append((job, part_log))
 
-        with stream_animation_batch(requests, check, parallelism=2) as streams:
+        weights = [_reuse_priority(plan, job) for job in jobs]
+        # Process the shorter lane first if both lanes share a single encoder.
+        first = min(range(len(jobs)), key=weights.__getitem__)
+        with stream_animation_batch(requests, check, parallelism=2, shared_first=first) as streams:
             check()
             log(
                 "单模型并行绘图 · 2 个 CAE 进程 · "
@@ -270,14 +313,25 @@ def render_frames(path, config, render, check, log, timed, *, parallelism, can_s
                     for fields in (job["output_selection"]["animationFields"] for job in jobs)
                 )
             )
+            # Select the owner before submission. Testing session.active
+            # independently from both threads could send two render commands.
+            reuse_index = None
+            if reuse_render is not None:
+                reuse_index = max(range(len(jobs)), key=weights.__getitem__)
+                log(f"单模型并行绘图 · 第 {reuse_index + 1} 路沿用本模型的 CAE 进程")
             start = perf_counter()
             with (
                 timed("renderWorker"),
                 ThreadPoolExecutor(2, thread_name_prefix="draw-fields") as pool,
             ):
                 futures = [
-                    pool.submit(render, Path(job["output_dir"]) / "job_config.json", stream)
-                    for job, stream in zip(jobs, streams, strict=True)
+                    pool.submit(
+                        _render_part,
+                        reuse_render if i == reuse_index else render,
+                        Path(job["output_dir"]) / "job_config.json",
+                        stream,
+                    )
+                    for i, (job, stream) in enumerate(zip(jobs, streams, strict=True))
                 ]
                 for future in futures:
                     future.result()

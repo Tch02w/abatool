@@ -15,6 +15,7 @@ internal static class OutputSelectionDialog
     {
         bool applyingPreset = false;
         var data = new Dictionary<string, CheckBox>();
+        var extrema = new Dictionary<string, CheckBox>();
         var still = new Dictionary<string, CheckBox>();
         var gifs = new Dictionary<string, CheckBox>();
         var full = new CheckBox { Content = "完整数据（含工程计算）" };
@@ -70,14 +71,15 @@ internal static class OutputSelectionDialog
             target.Add(key, box);
             return box;
         }
-        void Row(string title, params FrameworkElement[] cells)
+        void Row(string title, FrameworkElement[] cells, int[]? widths = null)
         {
             var row = new Grid { ColumnSpacing = 4 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.Children.Add(Label(title));
             foreach (var cell in cells)
             {
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+                var width = widths?[row.ColumnDefinitions.Count - 1] ?? 64;
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
                 cell.HorizontalAlignment = HorizontalAlignment.Center;
                 Grid.SetColumn(cell, row.ColumnDefinitions.Count - 1);
                 row.Children.Add(cell);
@@ -112,17 +114,21 @@ internal static class OutputSelectionDialog
                 var select = boxes.Values.Any(box => box.IsChecked != true);
                 foreach (var box in boxes.Values) box.IsChecked = select;
             });
+            button.Padding = new Thickness(6, 4, 6, 4);
             ToolTipService.SetToolTip(button, $"全选或取消全部{title}");
             return button;
         }
 
         content.Children.Add(full);
-        Hint("取消「完整数据」后可单选数据。点「静图」或「GIF」可整列切换。只改数据时，绘图条件相同且原图校验通过即可复用。");
-        Row("场变量", Label("逐帧极值"), ToggleAll("静图", still), ToggleAll("GIF", gifs));
+        Hint("取消「完整数据」后可自选数据。点列标题可全选或取消该列。只改数据时，符合条件的图像可复用。");
+        int[] fieldWidths = [84, 54, 54];
+        var toggleExtrema = ToggleAll("逐帧极值", extrema);
+        Row("场变量", [toggleExtrema, ToggleAll("静图", still), ToggleAll("GIF", gifs)], fieldWidths);
         foreach (var (key, name) in OdbOutputSelection.Fields)
         {
-            Row(name, Option(data, key, name + " 逐帧极值"), Option(still, key, name + " 静图"),
-                Option(gifs, key, name + " GIF"));
+            var value = Option(data, key, name + " 逐帧极值");
+            extrema.Add(key, value);
+            Row(name, [value, Option(still, key, name + " 静图"), Option(gifs, key, name + " GIF")], fieldWidths);
         }
         Hint("极值取自每帧视口的原始范围，未套用分组色标。完整数据沿用原工作簿，不含自选极值表。自选 GIF 只保留动画。");
         Section("加载点数据");
@@ -168,7 +174,10 @@ internal static class OutputSelectionDialog
         void OnChanged(object sender, RoutedEventArgs args)
         {
             if (ReferenceEquals(sender, full))
+            {
+                toggleExtrema.IsEnabled = full.IsChecked != true;
                 foreach (var box in data.Values) box.IsEnabled = full.IsChecked != true;
+            }
             if (!applyingPreset) Refresh();
         }
         foreach (var box in data.Values.Concat(still.Values).Concat(gifs.Values).Append(full))
@@ -186,7 +195,19 @@ internal static class OutputSelectionDialog
         void OnlyData(params string[] keys) => SetChecks(new OdbOutputSelection
             { Data = keys, StaticFields = [], AnimationFields = [] });
         controls.Children.Add(ActionButton("恢复完整输出", () => SetChecks(null)));
-        controls.Children.Add(ActionButton("仅 U3 + RF3", () => OnlyData("U3", "RF3")));
+        void LoadPair(int axis) => ApplyPreset(() => OnlyData($"U{axis}", $"RF{axis}"));
+        var directions = new MenuFlyout();
+        foreach (var axis in new[] { 1, 2, 3 })
+        {
+            var item = new MenuFlyoutItem { Text = $"仅 U{axis} + RF{axis}" };
+            item.Click += (_, _) => LoadPair(axis);
+            directions.Items.Add(item);
+        }
+        var pair = new SplitButton { Content = "仅 U3 + RF3", Flyout = directions };
+        AutomationProperties.SetAutomationId(pair, "LoadPointDirectionPreset");
+        ToolTipService.SetToolTip(pair, "仅保留加载点的位移和反力，点箭头可选方向。不会修改模型的加载方向。");
+        pair.Click += (_, _) => LoadPair(3);
+        controls.Children.Add(pair);
         var clearData = ActionButton("清空数据勾选", () =>
         {
             full.IsChecked = false;

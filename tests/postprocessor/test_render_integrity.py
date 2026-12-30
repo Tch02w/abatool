@@ -1,6 +1,7 @@
 """A successful subprocess and a matching image count alone cannot certify a render."""
 
 import ast
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,7 +9,67 @@ import pytest
 from PIL import Image
 
 from modules.postprocessor import postprocess_core as core
+from modules.postprocessor import render_integrity
 from modules.postprocessor.render_integrity import FIELD_SETS, verify_render_manifest
+
+
+@pytest.mark.parametrize("size", [(4, 5), (128, 513), (1500, 91), (3840, 35), (65537, 3)])
+@pytest.mark.parametrize("mode", ["RGBA", "RGB", "P"])
+def test_gif_digest_matches_full_rgba_in_bounded_bands(size, mode, monkeypatch):
+    width, height = size
+    pixels = bytes(range(256)) * ((width * height + 255) // 256)
+    with Image.frombytes("P", size, pixels[: width * height]) as palette:
+        palette.putpalette(bytes(range(256)) * 3)
+        palette.info["transparency"] = 17
+        image = palette.copy() if mode == "P" else palette.convert(mode)
+    with image, image.convert("RGBA") as reference:
+        expected = hashlib.sha256(reference.tobytes()).digest()
+        original = Image.Image.tobytes
+        lengths = []
+
+        def observe(band):
+            assert band.mode == "RGBA"
+            data = original(band)
+            lengths.append(len(data))
+            return data
+
+        monkeypatch.setattr(Image.Image, "tobytes", observe)
+        assert render_integrity.frame_digest(image) == expected
+        assert sum(lengths) == width * height * 4
+        assert max(lengths) <= max(256 << 10, width * 4)
+
+
+@pytest.mark.parametrize("issue", ["order", "time", "missing", "extra"])
+def test_gif_rejects_first_invalid_run_before_publication(tmp_path, monkeypatch, issue):
+    path = tmp_path / "ordered.gif"
+    frames = [Image.new("RGB", (8, 4), color) for color in ("red", "blue", "green")]
+    expected = [(40, render_integrity.frame_digest(frame)) for frame in frames]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=40)
+    render_integrity.check_gif(path, expected, (8, 4))
+    if issue == "order":
+        expected.reverse()
+    elif issue == "time":
+        expected[1] = (50, expected[1][1])
+    elif issue == "missing":
+        expected.append(expected[0])
+    else:
+        expected.pop()
+    checked = []
+    digest = render_integrity.frame_digest
+
+    def count(frame):
+        checked.append(frame.tell())
+        return digest(frame)
+
+    monkeypatch.setattr(render_integrity, "frame_digest", count)
+    with pytest.raises(ValueError, match="GIF"):
+        render_integrity.check_gif(path, expected, (8, 4))
+    assert checked == {
+        "order": [0],
+        "time": [0],
+        "missing": [0, 1, 2],
+        "extra": [0, 1],
+    }[issue]
 
 
 def test_worker_field_roles_match_host_contract():

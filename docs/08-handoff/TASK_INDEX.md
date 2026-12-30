@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 动画像素校验](ACTIVE_TASKS/TASK-002-migration.md#动画像素校验准确续接点)与 [TASK-004 方向预设](ACTIVE_TASKS/TASK-004-ui-interaction.md#方向预设与极值列)完成[旧文件回读、性能和原生控件对照](../06-testing/VALIDATION.md#gif-像素校验与方向选择)。
+
 2026-12-30 [TASK-002 并行绘图](ACTIVE_TASKS/TASK-002-migration.md#并行绘图准确续接点)已完成[单步、四步与取消复测](../06-testing/VALIDATION.md#并行绘图与土体切片核对)，含手动选帧下的一种土体切片、进程复用及 4K 编码交接。另已核对[独立包六对运行](../06-testing/VALIDATION.md#4826f5d-并行绘图对照)和[八页启动及卸载](../05-development/INSTALLATION.md#开发机候选包-4826f5d)。
 
 2026-12-30 [TASK-002 静力场时间轴](ACTIVE_TASKS/TASK-002-migration.md#静力场时间轴准确续接点)已完成[同源验收副本核对](../06-testing/VALIDATION.md#静力场时间轴批读核对)，另完成[独立包四对提取和六步重启动](../06-testing/VALIDATION.md#95ee74d-首次提取对照)与[隔离升级](../05-development/INSTALLATION.md#开发机候选包-95ee74d)。仍需其他真实来源。

@@ -13,9 +13,11 @@ public sealed partial class TestApp
 {
     private async Task CheckOutputSelectionAsync()
     {
-        _window!.AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 770));
         foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
         {
+            _window!.AppWindow.Resize(theme == ElementTheme.Light
+                ? new Windows.Graphics.SizeInt32(1100, 770) : new Windows.Graphics.SizeInt32(970, 640));
+            await DispatchAsync();
             var initial = new OdbOutputSelection
             {
                 Data = ["U1", "RF1", "H_CFN3", "LOAD_SHARING", "PILE_U_MAG"],
@@ -64,6 +66,37 @@ public sealed partial class TestApp
                 Check(curve.Visibility == Visibility.Collapsed && curve.IsChecked == false,
                     prefix + "full curve hidden for mixed images");
                 Check(summary.Text == "数据 5 · 静图 1 · GIF 1" && keep.IsEnabled, prefix + "mixed draft loaded");
+                var pair = Named<SplitButton>(body, "LoadPointDirectionPreset");
+                var extremaHeader = ButtonFor("逐帧极值");
+                var toolbar = (StackPanel)pair.Parent;
+                var right = ButtonFor("清空");
+                var shortcuts = toolbar.Children.OfType<FrameworkElement>().ToList();
+                var dimensions = string.Join(", ", shortcuts.Select(b => $"{b.ActualWidth}×{b.ActualHeight}"));
+                Check(right.TransformToVisual(body).TransformPoint(new(right.ActualWidth, 0)).X
+                        <= body.ActualWidth + 1 && pair.ActualWidth > 0 && toolbar.Children.Count == 4,
+                    prefix + $"four shortcuts fit within {body.ActualWidth} DIP");
+                Check(shortcuts.All(b => Math.Abs(b.ActualHeight - right.ActualHeight) <= 1
+                        && Math.Abs(b.TransformToVisual(toolbar).TransformPoint(new(0, 0)).Y) <= 1),
+                    prefix + $"shortcut alignment and height {dimensions}");
+                var headerBoxes = new[] { (extremaHeader, "逐帧极值"), (ButtonFor("静图"), "静图"), (ButtonFor("GIF"), "GIF") };
+                double Center(FrameworkElement el) => el.TransformToVisual(body).TransformPoint(new(el.ActualWidth / 2, 0)).X;
+                foreach (var (header, label) in headerBoxes)
+                {
+                    var boxes = Descendants<CheckBox>(body)
+                        .Where(b => AutomationProperties.GetName(b).EndsWith(" " + label)).ToList();
+                    var text = Descendants<TextBlock>(header).Single(t => t.Text == label);
+                    Check(text.ActualWidth > 0 && !text.IsTextTrimmed && header.ActualHeight == extremaHeader.ActualHeight,
+                        prefix + $"{label} heading fits in {header.ActualWidth}×{header.ActualHeight}");
+                    Check(boxes.Count == OdbOutputSelection.Fields.Length && header.ActualWidth > 0
+                        && boxes.All(b => b.ActualWidth > 0 && Math.Abs(Center(b) - Center(header)) <= 1),
+                        prefix + label + " heading centered over all fields");
+                }
+                await Click("逐帧极值");
+                Check(summary.Text == $"数据 {4 + OdbOutputSelection.Fields.Length} · 静图 1 · GIF 1",
+                    prefix + "complete a partially selected extrema column only");
+                await Click("逐帧极值");
+                Check(summary.Text == "数据 4 · 静图 1 · GIF 1" && calls == 0,
+                    prefix + "clearing extrema preserves other data and images");
                 var row = (Grid)keep.Parent;
                 var pos = keep.TransformToVisual(row).TransformPoint(new(0, 0));
                 var left = summary.TransformToVisual(row).TransformPoint(new(0, 0));
@@ -79,9 +112,40 @@ public sealed partial class TestApp
                 Check(dialog.IsPrimaryButtonEnabled && summary.Text == $"数据 0 · 静图 {OdbOutputSelection.Fields.Length} · GIF 0"
                     && !keep.IsEnabled, prefix + "image-only draft cannot drop its last output");
                 await Click("恢复完整输出");
+                Check(!extremaHeader.IsEnabled, prefix + "full mode disables individual extrema");
                 await Click("仅保留数据");
                 Check(summary.Text == "完整数据 · 静图 0 · GIF 0" && !keep.IsEnabled, prefix + "full data without images");
+                void CheckPair(int axis)
+                {
+                    var names = Descendants<CheckBox>(body).Where(b => b.IsChecked == true)
+                        .Select(AutomationProperties.GetName).ToHashSet();
+                    Check(names.SetEquals([$"位移U{axis}", $"反力RF{axis}"]) && calls == 0
+                        && summary.Text == "数据 2 · 静图 0 · GIF 0" && extremaHeader.IsEnabled,
+                        prefix + $"axis {axis} selects only the matching pair");
+                }
+                var menu = (MenuFlyout)pair.Flyout;
+                foreach (int axis in new[] { 1, 2, 3 })
+                {
+                    // Finish the native flyout state transition before clicking
+                    // or re-opening it from a continuation.
+                    var expanded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    menu.Opened += (_, _) => expanded.TrySetResult();
+                    menu.Closed += (_, _) => closed.TrySetResult();
+                    var peer = FrameworkElementAutomationPeer.CreatePeerForElement(pair);
+                    ((IExpandCollapseProvider)peer.GetPattern(PatternInterface.ExpandCollapse)).Expand();
+                    await expanded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await DispatchAsync();
+                    var item = menu.Items.OfType<MenuFlyoutItem>().Single(i => i.Text == $"仅 U{axis} + RF{axis}");
+                    var itemPeer = FrameworkElementAutomationPeer.CreatePeerForElement(item);
+                    ((IInvokeProvider)itemPeer.GetPattern(PatternInterface.Invoke)).Invoke();
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await DispatchAsync();
+                    CheckPair(axis);
+                }
+                await Click("清空");
                 await Click("仅 U3 + RF3");
+                CheckPair(3);
                 var field = Descendants<CheckBox>(body).Single(b => AutomationProperties.GetName(b) == "桩身位移大小 GIF");
                 field.IsChecked = true;
                 Check(summary.Text == "数据 2 · 静图 0 · GIF 1" && keep.IsEnabled, prefix + "individual GIF updates counts");

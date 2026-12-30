@@ -147,13 +147,27 @@ def source_pngs(
     return names
 
 
+_DIGEST_BAND_BYTES = 256 << 10
+
+
+def _rgba_bytes(image: Image.Image) -> bytes:
+    if image.mode == "RGBA":
+        return image.tobytes()
+    with image.convert("RGBA") as rgba:
+        return rgba.tobytes()
+
+
 def frame_digest(image: Image.Image) -> bytes:
-    # Compare colours, not palette indices. Keep memory bounded for large CAE exports.
+    """Hash the complete row-major RGBA stream, including transparent pixels."""
+    # Fixed-height crops copy several MiB per pass for 4K exports. Keep each
+    # pass small while feeding the same byte sequence as older GIF receipts.
+    rows = max(1, min(256, _DIGEST_BAND_BYTES // (4 * max(image.width, 1))))
+    if image.height <= rows:
+        return hashlib.sha256(_rgba_bytes(image)).digest()
     digest = hashlib.sha256()
-    for y in range(0, image.height, 256):
-        with image.crop((0, y, image.width, min(y + 256, image.height))) as band:
-            with band.convert("RGBA") as rgba:
-                digest.update(rgba.tobytes())
+    for y in range(0, image.height, rows):
+        with image.crop((0, y, image.width, min(y + rows, image.height))) as band:
+            digest.update(_rgba_bytes(band))
     return digest.digest()
 
 
@@ -169,15 +183,20 @@ def check_gif(
                 raise ValueError("GIF 文件未完整写入")
             stream.seek(0)
             with Image.open(stream, formats=["GIF"]) as animation:
-                observed = []
+                count = 0
                 for frame in ImageSequence.Iterator(animation):
                     check_cancelled()
+                    if count >= len(expected):
+                        raise ValueError("GIF 帧数多于编码序列")
                     frame.load()
                     if frame.size != size:
                         raise ValueError("GIF 帧尺寸不一致")
-                    observed.append((frame.info.get("duration"), frame_digest(frame)))
-                if observed != expected:
-                    raise ValueError("GIF 帧内容、顺序或时长与编码序列不一致")
+                    delay, digest = expected[count]
+                    count += 1
+                    if frame.info.get("duration") != delay or frame_digest(frame) != digest:
+                        raise ValueError(f"GIF 第 {count} 帧内容、顺序或时长与编码序列不一致")
+                if count != len(expected):
+                    raise ValueError(f"GIF 帧数不足，预期 {len(expected)} 帧，实际 {count} 帧")
     except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError(f"GIF 无法完整解码 {path.name}") from exc
 

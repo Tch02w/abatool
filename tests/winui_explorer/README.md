@@ -1,6 +1,6 @@
 # 原生浏览侧栏选择回归
 
-`CheckOutputSelectionAsync` 在原生 `ContentDialog` 中测试生产 `OutputSelectionDialog`。包括深浅色、数量与按钮的边界、空选项、纯图、纯数据、保留历程与工程表、取消和保存失败后重试。工作区保存由回调替身记录，真实提取另验。`CheckFeedbackHostAsync` 在宿主收到 Loaded 事件后测量弹出前的坐标。 另测全程曲线开关的适用范围、放置边界、默认值、添加动画后清除选择和保存失败重试。
+`CheckOutputSelectionAsync` 在原生 `ContentDialog` 中测试生产 `OutputSelectionDialog`。包括深浅色、数量与按钮的边界、空选项、纯图、纯数据、保留历程与工程表、取消和保存失败后重试。工作区保存由回调替身记录，真实提取另验。`CheckFeedbackHostAsync` 在宿主收到 Loaded 事件后测量弹出前的坐标。 另测全程曲线开关的适用范围、放置边界、默认值、添加动画后清除选择和保存失败重试。原生分量菜单通过自动化接口连续展开并选择 1、2、3 方向，验证主按钮仍选择 U3 与 RF3。逐帧极值、静图和 GIF 列标题逐列核对中心和字段勾选，极值列整选与清空须保留其他勾选。
 
 `CheckResultCellsAsync` 使用生产 `ResultTableCells` 和 `ResultTablePreview` 执行 9 项检查。原生 Grid 中连续换页 100 次，比较控件实例、列宽、短页增减行、选区、工具提示、读屏行号、列组和关闭后的清理。完整工作台的 CSV 与 Excel 交互另见 [TASK-002](../../docs/08-handoff/ACTIVE_TASKS/TASK-002-migration.md#csv-深页定位)。
 

@@ -1669,9 +1669,10 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
 
     private OdbPostprocessRunCreateRequest? BuildQueueRequest(OdbFileRow[] rows, IReadOnlyList<OdbExecutionGroup> selectedGroups)
     {
-        if (rows.Length == 0 || rows.Any(row => row.PostprocessJob is null || !row.HasPostprocessConfiguration))
+        var blocker = rows.Length == 0 ? "请选择要运行的模型。" : OdbScopedRunPlan.FirstBlocker(rows);
+        if (blocker is not null)
         {
-            ShowWarning("请选择已完成结构读取的 ODB。", "处理计划不完整");
+            ShowWarning(blocker, "处理计划不完整");
             return null;
         }
         if (HasStaticImages && WhiteBackgroundCheckBox.IsChecked is not true

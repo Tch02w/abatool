@@ -21,16 +21,23 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
 {
     public bool CanRun => Groups.Count > 0;
 
+    internal static string? FirstBlocker(IEnumerable<OdbFileRow> rows)
+    {
+        foreach (var row in rows)
+        {
+            if (row.ReadinessIssue is not { } issue) continue;
+            var name = string.IsNullOrWhiteSpace(row.RelativePath) ? row.Path : row.RelativePath;
+            return $"“{name}” {issue}";
+        }
+        return null;
+    }
+
     public static OdbScopedRunPlan Resolve(OdbRunScope? scope, IEnumerable<OdbFileRow> selected,
         IReadOnlyCollection<OdbFileRow> workspace, string inputRoot, string? discoveredRoot, string? activeQueueRoot,
         IReadOnlyList<OdbPostprocessGroupQueueItem>? queuedGroups = null, bool workspaceReadable = true,
         IReadOnlyList<string>? groupExecutionOrder = null, IReadOnlyList<string>? groupCreationOrder = null)
     {
         static OdbScopedRunPlan Block(string message) => new([], [], message);
-        static OdbFileRow? FirstUnready(IEnumerable<OdbFileRow> models) =>
-            models.FirstOrDefault(row => !row.HasPostprocessConfiguration || row.PostprocessJob is null);
-        static OdbScopedRunPlan NeedsScan(OdbFileRow row) =>
-            Block($"“{row.RelativePath}”尚未就绪，请读取结构并检查提取参数。");
         var comparer = StringComparer.OrdinalIgnoreCase;
         var root = OdbPostprocessResultLocations.FullPath(inputRoot);
         if (root is null || !comparer.Equals(root, OdbPostprocessResultLocations.FullPath(discoveredRoot)))
@@ -63,7 +70,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
                 break;
             case OdbRunScopeKind.Selection:
                 if (rows.Length == 0) return Block("请勾选要运行的模型。");
-                if (activeQueueRoot is null && FirstUnready(rows) is { } pendingScan) return NeedsScan(pendingScan);
+                if (activeQueueRoot is null && FirstBlocker(rows) is { } reason) return Block(reason);
                 if (groupCreationOrder is not null) rows = OdbComparisonGroups.InFileNameOrder(rows).ToArray();
                 groups = OdbComparisonGroups.ForExecution(rows, groupCreationOrder is not null);
                 var independent = groups.Count(group => group.Standalone);
@@ -102,7 +109,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
             groups = OdbComparisonGroups.OrderExecutionGroups(groups, groupExecutionOrder ?? [], groupCreationOrder);
         if (skipMessage is not null) summary = $"将追加{Labels(groups)}。{skipMessage}";
         else if (groups.Count > 1) summary += $" 执行顺序为{Labels(groups)}。";
-        return FirstUnready(rows) is { } unready ? NeedsScan(unready) : new(rows, groups, summary);
+        return FirstBlocker(rows) is { } blocker ? Block(blocker) : new(rows, groups, summary);
     }
 
     private static string Labels(IReadOnlyList<OdbExecutionGroup> items)

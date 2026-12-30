@@ -15,6 +15,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _comparisonGroup = "";
     private IReadOnlyList<string> _comparisonGroups = [];
     private bool _hasPostprocessConfiguration;
+    private string? _firstParameterIssue;
     private bool _hasEditedPostprocessJob;
     private Dictionary<string, string?>? _legacyInputs;
 
@@ -43,12 +44,14 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             PostprocessJob = PostprocessJob?.Clone(),
             _hasEditedPostprocessJob = _hasEditedPostprocessJob,
             _legacyInputs = _legacyInputs,
+            OutputSelection = OutputSelection,
         };
         if (item.SizeBytes == SizeBytes && item.ModifiedAt == ModifiedAt)
         {
             refreshed.ScanDetails = ScanDetails;
             refreshed.NeedsStructureRetry = NeedsStructureRetry;
             refreshed.HasPostprocessConfiguration = HasPostprocessConfiguration;
+            refreshed._firstParameterIssue = _firstParameterIssue;
             refreshed.PostprocessStatusDisplay = PostprocessStatusDisplay;
             refreshed.PostprocessSummary = _postprocessSummary;
             refreshed.CompatibilityStatus = CompatibilityStatus;
@@ -77,6 +80,20 @@ public sealed class OdbFileRow : INotifyPropertyChanged
 
     public string ModifiedDisplay { get; }
 
+    // A progress message or a solver warning can replace or precede the row summary.
+    // Keep the actual blocker independent of both, without revalidating on every UI refresh.
+    internal string? ReadinessIssue
+    {
+        get
+        {
+            if (HasPostprocessConfiguration && PostprocessJob is not null) return null;
+            if (ScanDetails is null)
+                return PostprocessStatusDisplay == "未分析" ? "请先读取 ODB 结构" : _postprocessSummary;
+            if (!string.IsNullOrWhiteSpace(ScanDetails.Error)) return $"结构读取失败，{ScanDetails.Error}";
+            return _firstParameterIssue ?? "请检查提取参数";
+        }
+    }
+
     public string SingleSelectionSummary
     {
         get
@@ -84,7 +101,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             var metadata = ModifiedAt == DateTimeOffset.MinValue
                 ? "文件大小与修改时间不可用"
                 : $"{SizeDisplay} · 修改时间 {ModifiedDisplay}";
-            var plan = HasPostprocessConfiguration ? PostprocessSummary : "请先读取 ODB 结构";
+            var plan = ReadinessIssue ?? PostprocessSummary;
             return string.Join(Environment.NewLine, Name, metadata, plan);
         }
     }
@@ -308,6 +325,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         }
         if (PostprocessJob is not { } draft) return;
         var issues = OdbPostprocessParameterComparison.ValidateDraft(Path, scan, draft, OutputSelection);
+        _firstParameterIssue = issues.FirstOrDefault()?.Message;
         HasPostprocessConfiguration = issues.Count == 0;
         PostprocessStatusDisplay = HasPostprocessConfiguration ? (_hasEditedPostprocessJob ? "已配置" : "已就绪") : "待配置";
         PostprocessSummary = HasPostprocessConfiguration

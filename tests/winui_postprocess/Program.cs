@@ -118,6 +118,19 @@ requiresBars.ReinforcementMode = "required";
 noBars.UpdatePostprocessJob(requiresBars);
 Check(!noBars.HasPostprocessConfiguration, "Switching back to reinforced must require a valid set");
 Console.WriteLine("2 reinforcement mode checks passed");
+var scopeRoot = Path.GetTempPath();
+OdbScopedRunPlan Scope(OdbFileRow member) => OdbScopedRunPlan.Resolve(new(OdbRunScopeKind.Selection),
+    [row, member], [row, member], scopeRoot, scopeRoot, null);
+var blocked = Scope(noBars);
+Check(!blocked.CanRun && blocked.Summary.Contains("plain.odb") && blocked.Summary.Contains("纵筋集合")
+    && noBars.SingleSelectionSummary.Contains("纵筋集合"), "Report the actual draft problem after scanning");
+var retry = new OdbFileRow(new() { Path = "retry.odb", RelativePath = "sub/retry.odb" });
+retry.ApplyPostprocessScan(new() { Error = "测试读取错误" });
+Check(Scope(retry).Summary.Contains("sub/retry.odb") && Scope(retry).Summary.Contains("测试读取错误"),
+    "Show scan errors with the unambiguous relative path");
+retry.MarkStructureAnalysisPending();
+Check(!Scope(retry).Summary.Contains("测试读取错误") && Scope(retry).Summary.Contains("队列"),
+    "Starting a retry must drop the old error");
 var mixed = new OdbOutputSelection
 {
     Data = ["U3", "RF3"], StaticFields = ["PILE_U_MAG"], AnimationFields = ["PILE_CON_S_MISES"]
@@ -125,6 +138,16 @@ var mixed = new OdbOutputSelection
 noBars.SetOutputSelection(mixed);
 Check(noBars.HasPostprocessConfiguration && noBars.PostprocessJob!.ReinforcementMode == "required"
     && noBars.PostprocessJob.RebarSet == "", "Unrequested bar outputs must not block or modify the draft");
+var rediscovered = noBars.WithDiscovery(new() { Path = noBars.Path });
+Check(Scope(rediscovered).CanRun && rediscovered.OutputSelection == mixed,
+    "Rediscovery must retain the selection used to validate this draft");
+rediscovered.SetOutputSelection(null);
+Check(!Scope(rediscovered).CanRun && Scope(rediscovered).Summary.Contains("纵筋集合"),
+    "Returning to full output must recheck a previously narrowed draft after rediscovery");
+rediscovered.MarkStructureAnalysisIncomplete("文件已变化，请重新读取结构。");
+Check(Scope(rediscovered).Summary.Contains("文件已变化") && !Scope(rediscovered).Summary.Contains("纵筋集合"),
+    "An invalidated scan supersedes the previous parameter error");
+Console.WriteLine("6 run readiness and rediscovery checks passed");
 var mixedEditor = new OdbPostprocessParameterComparison([noBars]);
 mixedEditor.SetValue(noBars.Path, nameof(OdbPostprocessJobDraft.LoadDirection), "3");
 Check(mixedEditor.TryBuild(out _, out _), "Parameter comparison must use the same output dependencies");

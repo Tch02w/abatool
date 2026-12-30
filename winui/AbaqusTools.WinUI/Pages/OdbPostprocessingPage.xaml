@@ -350,7 +350,8 @@
                             </StackPanel>
                             <ComboBox x:Name="RunScopeComboBox" Header="运行范围" HorizontalAlignment="Stretch"
                                       PlaceholderText="请选择运行范围" SelectionChanged="OnRunScopeChanged" />
-                            <TextBlock x:Name="RunScopePreviewText" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                            <TextBlock x:Name="RunScopePreviewText" ToolTipService.ToolTip="{Binding Text, ElementName=RunScopePreviewText}"
+                                       TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
                                        Style="{StaticResource CaptionTextBlockStyle}" />
                             <HyperlinkButton x:Name="RunOrderPreviewButton" Content="查看完整执行顺序" HorizontalAlignment="Left"
                                              Click="OnRunOrderPreviewClicked" Visibility="Collapsed" />

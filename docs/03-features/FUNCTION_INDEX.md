@@ -1,5 +1,7 @@
 # 功能定位索引
 
+F017、F022 [运行前提示](POSTPROCESSING.md#运行前检查)由 `winui/AbaqusTools.WinUI/Models/OdbFileRow.cs` 的 `ReadinessIssue` 和 `WithDiscovery`、`winui/AbaqusTools.WinUI/Services/OdbScopedRunPlan.cs` 的 `FirstBlocker` 提供。回归见 `tests/winui_postprocess/Program.cs` 与 `tests/winui_postprocess/ScopedRunChecks.cs`。
+
 F017、F022 [等待组成员编辑](POSTPROCESSING.md#等待组成员与执行顺序)由 `winui/AbaqusTools.WinUI/Services/OdbPendingGroupDraft.cs` 中的 `OdbPendingGroupDraft.BuildRequest`、`Move`、`OdbPendingMember.ReplaceJob` 和 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.GroupEditor.cs` 的 `EditQueuedGroupAsync` 实现。行模板在 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml` 的 `PendingMemberTemplate`。核对 `tests/winui_postprocess/QueuedGroupSessionChecks.cs` 的 `CheckMemberDraft` 与 `tests/control_plane/test_postprocess_group_queue.py` 的 `test_edit_members_orders_jobs_by_path_and_keeps_other_groups_on_reload`。
 
 F017、F022、F030 的[等待组更新](POSTPROCESSING.md#等待组设置与已选条目)由 `modules/control_plane/postprocess_group_queue.py` 的 `_edit_groups` 和 `_same_source` 核对请求及原文件。`winui/AbaqusTools.WinUI/Services/OdbQueuedGroupSession.cs` 中的 `OdbQueuedGroupSession.UpdateChoices`、`OdbQueuedGroupChoice.Update` 负责增量更新展开的列表，另负责选择恢复和版本冲突，`winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.GroupEditor.cs`、同目录 `OdbPostprocessingPage.GroupQueue.cs` 与 `OdbPostprocessingPage.xaml.cs` 负责编辑、提交及会话保存。测试见 `tests/control_plane/test_postprocess_group_queue.py`、`tests/winui_postprocess/QueuedGroupSessionChecks.cs`、`tests/winui/test_shell_contract.py` 和 `tests/winui/test_odb_postprocess_toolbar.py`。

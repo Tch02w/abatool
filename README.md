@@ -33,7 +33,7 @@ uv 会按仓库要求准备 Python 3.14 和项目 `.venv`。首次同步与还�
 
 按页面找操作请看[八页使用手册](docs/repowiki/user-guide.md)，开发和交接请看[RepoWiki](docs/repowiki/README.md)与[当前状态](docs/08-handoff/CURRENT_STATUS.md)。
 
-核对重启动提取结果时，可在「ODB 合并」勾选「历史输出」，合并后查看目标旁的 `*.merge-validation.json`。在「结果浏览」选中 CSV 或日志可直接查看中文内容，包括 Windows 工具保存的 GBK 及带编码标记的 UTF-16 文件。[历史采样的核对方式](docs/03-features/ODB_MERGE.md#分析步与数据规则) · [结果预览](docs/repowiki/user-guide.md#结果浏览)
+核对重启动提取结果时，可在「ODB 合并」勾选「包含历史输出」，检查计划并执行。遇到重名时，按[实际编号和复制进度](docs/03-features/ODB_MERGE.md#输出编号和复制进度)核对最终路径，合并后查看目标旁的 `*.merge-validation.json`。在「结果浏览」选中 CSV 或日志可直接查看中文内容，包括 Windows 工具保存的 GBK 及带编码标记的 UTF-16 文件。[历史采样的核对方式](docs/03-features/ODB_MERGE.md#分析步与数据规则) · [结果预览](docs/repowiki/user-guide.md#结果浏览)
 
 ## 按需提取与查看结果
 

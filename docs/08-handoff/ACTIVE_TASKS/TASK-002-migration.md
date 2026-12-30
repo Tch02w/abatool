@@ -8,7 +8,9 @@
 
 记录相对于 `GPTWork/merge-path-1230`。复现见 `before/names.json`、`names-before/test.log` 和 `mutation-before/test.log`。修正后 `merge-all/result.xml` 的 224 项通过，覆盖复制三阶段取消、备份被替换、回滚、手工预览、图计划、历史恢复及 WinUI 页面约定。`ui-merge.log` 为 Release 构建，0 警告，0 错误。相关 Python 功能文件通过 Ruff。两个真实中断脚本将已有目标改为规范的 `existing-result_joined.odb`，以免只核对未参与合并的其他文件。旧回执不能证明这个新路径的覆盖保护。本轮测试进程已结束。
 
-下一步用冻结后台在已有 GJB-16 工程副本上检查准备阶段停止和异常重开。用原生窗口在已有小模型副本上核对多次预览和执行时编号，不运行求解。
+21dc4e9 已完成[手工合并、复制中断与两次重开](../../06-testing/VALIDATION.md#21dc4e9-合并与复制中断)。首轮 `exercise.py` 未捕获半秒内完成的第一段复制，按正常接口取消并核对原件。第二轮 `ioexercise.py` 因 Windows 控制台宿主拦下中断，已按原操作编号取消并正常关闭。最终 `hostexercise.py` 核对目标进程、系统控制台宿主和本次准备标记后，仅中断测试后台。中断现场保留在 `protectedhost/output`，旧目标和输入摘要一致，重开后不重跑。原生窗口两次预览和执行时重名通过。未启动求解。
+
+同期完成[自选输出和计算资源实测](../../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)、416 项后处理回归及[隔离升级卸载](../../05-development/INSTALLATION.md#开发机候选包-21dc4e9)。本轮测试窗口、控制端与后台已退出，无活动任务需要等待。12 份一次性检查脚本已按摘要归档到 `GPTWork/Temp/merge-path-1230-tools`，原测试回执与副本保留。下一项可在隔离配置复验批量窗口日志选择和折叠。独立 Windows、物理断网、异缩放显示器和工程现场的剩余范围见[交付核对](../../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 ## 新建作业、队列和概览
 

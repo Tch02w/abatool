@@ -1,6 +1,6 @@
 # 任务索引
 
-2026-12-30 [TASK-002 合并编号与复制中断](ACTIVE_TASKS/TASK-002-migration.md#合并编号与复制中断)已通过 224 项回归和 WinUI Release 编译。待用新目录包核对工程副本中断和实际合并。
+2026-12-30 [TASK-002 合并编号与复制中断](ACTIVE_TASKS/TASK-002-migration.md#合并编号与复制中断)已在 [21dc4e9](../06-testing/VALIDATION.md#21dc4e9-合并与复制中断) 的原生窗口及冻结后台复验。同步核对[按变量选择和资源刷新](../06-testing/VALIDATION.md#21dc4e9-自选输出与资源列表)。
 
 2026-12-30 [TASK-004 GPU 草稿和队列编辑窗口](ACTIVE_TASKS/TASK-004-ui-interaction.md#执行选项准确续接点)已修复，控件与原生业务窗口复验通过。[最小窗口布局](ACTIVE_TASKS/TASK-004-ui-interaction.md#最小窗口队列编辑准确续接点)已通过 [27f493a 两种窗口复验](../06-testing/VALIDATION.md#27f493a-原生复验)和[隔离安装升级](../05-development/INSTALLATION.md#开发机候选包-27f493a)。
 

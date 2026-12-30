@@ -40,7 +40,11 @@ from .load_sharing import sharing_warning
 from .member_cae import MemberCae
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
-from .numeric_publication import full_numeric_source, prepare_numeric_asset
+from .numeric_publication import (
+    full_numeric_source,
+    prepare_numeric_asset,
+    selected_numeric_source,
+)
 from .output_selection import (
     ENGINEERING,
     channels_only,
@@ -774,6 +778,31 @@ def _execute_group(
                         derive_sharing(work, payload, scan)
                     check_cancelled()
                     return write_selected(config.parent, payload, scan, work, defer_metadata=True)
+                with timed("numericLookup"):
+                    previous = selected_numeric_source(
+                        source, result_root, abaqus_version, payload, scan, check_cancelled,
+                    )
+                if previous:
+                    folder, manifest = previous
+                    sharing_dir = None
+                    if "LOAD_SHARING" in tables:
+                        # The previous edition need not contain the private
+                        # reaction/contact channels required for this report.
+                        with timed("derive"):
+                            derive_sharing(work, payload, scan)
+                        sharing_dir = work
+                        check_cancelled()
+                        tagged(path, "按本次预扫描的加载点和接触历程计算荷载分担")
+                    metadata = write_selected(
+                        config.parent, payload, scan, folder, manifest=manifest,
+                        sharing_dir=sharing_dir, defer_metadata=True,
+                    )
+                    check_cancelled()
+                    require_odb_identity(path, source)
+                    extracted = False
+                    names = "、".join(sorted(tables - {"LOAD_SHARING"}))
+                    tagged(path, f"复用已校验的自选工程表 {names}，跳过工程表原始场重读")
+                    return metadata
                 job = json.loads(config.read_bytes())
                 job["output_dir"] = str(work)
                 prepare_section_request(job, scan)

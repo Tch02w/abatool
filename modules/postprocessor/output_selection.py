@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import re
@@ -332,7 +333,8 @@ def finalize_engineering_tables(work: Path, job, scan):
 
 
 def write_selected(
-    root: Path, payload, scan, raw: Path | None = None, *, manifest=None, defer_metadata=False
+    root: Path, payload, scan, raw: Path | None = None, *, manifest=None,
+    sharing_dir: Path | None = None, defer_metadata=False
 ) -> dict:
     """Only the chosen columns and tables enter the durable asset."""
     from .config import save_json
@@ -364,12 +366,14 @@ def write_selected(
     for name in keys:
         if name in ENGINEERING:
             relative = ENGINEERING[name][1]
-            if raw is None or not (raw / relative).is_file():
+            derived = name == "LOAD_SHARING" and sharing_dir is not None
+            folder = sharing_dir if derived else raw
+            if folder is None or not (folder / relative).is_file():
                 raise ValueError(f"当前模型未产生所选工程数据 {name}")
             (root / relative).parent.mkdir(exist_ok=True)
-            shutil.copyfile(raw / relative, root / relative)
+            shutil.copyfile(folder / relative, root / relative)
             if (
-                manifest
+                manifest and not derived
                 and file_digest(root / relative)
                 != manifest["files"][relative]["sha256"]
             ):
@@ -395,20 +399,20 @@ def write_selected(
             )
     details = {}
     if raw is not None:
-        receipt = json.loads((raw / "metadata.json").read_bytes())
-        if receipt.get("load_sharing_source") == "prescan":
-            details["load_sharing_source"] = "prescan"
+        record = (raw / "metadata.json").read_bytes()
+        if manifest and hashlib.sha256(record).hexdigest() != manifest["files"]["metadata.json"]["sha256"]:
+            raise ValueError("复制期间数值记录发生变化")
+        receipt = json.loads(record)
         if "LOAD_SHARING" in keys:
-            details["load_sharing_coverage"] = receipt["load_sharing_coverage"]
+            sharing = receipt if sharing_dir is None else json.loads((sharing_dir / "metadata.json").read_bytes())
+            if sharing.get("load_sharing_source") == "prescan":
+                details["load_sharing_source"] = "prescan"
+            details["load_sharing_coverage"] = sharing["load_sharing_coverage"]
         if "REBAR" in keys:
             details["rebar_element_count"] = receipt["rebar_element_count"]
         if manifest:
-            if (
-                file_digest(raw / "metadata.json")
-                != manifest["files"]["metadata.json"]["sha256"]
-            ):
-                raise ValueError("复制期间完整数值记录发生变化")
-            details["derived_from_full"] = manifest["asset_id"]
+            key = "derived_from_selected" if "selected_data" in manifest else "derived_from_full"
+            details[key] = manifest["asset_id"]
         elif "numeric_worker_ms" in receipt:
             details["numeric_worker_ms"] = receipt["numeric_worker_ms"]
             if receipt.get("freebody_report_stats"):

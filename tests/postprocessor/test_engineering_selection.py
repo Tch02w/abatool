@@ -11,11 +11,15 @@ from modules.postprocessor.abaqus_scripts.selected_values import (
     attach_engineering_frames,
 )
 from modules.postprocessor.cache import (
+    numeric_config_snapshot,
     numeric_payload_validation_errors,
     stable_config_hash,
 )
 from modules.postprocessor.numeric_integrity import AXIAL, DIAGNOSTICS, REBAR
-from modules.postprocessor.numeric_publication import full_numeric_source
+from modules.postprocessor.numeric_publication import (
+    full_numeric_source,
+    selected_numeric_source,
+)
 from modules.postprocessor.output_selection import (
     ENGINEERING,
     TIME,
@@ -32,7 +36,10 @@ from modules.postprocessor.result_assets import (
     write_numeric_asset_manifest,
 )
 from modules.postprocessor.runner_parallel import _numeric_progress
-from modules.postprocessor.source_identity import capture_odb_identity
+from modules.postprocessor.source_identity import (
+    OdbSourceChangedError,
+    capture_odb_identity,
+)
 from tests.postprocessor.test_rebar_worker import _worker_functions
 from tests.postprocessor.test_result_assets import write_valid_numeric_payload
 
@@ -168,6 +175,98 @@ def test_derived_table_coverage_and_rounding(tmp_path, error):
         assert (root / ENGINEERING["REBAR"][1]).read_bytes() == (
             work / ENGINEERING["REBAR"][1]
         ).read_bytes()
+
+
+def _prior_selection(tmp_path, keys):
+    work = tmp_path / "private"
+    job, scan = temporary_job(work)
+    job.update(load_direction="3", rebar_diameter_mm=22.0, settings={"axial_cut_count": 100})
+    path = work / "test.odb"
+    path.write_bytes(b"synthetic")
+    source = capture_odb_identity(path)
+    for i, row in enumerate(scan["frame_catalog"]):
+        row["load"] = {"U1": 5, "U2": 6, "U3": i, "RF1": 7, "RF2": 8, "RF3": 2000}
+    scan["contact_history_v1"] = {"columns": ["KEY_1_CFN3_N"], "rows": [[1000], [1000]]}
+    finalize_engineering_tables(work, job, scan)
+    job["output_selection"] = {"data": sorted(keys)}
+    digest = stable_config_hash(numeric_config_snapshot(job))
+    base = numeric_asset_dir(tmp_path, path, source.fingerprint, digest, "2025")
+    asset = base.with_name(base.name + "-r0123456789ab")
+    metadata = write_selected(asset, job, scan, work, defer_metadata=True)
+    metadata.update(numeric_config_hash=digest, content_fingerprint=source.fingerprint,
+                    numeric_worker_ms={"section": 111})
+    (asset / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    finalize_selected(asset)
+    write_numeric_asset_manifest(
+        asset, odb_path=path, content_fingerprint=source.fingerprint,
+        numeric_config_hash=digest, abaqus_version="2025", source_identity=source,
+    )
+    return source, job, scan, asset
+
+
+@pytest.mark.parametrize("sharing", [False, True])
+def test_reselect_channels_preserves_verified_table_without_leaking_previous_data(tmp_path, sharing):
+    old = ["U3", "REBAR"] + ([] if sharing else ["LOAD_SHARING"])
+    source, job, scan, asset = _prior_selection(tmp_path, old)
+    keys = sorted(["REBAR", "RF3"] + (["LOAD_SHARING"] if sharing else []))
+    job["output_selection"] = {"data": keys}
+    folder, manifest = selected_numeric_source(source, tmp_path, "2025", job, scan, lambda: None)
+    assert folder == asset
+    private = None
+    if sharing:
+        private = tmp_path / "sharing"
+        derive_sharing(private, job, scan)
+    root = tmp_path / "new"
+    metadata = write_selected(root, job, scan, folder, manifest=manifest, sharing_dir=private)
+    finalize_selected(root)
+    assert not numeric_payload_validation_errors(root)
+    assert metadata["derived_from_selected"] == asset.name
+    assert metadata["rebar_element_count"] == 2
+    assert "numeric_worker_ms" not in metadata and "derived_from_full" not in metadata
+    assert ("load_sharing_coverage" in metadata) == sharing
+    assert ("load_sharing_source" in metadata) == sharing
+    assert (root / ENGINEERING["LOAD_SHARING"][1]).exists() == sharing
+    assert not (root / "History_Output/contact_history_raw.csv").exists()
+    with (root / "data/load_point_raw.csv").open(encoding="utf-8-sig") as stream:
+        assert next(csv.reader(stream)) == [*TIME, "RF3_N"]
+    relative = ENGINEERING["REBAR"][1]
+    assert (root / relative).read_bytes() == (asset / relative).read_bytes()
+    assert not (root / relative).samefile(asset / relative)
+
+
+def test_selected_source_rechecks_physics_clocks_integrity_and_cancellation(tmp_path):
+    source, job, scan, asset = _prior_selection(tmp_path, ["REBAR", "U3"])
+    job["output_selection"] = {"data": ["REBAR", "RF3"]}
+
+    def find(request=job, version="2025", check=lambda: None):
+        return selected_numeric_source(source, tmp_path, version, request, scan, check)
+
+    def cancel():
+        raise ProcessCancelled("stop")
+
+    with pytest.raises(ProcessCancelled):
+        find(check=cancel)
+    assert find(version="2024") is None
+    for changes in [
+        {"selected_sequence_indices": [0]}, {"rebar_diameter_mm": 24.0},
+        {"settings": {"axial_cut_count": 99}}, {"load_direction": "1"},
+        {"output_selection": {"data": ["AXIAL", "REBAR"]}},
+        {"output_selection": {"data": ["LOAD_SHARING"]}},
+    ]:
+        assert find(dict(job, **changes)) is None
+    for frame in scan["frame_catalog"]:
+        original = frame["StepTime"]
+        frame["StepTime"] = 100.0
+        assert find() is None
+        frame["StepTime"] = original
+    _, manifest = find()
+    source.path.write_bytes(b"changed source")
+    with pytest.raises(OdbSourceChangedError):
+        find()
+    (asset / ENGINEERING["REBAR"][1]).write_bytes(b"damaged")
+    assert find() is None
+    with pytest.raises(ValueError, match="发生变化"):
+        write_selected(tmp_path / "new", job, scan, asset, manifest=manifest)
 
 
 def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):

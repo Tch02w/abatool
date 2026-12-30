@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import json
 import re
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -15,6 +16,7 @@ from .cache import (
     NUMERIC_PIPELINE_VERSION,
     cache_entry_dir,
     numeric_cache_is_valid,
+    numeric_config_snapshot,
     source_cache_entry,
     stable_config_hash,
     write_numeric_cache_metadata,
@@ -22,7 +24,8 @@ from .cache import (
 from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
 from .load_sharing import SHARING_VERSION
-from .numeric_integrity import inventory_matches
+from .numeric_integrity import SELECTED, TIMELINE, inventory_matches
+from .output_selection import ENGINEERING, TIME, normalize_selection
 from .result_assets import (
     ASSET_MANIFEST_NAME,
     RESULT_LAYOUT_VERSION,
@@ -101,6 +104,81 @@ def full_numeric_source(source, result_root, abaqus_version, snapshot, required,
     return None
 
 
+def _same_clock(folder, frames, indices):
+    """Custom tables preserve all seven prescan columns, including step times."""
+    for relative in (TIMELINE, SELECTED):
+        with (folder / relative).open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.reader(stream, strict=True)
+            if next(rows, None) != list(TIME):
+                return False
+            for frame in frames:
+                if relative == SELECTED and frame["SequenceIndex"] not in indices:
+                    continue
+                if next(rows, None) != [str(frame[key]) for key in TIME]:
+                    return False
+            if next(rows, None) is not None:
+                return False
+    return True
+
+
+def selected_numeric_source(source, result_root, abaqus_version, payload, scan, check_cancelled):
+    """Reuse sections from one verified edition. Never combine different section runs."""
+    required = (ENGINEERING.keys() & set(payload["output_selection"]["data"])) - {"LOAD_SHARING"}
+    if not required:
+        return None
+    fingerprint = source.fingerprint
+    current = stable_config_hash(numeric_config_snapshot(payload))
+    parent = numeric_asset_dir(result_root, source.path, fingerprint, current, abaqus_version).parent
+    if parent.resolve() != parent.absolute():
+        raise ValueError(f"公共数据目录不能重定向：{parent}")
+    for folder in sorted(parent.glob(f"{fingerprint[:12]}-*")):
+        check_cancelled()
+        path = folder / ASSET_MANIFEST_NAME
+        try:
+            if folder.is_symlink() or folder.is_junction() or path.is_symlink() or not path.is_file():
+                continue
+            manifest = json.loads(path.read_bytes())
+            if not isinstance(manifest, dict) or "selected_data" not in manifest:
+                continue
+            old = normalize_selection({
+                "data": manifest["selected_data"], "staticFields": [], "animationFields": [],
+            })
+            if old["data"] != manifest["selected_data"] or not required.issubset(old["data"]):
+                continue
+            # Recompute the original key using today's physics, frames and
+            # conditional algorithm versions. Never trust a stored job config.
+            config_hash = stable_config_hash(numeric_config_snapshot(dict(payload, output_selection=old)))
+            if config_hash == current:  # Exact hits have already been handled by prepare_numeric_asset.
+                continue
+            base = numeric_asset_dir(result_root, source.path, fingerprint, config_hash, abaqus_version)
+            if not re.fullmatch(re.escape(base.name) + r"(?:-r[0-9a-f]{12})?", folder.name):
+                continue
+            if not numeric_asset_is_valid(
+                folder, source_identity=source, content_fingerprint=fingerprint,
+                numeric_config_hash=config_hash, abaqus_version=abaqus_version,
+            ):
+                continue
+            metadata = json.loads((folder / "metadata.json").read_bytes())
+            indices = set(payload["selected_sequence_indices"])
+            if (
+                manifest != json.loads(path.read_bytes())
+                or not isinstance(metadata, dict)
+                or metadata.get("selected_data") != old["data"]
+                or metadata.get("selected_sequence_indices") != sorted(indices)
+                or metadata.get("numeric_config_hash") != config_hash
+                or metadata.get("content_fingerprint") != fingerprint
+                or not _same_clock(folder, scan["frame_catalog"], indices)
+            ):
+                continue
+        except (OSError, ValueError, csv.Error):
+            # Unreadable, unrecognized or incomplete prior editions are cache misses.
+            continue
+        check_cancelled()
+        require_odb_identity(source.path, source)
+        return folder, manifest
+    return None
+
+
 def prepare_numeric_asset(
     source: OdbSourceIdentity, *, payload: dict, result_root: Path, cache_root: Path,
     abaqus_version: str, numeric_hash: str, numeric_snapshot: dict,
@@ -109,11 +187,15 @@ def prepare_numeric_asset(
     """A cancelled or failed worker cannot remove an edition used by another group."""
     path, fingerprint = source.path, source.fingerprint
     base = numeric_asset_dir(result_root, path, fingerprint, numeric_hash, abaqus_version)
-    identity = dict(content_fingerprint=fingerprint, numeric_config_hash=numeric_hash,
-                    abaqus_version=abaqus_version)
+    identity = {
+        "content_fingerprint": fingerprint, "numeric_config_hash": numeric_hash,
+        "abaqus_version": abaqus_version,
+    }
     cache_key = stable_config_hash([numeric_hash, abaqus_version, NUMERIC_PIPELINE_VERSION, WORKBOOK_VERSION])
     primary = cache_entry_dir(cache_root, "numeric", fingerprint, cache_key)
-    cache_identity = dict(content_fingerprint=fingerprint, config_hash=numeric_hash, abaqus_version=abaqus_version)
+    cache_identity = {
+        "content_fingerprint": fingerprint, "config_hash": numeric_hash, "abaqus_version": abaqus_version,
+    }
 
     def check():
         check_cancelled()

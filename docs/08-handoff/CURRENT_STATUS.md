@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-30，[TASK-002 改选变量时复用工程表](ACTIVE_TASKS/TASK-002-migration.md#自选工程表准确续接点)已通过 G 盘单模型[前后对照](../06-testing/VALIDATION.md#自选工程表跨组合复用)。新增接触历程仍需预扫描，物理参数变化仍重新计算。候选包混合输出待核验。
+
 2026-12-30，[TASK-002 Excel 长表连续翻页](ACTIVE_TASKS/TASK-002-migration.md#excel-长表连续翻页)已在 [9126d8f 开发机候选包](../05-development/RELEASE.md#开发机候选包-9126d8f)完成[原生长表、工程历程、CSV 与 GIF 复验](../06-testing/VALIDATION.md#9126d8f-原生结果浏览)以及[隔离安装、升级和卸载](../05-development/INSTALLATION.md#开发机候选包-9126d8f)。[计时](../06-testing/VALIDATION.md#长-excel-表相邻翻页)覆盖后台连续读取。独立 Windows、跨屏及其余现场条件详见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。
 
 2026-12-30，[TASK-002 合并校验顺序与逐帧进度](ACTIVE_TASKS/TASK-002-migration.md#合并校验顺序与逐帧进度)已在 [505950b 开发机候选包](../05-development/RELEASE.md#开发机候选包-505950b)完成[工程合并、逐帧进度、带时间日志和重开](../06-testing/VALIDATION.md#505950b-合并进度与日志)及[隔离升级与卸载](../05-development/INSTALLATION.md#开发机候选包-505950b)。另已复核[按变量分别输出应力静图和位移动画](../06-testing/VALIDATION.md#应力静图与位移动画)、[资源表四种宽度的刷新](../06-testing/VALIDATION.md#资源刷新时的六列表头)。

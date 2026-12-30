@@ -1,5 +1,7 @@
 # 当前状态与接续点
 
+2026-12-30，[TASK-002 工程表单节点配对缓存](ACTIVE_TASKS/TASK-002-migration.md#单节点配对缓存准确续接点)已通过[两份验收副本交替读取](../06-testing/VALIDATION.md#工程表与单节点配对读取)。首次开销略增，连续两次预扫描合计缩短 31.4% 和 37.1%。独立候选包待核验。
+
 2026-12-30，[TASK-002 改选变量时复用工程表](ACTIVE_TASKS/TASK-002-migration.md#自选工程表准确续接点)已通过 G 盘单模型[前后对照](../06-testing/VALIDATION.md#自选工程表跨组合复用)。新增接触历程仍需预扫描，物理参数变化仍重新计算。[a929b3b 候选包](../06-testing/VALIDATION.md#a929b3b-改选变量与混合出图)的三组验收均通过，数据、应力 PNG 和位移 GIF 按选择独立输出。另已完成[四步无纵筋选帧对照](../06-testing/VALIDATION.md#四步无纵筋验收副本改选工程表)与[开发机升级验收](../05-development/INSTALLATION.md#开发机候选包-a929b3b)。
 
 2026-12-30，[TASK-002 Excel 长表连续翻页](ACTIVE_TASKS/TASK-002-migration.md#excel-长表连续翻页)已在 [9126d8f 开发机候选包](../05-development/RELEASE.md#开发机候选包-9126d8f)完成[原生长表、工程历程、CSV 与 GIF 复验](../06-testing/VALIDATION.md#9126d8f-原生结果浏览)以及[隔离安装、升级和卸载](../05-development/INSTALLATION.md#开发机候选包-9126d8f)。[计时](../06-testing/VALIDATION.md#长-excel-表相邻翻页)覆盖后台连续读取。独立 Windows、跨屏及其余现场条件详见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。

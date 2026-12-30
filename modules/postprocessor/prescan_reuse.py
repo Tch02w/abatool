@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 
-from .abaqus_scripts.selected_values import static_sequences
+from .abaqus_scripts.selected_values import paired_vector, static_sequences
 from .cache import (
     cache_entry_dir,
     load_json_cache,
@@ -72,6 +72,28 @@ def _restore_siblings(scan, requested, loads):
     return restored
 
 
+def _restore_pair(scan, vector, requested, loads):
+    """Only a complete vector from the same verified single-node scan can be promoted."""
+    columns = scan.get("load_pair_v1")
+    rows = scan.get("frame_catalog")
+    if not isinstance(columns, dict) or set(columns) != set(vector) or not rows:
+        return set()
+    try:
+        if not loads or not all(_valid(scan, key) for key in loads):
+            return set()
+        for key, values in columns.items():
+            if (not isinstance(values, list) or len(values) != len(rows)
+                    or not all(type(v) in (float, int) and math.isfinite(v) for v in values)
+                    or any(key in row["load"] for row in rows)):
+                return set()
+    except _INVALID_CACHE:
+        return set()
+    for key in requested:
+        for row, value in zip(rows, columns[key], strict=True):
+            row["load"][key] = value
+    return requested
+
+
 def _candidates(root, source, version, target, exact_key, wanted, check_cancelled):
     """Look at small metadata files first. Read payloads only for useful matches."""
     directory = cache_entry_dir(root, "prescan", source.fingerprint)
@@ -132,6 +154,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             ):
                 available.add(_SHARING)
             siblings = set()
+            pair = ()
             if snapshot.get("load_set") == target["load_set"]:
                 loads = values & COMPONENTS.keys()
                 available.update(loads)
@@ -143,7 +166,11 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                         for key in (wanted & COMPONENTS.keys()) - loads
                         if key[:-1] in vectors and key in hints
                     }
-            useful = (available & wanted) | siblings
+                if same_path and fields == []:
+                    keys = paired_vector(values)
+                    if keys and meta.get("load_pair_v1") == list(keys):
+                        pair = keys
+            useful = (available & wanted) | siblings | wanted.intersection(pair)
             # Even a different output selection can provide a time axis,
             # but never take that shortcut across renamed or copied files.
             if useful or (same_path and wanted <= _TIMELINE_ONLY):
@@ -157,12 +184,13 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                         partial,
                         same_path,
                         siblings,
+                        pair,
                         values & COMPONENTS.keys(),
                     )
                 )
         except (OSError, *_INVALID_CACHE):
             continue
-    for _, _, _, key, useful, partial, same_path, siblings, loads in sorted(
+    for _, _, _, key, useful, partial, same_path, siblings, pair, loads in sorted(
         candidates, reverse=True
     ):
         check_cancelled()
@@ -186,6 +214,10 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                     # Only a verified same-file scan can supply full-range gaps.
                     limited = target.get("static_ranges_v1", {}).get("fields", ())
                     useful.difference_update(set(partial["fields"]).difference(limited))
+                if pair:
+                    useful.difference_update(pair)
+                    if same_file and wanted.intersection(pair):
+                        useful.update(_restore_pair(scan, pair, wanted.intersection(pair), loads))
                 if siblings:
                     useful -= siblings
                     if same_file:
@@ -580,6 +612,7 @@ def prepare_prescan(
         if scan is not None:
             log(f"命中预扫描缓存：{source.fingerprint[:12]}/{key[:12]}")
             scan.pop("load_siblings_v1", None)
+            scan.pop("load_pair_v1", None)
             return scan, True
         if "scan_fields" in payload:
             scan, hit = _reuse(
@@ -611,4 +644,8 @@ def prepare_prescan(
         check_wait=check_cancelled,
     )
     scan.pop("load_siblings_v1", None)
+    pair = scan.pop("load_pair_v1", None)
+    if pair and tuple(sorted(pair)) == paired_vector(snapshot.get("read_values", [])):
+        label = "位移 U" if "U1" in pair else "反力 RF"
+        log(f"已同时缓存加载点{label} 的三个分量，结果只导出勾选项")
     return scan, False

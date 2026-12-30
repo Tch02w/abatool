@@ -241,6 +241,52 @@ def test_read_all_load_components_with_one_frame_repository_access():
     assert reads == [1] and set(row["load"]) == set(COMPONENTS)
 
 
+@pytest.mark.parametrize("field,mate", [("U", "RF"), ("RF", "U")])
+@pytest.mark.parametrize("product", ["AXIAL", "MOMENT", "REBAR"])
+@pytest.mark.parametrize("case", ["complete", "multiple", "field", "plain", "missing", "bad", "invalid"])
+def test_optional_load_pair_only_for_single_node_data_scans(field, mate, product, case):
+    calls = []
+    nodes = [[object(), object()]] if case == "multiple" else [[object()]]
+    region = Obj(nodes=nodes)
+
+    def frame(index):
+        def subset(vector, region):
+            calls.append((index, vector))
+            if vector == mate and index == 1 and case == "invalid":
+                raise RuntimeError("unsupported output")
+            last = float("nan") if index == 1 and vector == mate and case == "bad" else 7.5
+            return Obj(values=[Obj(precision="DOUBLE_PRECISION", dataDouble=(index, -2, last))])
+
+        outputs = {field: Obj(getSubset=lambda region: subset(field, region))}
+        if index != 1 or case != "missing":
+            outputs[mate] = Obj(getSubset=lambda region: subset(mate, region))
+        return Obj(frameValue=index, incrementNumber=index, fieldOutputs=outputs)
+
+    odb = Obj(
+        steps={"A": Obj(frames=[frame(i) for i in range(3)])},
+        rootAssembly=Obj(nodeSets={"LOAD": region}),
+    )
+    pair = {}
+    cfg = {
+        "start_step": "A", "end_step": "A", "load_set": "LOAD",
+        "scan_fields": ["PILE_U_MAG"] if case == "field" else [],
+        "output_selection": {"data": [field + "2"] + ([] if case == "plain" else [product])},
+    }
+    result = timeline(odb, cfg, siblings={}, pair=pair)
+    assert [r["load"] for r in result] == [{field + "2": -2}] * 3
+    assert [i for i, k in calls if k == field] == [0, 1, 2]
+    if case == "complete":
+        assert pair == {mate + "1": [0, 1, 2], mate + "2": [-2] * 3, mate + "3": [7.5] * 3}
+        assert [i for i, k in calls if k == mate] == [0, 1, 2]
+    else:
+        assert not pair
+        expected = {"bad": [0, 1], "missing": [0], "invalid": [0, 1]}
+        assert [i for i, k in calls if k == mate] == expected.get(case, [])
+    del odb.steps["A"].frames[1].fieldOutputs[field]
+    with pytest.raises(ValueError, match="Missing"):
+        timeline(odb, cfg, siblings={}, pair={})
+
+
 @pytest.mark.parametrize("field", ["U", "UR", "RF", "RM"])
 def test_other_directions_share_one_subset_and_preserve_only_complete_sums(field):
     calls = []

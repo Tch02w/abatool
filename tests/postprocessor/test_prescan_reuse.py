@@ -373,6 +373,75 @@ def test_raw_channels_cannot_cross_load_set_but_history_and_contours_can(cache):
     assert result["frame_catalog"][0]["load"] == {"U3": 100}
 
 
+@pytest.mark.parametrize("field,mate", [("U", "RF"), ("RF", "U")])
+def test_section_load_pair_is_private_and_supplements_only_contacts(cache, field, mate):
+    _, invoke, calls, logs, source = cache
+    first = job([field + "3", "AXIAL"], odb_path=str(source.path))
+
+    def read(request):
+        return dict(
+            sample(request), odb_path=str(source.path),
+            load_siblings_v1={field + "1": [9, 8, 7], field + "2": [3, 4, 5]},
+            load_pair_v1={mate + str(i): [i, i + 1, i + 2] for i in range(1, 4)},
+        )
+
+    initial, hit = invoke(first, worker=read)
+    assert not hit and "load_pair_v1" not in initial
+    assert any(f"{mate} 的三个分量" in message and "只导出勾选项" in message for message in logs)
+    assert invoke(first) == (initial, True)
+    result, hit = invoke(job([mate + "1"]))
+    assert hit and "load_pair_v1" not in result
+    assert [r["load"] for r in result["frame_catalog"]] == [{mate + "1": i} for i in (1, 2, 3)]
+    target = job(["AXIAL", "LOAD_SHARING", "H_CFN3"], odb_path=str(source.path))
+    mixed, hit = invoke(target, worker=contact_scan)
+    assert not hit and len(calls) == 2
+    assert calls[-1]["output_selection"]["data"] == ["H_CFN3"]
+    assert calls[-1]["collect_contact_v1"] and len(calls[-1]["verified_timeline"]) == 3
+    assert mixed["frame_catalog"][2]["load"][mate + "3"] == 5
+    assert mixed["frame_catalog"][1]["load"][field + "1"] == 8
+    assert "load_pair_v1" not in mixed
+    assert invoke(target) == (mixed, True)
+    assert not invoke(target, force=True, worker=contact_scan)[1]
+    assert "verified_timeline" not in calls[-1]
+    assert set(SHARING_COMPONENTS) <= set(calls[-1]["output_selection"]["data"])
+
+
+@pytest.mark.parametrize("defect", [
+    "steps", "path", "node", "legacy", "partial", "short", "nan", "bool", "duplicate",
+    "unrequested", "no_parent", "image", "digest", "version",
+])
+def test_untrusted_or_incomplete_pair_requires_new_read(cache, defect):
+    seed, invoke, calls, _, source = cache
+    first = job(["U1"] if defect == "unrequested" else ["U1", "MOMENT"],
+                static=[S] if defect == "image" else [])
+    target = job(["RF3"])
+    scan = dict(sample(first), odb_path=str(source.path))
+    pair = {f"RF{i}": [1, 2, 3] for i in range(1, 4)}
+    if defect == "steps":
+        target["start_step"] = "Other"
+    elif defect == "path":
+        scan["odb_path"] = "renamed.odb"
+    elif defect == "node":
+        target["load_set"] = "OTHER"
+    elif defect == "partial":
+        del pair["RF1"]
+    elif defect in {"bool", "nan", "short"}:
+        pair["RF2"] = {"bool": [False, 1, 2], "nan": [0, float("nan"), 2], "short": [1, 2]}[defect]
+    elif defect == "duplicate":
+        scan["frame_catalog"][1]["load"]["RF1"] = 0
+    elif defect == "no_parent":
+        del scan["frame_catalog"][0]["load"]["U1"]
+    if defect != "legacy":
+        scan["load_pair_v1"] = pair
+    entry = seed(first, scan)
+    if defect == "digest":
+        (entry / "payload.json").write_text("{}", encoding="utf-8")
+    result, hit = invoke(target, version="2024" if defect == "version" else "2025")
+    assert not hit and len(calls) == 1
+    assert calls[0]["output_selection"]["data"] == ["RF3"]
+    assert result["frame_catalog"] == sample(target)["frame_catalog"]
+
+
 def test_cached_vector_directions_are_private_even_on_exact_hit(cache):
     _, invoke, calls, _, source = cache
     first = job(["U1", "RF1"], [S])

@@ -1,5 +1,7 @@
 # 任务索引
 
+2026-12-30 [TASK-002 工程表单节点配对缓存](ACTIVE_TASKS/TASK-002-migration.md#单节点配对缓存准确续接点)已核对新旧预扫描数据、纯数据输出与缺项回退，待复验独立后台。
+
 2026-12-30 [TASK-002 改选变量时复用工程表](ACTIVE_TASKS/TASK-002-migration.md#自选工程表准确续接点)已核对 18 份 CSV、19 张工作表和钢筋直径变化，[独立后台三组实测](../06-testing/VALIDATION.md#a929b3b-改选变量与混合出图)、[四步选帧](../06-testing/VALIDATION.md#四步无纵筋验收副本改选工程表)和开发机升级通过。
 
 2026-12-30 [TASK-002 Excel 长表连续翻页](ACTIVE_TASKS/TASK-002-migration.md#excel-长表连续翻页)已在 [9126d8f 开发机候选包](../05-development/RELEASE.md#开发机候选包-9126d8f)完成[原生长表、工程历程、CSV 与 GIF 复验](../06-testing/VALIDATION.md#9126d8f-原生结果浏览)以及[隔离安装、升级和卸载](../05-development/INSTALLATION.md#开发机候选包-9126d8f)。[计时](../06-testing/VALIDATION.md#长-excel-表相邻翻页)覆盖后台连续读取。独立 Windows、跨屏及其余现场条件详见[交付核对](../06-testing/COMPLETION_AUDIT.md#业务验收)。

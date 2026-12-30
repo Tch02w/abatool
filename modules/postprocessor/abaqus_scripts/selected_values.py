@@ -306,8 +306,52 @@ def _frame_progress(steps, names, start, end, log):
     return completed
 
 
-def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None, batch=None):
+def paired_vector(data):
+    """Return the complementary translation vector for a section-table scan."""
+    if not {"AXIAL", "MOMENT", "REBAR"}.intersection(data):
+        return ()
+    fields = {k[:-1] for k in data if k[:-1] in ("U", "RF", "UR", "RM")}
+    if fields == {"U"}:
+        return ("RF1", "RF2", "RF3")
+    if fields == {"RF"}:
+        return ("U1", "U2", "U3")
+    return ()
+
+
+def _start_pair(config, region, pair):
+    if config.get("scan_fields") != []:
+        return
+    keys = paired_vector(config["output_selection"]["data"])
+    if not keys:
+        return
+    try:
+        nodes = region.nodes
+        if len(nodes) == 1 and len(nodes[0]) == 1:
+            pair.update((key, []) for key in keys)
+    except (AttributeError, IndexError, TypeError, RuntimeError):
+        return
+
+
+def _read_pair(sequence, outputs, region, load_set, pair):
+    # Reuse this frame's open field repository, never reopen a frame for a hint.
+    row = {"SequenceIndex": sequence}
+    field = next(iter(pair))[:-1]
+    try:
+        _load_components(row, outputs, {field: tuple(pair)}, region, load_set, {})
+    except (ValueError, IndexError, KeyError, AttributeError, TypeError, ArithmeticError, RuntimeError):
+        # Missing or invalid optional values cannot invalidate requested data.
+        # An empty dictionary also disables this read for all subsequent frames.
+        pair.clear()
+        return
+    for key, column in pair.items():
+        column.append(row["load"][key])
+
+
+def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None,
+             batch=None, pair=None):
     """Pass the live frame and any already needed load repository to the observer."""
+    if pair is not None:
+        pair.clear()
     steps = odb.steps
     names = list(steps.keys())
     for key in ("start_step", "end_step"):
@@ -332,6 +376,8 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
     progress = _frame_progress(steps, names, start, end, log) if log else None
     if vectors:
         region = odb.rootAssembly.nodeSets[config["load_set"]]
+        if pair is not None:
+            _start_pair(config, region, pair)
     elif verified is not None:
         return _verified_timeline(steps, names, start, end, verified, observe, progress)
     catalog = []
@@ -356,6 +402,8 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
             observe(row, frame, outputs)
         if vectors:
             _load_components(row, outputs, vectors, region, config["load_set"], siblings)
+            if pair:
+                _read_pair(row["SequenceIndex"], outputs, region, config["load_set"], pair)
         catalog.append(row)
         if progress:
             progress(row)
@@ -504,11 +552,11 @@ def write_channels(job, reply):
     started = perf_counter()
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
-        siblings = {}
+        siblings, pair = {}, {}
         result = {
             "odb_path": config["odb_path"],
             "frame_catalog": timeline(
-                odb, config, verified=config.get("verified_timeline"), siblings=siblings,
+                odb, config, verified=config.get("verified_timeline"), siblings=siblings, pair=pair,
                 log=lambda message: _report("预扫描 · " + message),
             ),
             "unavailable_fields": {},
@@ -516,6 +564,8 @@ def write_channels(job, reply):
         }
         if siblings:
             result["load_siblings_v1"] = siblings
+        if pair:
+            result["load_pair_v1"] = pair
         add_history(odb, config, result)
     finally:
         odb.close()

@@ -542,9 +542,11 @@ def save_json_cache(
         config_snapshot=config_snapshot,
         source_identity=source_identity,
     )
-    if kind == "prescan" and payload.get("load_siblings_v1"):
+    if kind == "prescan":
         # A lookup hint only. Consumers verify the payload and its columns.
-        metadata["load_siblings_v1"] = sorted(payload["load_siblings_v1"])
+        for name in ("load_siblings_v1", "load_pair_v1"):
+            if payload.get(name):
+                metadata[name] = sorted(payload[name])
     scan_source = source_identity if kind in ("initial", "prescan") else None
     if scan_source is not None:
         current = source_cache_entry(entry, scan_source)

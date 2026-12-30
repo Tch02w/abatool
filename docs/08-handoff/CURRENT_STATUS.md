@@ -1,5 +1,9 @@
 # 当前状态与接续点
 
+## 加载点批读与选帧指引
+
+[双模型交叉对照](../06-testing/VALIDATION.md#单节点加载点批读实测)和[回归](ACTIVE_TASKS/TASK-002-migration.md#批读与原生选帧准确续接点)已完成。待复验原生手动选帧和安装包。
+
 ## 荷载分担与截面合选
 
 [两路大模型交叉实测](../06-testing/VALIDATION.md#大模型荷载分担与截面同组实测)和[开发接续](ACTIVE_TASKS/TASK-002-migration.md#荷载分担与截面合选)已记录。组合回归 1,285 项通过，[9f69641 候选包](../06-testing/VALIDATION.md#9f69641-原生混合工程表与进程采样)及[隔离安装](../05-development/INSTALLATION.md#开发机候选包-9f69641)在开发机通过。

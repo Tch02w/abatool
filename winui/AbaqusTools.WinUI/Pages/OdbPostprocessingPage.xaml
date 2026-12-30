@@ -268,7 +268,8 @@
                                 <Button x:Name="OutputSelectionButton" Click="OnOutputSelectionClicked" Content="选择输出变量…" />
                                 <TextBlock x:Name="OutputSelectionSummary" Grid.Column="1" Text="完整输出" VerticalAlignment="Center" TextWrapping="Wrap" />
                             </Grid>
-                            <CheckBox x:Name="FullTimehistoryCheckBox" Content="全部帧执行 FreeBodyCut（耗时较长）" />
+                            <CheckBox x:Name="FullTimehistoryCheckBox" Content="全部帧模式下逐帧计算截面力"
+                                      ToolTipService.ToolTip="逐帧执行 FreeBodyCut 耗时较长。关键帧和手动模式始终按选定帧计算截面力。" />
                             <Grid x:Name="OutputSettingsGrid" MinWidth="0" ColumnSpacing="10" RowSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>

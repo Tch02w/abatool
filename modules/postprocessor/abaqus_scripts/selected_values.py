@@ -306,7 +306,7 @@ def _frame_progress(steps, names, start, end, log):
     return completed
 
 
-def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None):
+def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None, batch=None):
     """Pass the live frame and any already needed load repository to the observer."""
     steps = odb.steps
     names = list(steps.keys())
@@ -336,6 +336,19 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
         return _verified_timeline(steps, names, start, end, verified, observe, progress)
     catalog = []
     tails = viewport_tails(display, config, steps, names, start)
+    if vectors and batch is not None:
+        frames = iter_timed_frames(steps, names, start, end, tails=tails)
+        collected = batch(region, vectors, names[start : end + 1], frames, progress)
+        if collected is not None:
+            selected = {key for fields in vectors.values() for key in fields}
+            for row in collected:
+                values = row["load"]
+                for key, column in siblings.items():
+                    column.append(values[key])
+                row["load"] = {key: value for key, value in values.items() if key in selected}
+                if observe is not None:
+                    observe(row, None, None)
+            return collected
     for row, frame in iter_timed_frames(steps, names, start, end, tails=tails):
         row["ranges"] = {}
         outputs = frame.fieldOutputs if vectors else None

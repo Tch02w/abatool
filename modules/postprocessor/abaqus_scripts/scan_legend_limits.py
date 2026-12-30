@@ -16,6 +16,7 @@ import time
 import visualization  # noqa: F401 - registers CAE viewport and ODB display services
 import displayGroupOdbToolset as dgo
 
+import cae_load_series
 import damage_blocks
 
 
@@ -278,11 +279,17 @@ def scan_open_odb(odb, config, reader, log):
     verified = config.get("verified_timeline") if use_view else None
     if verified is not None:
         log(f"复用时间轴 · 逐帧核对 {len(verified)} 帧的场输出")
+
+    def batch(region, vectors, steps, frames, progress):
+        return cae_load_series.try_read(session, viewport, odb, region, vectors, steps,
+                                        frames, progress, NODAL, COMPONENT, log)
+
     siblings = {}
+    allow_batch = use_view and str(config["settings"].get("local_abaqus_release")) == "2025"
     catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings,
-                              display=viewport.odbDisplay, log=log)
+                              display=viewport.odbDisplay, log=log, batch=batch if allow_batch else None)
     total = len(catalog)
-    log("帧目录 {} 帧 · {} 个变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
+    log("帧目录 {} 帧 · {} 个云图变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
         total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))
     unavailable = {}
     plan = config.get("static_ranges_v1", {})

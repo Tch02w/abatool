@@ -5,6 +5,7 @@ internal static class ParameterHelpText
 {
     public static string ForTopic(string topic) => topic switch
     {
+        "extraction-frames" => "关键帧包括末帧和可确定的断裂前帧。手动选帧从 0 开始，跳过后续步的重复首帧，连续编号。\n\n选「全部帧」后，还需在输出设置中勾选逐帧计算截面力，才能得到全程截面力。\n\n静图取所选末帧。加载点、荷载分担、历程和 GIF 仍覆盖所选分析步的全程。",
         "gpu-count" => "未勾选指定时沿用 Abaqus 环境配置；勾选后 0 关闭 GPU，正整数指定加速器数量。仅用于支持的 Abaqus/Standard 求解器和硬件。MPI 下为跨主机总数。\n\n此处不会检测兼容性或自动分配独占 GPU；多个作业可能共用设备。",
         "explicit-precision" => "仅控制 Abaqus/Explicit 的计算精度，不改变 Standard 求解精度。默认不覆盖环境配置。分析双精度只影响分析；预处理和分析双精度同时影响两者；仅约束双精度只影响约束相关计算。\n\n双精度可能增加计算时间和内存，不能补救模型或网格误差。",
         "output-precision" => "控制写入 ODB 的场输出精度，和求解计算精度不同。Standard 全精度适用于节点和单元场输出；Explicit 双精度节点输出还需匹配计算精度设置，单元场输出不支持双精度。历史输出仍为单精度。\n\n全精度可能增大 ODB；默认沿用环境配置。",

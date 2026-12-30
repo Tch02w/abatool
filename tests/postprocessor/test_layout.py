@@ -35,6 +35,7 @@ def test_runtime_scripts_are_single_current_entries() -> None:
         "cae_session_worker.py",
         "scan_legend_worker.py",
         "scan_legend_limits.py",
+        "cae_load_series.py",
         "selected_values.py",
         "damage_blocks.py",
         "rebar_fields.py",

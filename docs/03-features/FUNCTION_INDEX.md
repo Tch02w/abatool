@@ -1,5 +1,9 @@
 # 功能定位索引
 
+F017、F020、F022、F030 的[加载点批读与回退](POSTPROCESSING.md#单节点加载点批读)由 `modules/postprocessor/abaqus_scripts/scan_legend_limits.py` 的 `scan_open_odb` 接入，同目录 `selected_values.py` 的 `timeline`、`cae_load_series.py` 的 `try_read`、`_extract`、`_check_anchor` 分别负责时间轴、曲线校验、会话恢复和各步首尾复核。`packaging/build_release.py` 检查随包脚本。测试见 `tests/postprocessor/test_cae_load_series.py`、`tests/postprocessor/test_prescan_sessions.py` 和 `tests/postprocessor/test_layout.py`。
+
+F025、F030 的[选帧说明](../repowiki/postprocessor.md#选择提取帧与加载点批读)在 `winui/AbaqusTools.WinUI/Pages/OdbPostprocessingPage.xaml.cs` 的 `ShowJobConfigurationDialogAsync` 与 `UpdateManualFrames`。同项目 `Controls/ParameterHelpButton.cs` 的 `CreateHeader` 和 `Services/ParameterHelpText.cs` 的 `extraction-frames` 提供说明。对应 `Pages/OdbPostprocessingPage.xaml` 的 `FullTimehistoryCheckBox` 和 `tests/winui/test_shell_contract.py` 的 `test_frame_mode_explains_scope_and_keeps_the_manual_draft`。
+
 F017、F022、F030 [进程采样日志](../repowiki/postprocessor.md#怎样看进程读取量和内存)使用 `modules/postprocessor/parallel_activity.py` 的 `run_timing_lines`、`ParallelActivity._sample` 和 `snapshot`。合计、缺测及单位测试见 `tests/postprocessor/test_parallel_activity.py`。
 
 F017、F020、F022、F030 的[荷载分担与其他工程表合选](POSTPROCESSING.md#荷载分担与历程补读)从 `modules/postprocessor/prescan_reuse.py` 的 `prepare_prescan` 汇集加载点和接触历程。由同目录 `postprocess_execution.py` 的 `_execute_group` 调用 `output_selection.py` 的 `prepare_section_request`、`finalize_engineering_tables` 和 `derive_sharing` 分别计算及合成。见 `tests/postprocessor/test_prescan_reuse.py` 和 `tests/postprocessor/test_engineering_selection.py`。

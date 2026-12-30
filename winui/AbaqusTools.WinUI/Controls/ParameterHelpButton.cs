@@ -199,9 +199,15 @@ public sealed class ParameterHelpButton : Button
         if (_overTrigger && IsLoaded) _showTimer.Start();
     }
 
-    public static void AddToHeader(NumberBox field, string topic)
+    public static void AddToHeader(NumberBox field, string topic) =>
+        field.Header = CreateHeader(field, field.Header, topic);
+
+    public static void AddToHeader(ComboBox field, string topic) =>
+        field.Header = CreateHeader(field, field.Header, topic);
+
+    private static Grid CreateHeader(Control field, object? original, string topic)
     {
-        var title = field.Header as string ?? "参数";
+        var title = original as string ?? "参数";
         var description = ParameterHelpText.ForTopic(topic);
         var header = new Grid { ColumnSpacing = 4 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -215,8 +221,8 @@ public sealed class ParameterHelpButton : Button
         var help = new ParameterHelpButton { Title = title, Description = description };
         Grid.SetColumn(help, 1);
         header.Children.Add(help);
-        field.Header = header;
         AutomationProperties.SetName(field, title);
         AutomationProperties.SetHelpText(field, description);
+        return header;
     }
 }

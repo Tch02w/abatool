@@ -110,6 +110,21 @@ def test_postprocess_legend_errors_keep_the_dialog_and_draft() -> None:
     assert "_legendOverridesByGroup[groupName] = values" in after
 
 
+def test_frame_mode_explains_scope_and_keeps_the_manual_draft() -> None:
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    editor = page.split("private async Task<OdbPostprocessJobDraft?> ShowJobConfigurationDialogAsync", 1)[1]
+    update = editor.split("void UpdateManualFrames()", 1)[1].split("var dialog =", 1)[0]
+    assert 'SelectedText(frameMode) == "手动帧序号"' in update
+    assert "manualFrames.Visibility = manual ? Visibility.Visible : Visibility.Collapsed" in update
+    assert "frameMode.SelectionChanged" in update and "manualFrames.Text =" not in update
+    assert '["手动帧序号"] = manualFrames' in editor
+    assert 'AddToHeader(frameMode, "extraction-frames")' in editor
+    help_text = (WINUI_ROOT / "Services" / "ParameterHelpText.cs").read_text(encoding="utf-8")
+    assert '"extraction-frames"' in help_text and "静图取所选末帧" in help_text
+    layout = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml").read_text(encoding="utf-8")
+    assert 'Content="全部帧模式下逐帧计算截面力"' in layout
+
+
 def test_postprocess_invalid_editor_input_keeps_dialog_open() -> None:
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
     editor = page.split("private async Task<OdbPostprocessJobDraft?> ShowJobConfigurationDialogAsync", 1)[1]

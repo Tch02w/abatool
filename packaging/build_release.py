@@ -76,6 +76,7 @@ def main() -> None:
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/cae_session_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_worker.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_legend_limits.py",
+                "control-plane/_internal/modules/postprocessor/abaqus_scripts/cae_load_series.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/selected_values.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/damage_blocks.py",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/rebar_fields.py",

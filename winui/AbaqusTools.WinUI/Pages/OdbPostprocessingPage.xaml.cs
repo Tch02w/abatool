@@ -4,6 +4,7 @@ using AbaqusTools.WinUI.Explorer;
 using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
@@ -1421,13 +1422,16 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
         var frameMode = Choice(
             ["关键帧（自动）", "全部帧", "手动帧序号"],
             current.FrameMode switch { "all" => "全部帧", "manual" => "手动帧序号", _ => "关键帧（自动）" },
-            "高开销数值提取帧");
+            "提取帧选择");
+        Controls.ParameterHelpButton.AddToHeader(frameMode, "extraction-frames");
+        AutomationProperties.SetAutomationId(frameMode, "ExtractionFrameMode");
         var manualFrames = new TextBox
         {
-            Header = "手动帧序号表达式",
+            Header = "手动帧序号（从 0 开始）",
             PlaceholderText = "例如 0,10,20-25",
             Text = current.ManualSequenceExpression,
         };
+        AutomationProperties.SetAutomationId(manualFrames, "ManualFrameSequence");
         var direction = Choice(["1", "3", "1+3"], current.LoadDirection, "加载方向");
         var loadSet = Choice(scan.AssemblyNodeSets, current.LoadSet, "加载节点集");
         var pileType = Choice(["RC", "CFST"], current.PileType, "桩体类型");
@@ -1491,6 +1495,16 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             Visibility = Visibility.Collapsed,
         };
         fields.Children.Add(validationMessage);
+        const string missingFrames = "手动帧模式必须填写帧序号表达式。";
+        void UpdateManualFrames()
+        {
+            var manual = SelectedText(frameMode) == "手动帧序号";
+            manualFrames.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
+            if (!manual && validationMessage.Text == missingFrames)
+                validationMessage.Visibility = Visibility.Collapsed;
+        }
+        frameMode.SelectionChanged += (_, _) => UpdateManualFrames();
+        UpdateManualFrames();
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -1511,7 +1525,7 @@ public sealed partial class OdbPostprocessingPage : Page, IWorkbenchExplorerPage
             var frameIndex = prefracture.ParseEditingValue(prefracture.EditingText);
             var error = frameMode.SelectedItem?.ToString() == "手动帧序号"
                 && string.IsNullOrWhiteSpace(manualFrames.Text)
-                ? "手动帧模式必须填写帧序号表达式。"
+                ? missingFrames
                 : diameterMm is null
                     ? "请填写 1–100 mm 的纵筋直径。"
                     : frameIndex is null || frameIndex != Math.Truncate(frameIndex.Value)

@@ -25,7 +25,10 @@ from tests.control_plane.test_remote_transfers_api import FakeRemoteManager, _co
 
 
 def test_overview_log_scope_through_native_client(tmp_path, close_client):
-    from modules.control_plane.local_queue_runtime import LocalJobProcessController, _RuntimeRecord
+    from modules.control_plane.local_queue_runtime import (
+        LocalJobProcessController,
+        _RuntimeRecord,
+    )
     from modules.control_plane.remote_jobs import RemoteJobOperation, RemoteJobRequest
     from modules.submitter.queue_store import save_joblist_state
     from tests.control_plane.test_restart_dependency_edits import job
@@ -75,6 +78,15 @@ def test_native_client_downloads_history_output_from_its_own_server(tmp_path, cl
         exercise("original")
         assert remote.reads[1:] == [("list", original_host), ("list", original_host), ("download", original_host)]
         assert destination.read_text("ascii") == original_host
+
+
+def test_native_health_validation_and_recovery(tmp_path, close_client):
+    result = subprocess.run(
+        ["dotnet", str(close_client), "--readiness-checks", str(tmp_path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Readiness validation and descriptor recovery passed." in result.stdout
 
 
 def test_remote_observation_separates_readiness_timeout_and_cancellation(close_client):

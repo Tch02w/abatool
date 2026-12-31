@@ -33,6 +33,7 @@ abaqus-tools-control = "modules.control_plane.__main__:main"
 
 [project.optional-dependencies]
 dev = [
+    "mistune>=3.1.3,<4",
     "pyinstaller>=6.0",
     "pytest>=8.0",
     "ruff>=0.11",
@@ -40,6 +41,7 @@ dev = [
 
 [dependency-groups]
 dev = [
+    "mistune>=3.1.3,<4",
     "pyinstaller>=6.0",
     "pytest>=8.0",
     "ruff>=0.11",

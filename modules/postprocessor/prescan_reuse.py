@@ -6,7 +6,13 @@ import json
 import math
 from pathlib import Path
 
-from .abaqus_scripts.selected_values import paired_vector, static_sequences
+from modules.common.io_timing import io_span
+
+from .abaqus_scripts.selected_values import (
+    contact_from_raw,
+    paired_vector,
+    static_sequences,
+)
 from .cache import (
     cache_entry_dir,
     load_json_cache,
@@ -23,6 +29,7 @@ from .output_selection import (
     SHARING_COMPONENTS,
     TIME,
 )
+from .render_integrity import UNCUT_PILE_FIELDS, pile_comparison
 from .source_identity import OdbSourceIdentity, require_odb_identity, source_matches
 
 _DAMAGE = "PILE_CON_DAMAGET"
@@ -94,6 +101,18 @@ def _restore_pair(scan, vector, requested, loads):
     return requested
 
 
+def _restore_contact(scan, raw_keys, check_cancelled):
+    """A stale inventory must not hide otherwise useful observations."""
+    try:
+        contact = contact_from_raw(scan, raw_keys, check_cancelled)
+        if contact and _valid({**scan, "contact_history_v1": contact}, _SHARING):
+            scan["contact_history_v1"] = contact
+            return True
+    except _INVALID_CACHE:
+        pass
+    return False
+
+
 def _candidates(root, source, version, target, exact_key, wanted, check_cancelled):
     """Look at small metadata files first. Read payloads only for useful matches."""
     directory = cache_entry_dir(root, "prescan", source.fingerprint)
@@ -123,7 +142,10 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             snapshot = meta["config_snapshot"]
             if stable_config_hash(snapshot) != entry.name:
                 continue
-            if {k: v for k, v in snapshot.items() if k not in _SELECTION} != common:
+            previous = {k: v for k, v in snapshot.items() if k not in _SELECTION}
+            same_path = meta["odb_path"] == str(source.path)
+            changed_cut = previous != common
+            if changed_cut and (not same_path or pile_comparison(previous, common) != common):
                 continue
             # Original complete scans did not include the longitudinal label map.
             fields = snapshot.get("scan_fields_v1")
@@ -146,7 +168,15 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                     continue  # Fracture diagnostics can never be sparse.
             values = set(snapshot.get("read_values", []))
             available.update(values & HISTORIES)
-            same_path = meta["odb_path"] == str(source.path)
+            raw_keys = set()
+            if (
+                same_path and not changed_cut and _SHARING in wanted
+                and _SHARING not in values and not snapshot.get("collect_contact_v1")
+                and meta.get("raw_contact_sources_v1") is True
+            ):
+                raw_keys = {name[2:] for name in values & HISTORIES}
+                if raw_keys:
+                    available.add(_SHARING)
             if (
                 same_path
                 and snapshot.get("collect_contact_v1") is True
@@ -171,6 +201,12 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                     if keys and meta.get("load_pair_v1") == list(keys):
                         pair = keys
             useful = (available & wanted) | siblings | wanted.intersection(pair)
+            if changed_cut:
+                # The worker samples loads directly and clears the cut before
+                # each pile range. Never merge soil bounds from a different cut.
+                useful.intersection_update(UNCUT_PILE_FIELDS | COMPONENTS.keys())
+                if not useful:
+                    continue
             # Even a different output selection can provide a time axis,
             # but never take that shortcut across renamed or copied files.
             if useful or (same_path and wanted <= _TIMELINE_ONLY):
@@ -178,6 +214,7 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                     (
                         _DAMAGE in useful,
                         len(useful),
+                        _SHARING in useful and not raw_keys,
                         meta_file.stat().st_mtime_ns,
                         entry.name,
                         useful,
@@ -186,13 +223,15 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
                         siblings,
                         pair,
                         values & COMPONENTS.keys(),
+                        changed_cut,
+                        raw_keys,
                     )
                 )
         except (OSError, *_INVALID_CACHE):
             continue
-    for _, _, _, key, useful, partial, same_path, siblings, pair, loads in sorted(
-        candidates, reverse=True
-    ):
+    for candidate in sorted(candidates, reverse=True):
+        (_, _, _, _, key, useful, partial, same_path, siblings, pair,
+         loads, changed_cut, raw_keys) = candidate
         check_cancelled()
         if not useful or useful & wanted:
             scan = load_json_cache(
@@ -207,7 +246,12 @@ def _candidates(root, source, version, target, exact_key, wanted, check_cancelle
             )
             if scan is not None:
                 same_file = same_path and scan.get("odb_path") == str(source.path)
-                if not same_file:
+                if changed_cut and not same_file:
+                    continue
+                if not same_file or (
+                    raw_keys and _SHARING in wanted
+                    and not _restore_contact(scan, raw_keys, check_cancelled)
+                ):
                     useful.discard(_SHARING)
                 if partial and not same_file:
                     # Preserve historical still-to-still reuse across renames.
@@ -402,6 +446,7 @@ def _merge(result, scan, names, *, portions=None, continuing=()):
 
 
 def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
+    """Return the scan, whether no worker ran, and whether a contact table was built."""
     plan = snapshot.get("static_ranges_v1")
     wanted = set(snapshot["scan_fields_v1"])
     wanted.update(set(snapshot["read_values"]) & (COMPONENTS.keys() | HISTORIES))
@@ -410,71 +455,76 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
     missing = wanted.copy()
     gaps = {}
     result = timeline = verified = None
+    replayed = False
     if not wanted:
-        return None, False
-    for cached, names, original, same_file in _candidates(
-        root, source, version, snapshot, key, missing, check_cancelled
-    ):
-        # Timeline-only candidates come last. Stop after the first valid one.
-        timeline_only = not names
-        if timeline_only and result is not None:
-            break
-        try:
-            times = _timeline(cached)
-            if result is not None and times != timeline:
-                continue
-            if not _valid_columns(cached, names, original):
-                continue
-            detection = (cached if _DAMAGE in names else result or {}).get(
-                "auto_detection", {}
-            )
-            portions = _still_portions(cached, names, original, plan, detection)
-            for name, indices in portions.items():
-                if not indices or (
-                    name in gaps and not gaps[name].intersection(indices)
-                ):
-                    names.discard(name)
-            if not names and not timeline_only:
-                continue
-        except _INVALID_CACHE:
-            continue
-        if result is None:
-            timeline = times
-            result = {
-                "odb_path": str(source.path),
-                "unavailable_fields": {},
-                "auto_detection": {},
-                "frame_catalog": [
-                    dict(zip(TIME, t, strict=True), ranges={}) for t in timeline
-                ],
-            }
-        if same_file:
-            verified = times
-        if timeline_only:
-            break
-        _merge(result, cached, names, portions=portions, continuing=gaps)
-        missing.difference_update(names)
-        for name in names:
-            if name in portions:
-                if name not in gaps:
-                    gaps[name] = (
-                        static_sequences(result, plan)
-                        if plan and name in plan["fields"]
-                        else set(range(len(timeline)))
-                    )
-                gaps[name].difference_update(portions[name])
-                if gaps[name]:
-                    missing.add(name)
+        return None, False, False
+    with io_span("prescanLookup"):
+        for cached, names, original, same_file in _candidates(
+            root, source, version, snapshot, key, missing, check_cancelled
+        ):
+            # Timeline-only candidates come last. Stop after the first valid one.
+            timeline_only = not names
+            if timeline_only and result is not None:
+                break
+            try:
+                times = _timeline(cached)
+                if result is not None and times != timeline:
                     continue
-            gaps.pop(name, None)
-        if not missing:
-            break
+                if not _valid_columns(cached, names, original):
+                    continue
+                detection = (cached if _DAMAGE in names else result or {}).get(
+                    "auto_detection", {}
+                )
+                portions = _still_portions(cached, names, original, plan, detection)
+                for name, indices in portions.items():
+                    if not indices or (
+                        name in gaps and not gaps[name].intersection(indices)
+                    ):
+                        names.discard(name)
+                if not names and not timeline_only:
+                    continue
+            except _INVALID_CACHE:
+                continue
+            if result is None:
+                timeline = times
+                result = {
+                    "odb_path": str(source.path),
+                    "unavailable_fields": {},
+                    "auto_detection": {},
+                    "frame_catalog": [
+                        dict(zip(TIME, t, strict=True), ranges={}) for t in timeline
+                    ],
+                }
+            if same_file:
+                verified = times
+            if timeline_only:
+                break
+            if _SHARING in names and cached.get("raw_contact_sources_v1"):
+                replayed = True
+                log("复用完整原始历程 · 按场帧时间计算荷载分担输入")
+            _merge(result, cached, names, portions=portions, continuing=gaps)
+            missing.difference_update(names)
+            for name in names:
+                if name in portions:
+                    if name not in gaps:
+                        gaps[name] = (
+                            static_sequences(result, plan)
+                            if plan and name in plan["fields"]
+                            else set(range(len(timeline)))
+                        )
+                    gaps[name].difference_update(portions[name])
+                    if gaps[name]:
+                        missing.add(name)
+                        continue
+                gaps.pop(name, None)
+            if not missing:
+                break
     if result is None:
-        return None, False
+        return None, False, False
     reused = "、".join(sorted(wanted - missing))
     if not missing:
         log(f"命中预扫描缓存，按变量复用 {reused}")
-        return result, True
+        return result, True, replayed
 
     if gaps:
         details = "、".join(f"{k} {len(gaps[k])} 帧" for k in sorted(gaps))
@@ -498,7 +548,7 @@ def _reuse(root, source, version, snapshot, key, run, log, check_cancelled):
         }
         if siblings:
             result["load_siblings_v1"] = siblings
-    return result, False
+    return result, False, replayed
 
 
 def prepare_prescan(
@@ -583,39 +633,41 @@ def prepare_prescan(
             )
         )
 
-    scan, hit = None, False
+    scan, hit, replayed = None, False, False
     if not force:
-        scan = load_json_cache(
-            root,
-            "prescan",
-            source.fingerprint,
-            version,
-            key,
-            source_identity=source,
-            verify_snapshot="scan_fields" in payload,
-            check_wait=check_cancelled,
-        )
-        if scan is not None and (snapshot.get("scan_fields_v1") or sharing):
-            try:
-                _timeline(scan)
-                if (
-                    not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan)
-                    or sharing
-                    and (
-                        scan.get("odb_path") != str(source.path)
-                        or not _valid_columns(scan, required_data, None)
-                    )
-                ):
+        with io_span("prescanLookup"):
+            scan = load_json_cache(
+                root,
+                "prescan",
+                source.fingerprint,
+                version,
+                key,
+                source_identity=source,
+                verify_snapshot="scan_fields" in payload,
+                check_wait=check_cancelled,
+            )
+            if scan is not None and (snapshot.get("scan_fields_v1") or sharing):
+                try:
+                    _timeline(scan)
+                    if (
+                        not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan)
+                        or sharing
+                        and (
+                            scan.get("odb_path") != str(source.path)
+                            or not _valid_columns(scan, required_data, None)
+                        )
+                    ):
+                        scan = None
+                except _INVALID_CACHE:
                     scan = None
-            except _INVALID_CACHE:
-                scan = None
         if scan is not None:
             log(f"命中预扫描缓存：{source.fingerprint[:12]}/{key[:12]}")
             scan.pop("load_siblings_v1", None)
             scan.pop("load_pair_v1", None)
+            scan.pop("raw_contact_sources_v1", None)
             return scan, True
         if "scan_fields" in payload:
-            scan, hit = _reuse(
+            scan, hit, replayed = _reuse(
                 root, source, version, snapshot, key, run, log, check_cancelled
             )
     if scan is None:
@@ -629,23 +681,27 @@ def prepare_prescan(
         _timeline(scan)
         if not _valid_columns(scan, set(snapshot["scan_fields_v1"]), plan):
             raise ValueError("预扫描所选帧的范围不完整，请检查变量或强制重扫")
-    if hit:
+    # Changing direction only affects the derived force table. Keep the
+    # verified contact matrix so the next direction needs no interpolation.
+    if hit and not replayed:
         return scan, True
-    save_json_cache(
-        root,
-        "prescan",
-        source.path,
-        source.fingerprint,
-        version,
-        scan,
-        config_hash=key,
-        config_snapshot=snapshot,
-        source_identity=source,
-        check_wait=check_cancelled,
-    )
+    with io_span("prescanStore"):
+        save_json_cache(
+            root,
+            "prescan",
+            source.path,
+            source.fingerprint,
+            version,
+            scan,
+            config_hash=key,
+            config_snapshot=snapshot,
+            source_identity=source,
+            check_wait=check_cancelled,
+        )
     scan.pop("load_siblings_v1", None)
+    scan.pop("raw_contact_sources_v1", None)
     pair = scan.pop("load_pair_v1", None)
     if pair and tuple(sorted(pair)) == paired_vector(snapshot.get("read_values", [])):
         label = "位移 U" if "U1" in pair else "反力 RF"
         log(f"已同时缓存加载点{label} 的三个分量，结果只导出勾选项")
-    return scan, False
+    return scan, hit

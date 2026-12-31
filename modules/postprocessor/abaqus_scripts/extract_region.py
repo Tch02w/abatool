@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -15,6 +16,24 @@ if not script_file:
         script_file = script_file.split("=", 1)[1]
 sys.path.insert(0, os.path.dirname(os.path.abspath(script_file)))
 from region_extract_core import extract_rows, source_identity, require_source_identity
+
+
+class CsvSink:
+    """Hash the exact UTF-8 bytes emitted by csv, including the BOM and CRLF."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.sha = hashlib.sha256()
+        self.size = 0
+        self.write("\ufeff")
+
+    def write(self, text):
+        block = text.encode("utf-8")
+        if self.stream.write(block) != len(block):
+            raise OSError("Incomplete region CSV write")
+        self.sha.update(block)
+        self.size += len(block)
+        return len(text)
 
 
 def main():
@@ -48,8 +67,9 @@ def main():
         else:
             odb = openOdb(source, readOnly=True)
             rows = extract_rows(odb, request)
-        with open(pending, "w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=[
+        with open(pending, "xb") as stream:
+            sink = CsvSink(stream)
+            writer = csv.DictWriter(sink, fieldnames=[
                 "step", "frame", "frame_value", "instance", "element", "position",
                 "integration_point", "section_point", "method", "component", "value",
                 "area", "area_source", "convention", "cut_index", "plane_x", "plane_y", "plane_z",
@@ -71,6 +91,7 @@ def main():
         report = {"schemaVersion": 1, "status": "succeeded", "source": source, "request": request,
                   "rows": count, "csv": destination, "units": "model_defined",
                   "sourceIdentity": initial_identity,
+                  "csvBytes": sink.size, "csvSha256": sink.sha.hexdigest(),
                   "aggregation": ("section_stress_integration" if request.get("method") == "solid_section"
                                   else "none_per_element_per_output_location")}
         with open(os.path.join(output, "manifest.json"), "x", encoding="utf-8") as stream:

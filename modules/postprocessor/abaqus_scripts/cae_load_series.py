@@ -1,4 +1,4 @@
-"""Verified CAE nodal XY reads for single assembly loading points.
+"""Verified CAE XY reads for loading points and concrete field availability.
 
 Only the requested vectors are batched. The optional static-step index also
 serves plots without loading points. A rejected batch contributes no rows.
@@ -127,7 +127,7 @@ def indexed_step(odb, display, index, name, first, log):
     return result
 
 
-def _extract(session, viewport, odb, data, active, variables, node, nodal):
+def _extract(session, viewport, odb, data, active, variables, position, **labels):
     """This worker owns a private CAE session. Restore it even on VisError."""
     current = session.currentViewportName
     previous = data.activeFrames
@@ -136,26 +136,122 @@ def _extract(session, viewport, odb, data, active, variables, node, nodal):
         data.setValues(activeFrames=active)
         curves = session.xyDataListFromField(
             odb=odb,
-            outputPosition=nodal,
+            outputPosition=position,
             variable=variables,
-            nodeLabels=(("ASSEMBLY", (str(node),)),),
+            **labels,
         )
         return [(curve.name, tuple(curve.data)) for curve in curves]
     finally:
         # The caller refuses to run with any pre-existing XY objects.
         # A failed restore must abort the scan, never contaminate the next one.
         try:
-            for key in list(session.xyDataObjects.keys()):
-                del session.xyDataObjects[key]
-            data.setValues(activeFrames=previous)
-            if current != session.currentViewportName:
-                session.viewports[current].makeCurrent()
+            try:
+                for key in list(session.xyDataObjects.keys()):
+                    del session.xyDataObjects[key]
+                data.setValues(activeFrames=previous)
+            finally:
+                if current != session.currentViewportName:
+                    session.viewports[current].makeCurrent()
         except Exception as error:
-            raise _RestoreError("无法恢复加载点批读前的 CAE 状态") from error
+            raise _RestoreError("无法恢复 XY 批读前的 CAE 状态") from error
 
 
 class _RestoreError(RuntimeError):
     pass
+
+
+def _check_damage_step(session, viewport, odb, region, name, indexed, fields, ip):
+    """Prove a concrete IP exists at every retained time, never infer a peak."""
+    if len(session.xyDataObjects) or len(region.instanceNames) != len(region.elements):
+        return False
+    owner, element = next(
+        (owner, group[0])
+        for owner, group in zip(region.instanceNames, region.elements)
+        if len(group)
+    )
+    # This check uses exactly one unambiguous scalar integration point.
+    if not owner or element.type != "C3D8R":
+        return False
+    label = element.label
+    first, last = min(indexed), max(indexed)
+    data = session.odbData[odb.name]
+    curves = _extract(
+        session,
+        viewport,
+        odb,
+        data,
+        ((name, (f"{first}:-1",)),),
+        tuple((field, ip) for field in sorted(fields)),
+        ip,
+        elementLabels=((owner, (str(label),)),),
+    )
+    expected = {f"{f} PI: {owner} E: {label} IP: 1": f for f in fields}
+    base = float(odb.steps[name].totalTime)
+    for key, points in curves:
+        if key not in expected or len(points) != len(indexed):
+            return False
+        field = expected.pop(key)
+        previous = -math.inf
+        for i, (x, y) in enumerate(points, first):
+            step_time, _, frame = indexed[i]
+            stamp = struct.unpack("f", struct.pack("f", base + step_time))[0]
+            if (
+                x != stamp
+                or not math.isfinite(x)
+                or x <= previous
+                or not math.isfinite(y)
+            ):
+                return False
+            previous = x
+            raw = data.steps[name].frames[f"Frame: {i}"].rawFieldVariables
+            if tuple(raw[field].components):
+                return False
+            if i in (first, last):
+                subset = frame.fieldOutputs[field].getSubset(
+                    region=element, position=ip, readOnly=True
+                )
+                if len(subset.values) != 1:
+                    return False
+                value = subset.values[0]
+                if (
+                    value.instance.name != owner
+                    or value.elementLabel != label
+                    or value.position != ip
+                    or value.integrationPoint != 1
+                    or value.sectionPoint is not None
+                    or str(value.precision) != "SINGLE_PRECISION"
+                    or float(value.data) != y
+                ):
+                    return False
+    return not expected
+
+
+def damage_step(session, viewport, odb, region, name, indexed, fields, ip, log):
+    """Only called with a validated static-step index and live endpoint frames."""
+    try:
+        if _check_damage_step(
+            session, viewport, odb, region, name, indexed, fields, ip
+        ):
+            return True
+    except (_RestoreError, MemoryError):
+        raise
+    except Exception as error:
+        if not isinstance(
+            error,
+            (
+                AttributeError,
+                LookupError,
+                OverflowError,
+                RuntimeError,
+                StopIteration,
+                TypeError,
+                ValueError,
+                struct.error,
+            ),
+        ) and type(error).__name__ not in {"VisError", "OdbError", "AbaqusException"}:
+            raise
+    log(f"混凝土损伤场批读未通过核对 · {name} · 改用逐帧读取")
+    return False
 
 
 def _curves(
@@ -169,7 +265,14 @@ def _curves(
         for _, name in components:
             expected[f"{field}:{name} PI: ASSEMBLY N: {node}"] = name
     curves = _extract(
-        session, viewport, odb, data, active, tuple(variables), node, nodal
+        session,
+        viewport,
+        odb,
+        data,
+        active,
+        tuple(variables),
+        nodal,
+        nodeLabels=(("ASSEMBLY", (str(node),)),),
     )
     series = {}
     for label, points in curves:

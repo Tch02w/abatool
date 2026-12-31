@@ -2,20 +2,19 @@
 
 ## 环境与启动
 
-当前工作区 `G:\PythonProject\abaqusTool`；独立 Python 3.14 `.venv`；WinUI 项目 .NET 10。版本约束见 `pyproject.toml`、`.python-version` 和 `winui/AbaqusTools.WinUI/AbaqusTools.WinUI.csproj`。
+在项目根目录使用独立的 Python 3.14 虚拟环境和 .NET 10 SDK。依赖版本见项目配置及锁文件。
 
 ```powershell
-cd G:\PythonProject\abaqusTool
 .\.venv\Scripts\python.exe --version
 dotnet build .\winui\AbaqusTools.WinUI\AbaqusTools.WinUI.csproj -c Debug -p:Platform=x64
 Start-Process .\winui\AbaqusTools.WinUI\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\AbaqusTools.WinUI.exe
 ```
 
-最后一行是用户主动启动可见应用的命令。开发验证不要自动关闭已有窗口来替换文件。实际 Abaqus 验收当前使用 `D:\SIMULIA\Commands\abaqus.bat`，需在新机器核实安装和许可，不假定该路径通用。
+最后一行用于手动打开工作台。开发验证时请保留已有窗口，另行核实本机 Abaqus 命令路径与授权。
 
 ## 原生验收使用独立配置
 
-用户已于 2026-11-18 明确允许恢复桌面验收。每次启动前检查已有测试进程和后台，不能因窗口暂未出现再次启动长任务。独立配置用于原生验收，默认运行方式和日常配置保持不变，约定见 [ADR0022](../submitter/adr/0022-isolated-workbench-profiles.md)。
+每次启动前检查已有测试进程和后台，不能因窗口暂未出现再次启动长任务。独立配置用于原生验收，默认运行方式和日常配置保持不变，约定见 [ADR0022](../submitter/adr/0022-isolated-workbench-profiles.md)。
 
 从项目根目录运行，使用新的 G: 验收目录；替换 `$nativeCandidate` 为本轮已构建并核对的程序路径：
 
@@ -88,6 +87,23 @@ dotnet run --project tests/winui_results/ResultBrowser.Tests.csproj --artifacts-
 ```
 
 该脚本支持 `--cases solid_local_set solid_assembly solid_reverse solid_x solid_inclined solid_centroid`，本轮这六组实体校核已通过。未指定 cases 时还包含通用梁读取样例；不能把人工梁测试作为用户工程验收。样例生成必须有 `.created.json` 成功回执及匹配 SHA256，不能只看 Abaqus 的退出码。
+
+验收前核对输出父目录在项目 G 盘 `GPTWork` 下。验收程序解析路径并拒绝 C 盘，子进程的 TEMP、TMP、TMPDIR、ABQ_TMPDIR 都指向新建的验收目录。每份 CSV 核对字节数、SHA-256 和解析行数。
+
+### 用单位应力核对截面力和力矩
+
+用于排查「提取所选对象」的截面符号。只对有完整回执和原始报告的批次使用，要求装配单元集、未旋转的实数 C3D8R 积分点应力、全局 +Z 水平面和指定力矩参考点。切面避开网格节点。仅在开发机显式运行，不接入正式提取。
+
+1. 从已核验的测试副本及其成功批次取路径。`$source` 为 ODB 文件，`$result` 为包含 `manifest.json`、`region_values.csv`、`raw_sections` 的成员目录。用项目 Python 在仓库根执行下列命令，其中 `--cut` 对应从 0 开始的 cut_index。
+2. 在控制台打印的 `GPTWork/section-response-*` 中检查 `prepare.log`、`measure.log` 和 `comparison.json`。若失败，先查进程和日志。Abaqus 返回码为 0 仍可能缺少回执。
+3. 逐帧检查 `reported`、`recovered`、`delta` 和 `signDifferences`。分量次序为 Fx、Fy、Fz、Mx、My、Mz。差值为重构值减报告值。工具不设通用工程误差门槛。即使符号一致，也应核对每个分量的实际差值和单位。
+4. 再看同帧的 `replay.full`。它用原有六个应力分量重新生成邻域并回放。对照 `replayDelta` 和 `replaySignDifferences` 检查与原报告的偏差。若重构误差大，查看分别只保留 S13、S23、S33 的 `replay.traction` 和只保留 S11、S22、S12 的 `replay.inPlane`。两个拆分试验各自调用 CAE，不假设它们相加必然等于完整回放。
+
+```powershell
+.\.venv\Scripts\python.exe -m tests.abaqus.verify_section_response --abaqus D:/SIMULIA/Commands/abaqus.bat --source $source --result $result --cut 2
+```
+
+该工具只读源 ODB，并在开始与结束时核对完整 SHA-256。只提取穿过切面的单元和与其共节点的同集单元。新建测试 ODB，Unit 步每帧只在一个单元设置 S33 = 1，Replay 步逐帧回放完整应力和两组拆分应力。样本大小随邻域单元数的平方增长，`--max-elements` 默认限制为 1500 个，超过时在生成前停止。缺失应力、局部坐标、异常载荷回执、源文件变化或中途退出均不能作为有效复核。详细方法与局限见[验证方法](../06-testing/VALIDATION.md)。
 
 已有 WinUI 窗口占用默认 Debug 输出时，不关闭用户窗口来替换文件。构建到 GPTWork 候选目录时必须同时指定 `OutputPath` 和 `OutDir`；只指定 OutDir，WinUI XAML 编译器仍会尝试覆盖默认目录的 XBF，导致 MSB3027/MSB3021 文件占用失败。
 

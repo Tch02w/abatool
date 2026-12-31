@@ -147,7 +147,12 @@ def test_remote_options_survive_recovery_and_different_options_conflict(tmp_path
 @pytest.mark.parametrize("gpu,precision,output", [(0, "off", "single"), (2, "both", "full")])
 def test_actual_local_and_remote_launch_receive_identical_options(tmp_path, gpu, precision, output):
     fixture = tmp_path / "fixture command.cmd"
-    fixture.write_text('@echo off\necho %*>received.txt\nexit /b 0\n', encoding="ascii")
+    # The remote launcher returns before cmd finishes. Publish only after the
+    # redirection has closed, so the reader cannot see an empty argument file.
+    fixture.write_text(
+        "@echo off\necho %*>received.part\nrename received.part received.txt || exit /b 1\nexit /b 0\n",
+        encoding="ascii",
+    )
     inp = tmp_path / "case.inp"
     inp.write_text("*Heading\n", encoding="ascii")
     item = QueueItem(inp_path=str(inp), job_name="case", cores=1, abaqus_command=str(fixture), gpu_count=gpu,
@@ -173,10 +178,13 @@ def test_actual_local_and_remote_launch_receive_identical_options(tmp_path, gpu,
     deadline = time.monotonic() + 5
     while not (tmp_path / "received.txt").exists() and time.monotonic() < deadline:
         time.sleep(.05)
+    assert (tmp_path / "received.txt").is_file(), "Remote fixture did not publish its arguments"
     remote_args = (tmp_path / "received.txt").read_text().split()
-    expected = {f"gpus={gpu}", f"double={precision}", f"output_precision={output}"}
-    assert expected <= set(local_args) and expected <= set(remote_args)
     try:
         psutil.Process(receipt["process_id"]).wait(timeout=5)
     except psutil.NoSuchProcess:
         pass
+    expected = sorted([f"gpus={gpu}", f"double={precision}", f"output_precision={output}"])
+    for source, args in (("local", local_args), ("remote", remote_args)):
+        options = [arg for arg in args if arg.startswith(("gpus=", "double=", "output_precision="))]
+        assert sorted(options) == expected, (source, args)

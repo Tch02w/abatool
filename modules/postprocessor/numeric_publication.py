@@ -83,6 +83,9 @@ def full_numeric_source(source, result_root, abaqus_version, snapshot, required,
     """Find an immutable, current full edition with exactly the same physics and frames."""
     full = dict(snapshot)
     del full["selected_data_v1"]
+    # Only the engineering tables come from this edition. Selected soil
+    # extrema are always written from the current cut's pre-scan.
+    full.pop("selected_soil_section_coordinate", None)
     full["load_sharing_version"] = SHARING_VERSION
     config_hash = stable_config_hash(full)
     base = numeric_asset_dir(result_root, source.path, source.fingerprint, config_hash, abaqus_version)

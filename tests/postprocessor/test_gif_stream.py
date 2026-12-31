@@ -343,6 +343,186 @@ def test_first_field_verified_while_waiting_for_next_field(tmp_path, checked_fie
     assert not list(tmp_path.glob(".gif-work-*"))
 
 
+def _keyed_frames(root, *, white=True, transparent=False):
+    config = full_inputs(root)
+    config["settings"].update(
+        export_white_background_png=white, export_transparent_background_png=transparent
+    )
+    for folder in (FIELD, SECOND):
+        for i, p in enumerate(sorted((root / "frames" / folder).glob("*.png"))):
+            if folder == SECOND:
+                with Image.new("RGB", (20, 10), (13, 27 + i, 54)) as image:
+                    image.putpixel((0, 0), (254, 254, 254))
+                    image.save(p, transparency=(254, 254, 254))
+                continue
+            with Image.new("P", (20, 10), 1) as image:
+                image.putpalette([254, 254, 254, 19, 27 + i, 54, 254, 254, 254])
+                image.paste(0, (2, 1, 6, 4))
+                image.putpixel((0, 0), 2)
+                image.save(p, transparency=0)
+    return config
+
+
+@pytest.mark.parametrize("mode", ["white", "both", "transparent", "selected", "limit", "disk"])
+def test_prepared_white_matches_normal_publication(tmp_path, monkeypatch, checked_field, mode):
+    from modules.postprocessor import image_preparation
+
+    actual, ref = tmp_path / "actual", tmp_path / "ref"
+    options = {"white": mode != "transparent", "transparent": mode in ("transparent", "both")}
+    cfg = _keyed_frames(actual, **options)
+    baseline = _keyed_frames(ref, **options)
+    if mode == "selected":
+        for request in (cfg, baseline):
+            request["output_selection"] = {
+                "staticFields": [FIELD, SECOND], "animationFields": [FIELD, SECOND], "data": [],
+            }
+    args = {k: v for k, v in cfg["settings"].items() if k.startswith("export_")}
+    expected = finalize_render_output(ref, 25, render_config=baseline, **args)
+    if mode == "limit":
+        monkeypatch.setattr(image_preparation, "_WHITE_STAGE_LIMIT", 1)
+    if mode == "disk":
+        def unreadable(*_):
+            raise OSError("no disk information")
+        monkeypatch.setattr(image_preparation.shutil, "disk_usage", unreadable)
+    before = {p: p.read_bytes() for p in (actual / "frames").rglob("*.png")}
+    with begin(cfg) as stream:
+        send(stream)
+        assert checked_field.wait(8)
+        assert all(path.read_bytes() == data for path, data in before.items())
+        send(stream, field=SECOND)
+        prepared = stream.finish()
+        count = len(prepared.preparation.white_frames)
+        if mode in ("white", "both"):
+            assert 1 <= count <= 6
+        else:
+            assert not count
+        result = finalize_render_output(actual, 25, render_config=cfg, prepared=prepared, **args)
+    costs = result.pop("processing_ms")
+    assert costs.get("whiteAhead", 0) == count
+    assert costs["whiteFinalize"] >= 0
+    expected.pop("processing_ms")
+    assert result == expected
+    verify_render_manifest(actual, selection=cfg.get("output_selection"))
+    assert not list(actual.glob(".gif-work-*"))
+
+
+def test_preparing_white_does_not_mask_invalid_gif(tmp_path):
+    cfg = _keyed_frames(tmp_path)
+    # A partial alpha cannot be represented by a single GIF transparent index.
+    frame = tmp_path / "frames" / FIELD / "0002_B_F0001.png"
+    with Image.new("RGBA", (20, 10), (255, 0, 0, 128)) as image:
+        image.save(frame)
+    original = frame.read_bytes()
+    with begin(cfg) as stream:
+        send(stream)
+        send(stream, field=SECOND)
+        with pytest.raises(ValueError, match="GIF 第 2 帧"):
+            finalize_render_output(tmp_path, 25, render_config=cfg, prepared=stream.finish(),
+                                   export_transparent_background_png=False)
+    assert frame.read_bytes() == original
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+    assert not list(tmp_path.glob(".gif-work-*"))
+
+
+@pytest.mark.parametrize("fault", ["copy", "source", "cancel", "missing"])
+def test_invalid_prepared_white_cannot_publish(tmp_path, monkeypatch, checked_field, fault):
+    from modules.postprocessor import postprocess_core
+
+    cfg = _keyed_frames(tmp_path)
+    with begin(cfg) as stream:
+        send(stream)
+        assert checked_field.wait(8)
+        send(stream, field=SECOND)
+        prepared = stream.finish()
+        name = next(iter(prepared.preparation.white_frames))
+        staged = prepared.preparation.stage / name
+        original = tmp_path / name
+        before = original.read_bytes()
+        assert staged.read_bytes() != before
+        expected = ValueError
+        if fault == "copy":
+            staged.write_bytes(before)
+        elif fault == "missing":
+            staged.unlink()
+            expected = FileNotFoundError
+        else:
+            finish = postprocess_core.finish_white_pngs
+
+            def interrupt(root, manifest, check, **kwargs):
+                if fault == "source":
+                    original.write_bytes(staged.read_bytes())
+                else:
+                    def check():
+                        raise ProcessCancelled("cancelled")
+                return finish(root, manifest, check, **kwargs)
+
+            monkeypatch.setattr(postprocess_core, "finish_white_pngs", interrupt)
+            if fault == "cancel":
+                expected = ProcessCancelled
+        with pytest.raises(expected):
+            finalize_render_output(tmp_path, 25, render_config=cfg, prepared=prepared,
+                                   export_transparent_background_png=False)
+        if fault != "source":
+            assert original.read_bytes() == before
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+    assert not list(tmp_path.glob(".gif-work-*"))
+
+
+@pytest.mark.parametrize("case", ["move", "existing", "busy", "missing", "extra", "folder", "link", "cancel"])
+def test_install_only_inventoried_transparent_frames(tmp_path, checked_field, case, monkeypatch):
+    from pathlib import Path
+
+    cfg = full_inputs(tmp_path)
+    moved = []
+    target = tmp_path / "frames_transparent"
+    with begin(cfg) as stream:
+        send(stream)
+        assert checked_field.wait(8)
+        send(stream, field=SECOND)
+        pending = stream.finish()
+        folder = pending.preparation.stage / target.name
+        frame = next((folder / FIELD).glob("*.png"))
+        rename = Path.rename
+
+        def intercept(path, destination):
+            if path == folder:
+                if case == "busy":
+                    raise PermissionError("in use")
+                moved.append(destination)
+            return rename(path, destination)
+
+        monkeypatch.setattr(Path, "rename", intercept)
+        if case == "existing":
+            target.mkdir()
+        if case == "extra":
+            (frame.parent / "note.txt").write_text("unexpected")
+        if case == "missing":
+            frame.unlink()
+        if case == "folder":
+            (folder / "unexpected").mkdir()
+        if case == "link":
+            (tmp_path / "duplicate").hardlink_to(frame)
+        if case == "cancel":
+            def stop():
+                raise ProcessCancelled("cancelled")
+
+            with pytest.raises(ProcessCancelled):
+                pending.preparation.install_transparent_frames(tmp_path, stop)
+        elif case in {"move", "busy", "existing"}:
+            got = finalize(tmp_path, cfg, pending)
+            assert got["transparent_png_count"] == 8
+            assert moved == ([target] if case == "move" else [])
+            verify_render_manifest(tmp_path)
+            return
+        else:
+            with pytest.raises(ValueError, match="透明图"):
+                finalize(tmp_path, cfg, pending)
+    assert not moved
+    assert not target.exists()
+    assert not list(tmp_path.glob(".gif-work-*"))
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
 @pytest.mark.parametrize("what", ["temporary_png", "temporary_gif", "final_gif"])
 def test_tampering_after_early_verification_cannot_be_published(tmp_path, checked_field, monkeypatch, what):
     from modules.postprocessor import postprocess_core
@@ -462,7 +642,8 @@ def test_capacity_recovers_and_checks_spare_cores_without_sleeping(tmp_path, mon
         prep.close()
 
 
-def test_pending_png_work_is_bounded_and_does_not_hold_large_frames(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("size", "count"), [(512 << 10, 8), (128 << 10, 32), (8 << 10, 64)])
+def test_pending_png_work_is_bounded_and_does_not_hold_large_frames(tmp_path, monkeypatch, size, count):
     started = threading.Event()
     release = threading.Event()
 
@@ -475,10 +656,11 @@ def test_pending_png_work_is_bounded_and_does_not_hold_large_frames(tmp_path, mo
     try:
         prep.frame("frames/A/large.png", bytes(512 * 1024 + 1))
         assert not prep._jobs
-        for index in range(30):
-            prep.frame(f"frames/A/{index}.png", b"small")
+        for index in range(100):
+            prep.frame(f"frames/A/{index}.png", bytes(size))
         assert started.wait(8)
-        assert len(prep._jobs) == 8
+        assert len(prep._jobs) == count
+        assert prep._queued_bytes == size * count <= 4 << 20
     finally:
         release.set()
         prep.close()
@@ -532,6 +714,40 @@ def test_pair_accounts_for_reserved_encoders_once(
             release.set()
         assert sum(s.future.result() for s in pair) == helpers
     assert gif_stream._reserved == 0
+
+
+def test_two_renderers_split_staging_allowance(tmp_path, monkeypatch):
+    from modules.postprocessor import image_preparation
+
+    monkeypatch.setattr(image_preparation, "_white_budget", lambda stage: 201)
+    monkeypatch.setattr(gif_stream, "_assist_slots", threading.BoundedSemaphore(2))
+    configs = [inputs(tmp_path / field, (field,)) for field in (FIELD, SECOND)]
+
+    def observe(self, stage, size, helper):
+        return stage, helper._white_left
+
+    monkeypatch.setattr(gif_stream.FrameStream, "_encode_fields", observe)
+    with gif_stream.stream_animation_batch(
+        [(cfg, print) for cfg in configs], lambda: None, parallelism=2, keep_animation_frames=True
+    ) as pair:
+        (one, left), (two, right) = [stream.future.result(timeout=5) for stream in pair]
+        assert one == two and one.is_dir()
+        assert left == right == 100
+    assert not one.exists()
+    assert gif_stream._reserved == 0
+
+
+def test_shared_frame_stage_rejects_overlapping_fields_and_releases_slots(tmp_path):
+    configs = [inputs(tmp_path / str(n)) for n in range(2)]
+    with (
+        pytest.raises(ValueError, match="重复准备"),
+        gif_stream.stream_animation_batch(
+            [(cfg, print) for cfg in configs], lambda: None, parallelism=2, keep_animation_frames=True
+        ),
+    ):
+        pytest.fail("must reject conflicting outputs before starting any encoders")
+    assert gif_stream._reserved == 0
+    assert not list(tmp_path.rglob(".gif-work-*"))
 
 
 def test_second_encoder_declined_frees_first_slot_before_render(tmp_path, monkeypatch):
@@ -603,3 +819,167 @@ def test_shared_encoder_exits_on_full_queue_and_cancel(tmp_path):
     assert all(s.future.done() for s in pair)
     assert gif_stream._reserved == 0
     assert not list(tmp_path.rglob(".gif-work-*"))
+
+
+def four_frames(root):
+    config = inputs(root)
+    with (root / "data/timeline_alignment.csv").open("a", encoding="utf-8") as stream:
+        stream.write("4,B,3\n")
+    Image.new("RGB", (20, 10), "green").save(root / "frames" / FIELD / "0004_B_F0003.png")
+    return config
+
+
+def notify_four(stream, *numbers):
+    for i in numbers:
+        stream.receive(f"GIF_READY|test|{FIELD}|{i}|4")
+
+
+@pytest.mark.parametrize("duration", [None, 1.25])
+def test_decode_completed_runs_while_cae_still_owes_frames(tmp_path, monkeypatch, duration):
+    from modules.postprocessor import render_integrity
+
+    root, baseline = tmp_path / "live", tmp_path / "reference"
+    cfg, ref = four_frames(root), four_frames(baseline)
+    for item in (cfg, ref):
+        item["settings"]["animation_duration_seconds"] = duration
+    expected = finalize(baseline, ref, None)
+    decoded = threading.Event()
+    indices = []
+    original = render_integrity.frame_digest
+
+    def observe(frame):
+        indices.append(frame.tell())
+        result = original(frame)
+        decoded.set()
+        return result
+
+    monkeypatch.setattr(render_integrity, "frame_digest", observe)
+    with begin(cfg) as stream:
+        notify_four(stream, 1, 2, 3)
+        assert decoded.wait(3), "first completed run was not verified during rendering"
+        assert not (root / "animations").exists()
+        notify_four(stream, 4)
+        ready = stream.finish()
+        assert FIELD in ready.preparation.gif_ms
+        actual = finalize(root, cfg, ready)
+    assert indices == [0, 1, 2]  # first two red frames share one run
+    costs = actual.pop("processing_ms")
+    assert costs["gifCheckedAhead"] == costs["gifCheckedLive"] == 1
+    expected.pop("processing_ms")
+    assert actual == expected
+    path = f"animations/{FIELD}.gif"
+    assert (root / path).read_bytes() == (baseline / path).read_bytes()
+
+
+def test_late_write_to_already_checked_gif_is_rejected(tmp_path, monkeypatch):
+    from modules.postprocessor import render_integrity
+
+    cfg = four_frames(tmp_path)
+    checked = threading.Event()
+    original = render_integrity.frame_digest
+
+    def observe(frame):
+        value = original(frame)
+        checked.set()
+        return value
+
+    monkeypatch.setattr(render_integrity, "frame_digest", observe)
+    with begin(cfg) as stream:
+        notify_four(stream, 1, 2, 3)
+        assert checked.wait(3)
+        [path] = tmp_path.glob(".gif-work-*/*.gif")
+        with path.open("r+b") as out:
+            out.write(b"BAD")
+        notify_four(stream, 4)
+        prepared = stream.finish()
+        assert FIELD in prepared.preparation.gif_ms
+        with pytest.raises(ValueError, match="提前校验后 GIF 已更改"):
+            finalize(tmp_path, cfg, prepared)
+    assert not list((tmp_path / "animations").glob("*.gif"))
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()
+
+
+@pytest.mark.parametrize("reason", ["busy", "backlog"])
+def test_partial_gif_check_falls_back_to_full_decode(tmp_path, monkeypatch, reason):
+    from modules.postprocessor import image_preparation, render_integrity
+
+    cfg = four_frames(tmp_path)
+    first = threading.Event()
+    released = threading.Event()
+    dropped = threading.Event()
+    original = render_integrity.frame_digest
+    shutdown = image_preparation.queue.Queue.shutdown
+
+    def observe(frame):
+        if not first.is_set():
+            first.set()
+            assert released.wait(5)
+        return original(frame)
+
+    def detect(queue, immediate=False):
+        shutdown(queue, immediate)
+        if immediate:
+            dropped.set()
+
+    monkeypatch.setattr(render_integrity, "frame_digest", observe)
+    monkeypatch.setattr(image_preparation.queue.Queue, "shutdown", detect)
+    if reason == "backlog":
+        monkeypatch.setattr(image_preparation, "_MAX_FRAMES", 1)
+    with begin(cfg) as stream:
+        try:
+            notify_four(stream, 1, 2, 3)
+            assert first.wait(3)
+            if reason == "busy":
+                monkeypatch.setattr(gif_stream.ImagePreparation, "_has_capacity", lambda self: False)
+            notify_four(stream, 4)
+            assert dropped.wait(3)
+        finally:
+            released.set()
+        prepared = stream.finish()
+        assert FIELD not in prepared.preparation.gif_ms
+        assert "animations/" + FIELD + ".gif" not in prepared.preparation.hashes
+        assert finalize(tmp_path, cfg, prepared)["animations"] == {FIELD: 4}
+    verify_render_manifest(tmp_path, selection=cfg["output_selection"])
+
+
+@pytest.mark.parametrize("fault", ["missing", "cancelled", "wrong_duration"])
+def test_live_check_aborts_without_publish_or_stuck_worker(tmp_path, monkeypatch, fault):
+    from modules.postprocessor import postprocess_core, render_integrity
+
+    cfg = four_frames(tmp_path)
+    decoded = threading.Event()
+    cancelled = threading.Event()
+    original = render_integrity.frame_digest
+    writer = postprocess_core._write_gif_run
+
+    def check():
+        if cancelled.is_set():
+            raise ProcessCancelled("cancelled during active check")
+
+    def signal(frame):
+        result = original(frame)
+        decoded.set()
+        return result
+
+    monkeypatch.setattr(render_integrity, "frame_digest", signal)
+    if fault == "wrong_duration":
+        monkeypatch.setattr(postprocess_core, "_write_gif_run", lambda s, f, d: writer(s, f, d + 10))
+    with begin(cfg, check) as stream:
+        notify_four(stream, 1, 2, 3)
+        if fault == "wrong_duration":
+            notify_four(stream, 4)
+            assert stream.finish() is None
+            with pytest.raises(ValueError, match="GIF"):
+                finalize(tmp_path, cfg, None)
+        else:
+            assert decoded.wait(3)
+            if fault == "cancelled":
+                cancelled.set()
+                with pytest.raises(ProcessCancelled):
+                    stream.finish()
+            else:
+                assert stream.finish() is None
+    assert not list(tmp_path.rglob("*.gif"))
+    assert not list(tmp_path.glob(".gif-work-*"))
+    assert stream.future.done() and gif_stream._reserved == 0
+    assert not (tmp_path / "render_postprocess_manifest.json").exists()

@@ -51,9 +51,17 @@ try
     }
     Rejects(() => Size(1, 0, 1080));
     Rejects(() => WindowLayoutConstraints.MinimumOuterSize(1, -1, 16, 1920, 1080));
+    Check(WindowLayoutConstraints.ResultPaneHeights(453, 98, 114, 192) == (453, 192),
+        "A short window must fit the pager, one readable record, the preview and the entire footer");
+    Check(WindowLayoutConstraints.ResultPaneHeights(400, 175, 114, 192) == (481, 192),
+        "Index warnings and export details must produce reachable scrolling instead of clipped actions");
+    Check(WindowLayoutConstraints.ResultPaneHeights(880, 130, 114, 192) == (880, 300),
+        "Tall windows keep the original 3:2 split between files and preview");
+    Check(WindowLayoutConstraints.ResultPaneHeights(220, 50, 0, 192) == (242, 192),
+        "An expanded preview does not reserve a hidden list");
     VerifyRestoredBounds();
     VerifyLayoutSources();
-    Console.WriteLine("Window layout checks passed (sidebar visibility, DIP formulas, DPI, work-area caps, multi-monitor restore, source dimensions)");
+    Console.WriteLine("Window layout checks passed (sidebar visibility, result list and preview, DIP formulas, DPI, work-area caps, multi-monitor restore, source dimensions)");
 }
 catch (Exception exception)
 {
@@ -113,8 +121,13 @@ static void VerifyLayoutSources()
     var explorer = shell.Descendants().Single(element => (string?)element.Attribute(xaml + "Name") == "ExplorerHost");
     Check((string?)explorer.Attribute("Width") == "280", "Explorer layout changed: re-evaluate the global minimum");
     var navigationItems = shell.Descendants().Where(element => element.Name.LocalName == "NavigationViewItem").ToList();
-    Check(navigationItems.Count == 8 && navigationItems.All(element => (string?)element.Attribute("MinWidth") == "118"),
+    Check(navigationItems.Count == 8 && navigationItems.All(element =>
+        (int?)element.Attribute("MinWidth") == WindowLayoutConstraints.NavigationItemWidth),
         "Top navigation layout changed: re-evaluate the global minimum");
+    var reserved = navigationItems.Sum(item => (string?)item.Attribute("Tag") == "odb-postprocessing"
+        ? 132 : (int)item.Attribute("MinWidth")!) + 72;
+    Check(reserved <= WindowLayoutConstraints.NavigationWidth && reserved <= 1002,
+        "Include the long ODB title and overflow allowance when sizing a collapsed window");
     var resources = XDocument.Load(Path.Combine(ui, "Pages/ComputeResourcesPage.xaml"));
     var resourceGrid = resources.Descendants().Single(element => element.Name.LocalName == "Grid"
         && element.Elements().Any(child => child.Name.LocalName == "Grid.ColumnDefinitions"

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 
 namespace AbaqusTools.WinUI.Services;
@@ -37,6 +36,11 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
     private string? _legacyPostprocessInstance;
     private string? _literalGroupNamesInstance;
+    private string? _soilSectionInstance;
+    private string? _lastFrameInstance;
+    private string? _contactAreaInstance;
+    private string? _assemblyCountsInstance;
+    private string? _missingIndexInstance;
     private readonly SemaphoreSlim _operationCreationGate = new(1, 1);
     private readonly CancellationTokenSource _shutdownSource = new();
     private readonly HttpClient _httpClient = new(new SocketsHttpHandler
@@ -47,7 +51,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     {
         Timeout = Timeout.InfiniteTimeSpan,
     };
-    private readonly StringBuilder _processOutput = new();
+    private string? _processFailure;
     private readonly object _processOutputGate = new();
     private readonly object _operationGate = new();
     private readonly object _disposeGate = new();
@@ -82,6 +86,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
     public string StatusMessage { get; private set; } = "控制面尚未连接";
 
     public string DescriptorPath => _descriptorPath;
+
+    internal bool SupportsMissingIndexBuild => _missingIndexInstance is { } id && id == _descriptor?.InstanceId;
 
     public async Task<ControlPlaneDescriptor> EnsureReadyAsync(CancellationToken cancellationToken = default)
     {
@@ -1150,6 +1156,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             }
 
             var descriptor = await EnsureReadyAsync(effectiveToken);
+            CheckContactAreaSupport(descriptor, outputSelection);
             var snapshot = await SendJsonRequestAsync<OdbPostprocessOperationSnapshot>(
                 descriptor,
                 HttpMethod.Post,
@@ -1163,6 +1170,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                     ForceRescan = forceRescan,
                     OutputSelection = outputSelection,
                     ParametersOnly = parametersOnly,
+                    AcceptAssemblyCounts = parametersOnly && outputSelection is not null
+                        && _assemblyCountsInstance == descriptor.InstanceId,
                 },
                 "ODB 结构读取创建响应",
                 effectiveToken);
@@ -1195,6 +1204,26 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         CancellationToken cancellationToken = default)
         => StartPostprocessRequestAsync(request, "/api/v1/odb-region-extractions", cancellationToken);
 
+    private void CheckContactAreaSupport(ControlPlaneDescriptor descriptor, OdbOutputSelection? selection)
+    {
+        if (selection?.Data.Contains("H_CAREA") == true && _contactAreaInstance != descriptor.InstanceId)
+            throw new ControlPlaneException("当前后台不支持接触面积。请更新后台或取消勾选 CAREA。", "INVALID_OUTPUT_SELECTION");
+    }
+
+    private void CheckPostprocessSupport(ControlPlaneDescriptor descriptor, object? body)
+    {
+        var run = body is Dictionary<string, object> args && args.TryGetValue("run", out var nested) ? nested : body;
+        if (run is OdbPostprocessRunCreateRequest job)
+            CheckContactAreaSupport(descriptor, job.OutputSelection);
+        if (run is OdbPostprocessRunCreateRequest request && _lastFrameInstance != descriptor.InstanceId
+            && request.Jobs.Any(job => job.FrameMode == "last"))
+            throw new ControlPlaneException("当前后台不支持「仅末帧」。请更新后台或改用手动帧序号。", "INVALID_FRAME_MODE");
+        if (run is OdbPostprocessRunCreateRequest { SoilSectionCoordinate: not null }
+            && _soilSectionInstance != descriptor.InstanceId)
+            throw new ControlPlaneException("当前后台不支持自定义土体切面。请更新后台或清空 Y 坐标后再提交。",
+                "UNKNOWN_FIELDS");
+    }
+
     private async Task<OdbPostprocessOperationSnapshot> StartPostprocessRequestAsync(
         object request, string endpoint, CancellationToken cancellationToken)
     {
@@ -1215,6 +1244,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             }
 
             var descriptor = await EnsureReadyAsync(effectiveToken);
+            CheckPostprocessSupport(descriptor, request);
             var snapshot = await SendJsonRequestAsync<OdbPostprocessOperationSnapshot>(
                 descriptor,
                 HttpMethod.Post,
@@ -2051,7 +2081,8 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         string root,
         string timeDirectory,
         Guid clientRequestId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool onlyIfMissing = false)
     {
         if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(timeDirectory))
         {
@@ -2075,6 +2106,10 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             }
 
             var descriptor = await EnsureReadyAsync(effectiveToken);
+            // The backend may have restarted since discovery. Never silently downgrade
+            // a create-only request to a refresh that could replace an existing index.
+            if (onlyIfMissing && _missingIndexInstance != descriptor.InstanceId)
+                throw new ControlPlaneException("当前后台不支持自动补建索引，请核对目录后手动创建。");
             var snapshot = await SendJsonRequestAsync<ResultIndexOperationSnapshot>(
                 descriptor,
                 HttpMethod.Post,
@@ -2084,6 +2119,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                     ClientRequestId = clientRequestId.ToString("D"),
                     Root = root.Trim(),
                     TimeDirectory = timeDirectory.Trim(),
+                    OnlyIfMissing = onlyIfMissing,
                 },
                 "结果索引创建响应",
                 effectiveToken);
@@ -2425,7 +2461,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         throw new ControlPlaneException(
-            $"等待 Python 控制面就绪超时。descriptor：{_descriptorPath}{Environment.NewLine}{_lastReadinessDiagnostic}{GetProcessDiagnosticTail()}",
+            $"等待 Python 控制面就绪超时。{Environment.NewLine}{_lastReadinessDiagnostic}{GetProcessDiagnosticTail()}",
             retryable: true);
     }
 
@@ -2495,37 +2531,60 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
                 request,
                 HttpCompletionOption.ResponseHeadersRead,
                 healthTimeout.Token);
-            if (!response.IsSuccessStatusCode)
+            if (response.StatusCode != HttpStatusCode.OK)
             {
-                RecordReadinessProbe($"healthz 返回 HTTP {(int)response.StatusCode} {response.StatusCode}");
+                RecordReadinessProbe($"healthz 返回 HTTP {(int)response.StatusCode}");
                 return false;
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(healthTimeout.Token);
             var health = await JsonSerializer.DeserializeAsync<HealthResponse>(stream, JsonOptions, healthTimeout.Token);
-            var healthy = health is not null
-                && health.SchemaVersion == 1
-                && string.Equals(health.ApiVersion, "v1", StringComparison.Ordinal)
-                && string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
-                && health.Capabilities.Contains("jobQueue.scanExternalJobs", StringComparer.Ordinal)
-                && health.Capabilities.Contains("odb.resultGraph", StringComparer.Ordinal)
-                && string.Equals(health.InstanceId, descriptor.InstanceId, StringComparison.Ordinal);
-            if (healthy)
+            if (health?.Capabilities is null)
             {
-                _legacyPostprocessInstance = health!.Capabilities.Contains("odb.postprocess.legacy-workspace-v1")
-                    ? descriptor.InstanceId : null;
-                _literalGroupNamesInstance = health.Capabilities.Contains("odb.postprocess.literal-group-names-v1")
-                    ? descriptor.InstanceId : null;
+                RecordReadinessProbe("healthz 缺少响应或功能列表");
+                return false;
             }
-            RecordReadinessProbe(
-                healthy
-                    ? $"healthz 验证成功，instance {descriptor.InstanceId}"
-                    : $"healthz JSON 校验失败：schema={health?.SchemaVersion}, api={health?.ApiVersion}, status={health?.Status}, capabilities={string.Join(',', health?.Capabilities ?? [])}, instance={health?.InstanceId}, expected={descriptor.InstanceId}");
-            return healthy;
+            var mismatch = health switch
+            {
+                { SchemaVersion: not 1 } => "数据格式版本不兼容",
+                { ApiVersion: not "v1" } => "接口版本不兼容",
+                _ when !string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase) => "后台尚未就绪",
+                _ when !string.Equals(health.InstanceId, descriptor.InstanceId, StringComparison.Ordinal) => "后台实例已变化",
+                _ when !health.Capabilities.Contains("jobQueue.scanExternalJobs", StringComparer.Ordinal) => "缺少外部作业扫描功能",
+                _ when !health.Capabilities.Contains("odb.resultGraph", StringComparer.Ordinal) => "缺少结果图谱功能",
+                _ => null,
+            };
+            if (mismatch is not null)
+            {
+                RecordReadinessProbe($"healthz 校验失败，{mismatch}");
+                return false;
+            }
+
+            _legacyPostprocessInstance = health.Capabilities.Contains("odb.postprocess.legacy-workspace-v1")
+                ? descriptor.InstanceId : null;
+            _literalGroupNamesInstance = health.Capabilities.Contains("odb.postprocess.literal-group-names-v1")
+                ? descriptor.InstanceId : null;
+            _assemblyCountsInstance = health.Capabilities.Contains("odb.postprocess.assembly-counts-v1")
+                ? descriptor.InstanceId : null;
+            _lastFrameInstance = health.Capabilities.Contains("odb.postprocess.last-frame-v1")
+                ? descriptor.InstanceId : null;
+            _contactAreaInstance = health.Capabilities.Contains("odb.postprocess.contact-area-v1")
+                ? descriptor.InstanceId : null;
+            _soilSectionInstance = health.Capabilities.Contains("odb.postprocess.soil-section-coordinate-v1")
+                ? descriptor.InstanceId : null;
+            _missingIndexInstance = health.Capabilities.Contains("result.index.only-if-missing-v1")
+                ? descriptor.InstanceId : null;
+            RecordReadinessProbe("healthz 验证成功");
+            return true;
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException or OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            RecordReadinessProbe($"healthz 异常 {exception.GetType().Name}: {exception.Message}");
+            RecordReadinessProbe("healthz 等待超时");
+            return false;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or JsonException)
+        {
+            RecordReadinessProbe($"healthz 请求失败，{exception.GetType().Name}");
             return false;
         }
     }
@@ -2548,7 +2607,7 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
         _ownedLaunchToken = Guid.NewGuid().ToString("N");
         lock (_processOutputGate)
         {
-            _processOutput.Clear();
+            _processFailure = null;
         }
 
         var startInfo = new ProcessStartInfo
@@ -2640,27 +2699,34 @@ public sealed partial class ControlPlaneHost : IAsyncDisposable
             return;
         }
 
-        lock (_processOutputGate)
+        var failure = DescribeStartupFailure(args.Data);
+        if (failure is not null)
         {
-            _processOutput.AppendLine(args.Data);
-            const int maximumCharacters = 12_000;
-            if (_processOutput.Length > maximumCharacters)
+            lock (_processOutputGate)
             {
-                _processOutput.Remove(0, _processOutput.Length - maximumCharacters);
+                _processFailure = failure;
             }
         }
     }
+
+    // Python tracebacks may contain command arguments, paths and credentials.
+    // Only retain a known category, never a line or a truncated fragment.
+    internal static string? DescribeStartupFailure(string line) => line switch
+    {
+        _ when line.StartsWith("ModuleNotFoundError:", StringComparison.Ordinal) => "缺少 Python 模块",
+        _ when line.StartsWith("ImportError:", StringComparison.Ordinal) => "Python 模块加载失败",
+        _ when line.StartsWith("PermissionError:", StringComparison.Ordinal) => "文件或目录访问被拒绝",
+        _ when line.StartsWith("FileNotFoundError:", StringComparison.Ordinal) => "找不到所需文件",
+        _ when line.StartsWith("MemoryError", StringComparison.Ordinal) => "内存不足",
+        _ when line.StartsWith("OSError:", StringComparison.Ordinal) => "操作系统错误",
+        _ => null,
+    };
 
     private string GetProcessDiagnosticTail()
     {
         lock (_processOutputGate)
         {
-            if (_processOutput.Length == 0)
-            {
-                return string.Empty;
-            }
-
-            return Environment.NewLine + "控制面输出：" + Environment.NewLine + _processOutput.ToString().Trim();
+            return _processFailure is null ? string.Empty : Environment.NewLine + _processFailure;
         }
     }
 

@@ -20,6 +20,7 @@ public sealed record OdbRunScope(OdbRunScopeKind Kind, string GroupName = "")
 public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecutionGroup> Groups, string Summary)
 {
     public bool CanRun => Groups.Count > 0;
+    public string ToolbarSummary { get; init; } = Summary;
 
     internal static string? FirstBlocker(IEnumerable<OdbFileRow> rows)
     {
@@ -74,7 +75,10 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
                 if (groupCreationOrder is not null) rows = OdbComparisonGroups.InFileNameOrder(rows).ToArray();
                 groups = OdbComparisonGroups.ForExecution(rows, groupCreationOrder is not null);
                 var independent = groups.Count(group => group.Standalone);
-                summary = $"已选 {rows.Length} 个模型，将运行 {groups.Count - independent} 个对比组、{independent} 个独立模型。";
+                summary = $"已选 {rows.Length} 个模型";
+                if (groups.Count > independent) summary += $" · {groups.Count - independent} 个对比组";
+                if (independent > 0) summary += $" · {independent} 个独立模型";
+                summary += "。";
                 break;
             default:
                 return Block("请重新选择本次运行范围。");
@@ -98,7 +102,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
             }
             if (skipped.Count > 0)
             {
-                skipMessage = $"已在队列中，跳过{Labels(skipped)}。";
+                skipMessage = $"已在队列中，追加时跳过{Labels(skipped)}。";
                 if (pending.Count == 0) return Block(skipMessage + "待运行组可通过“编辑等待组”修改成员。");
                 groups = pending;
                 var paths = pending.SelectMany(group => group.Members).Select(row => row.Path).ToHashSet(comparer);
@@ -107,9 +111,11 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         }
         if (scope.Kind == OdbRunScopeKind.Selection)
             groups = OdbComparisonGroups.OrderExecutionGroups(groups, groupExecutionOrder ?? [], groupCreationOrder);
-        if (skipMessage is not null) summary = $"将追加{Labels(groups)}。{skipMessage}";
-        else if (groups.Count > 1) summary += $" 执行顺序为{Labels(groups)}。";
-        return FirstBlocker(rows) is { } blocker ? Block(blocker) : new(rows, groups, summary);
+        if (FirstBlocker(rows) is { } blocker) return Block(blocker);
+        if (skipMessage is not null) return new(rows, groups, $"将追加{Labels(groups)}。{skipMessage}");
+        if (groups.Count < 2) return new(rows, groups, summary);
+        // Keep the full order in the tooltip and the accessible description, not in the fixed-width row.
+        return new(rows, groups, $"{summary} 执行顺序为{Labels(groups)}。") { ToolbarSummary = summary };
     }
 
     private static string Labels(IReadOnlyList<OdbExecutionGroup> items)
@@ -165,6 +171,7 @@ public sealed record OdbScopedRunPlan(OdbFileRow[] Rows, IReadOnlyList<OdbExecut
         ParallelWorkers = output.ParallelWorkers,
         ForceRescan = forceRescan,
         OutputSelection = output.OutputSelection,
+        SoilSectionCoordinate = output.OutputSelection?.RequestsSoilSection == false ? null : output.SoilSectionCoordinate,
         FullTimehistoryFreebody = output.FullTimehistory,
         RebarMethod = output.RebarMethod,
         ExpectedLongitudinalRebarCount = output.ExpectedRebarCount,

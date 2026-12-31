@@ -4,6 +4,7 @@ var tests = new (string Name, Func<Task> Run)[]
 {
     ("execution follows the current mode and checked plan", CheckExecutionCommandAsync),
     ("manual Stop requires an acknowledged operation, while batch Stop can be queued", CheckStopAsync),
+    ("only explicit restart admission rejections allow refreshing a preview", RestartPreviewAsync),
     ("populating a saved graph and undoing edits preserve its clean state", GraphEditsAsync),
     ("preview and recovery show one row per independent stage", UniqueDisplayStepsAsync),
     ("shared ancestor uses verified auto-numbered output", SharedAncestorAsync),
@@ -55,6 +56,38 @@ static Task CheckStopAsync()
     Equal(false, OdbMergeExecution.CanStop(false, false, "previous", false), "Completed manual operation");
     Equal(true, OdbMergeExecution.CanStop(true, false, null, false), "Batch can queue cancellation before acknowledgement");
     Equal(false, OdbMergeExecution.CanStop(true, false, null, true), "Pending batch cancellation");
+    return Task.CompletedTask;
+}
+
+static Task RestartPreviewAsync()
+{
+    foreach (var (status, code) in new (int, string)[]
+    {
+        (409, "RESTART_PLAN_CHANGED"), (409, "NOT_A_RESTART_JOB"), (409, "AMBIGUOUS_RESTART_JOB"),
+        (404, "RESTART_JOB_NOT_FOUND"), (500, "JOB_QUEUE_STATE_UNREADABLE"), (400, "INVALID_ODB_BATCH_PLAN"),
+    })
+    {
+        Equal(true, OdbMergeExecution.RestartPlanRejected(status, code), code);
+        Equal(false, OdbMergeExecution.RestartPlanRejected(503, code), "Mismatched response");
+    }
+    Equal(false, OdbMergeExecution.RestartPlanRejected(null, null), "Lost response");
+    Equal(false, OdbMergeExecution.RestartPlanRejected(409, "IDEMPOTENCY_CONFLICT"), "Possible existing batch");
+    Equal(false, OdbMergeExecution.RestartPlanRejected(409, "RESULT_GRAPH_REVISION_CONFLICT"), "Independent graph");
+    foreach (var code in new[] { "RESTART_JOB_NOT_FOUND", "NOT_A_RESTART_JOB", "AMBIGUOUS_RESTART_JOB" })
+    {
+        var hint = OdbMergeExecution.RestartPreviewHint(code, "test");
+        Equal(true, hint.Contains("重启动链") && !hint.Contains("重新预览"), code);
+    }
+    foreach (var code in new[] { "RESTART_PLAN_CHANGED", "JOB_QUEUE_STATE_UNREADABLE" })
+        Equal(true, OdbMergeExecution.RestartPreviewHint(code, "test").Contains("重新预览"), code);
+    Equal("detail", OdbMergeExecution.RestartPreviewHint(null, "detail"), "Retain an unknown validation reason");
+    var original = new RestartResultPlan { TargetItemId = "selected", TargetJobId = "one" };
+    Equal(true, OdbMergeExecution.SameRestartTarget(original, new RestartResultPlan
+        { TargetItemId = "selected", TargetJobId = "one", TargetJobName = "renamed" }), "Renamed row");
+    Equal(false, OdbMergeExecution.SameRestartTarget(original, new RestartResultPlan
+        { TargetItemId = "another", TargetJobId = "one" }), "Replacement job");
+    Equal(false, OdbMergeExecution.SameRestartTarget(original, new RestartResultPlan
+        { TargetItemId = "selected", TargetJobId = "another" }), "Reused row");
     return Task.CompletedTask;
 }
 

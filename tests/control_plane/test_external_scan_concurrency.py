@@ -20,6 +20,28 @@ from tests.control_plane.test_api import (
 from tests.control_plane.test_local_queue_runtime_api import queue_item
 
 
+def test_idle_monitor_does_not_reserve_manual_scan(tmp_path, monkeypatch):
+    service = JobQueueService(tmp_path / "joblist.json", external_monitor_interval=999,
+                              external_job_scanner=lambda *_: ([], []))
+    load = service._load
+    during_read = []
+
+    def observe_read():
+        # Observe the exact interval where a manual request used to get a false 409.
+        during_read.append(service.poll_snapshot(wait=False)["externalScanActive"])
+        return load()
+
+    try:
+        monkeypatch.setattr(service, "_load", observe_read)
+        service.refresh_external_jobs()
+        assert during_read == [False]
+        reply = service.execute({"schemaVersion": 1, "action": "scanExternalJobs", "root": str(tmp_path)})
+        assert reply["changed"] == 0
+        assert not service.snapshot()["externalScanActive"]
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("manual", [False, True])
 def test_slow_external_scan_does_not_block_queue_reads(tmp_path, manual):
     item = queue_item(tmp_path, "case")

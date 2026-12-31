@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -39,7 +40,10 @@ def successful_worker(arguments, cwd, log, controller):
     output.mkdir()
     csv = output / "region_values.csv"
     csv.write_text("value\n120\n", encoding="utf-8")
-    (output / "manifest.json").write_text(json.dumps({"status": "succeeded", "rows": 1,
+    solid = request["method"] == "solid_section"
+    (output / "manifest.json").write_text(json.dumps({"schemaVersion": 1, "status": "succeeded", "rows": 1,
+        "aggregation": "section_stress_integration" if solid else "none_per_element_per_output_location",
+        "csvSha256": hashlib.sha256(csv.read_bytes()).hexdigest(), "csvBytes": csv.stat().st_size,
         "source": request["path"], "csv": str(csv), "request": request,
         "sourceIdentity": request["sourceIdentity"]}), encoding="utf-8")
     return output
@@ -234,3 +238,55 @@ def test_solid_section_request_normalizes_normal_and_requires_cut_definition(tmp
     request["method"] = "beam_sections"
     with pytest.raises(ApiProblem, match="切面"):
         RegionExtractionRequest.from_payload(request, "abaqus")
+
+
+@pytest.mark.parametrize("change", ["truncated", "same_length", "wrong_size", "missing_digest", "method", "short_solid"])
+def test_region_payload_integrity_before_publication(tmp_path, monkeypatch, change):
+    from modules.control_plane import region_extraction
+
+    job = payload(tmp_path)
+    if change == "short_solid":
+        job.update(method="solid_section", acknowledgeReferenceArea=False, referenceAreaOverride=None,
+                   section={"origin": [0, 0, 0], "normal": [0, 0, 1], "offsets": [1, 2],
+                            "momentReference": "point", "momentPoint": [0, 0, 0]})
+    request = RegionExtractionRequest.from_payload(job, "abaqus")
+    published = []
+
+    def run(*args):
+        out = successful_worker(*args)
+        published.append(out)
+        path = out / "region_values.csv"
+        manifest = out / "manifest.json"
+        report = json.loads(manifest.read_bytes())
+        if change == "truncated":
+            path.write_bytes(b"")
+        elif change == "same_length":
+            path.write_bytes(path.read_bytes().replace(b"120", b"900"))
+        elif change == "wrong_size":
+            report["csvBytes"] += 1
+        elif change == "missing_digest":
+            del report["csvSha256"]
+        elif change == "method":
+            report["aggregation"] = "section_stress_integration"
+        manifest.write_text(json.dumps(report), encoding="utf-8")
+
+    monkeypatch.setattr(region_extraction, "run_process", run)
+    with pytest.raises(RuntimeError, match="回执|CSV|截面"):
+        execute_region_extraction(request, None, None, None)
+    assert collect_result_records(published[0]) == []
+
+
+def test_region_csv_replaced_between_check_and_commit_stays_hidden(tmp_path, monkeypatch):
+    from modules.control_plane import region_extraction
+
+    request = RegionExtractionRequest.from_payload(payload(tmp_path), "abaqus")
+    monkeypatch.setattr(region_extraction, "run_process", successful_worker)
+    result = execute_region_extraction(request, None, None, None)
+    out = Path(result["outputs"][0])
+    path = out / "region_values.csv"
+    replacement = out / "new.csv"
+    replacement.write_bytes(path.read_bytes().replace(b"120", b"900"))
+    replacement.replace(path)
+    with pytest.raises(RuntimeError, match="CSV"):
+        finalize_region_extraction(request, result)
+    assert collect_result_records(out) == []

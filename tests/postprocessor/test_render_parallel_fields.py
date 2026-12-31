@@ -364,7 +364,9 @@ def worker(path, stream, error):
         for n, name in enumerate(names, 1):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            Image.new("RGB", (24, 14), (n * 10, 0, 0)).save(target)
+            with Image.new("RGB", (24, 14), (n * 10, 0, 0)) as image:
+                image.putpixel((0, 0), (254, 254, 254))
+                image.save(target, transparency=(254, 254, 254))
             if kind == "animation":
                 stream.receive(
                     f"GIF_READY|{job['render_request_id']}|{field}|{n}|{len(names)}"
@@ -411,7 +413,7 @@ def worker(path, stream, error):
     (root / "metadata.json").write_text(json.dumps(meta), encoding="utf8")
 
 
-def begin(job, error=None):
+def begin(job, error=None, *, keep_animation_frames=False):
     barrier = threading.Barrier(2, timeout=10)
 
     def run(path, stream):
@@ -427,7 +429,72 @@ def begin(job, error=None):
         lambda _: nullcontext(),
         parallelism=1,
         can_split=lambda: True,
+        keep_animation_frames=keep_animation_frames,
     )
+
+
+def use_full_output(job):
+    job.pop("output_selection")
+    job["legend_ranges"] = job["animation_legend_ranges"]
+    # The full renderer normally also includes damage and other soil fields.
+    job["unavailable_fields"].update(
+        {
+            k: {"field_absent": list(range(13))}
+            for k in gif_stream.FIELD_SETS
+            if k not in job["legend_ranges"]
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "mode, white, transparent",
+    [("full", True, False), ("full", False, True), ("full", True, True),
+     ("patch", True, True), ("selected", True, True)],
+)
+def test_two_workers_prepare_only_requested_frame_backgrounds(
+    request_data, mode, white, transparent, monkeypatch
+):
+    job = request_data
+    out = Path(job["output_dir"])
+    if mode == "full":
+        use_full_output(job)
+    # A patch for a full export looks like a selection to the child renderers.
+    patch = mode == "patch"
+    keep = mode != "selected"
+    args = {"export_white_background_png": white, "export_transparent_background_png": transparent}
+    job["settings"].update(args)
+    monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(gif_stream, "_assist_slots", threading.BoundedSemaphore(2))
+    monkeypatch.setattr(gif_stream.psutil, "virtual_memory", lambda: SimpleNamespace(available=4 << 30))
+    monkeypatch.setattr(gif_stream.ImagePreparation, "_has_capacity", lambda self: True)
+    submit = gif_stream.ImagePreparation.frame
+
+    def wait_for_frame(self, name, raw):
+        assert keep, "a GIF-only export must not schedule source PNG preparation"
+        # Keep the simulated producer from outrunning the optional helpers.
+        submit(self, name, raw)
+        if self._jobs:
+            self._jobs[-1][0].result(timeout=5)
+
+    monkeypatch.setattr(gif_stream.ImagePreparation, "frame", wait_for_frame)
+    with begin(job, keep_animation_frames=patch) as pending:
+        prep = pending.preparation
+        assert set(prep.white_frames) == (set(pending.sources) if white and keep else set())
+        alpha = {key.replace("frames/", "frames_transparent/", 1) for key in pending.sources}
+        assert {k for k in prep.hashes if k.startswith("frames_transparent/")} == (
+            alpha if transparent and keep else set()
+        )
+        manifest = finalize_render_output(
+            out, 25, render_config=job, prepared=pending, keep_animation_frames=patch, **args
+        )
+    count = (4 if mode == "full" else 1) + (51 if keep else 0)
+    assert len(manifest["files"]) == (white + transparent) * count + 4
+    assert manifest["processing_ms"].get("whiteAhead", 0) == (51 if white and keep else 0)
+    assert manifest["processing_ms"]["transparentAhead"] == (51 if transparent and keep else 0)
+    verify_render_manifest(out, selection=None if keep else job["output_selection"])
+    assert not list(out.glob(".draw-*"))
+    assert not list(out.rglob(".gif-work-*"))
+    assert gif_stream._reserved == 0
 
 
 @pytest.mark.parametrize("mode", ["selected", "full", "low_memory", "manual"])
@@ -437,16 +504,7 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     if mode == "manual":
         job.update(frame_mode="manual", manual_view_basis="timeline_v1")
     if mode == "full":
-        job.pop("output_selection")
-        job["legend_ranges"] = job["animation_legend_ranges"]
-        # The full renderer normally also includes damage and other soil fields.
-        job["unavailable_fields"].update(
-            {
-                k: {"field_absent": list(range(13))}
-                for k in gif_stream.FIELD_SETS
-                if k not in job["legend_ranges"]
-            }
-        )
+        use_full_output(job)
     monkeypatch.setattr(gif_stream, "_slots", threading.BoundedSemaphore(2))
     monkeypatch.setattr(
         gif_stream.psutil,
@@ -494,6 +552,8 @@ def test_two_isolated_workers_and_one_publication(request_data, mode, monkeypatc
     ],
 )
 def test_failed_half_never_publishes(request_data, error):
+    if error in ("cancel", "crash"):
+        use_full_output(request_data)
     if error == "basis":
         request_data.update(frame_mode="manual", manual_view_basis="timeline_v1")
     exc = {"cancel": ProcessCancelled, "crash": RuntimeError}.get(error, ValueError)

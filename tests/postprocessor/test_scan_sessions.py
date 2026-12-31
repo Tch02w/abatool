@@ -52,7 +52,7 @@ def openOdb(path, readOnly):
     controller.activity = ParallelActivity(1, 3)
     logs = []
 
-    def run(modes, callback=None):
+    def run(modes, callback=None, *, assembly_only=False):
         if not paths:
             for i, mode in enumerate(modes):
                 path = tmp_path / f"模型 {i}" / "same.odb"
@@ -62,7 +62,7 @@ def openOdb(path, readOnly):
                 paths.append(path)
         return runner.scan_folder(
             "abaqus", tmp_path, tmp_path / "cache", logs.append, controller, paths,
-            parameters_only=True, counts_only=True, scan_event=callback,
+            parameters_only=True, counts_only=True, scan_event=callback, assembly_only=assembly_only,
         )
 
     yield run, controller, paths, logs
@@ -92,34 +92,39 @@ def test_reuse_rotates_workers_and_preserves_order_and_diagnostics(scan):
     assert controller.activity.snapshot()["stages"][-1]["peakProcesses"] == 0
 
 
-def test_per_model_error_does_not_suppress_next_model(scan):
+@pytest.mark.parametrize("assembly_only", [False, True])
+def test_per_model_error_does_not_suppress_next_model(scan, assembly_only):
     run, _, paths, _ = scan
-    rows = run(["error", "JOB_STATUS_EXITED_WITH_ERROR"])["odbs"]
+    rows = run(["error", "JOB_STATUS_EXITED_WITH_ERROR"], assembly_only=assembly_only)["odbs"]
     assert "bad input" in rows[0]["error"]
     assert not rows[1]["error"] and rows[1]["path"] == str(paths[1])
+    assert rows[1]["structure_catalog"]["scope"] == ("assembly" if assembly_only else "parameters")
     assert "出错退出" in runner.analysis_warning(rows[1]["structure_catalog"])
 
 
 @pytest.mark.parametrize("mode", ["change", "crash"])
-def test_worker_loss_or_source_change_preserves_previous_report(scan, tmp_path, mode):
+@pytest.mark.parametrize("assembly_only", [False, True])
+def test_worker_loss_or_source_change_preserves_previous_report(scan, tmp_path, mode, assembly_only):
     run, _, _, _ = scan
-    report = tmp_path / "cache/parameter_counts_report.json"
+    report = tmp_path / "cache" / ("assembly_counts_report.json" if assembly_only else "parameter_counts_report.json")
     report.parent.mkdir()
     report.write_text('{"previous":true}')
     with pytest.raises(RuntimeError, match="变化|未返回|异常退出|通信失败"):
-        run(["ok", mode])
+        run(["ok", mode], assembly_only=assembly_only)
     assert json.loads(report.read_bytes()) == {"previous": True}
 
 
-def test_cancel_stops_next_admission_keeps_verified_file(scan, tmp_path):
+@pytest.mark.parametrize("assembly_only", [False, True])
+def test_cancel_stops_next_admission_keeps_verified_file(scan, tmp_path, assembly_only):
     run, controller, paths, _ = scan
 
     def cancel(path, state, *_):
         if state == "succeeded":
             controller.cancel()
 
-    result = run(["ok", "ok"], cancel)
+    result = run(["ok", "ok"], cancel, assembly_only=assembly_only)
     assert result["cancelled"] and result["completed_count"] == 1
     assert paths[0].with_suffix(".closed").exists() and not paths[1].with_suffix(".closed").exists()
     assert not (tmp_path / "cache/parameter_counts_report.json").exists()
+    assert not (tmp_path / "cache/assembly_counts_report.json").exists()
     assert len(list((tmp_path / "cache").rglob("payload.json"))) == 1

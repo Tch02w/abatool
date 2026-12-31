@@ -7,6 +7,11 @@ import threading
 import time
 from pathlib import Path
 
+from modules.postprocessor import result_index
+from modules.postprocessor.result_assets import (
+    INCOMPLETE_OUTPUT_MARKER,
+    SHARED_DATA_ROOT_NAME,
+)
 from modules.postprocessor.result_index import (
     ResultIndexCancelled,
     index_path,
@@ -40,6 +45,135 @@ def _wait(runtime, operation_id: str, statuses: set[str], timeout: float = 5.0):
             return latest
         time.sleep(0.01)
     raise AssertionError(f"result index operation timed out: {latest}")
+
+
+def test_single_missing_index_is_opt_in_and_does_not_refresh_older_results(tmp_path, monkeypatch):
+    root = tmp_path / "results"
+    batch = root / "group" / "current"
+    history = batch.with_name("history")
+    history.mkdir(parents=True)
+    model = batch / "model"
+    model.mkdir(parents=True)
+    (model / "load_point_raw.csv").write_text("Time,RF3\n0,123\n")
+    endpoint = "/api/v1/result-index-builds"
+
+    with running_control_plane(tmp_path) as runtime:
+        assert "result.index.only-if-missing-v1" in json_response(api_request(runtime, "/healthz"))["capabilities"]
+
+        def submit(key, **options):
+            return api_request(runtime, endpoint, method="POST", payload={**_payload(root, batch, key), **options})
+
+        created = json_response(submit("initial", onlyIfMissing=True))
+        done = _wait(runtime, created["operationId"], {"succeeded"})
+        assert done["request"]["onlyIfMissing"] is True
+        assert done["metadata"]["record_count"] == "1"
+        assert json_response(submit("initial", onlyIfMissing=True)) == done
+        assert submit("initial")[0] == 409
+        assert not index_path(history).exists()
+        index = index_path(batch)
+        published = index.stat().st_mtime_ns, index.read_bytes()
+        (model / "more.csv").write_text("Time,RF3\n1,456\n")
+        second = json_response(submit("check-again", onlyIfMissing=True))
+        assert _wait(runtime, second["operationId"], {"succeeded"})["metadata"] == {"skipped": "existing"}
+        assert (index.stat().st_mtime_ns, index.read_bytes()) == published
+
+        manual = json_response(submit("manual", onlyIfMissing=False))
+        refreshed = _wait(runtime, manual["operationId"], {"succeeded"})
+        assert refreshed["metadata"]["record_count"] == "2"
+        assert "onlyIfMissing" not in refreshed["request"]
+        assert json_response(submit("manual")) == refreshed
+        assert submit("manual", onlyIfMissing=True)[0] == 409
+
+        # Simulate another process publishing between dispatch and lock acquisition.
+        ready = index.rename(tmp_path / "other-writer.sqlite3")
+        published = ready.stat().st_mtime_ns, ready.read_bytes()
+        acquire = result_index._DirectoryLock.__enter__
+
+        def publish_before_lock(writer):
+            ready.replace(index)
+            return acquire(writer)
+
+        monkeypatch.setattr(result_index._DirectoryLock, "__enter__", publish_before_lock)
+        late = json_response(submit("late", onlyIfMissing=True))
+        assert _wait(runtime, late["operationId"], {"succeeded"})["metadata"] == {"skipped": "existing"}
+        assert not ready.exists() and (index.stat().st_mtime_ns, index.read_bytes()) == published
+
+
+def test_only_if_missing_rejects_invalid_requests_and_unpublished_scopes(tmp_path):
+    root = tmp_path / "results"
+    batch = root / "group" / "batch"
+    model = batch / "model"
+    paths = [
+        root, batch.parent, model, root / "_internal" / "batch", root / ".hidden" / "batch",
+        root / SHARED_DATA_ROOT_NAME / "model", batch.with_name("_staging"), batch.with_name(".draft"),
+        tmp_path / "outside" / "batch", batch / ".." / "batch",
+    ]
+    for directory in paths:
+        directory.mkdir(parents=True, exist_ok=True)
+    with running_control_plane(tmp_path) as runtime:
+        def submit(path, mode=True, **options):
+            return api_request(runtime, "/api/v1/result-index-builds", method="POST",
+                               payload={**_payload(root, path), "onlyIfMissing": mode, **options})
+
+        for value in ("false", 0, 1, None, [], {}):
+            invalid = submit(batch, value)
+            assert invalid[0] == 400 and json_response(invalid)["error"]["code"] == "INVALID_ONLY_IF_MISSING"
+        assert json_response(submit(batch, unsupported=True))["error"]["code"] == "UNKNOWN_FIELDS"
+        assert api_request(runtime, "/api/v1/result-index-batches", method="POST", payload={
+            "schemaVersion": 1, "clientRequestId": "batch", "root": str(root),
+            "scopeDirectory": str(root), "onlyIfMissing": True,
+        })[0] == 400
+        for path in paths:
+            assert submit(path)[0] == 400, path
+        for directory in [root, batch.parent, batch, model]:
+            marker = directory / INCOMPLETE_OUTPUT_MARKER
+            marker.touch()
+            result = submit(batch)
+            assert result[0] == 409 and json_response(result)["error"]["code"] == "RESULT_OUTPUT_INCOMPLETE"
+            marker.unlink()
+        assert json_response(api_request(runtime, "/api/v1/result-index-builds"))["operations"] == []
+        assert not any(index_path(path).exists() for path in [*paths, batch])
+
+
+def test_only_if_missing_rechecks_identity_and_publication_after_queue_wait(tmp_path):
+    root = tmp_path / "results"
+    targets = {name: root / "group" / name for name in ("manual", "marked", "replaced", "cancel", "locked")}
+    for path in targets.values():
+        (path / "model").mkdir(parents=True)
+    entered, release = threading.Event(), threading.Event()
+
+    def blocking_builder(*args):
+        entered.set()
+        assert release.wait(5)
+        return {}
+
+    with running_control_plane(tmp_path, result_index_builder=blocking_builder) as runtime:
+        endpoint = "/api/v1/result-index-builds"
+        pending = {}
+        try:
+            for name, path in targets.items():
+                response = api_request(runtime, endpoint, method="POST",
+                                       payload={**_payload(root, path, name), "onlyIfMissing": name != "manual"})
+                assert response[0] == 202
+                pending[name] = json_response(response)["operationId"]
+            assert entered.wait(5)
+            (targets["marked"] / "model" / INCOMPLETE_OUTPUT_MARKER).touch()
+            targets["replaced"].rename(root / "group" / "original")
+            (targets["replaced"] / "model").mkdir(parents=True)
+            marker = lock_path(targets["locked"])
+            marker.write_text(json.dumps({"pid": os.getpid(), "host": socket.gethostname()}))
+            assert api_request(runtime, f"{endpoint}/{pending['cancel']}/cancel", method="POST")[0] == 202
+        finally:
+            release.set()
+        _wait(runtime, pending["manual"], {"succeeded"})
+        _wait(runtime, pending["cancel"], {"cancelled"})
+        for name in ("marked", "replaced", "locked"):
+            failed = _wait(runtime, pending[name], {"failed"})
+            assert failed["error"]["code"] == "RESULT_INDEX_BUILD_FAILED"
+            assert failed["error"]["retryable"] and not failed["metadata"]
+            if name == "locked":
+                assert failed["error"]["details"]["exceptionType"] == "ResultIndexLocked" and marker.is_file()
+        assert not any(index_path(path).exists() for path in targets.values())
 
 
 def test_refresh_can_retry_after_a_legacy_writer_releases_its_marker(tmp_path: Path, monkeypatch) -> None:

@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -88,6 +89,10 @@ def test_worker_accepts_cae_injected_arguments(tmp_path, monkeypatch):
 def test_manifest_distinguishes_section_integration_from_point_values(tmp_path, monkeypatch, solid):
     output = run_worker(tmp_path, monkeypatch, solid=solid)
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    raw = (output / "region_values.csv").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and raw.endswith(b"\r\n")
+    assert manifest["csvBytes"] == len(raw)
+    assert manifest["csvSha256"] == hashlib.sha256(raw).hexdigest()
     assert manifest["aggregation"] == ("section_stress_integration" if solid else "none_per_element_per_output_location")
 
 

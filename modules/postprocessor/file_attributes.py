@@ -5,6 +5,49 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("creation", ctypes.c_longlong),
+            ("access", ctypes.c_longlong),
+            ("write", ctypes.c_longlong),
+            ("change", ctypes.c_longlong),
+            ("attributes", wintypes.DWORD),
+        ]
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _open = _kernel.CreateFileW
+    _open.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    _open.restype = wintypes.HANDLE
+    _query = _kernel.GetFileInformationByHandleEx
+    _query.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    _query.restype = wintypes.BOOL
+    _close = _kernel.CloseHandle
+    _close.argtypes = (wintypes.HANDLE,)
+    _close.restype = wintypes.BOOL
+
+
+def windows_change_time(path: Path) -> int | None:
+    """Supplement stat with ChangeTime when the volume supplies it."""
+    if os.name != "nt":
+        return None
+    # Metadata only. Do not deny other readers, writers or renames.
+    read_attributes, share_all, open_existing = 0x80, 7, 3
+    handle = _open(str(path), read_attributes, share_all, None, open_existing, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return None
+    try:
+        info = _FileBasicInfo()
+        if _query(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):  # FileBasicInfo
+            return info.change or None
+        return None
+    finally:
+        _close(handle)
+
 
 INTERNAL_RESULT_JSON_FILENAMES = frozenset(
     {

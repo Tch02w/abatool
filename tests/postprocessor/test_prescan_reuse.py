@@ -345,6 +345,40 @@ def test_merges_two_verified_entries_and_removes_unused_fields(cache):
     assert aggregate_group_animation_ranges(jobs)["new"][S]["max"] == 3
 
 
+def test_prescan_cache_measurement_excludes_supplement_and_unchanged_hit(cache):
+    from contextlib import contextmanager
+
+    from modules.common.io_timing import measure_io
+
+    seed, invoke, _, _, _ = cache
+    seed(job(["U3"], [U]))
+    request = job(["U3", "RF3"], [U])
+    seen = []
+    active = []
+
+    @contextmanager
+    def timer(name):
+        active.append(name)
+        seen.append(tuple(active))
+        try:
+            yield
+        finally:
+            assert active.pop() == name
+
+    def supplement(query):
+        assert not active
+        return sample(query)
+
+    with measure_io(timer):
+        assert not invoke(request, worker=supplement)[1]
+        assert ("prescanLookup",) in seen
+        assert ("prescanStore", "fileSync") in seen
+        seen.clear()
+        assert invoke(request)[1]
+        assert ("prescanLookup",) in seen and not any("prescanStore" in x for x in seen)
+    assert not active
+
+
 def test_incremental_channels_use_python_then_only_new_field_uses_cae(cache):
     seed, invoke, calls, logs, _ = cache
     seed(job(["U3"], [U]))
@@ -597,6 +631,55 @@ def test_exact_custom_entry_also_requires_integrity_evidence(cache, key):
     assert not hit and calls == [request] and result == sample(request)
 
 
+def test_changed_cut_reads_only_soil_and_keeps_current_extrema(cache):
+    seed, invoke, calls, _, source = cache
+    soil = "SOIL_S33_XZ"
+    old = job(["U3", "RF3", soil], [U, soil], [U, soil], soil_set="SOIL")
+    seed(old, dict(sample(old), odb_path=str(source.path)))
+    request = dict(old, settings=dict(old["settings"], soil_section_coordinate=10))
+
+    def fresh(payload):
+        result = sample(payload)
+        for row in result["frame_catalog"]:
+            row["ranges"][soil] = {"min": -100, "max": 100}
+        return result
+
+    result, hit = invoke(request, worker=fresh)
+    assert not hit and len(calls) == 1
+    assert calls[0]["scan_fields"] == [soil]
+    assert calls[0]["output_selection"]["data"] == []
+    assert calls[0]["settings"]["soil_section_coordinate"] == 10
+    assert result["frame_catalog"] == fresh(request)["frame_catalog"]
+    assert invoke(request, worker=pytest.fail) == (result, True)
+    assert invoke(old, worker=pytest.fail)[0]["frame_catalog"] == sample(old)["frame_catalog"]
+
+
+@pytest.mark.parametrize("change", ["cut", "other", "path", "unknown", "force", "rebar"])
+def test_changed_cut_is_limited_to_verified_pile_and_load_columns(cache, change):
+    seed, invoke, calls, _, source = cache
+    fields = [U, S, D, "PILE_CON_DAMAGEC", "PILE_STEEL_S_MISES"]
+    if change == "rebar":
+        fields.append(R)
+    old = job(["U3", "RF3"], fields, fields, pile_steel_set="STEEL")
+    if change == "unknown":
+        del old["settings"]["soil_section_coordinate"]
+    seed(old, dict(sample(old), odb_path="other.odb" if change == "path" else str(source.path)))
+    request = dict(old, settings=dict(old["settings"], soil_section_coordinate=10))
+    if change == "other":
+        request["settings"]["damage_threshold"] = 0.8
+    result, hit = invoke(request, force=change == "force")
+    assert hit == (change == "cut")
+    if hit:
+        assert not calls
+    elif change == "rebar":
+        assert len(calls) == 1 and calls[0]["scan_fields"] == [R]
+        assert result["longitudinal_labels"] == sample(request)["longitudinal_labels"]
+    else:
+        assert calls == [request]
+    assert result["frame_catalog"] == sample(request)["frame_catalog"]
+    assert result["auto_detection"] == sample(request)["auto_detection"]
+
+
 @pytest.mark.parametrize(
     "change",
     ["version", "start_step", "pile_display_set", "settings", "force", "legacy"],
@@ -608,7 +691,7 @@ def test_new_context_and_forced_scan_bypass_reuse(cache, change):
     if change in ("start_step", "pile_display_set"):
         request[change] = "DIFFERENT"
     if change == "settings":
-        request["settings"]["soil_section_coordinate"] = 3
+        request["settings"]["damage_threshold"] = 0.8
     result, hit = invoke(
         request,
         version="2026" if change == "version" else "2025",
@@ -1034,6 +1117,25 @@ def test_cross_batch_stills_reject_conflicting_frame_ranges(cache):
         invoke(still("0-2"))
 
 
+def test_last_still_uses_no_implicit_damage_and_cannot_truncate_animation(cache):
+    _, invoke, calls, _, source = cache
+
+    def scan(request):
+        return dict(limited_sample(request), odb_path=str(source.path))
+
+    request = job(static=[U], frame_mode="last")
+    result, hit = invoke(request, worker=scan)
+    assert not hit and calls[-1]["scan_fields"] == [U]
+    assert calls[-1]["static_ranges_v1"]["mode"] == "last"
+    assert [U in r["ranges"] for r in result["frame_catalog"]] == [False, False, True]
+    assert invoke(still("2", [U]))[1] and len(calls) == 1
+    result, hit = invoke(job(static=[U], animated=[U], frame_mode="last"), worker=scan)
+    assert not hit and len(calls) == 2 and calls[-1]["full_range_gaps_v1"] == {U: [0, 1]}
+    assert all(U in row["ranges"] for row in result["frame_catalog"])
+    _, hit = invoke(job(static=[U], animated=[U], frame_mode="auto"), worker=scan)
+    assert not hit and calls[-1]["scan_fields"] == [D]
+
+
 def test_only_still_fields_skip_unselected_ranges(cache):
     _, invoke, calls, _, _ = cache
     request = job([U], [U, S, D, R], [R], manual_sequence_expression="2,1")
@@ -1089,3 +1191,110 @@ def test_corrupt_partial_selection_cannot_pass_validation_or_be_published(cache)
     recovered, hit = invoke(request, worker=lambda _: bad)
     assert not hit and S not in recovered["frame_catalog"][1]["ranges"]
     assert invoke(request)[1]
+
+
+def raw_contact_scan(request):
+    scan = dict(sample(request), odb_path=request["odb_path"])
+    scan["raw_contact_sources_v1"] = [["Load", "R", "CFN3 KEY-1", 2]]
+    scan["history_samples"] = {"CFN3": [
+        ["Load", "R", "CFN3 KEY-1", 0, 0], ["Load", "R", "CFN3 KEY-1", 2, -12]
+    ]}
+    return scan
+
+
+def test_sharing_replays_verified_history_and_keeps_unrequested_samples_private(cache):
+    _, invoke, calls, logs, source = cache
+    raw = job([*SHARING_COMPONENTS, "H_CFN3"], odb_path=str(source.path))
+    first, hit = invoke(raw, worker=raw_contact_scan)
+    assert not hit and "raw_contact_sources_v1" not in first
+    assert invoke(raw) == (first, True)
+    target = job(["LOAD_SHARING"], odb_path=str(source.path))
+    result, hit = invoke(target)
+    assert hit and len(calls) == 1
+    assert result["contact_history_v1"]["rows"] == [[0], [-6], [-12]]
+    assert "history_samples" not in result and "raw_contact_sources_v1" not in result
+    assert any("复用完整原始历程" in line for line in logs)
+    changed, hit = invoke(dict(target, load_set="OTHER"), worker=contact_scan)
+    assert not hit and calls[-1]["collect_contact_v1"] is False
+    assert changed["contact_history_v1"] == result["contact_history_v1"]
+    assert changed["frame_catalog"][0]["load"]["RF3"] == 100
+    assert not invoke(target, force=True, worker=contact_scan)[1]
+    assert calls[-1]["collect_contact_v1"] is True
+
+
+@pytest.mark.parametrize("issue", [
+    "legacy", "count", "region", "name", "step", "duplicate", "truncated",
+    "extra", "wrong_channel", "empty", "renamed", "not_numeric",
+])
+def test_unproven_raw_contact_coverage_supplements_from_source(cache, issue):
+    seed, invoke, calls, logs, source = cache
+    raw = job([*SHARING_COMPONENTS, "H_CFN3"], odb_path=str(source.path))
+    scan = raw_contact_scan(raw)
+    record = scan["raw_contact_sources_v1"][0]
+    samples = scan["history_samples"]["CFN3"]
+    if issue == "legacy":
+        del scan["raw_contact_sources_v1"]
+    elif issue == "count":
+        record[3] = 1
+    elif issue == "region":
+        record[1] = "Other"
+    elif issue == "name":
+        samples[1][2] = "CFN3 KEY-2"
+    elif issue == "step":
+        record[0] = "Another"
+    elif issue == "duplicate":
+        record[3] = 1
+        scan["raw_contact_sources_v1"].append(record)
+    elif issue == "truncated":
+        samples.pop()
+    elif issue == "extra":
+        scan["history_samples"]["CFN1"] = samples
+    elif issue == "wrong_channel":
+        record[2] = "CFS1 PILE"
+    elif issue == "empty":
+        samples.clear()
+    elif issue == "renamed":
+        scan["odb_path"] = "different.odb"
+    elif issue == "not_numeric":
+        samples[1][-1] = "12"
+    seed(raw, scan)
+    target = job(["LOAD_SHARING"], odb_path=str(source.path))
+    result, hit = invoke(target, worker=contact_scan)
+    assert not hit and len(calls) == 1 and calls[0]["collect_contact_v1"]
+    assert result["contact_history_v1"]["rows"] == [[0], [-1], [-2]]
+    assert not any("复用完整原始历程" in line for line in logs)
+
+
+def test_cancel_while_replaying_raw_contact_history_stops_alignment():
+    from modules.postprocessor.abaqus_scripts.selected_values import contact_from_raw
+
+    def stop():
+        raise ProcessCancelled("cancel")
+
+    raw = raw_contact_scan(job(["H_CFN3"]))
+    with pytest.raises(ProcessCancelled):
+        contact_from_raw(raw, {"CFN3"}, stop)
+
+
+def test_replay_saves_one_aligned_matrix_across_directions_and_subsets(cache, monkeypatch):
+    from modules.postprocessor import prescan_reuse
+
+    _, invoke, calls, _, source = cache
+    raw = job([*SHARING_COMPONENTS, "H_CFN3"], odb_path=str(source.path))
+    invoke(raw, worker=raw_contact_scan)
+    target = job(["LOAD_SHARING", "H_CFN3"], odb_path=str(source.path), load_direction="3")
+    result, hit = invoke(target)
+    assert hit and result["contact_history_v1"]["rows"] == [[0], [-6], [-12]]
+
+    def unexpected(*args):
+        pytest.fail("Replayed the same complete raw series twice")
+
+    monkeypatch.setattr(prescan_reuse, "contact_from_raw", unexpected)
+    assert invoke(dict(target, load_direction="1")) == (result, True)
+    # Even a newer raw scan should lose to a ready matrix of equal coverage.
+    assert not invoke(raw, worker=raw_contact_scan, force=True)[1]
+    subset = job(["LOAD_SHARING"], odb_path=str(source.path), load_direction="1+3")
+    partial, hit = invoke(subset)
+    assert hit and partial["contact_history_v1"] == result["contact_history_v1"]
+    assert "history_samples" not in partial
+    assert len(calls) == 2

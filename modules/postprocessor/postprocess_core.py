@@ -7,6 +7,7 @@ import re
 import shutil
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -17,7 +18,13 @@ from PIL import GifImagePlugin, Image, ImageChops
 from .config import save_json, write_worker_request
 from .file_attributes import hide_internal_result_json_files
 from .gif_playback import Playback, timing
-from .image_tasks import GIF_COMPARE_ROWS, image_worker_limit, map_images, no_check, transparent_png
+from .image_tasks import (
+    GIF_COMPARE_ROWS,
+    image_worker_limit,
+    map_images,
+    no_check,
+    transparent_png,
+)
 from .load_sharing import directional_rows, sharing_warning
 from .render_integrity import (
     MANIFEST,
@@ -27,6 +34,7 @@ from .render_integrity import (
     render_files,
     source_pngs,
 )
+from .white_background import finish_white_pngs, record_rgb_sources
 
 
 def _file_plot(figsize):
@@ -71,11 +79,17 @@ def build_transparent_backgrounds(
     preparation=None,
 ) -> int:
     """Create transparent PNG copies while preserving every Abaqus source PNG."""
+    installed = (
+        include_frames and preparation and preparation.install_transparent_frames(output_dir, check_cancelled)
+    )
+
     def convert(pair):
         check_cancelled()
         source, target = pair
         key = target.relative_to(output_dir).as_posix()
         if preparation and key in preparation.hashes:
+            if installed:
+                return 1
             staged = preparation.stage / key
             if staged.resolve(strict=True) != staged:
                 raise ValueError(f"透明图暂存路径不允许链接 {key}")
@@ -163,7 +177,7 @@ def _write_gif_run(stream: BinaryIO, frame: Image.Image, delay_ms: int) -> int:
 def _write_gif(
     stream: BinaryIO, paths: Iterable[Path], delays: Iterable[int],
     check_cancelled: Callable[[], None] = no_check,
-    *, open_frame=Image.open,
+    *, open_frame=Image.open, on_run=None,
 ) -> tuple[list[tuple[int, bytes]], tuple[int, int], list]:
     pending = None
     pending_ms = 0
@@ -176,6 +190,8 @@ def _write_gif(
         runs.append((pending_ms, digest))
         offset = _write_gif_run(stream, pending, pending_ms)
         layout.append([offset, count, digest.hex()])
+        if on_run is not None:
+            on_run(stream, runs[-1])
 
     try:
         for path, delay in zip(paths, delays, strict=True):
@@ -296,7 +312,7 @@ def interpolate_components(points: list[tuple[float, float, float, float]], elev
     if elevation < z_min or elevation > z_max: return 0.0, 0.0, 0.0, "outside_rebar_extent_zero"
     if elevation <= points[0][0]: return points[0][1], points[0][2], points[0][3], "end_element_constant"
     if elevation >= points[-1][0]: return points[-1][1], points[-1][2], points[-1][3], "end_element_constant"
-    for left, right in zip(points, points[1:]):
+    for left, right in pairwise(points):
         if left[0] <= elevation <= right[0]:
             ratio = (elevation-left[0])/(right[0]-left[0])
             values = tuple(left[i] + ratio*(right[i]-left[i]) for i in range(1, 4))
@@ -825,6 +841,7 @@ def finalize_render_output(
     prepared=None,
     keep_animation_frames: bool = False,
     worker_cap: int = 4,
+    publish_manifest: bool = True,
 ) -> dict:
     selection = (render_config or {}).get("output_selection")
     # A partial draw for a full export uses a reduced CAE request, but still
@@ -847,6 +864,12 @@ def finalize_render_output(
     if log:
         log(f"正在整理 {len(originals)} 张原图 · 图像处理线程上限 {workers}")
     white_png_count = sum(keep_frames or name.startswith("contours/") for name in originals)
+    rgb_sources, palette_sources = {}, {}
+    if white_png_count and export_white_background_png != export_transparent_background_png:
+        rgb_sources, palette_sources = record_rgb_sources(
+            output_dir, originals, keep_frames=keep_frames,
+            white=export_white_background_png, encoded=encoded_sources, check=check_cancelled,
+        )
     transparent_png_count = (
         build_transparent_backgrounds(
             output_dir, include_frames=keep_frames, workers=workers, check_cancelled=check_cancelled,
@@ -873,6 +896,8 @@ def finalize_render_output(
         costs["gifDrain"] = prepared.drain_ms
     if preparation:
         costs["gifCheckedAhead"] = len(preparation.gif_ms)
+        if preparation.live_gifs:
+            costs["gifCheckedLive"] = preparation.live_gifs
         costs["transparentAhead"] = (
             len(preparation.hashes) - len(preparation.gif_ms)
             if export_transparent_background_png and keep_frames else 0
@@ -905,14 +930,26 @@ def finalize_render_output(
         "animation_timing": playback, "gif_layouts": layouts, "processing_ms": costs}
     if not keep_frames:
         manifest["outputSelection"] = selection
+    if rgb_sources:
+        manifest["png_rgb_sources"] = rgb_sources
+    if palette_sources:
+        manifest["png_palette_sources"] = palette_sources
     manifest["files"] = render_files(
         output_dir, originals, manifest, check_cancelled=check_cancelled,
         encoded_sources=(encoded_sources | preparation.hashes) if preparation else encoded_sources,
     )
+    white_start = perf_counter()
+    finish_white_pngs(output_dir, manifest, check_cancelled, preparation=preparation)
+    if preparation and preparation.white_frames and export_white_background_png:
+        costs["whiteAhead"] = len(preparation.white_frames)
+    costs["whiteFinalize"] = _elapsed_ms(white_start)
     check_cancelled()
     costs["cleanupAndInventory"] = _elapsed_ms(start)
-    save_json(output_dir / MANIFEST, manifest)
-    hide_internal_result_json_files(output_dir)
+    # Partial redraws still verify every file. Only the caller can publish
+    # a complete inventory after it has merged the verified old fields.
+    if publish_manifest:
+        save_json(output_dir / MANIFEST, manifest)
+        hide_internal_result_json_files(output_dir)
     return manifest
 
 

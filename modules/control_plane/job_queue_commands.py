@@ -47,7 +47,9 @@ from modules.submitter.job_draft import LocalJobDraft
 from modules.submitter.models import QueueItem
 from modules.submitter.queue_scheduler import (
     effective_queue_item_work_dir,
+    oldjob_name_from_item,
     queue_item_conflict_key,
+    queue_item_matches_oldjob_path,
 )
 from modules.submitter.queue_store import (
     InvalidJoblist,
@@ -205,6 +207,37 @@ def _check_edit_revision(item: QueueItem, expected: object) -> None:
         raise ApiProblem(409, "JOB_QUEUE_REVISION_CONFLICT",
                          f"作业 {item.job_name} 的设置已变化，请关闭编辑框并刷新后重新编辑。",
                          details={"itemId": item.item_id})
+
+
+def _required_restart_parents(queue_items: list[QueueItem], removing: set[str]) -> list[QueueItem]:
+    """Find removal targets still needed by surviving rows, before any mutation."""
+    survivors = [item.job_id for item in queue_items if item.item_id not in removing]
+    if not removing or not survivors:
+        return []
+    # Re-resolving after removal could silently promote an old ODB at the same
+    # path to a standalone predecessor. Follow the scheduler's original graph.
+    topology = RestartTopology(queue_items)
+    required = set(survivors)
+    while survivors:
+        key = survivors.pop()
+        child = topology.by_id[key]
+        parents = set(child.dependency_job_ids)
+        if key in topology.parents:
+            parents.add(topology.parents[key])
+        elif not parents and topology.issues.get(key, ("", ""))[0] == "incompatible_path":
+            # A legacy ambiguous link must not silently pick a new parent just
+            # because one of its matching rows was deleted.
+            name = oldjob_name_from_item(child).casefold()
+            parents.update(
+                candidate.job_id for candidate in topology.by_id.values()
+                if candidate.job_name.casefold() == name
+                and (not child.oldjob_path or queue_item_matches_oldjob_path(child, candidate))
+            )
+        for parent in parents:
+            if parent in topology.by_id and parent not in required:
+                required.add(parent)
+                survivors.append(parent)
+    return [item for item in queue_items if item.item_id in removing and item.job_id in required]
 
 
 def _directory_edits(payload: Mapping[str, Any]) -> tuple[str | None, str | None, bool | None]:
@@ -500,12 +533,17 @@ class JobQueueService:
             return self._remove_queue_items(payload, queue_items)
         if action == "clearFinished":
             _require_fields(payload, set())
-            previous = len(queue_items)
-            queue_items[:] = [
-                item for item in queue_items if item.status not in TERMINAL_STATUSES or item.status == STATUS_UNKNOWN
-            ]
-            changed = previous - len(queue_items)
-            return changed, f"已清理 {changed} 条完成或终止记录", {}
+            removing = {
+                item.item_id for item in queue_items
+                if item.status in TERMINAL_STATUSES and item.status != STATUS_UNKNOWN
+            }
+            protected = _required_restart_parents(queue_items, removing)
+            removing.difference_update(item.item_id for item in protected)
+            queue_items[:] = [item for item in queue_items if item.item_id not in removing]
+            message = f"已清理 {len(removing)} 条完成或终止记录"
+            if protected:
+                message += f"，保留 {len(protected)} 条仍被重启动作业依赖的前置记录"
+            return len(removing), message, {"retainedRestartParents": len(protected)}
         if action == "moveQueueItem":
             _require_fields(payload, {"itemId", "direction"})
             return self._move_queue_item(payload, queue_items)
@@ -523,35 +561,43 @@ class JobQueueService:
             )
         return self._run_external_scan([root])
 
+    def _monitored_roots(self, items):
+        roots = set(self._external_scan_roots)
+        for item in items:
+            directory = item.external_work_dir or item.effective_work_dir
+            if not directory:
+                continue
+            if item.is_external:
+                roots.add(os.path.normcase(_normal_path(directory)))
+            elif self._recovered_scan_roots and (item.status in ACTIVE_STATUSES or item.status == STATUS_UNKNOWN):
+                root = os.path.normcase(_normal_path(directory))
+                if root in self._recovered_scan_roots:
+                    roots.add(root)
+        return roots
+
     def _run_external_scan(self, requested_roots=None):
         manual = requested_roots is not None
-        if not self._external_scan_lock.acquire(blocking=False):
-            if manual:
-                raise ApiProblem(409, "EXTERNAL_SCAN_BUSY", "已有外部作业扫描正在进行，请稍后刷新")
-            return None
-        try:
-            with self._lock:
-                self._external_manual_scan_active = manual
-                if self._external_monitor_closing.is_set():
-                    if manual:
-                        raise ApiProblem(503, "CONTROL_PLANE_SHUTTING_DOWN", "后台正在关闭，未开始扫描")
-                    return None
-                _, scanned_items = self._load()
-                before = {item.item_id: asdict(item) for item in scanned_items}
+        with self._lock:
+            if self._external_scan_lock.locked():
                 if manual:
-                    self._external_scan_roots.update(os.path.normcase(root) for root in requested_roots)
-                    roots = requested_roots
-                else:
-                    roots = set(self._external_scan_roots)
-                    unresolved_roots = {
-                        os.path.normcase(_normal_path(item.external_work_dir or item.effective_work_dir))
-                        for item in scanned_items if item.status in ACTIVE_STATUSES | {STATUS_UNKNOWN}
-                        and (item.external_work_dir or item.effective_work_dir)
-                    }
-                    roots.update(self._recovered_scan_roots & unresolved_roots)
-                    roots.update(os.path.normcase(_normal_path(item.external_work_dir or item.effective_work_dir))
-                                 for item in scanned_items if item.is_external
-                                 and (item.external_work_dir or item.effective_work_dir))
+                    raise ApiProblem(409, "EXTERNAL_SCAN_BUSY", "已有外部作业扫描正在进行，请稍后刷新")
+                return None
+            if self._external_monitor_closing.is_set():
+                if manual:
+                    raise ApiProblem(503, "CONTROL_PLANE_SHUTTING_DOWN", "后台正在关闭，未开始扫描")
+                return None
+            _, scanned_items = self._load()
+            roots = requested_roots if manual else self._monitored_roots(scanned_items)
+            if not roots:
+                return None
+            if manual:
+                self._external_scan_roots.update(os.path.normcase(root) for root in roots)
+            # Only an admitted scan is busy. Checking a saved queue alone must not
+            # reject the first manual scan or trigger a transient busy indicator.
+            self._external_scan_lock.acquire()
+            self._external_manual_scan_active = manual
+        try:
+            before = {item.item_id: asdict(item) for item in scanned_items}
             # Directory checks, process inspection, diagnostics and detached merge
             # must not hold the queue lock used by reads, edits or execution.
             roots = sorted(root for root in roots if Path(root).is_dir())
@@ -1070,6 +1116,14 @@ class JobQueueService:
                 "ACTIVE_QUEUE_ITEMS_PROTECTED",
                 "运行中或状态未知的作业不能删除，请先停止作业或扫描核对状态",
                 details={"itemIds": blocked},
+            )
+        protected = _required_restart_parents(queue_items, item_ids)
+        if protected:
+            raise ApiProblem(
+                409,
+                "RESTART_DEPENDENCY_PROTECTED",
+                f"仍有重启动作业依赖前置作业 {protected[0].job_name}，请先修改依赖或同时移除相关作业。",
+                details={"itemIds": [item.item_id for item in protected]},
             )
         previous = len(queue_items)
         queue_items[:] = [item for item in queue_items if item.item_id not in item_ids]

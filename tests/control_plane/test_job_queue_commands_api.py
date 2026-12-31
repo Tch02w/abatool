@@ -142,10 +142,9 @@ def test_external_job_scan_attaches_and_refreshes_running_job(tmp_path: Path) ->
         external_job_scanner=scanner,
         external_monitor_interval=0.2,
     ) as runtime:
-        attached_payload = json_response(post_command(
-            runtime,
-            command("scanExternalJobs", root=str(work_dir)),
-        ))
+        response = post_command(runtime, command("scanExternalJobs", root=str(work_dir)))
+        attached_payload = json_response(response)
+        assert response[0] == 200, attached_payload
         assert attached_payload["changed"] == 1
         assert attached_payload["stats"] == {
             "scanned": 1,

@@ -10,19 +10,29 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from .io_timing import io_span
+
 
 def _acquire_interruptibly(acquire: Callable[[], None], busy: type[OSError], check_wait: Callable[[], None]) -> None:
     # Short cache publications often finish within one scheduler tick.
     # Retain the old polling ceiling for long ODB extractions.
+    check_wait()
+    try:
+        acquire()
+        return
+    except busy:
+        pass
+    # Only count contention, never the critical section or an uncontested lock.
     delay = 0.005
-    while True:
-        check_wait()
-        try:
-            acquire()
-            return
-        except busy:
+    with io_span("fileLockWait"):
+        while True:
             time.sleep(delay)
-            delay = min(delay * 2, 0.1)
+            check_wait()
+            try:
+                acquire()
+                return
+            except busy:
+                delay = min(delay * 2, 0.1)
 
 
 @contextmanager
@@ -86,5 +96,6 @@ def save_json_mapping(path: Path, payload: dict[str, Any]) -> None:
         json.dump(payload, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
         stream.flush()
-        os.fsync(stream.fileno())
+        with io_span("fileSync"):
+            os.fsync(stream.fileno())
     os.replace(temporary_path, path)

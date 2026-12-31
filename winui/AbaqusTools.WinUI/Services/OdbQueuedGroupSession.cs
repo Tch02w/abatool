@@ -78,7 +78,10 @@ internal sealed class OdbQueuedGroupSession
     public string Resolve(OdbPostprocessGroupQueueSnapshot queue)
     {
         if (_operation == queue.OperationId && queue.Groups.Any(item => item.GroupId == _group)) return _group!;
-        return queue.CurrentGroupId.Length > 0 ? queue.CurrentGroupId : queue.Groups[0].GroupId;
+        if (queue.CurrentGroupId.Length > 0) return queue.CurrentGroupId;
+        var problem = queue.Groups.FirstOrDefault(item => item.Status is "failed" or "interrupted")
+            ?? queue.Groups.FirstOrDefault(item => item.Status == "cancelled" || item.SharingWarnings > 0);
+        return problem?.GroupId ?? queue.Groups[0].GroupId;
     }
 
     // Other groups may finish while the editor is open. Never substitute a different

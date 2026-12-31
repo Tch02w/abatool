@@ -9,7 +9,7 @@ public sealed class OdbStructureCatalog
     public string Scope { get; init; } = "full";
 
     [JsonIgnore]
-    public bool ParametersOnly => Scope == "parameters";
+    public bool ParametersOnly => Scope is "parameters" or "assembly";
 
     [JsonPropertyName("schemaVersion")]
     public int SchemaVersion { get; init; }

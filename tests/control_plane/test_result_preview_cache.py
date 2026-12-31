@@ -4,9 +4,10 @@ from __future__ import annotations
 import csv
 import io
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from zipfile import ZipExtFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZipExtFile, ZipFile
 
 import pytest
 from openpyxl import Workbook
@@ -70,6 +71,49 @@ def test_new_file_selection_discards_prior_pages_even_with_same_metadata(tmp_pat
     path.write_bytes(path.read_bytes().replace(b"16,", b"99,"))
     results.preview_result(query, cache=cache)
     assert results.preview_result(target, cache=cache)["rows"][-1][0] == "99"
+
+
+@pytest.mark.parametrize("ext", [".csv", ".tsv"])
+def test_cached_page_rejects_in_place_rewrite_with_restored_mtime(tmp_path, ext):
+    path = tmp_path / ("加载点" + ext)
+    path.write_bytes(b"force\n100\n200\n300\n555\n")
+    query = request(path)
+    cache = TablePreviewCache()
+    first = results.preview_result(query, cache=cache)
+    target = query | {"fileRevision": first["fileRevision"], "lastPage": True}
+    assert results.preview_result(target, cache=cache)["rows"] == [["555"]]
+    before = path.stat()
+    time.sleep(0.04)  # Let the filesystem's change clock advance.
+    with path.open("r+b") as stream:
+        stream.seek(-4, 2)
+        stream.write(b"999")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (before.st_ino, before.st_size, before.st_mtime_ns) == (
+        after.st_ino, after.st_size, after.st_mtime_ns,
+    )
+    for pages in (cache, None):
+        with pytest.raises(results.ApiProblem) as changed:
+            results.preview_result(target, cache=pages)
+        assert changed.value.code == "RESULT_PREVIEW_CHANGED"
+    fresh = results.preview_result(query, cache=cache)
+    assert fresh["fileRevision"] != first["fileRevision"]
+    target["fileRevision"] = fresh["fileRevision"]
+    assert results.preview_result(target, cache=cache)["rows"] == [["999"]]
+
+
+def test_volume_without_change_time_still_rechecks_file_size_and_selection(tmp_path, monkeypatch):
+    path = data_csv(tmp_path / "force.csv")
+    monkeypatch.setattr(results, "windows_change_time", lambda _: None)
+    cache = TablePreviewCache()
+    first = results.preview_result(request(path), cache=cache)
+    query = request(path) | {"fileRevision": first["fileRevision"], "lastPage": True}
+    assert results.preview_result(query, cache=cache)["rows"][-1][0] == "16"
+    assert results.preview_result(query, cache=cache)["rows"][-1][0] == "16"
+    data_csv(path, count=18)
+    with pytest.raises(results.ApiProblem) as changed:
+        results.preview_result(query, cache=cache)
+    assert changed.value.code == "RESULT_PREVIEW_CHANGED"
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-16", "utf-32", "gb18030"])
@@ -297,6 +341,94 @@ def test_xlsx_deep_jump_reuses_neighbors_in_both_directions_without_extra_reads(
     for start in offsets:
         assert results.preview_result(query | {"rowOffset": start}, cache=cache) == references[start]
     assert reads == direct
+
+
+def _aligned_workbook(path, count, *, broken_at=None):
+    # Each XML row starts at a known KiB boundary. Include Unicode and a line
+    # break so a byte budget cannot be implemented by counting text lines.
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive, archive.open("xl/worksheets/sheet1.xml", "w") as sheet:
+        sheet.write(f'<worksheet xmlns="{ns}"><sheetData>'.encode().ljust(1024))
+        for number in range(1, count + 1):
+            xml = f'<row r="{number}"><c t="inlineStr"><is><t>第{number}行\n力</t></is></c></row>'
+            sheet.write((b"</wrong>" if number == broken_at else xml.encode()).ljust(1024))
+        sheet.write(b"</sheetData></worksheet>")
+    return path
+
+
+@pytest.mark.parametrize(("offset", "extra_blocks"), [(128, 0), (1024, 1), (6144, 4)])
+def test_xlsx_deep_read_budget_and_full_neighbor_values(tmp_path, monkeypatch, offset, extra_blocks):
+    path = _aligned_workbook(tmp_path / "长表.xlsx", offset + 120)
+    query = request(path, 8)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    cache = TablePreviewCache()
+    target = query | {"rowOffset": offset}
+    original = ZipExtFile.read
+    reads = []
+
+    def measure(stream, *args, **kwargs):
+        block = original(stream, *args, **kwargs)
+        reads.append(len(block))
+        return block
+
+    monkeypatch.setattr(ZipExtFile, "read", measure)
+    expected = results.preview_result(target)
+    direct = sum(reads)
+    reads.clear()
+    assert results.preview_result(target, cache=cache) == expected
+    assert sum(reads) - direct == extra_blocks * 16384
+    reads.clear()
+    for page in range(-12, 2 * extra_blocks + 1):
+        start = offset + page * 8
+        response = results.preview_result(query | {"rowOffset": start}, cache=cache)
+        assert response["rowOffset"] == start and response["truncated"]
+        assert response["rows"] == [[f"第{i}行\n力"] for i in range(start + 1, start + 9)]
+    assert not reads
+    assert cache.get(query["fileRevision"], None, 8, offset + (2 * extra_blocks + 1) * 8) is None
+    assert cache.get(query["fileRevision"], None, 8, offset - 13 * 8) is None
+
+
+@pytest.mark.parametrize(("step", "reads"), [(8, 3), (-8, 2)])
+def test_xlsx_round_trip_retains_viewed_pages_without_counting_prefetch(tmp_path, monkeypatch, step, reads):
+    path = _aligned_workbook(tmp_path / "往返.xlsx", 4700)
+    query = request(path, 8)
+    query["fileRevision"] = results.preview_result(query)["fileRevision"]
+    cache = TablePreviewCache()
+    original = results.read_workbook_preview
+    parsed = []
+
+    def observe(*args, **kwargs):
+        parsed.append(kwargs["row_offset"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(results, "read_workbook_preview", observe)
+    pages = []
+    for i in range(21):
+        offset = 4400 + step * i
+        response = results.preview_result(query | {"rowOffset": offset}, cache=cache)
+        assert response["rows"][0] == [f"第{offset + 1}行\n力"]
+        pages.append(response)
+    assert len(parsed) == reads
+    for page in reversed(pages[:-1]):
+        assert results.preview_result(query | {"rowOffset": page["rowOffset"]}, cache=cache) == page
+    assert len(parsed) == reads
+
+
+def test_optional_xlsx_read_does_not_hide_or_propagate_later_corruption(tmp_path):
+    # Offset 1024 needs rows 1025..1033 in block 65. The next block is broken.
+    path = _aligned_workbook(tmp_path / "中断.xlsx", 1100, broken_at=1040)
+    query = request(path, 8)
+    revision = results.preview_result(query)["fileRevision"]
+    query["fileRevision"] = revision
+    cache = TablePreviewCache()
+    target = query | {"rowOffset": 1024}
+    assert results.preview_result(target, cache=cache) == results.preview_result(target)
+    assert cache.get(revision, None, 8, 1032) is None
+    with pytest.raises(results.ApiProblem) as problem:
+        results.preview_result(query | {"rowOffset": 1032}, cache=cache)
+    assert problem.value.code == "RESULT_PREVIEW_FAILED"
+    assert cache.get(revision, None, 8, 1032) is None
+    assert results.preview_result(target, cache=cache) == results.preview_result(target)
 
 
 def test_xlsx_mid_sheet_neighbor_width_and_invalid_cells_are_local(tmp_path):

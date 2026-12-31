@@ -60,7 +60,7 @@ TERMINAL_STATUSES = frozenset({"succeeded", "cancelled", "failed"})
 OPERATION_STATUSES = frozenset(
     {"queued", "starting", "running", "cancelling", *TERMINAL_STATUSES}
 )
-FRAME_MODES = frozenset({"auto", "all", "manual"})
+FRAME_MODES = frozenset({"auto", "all", "manual", "last"})
 LOAD_DIRECTIONS = frozenset({"1", "3", "1+3"})
 PILE_TYPES = frozenset({"RC", "CFST"})
 REBAR_METHODS = frozenset({"element_cut", "legacy_interpolation"})
@@ -130,19 +130,24 @@ def _integer(
     return value
 
 
+def _finite_number(value: Any) -> bool:
+    # Compare before converting: a JSON integer may be larger than a finite double.
+    return type(value) in (int, float) and -sys.float_info.max <= value <= sys.float_info.max
+
+
 def _number(
     payload: Mapping[str, Any],
     name: str,
     *,
-    minimum: float,
-    maximum: float,
+    minimum: float = -sys.float_info.max,
+    maximum: float = sys.float_info.max,
 ) -> float:
     value = payload.get(name)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _finite_number(value):
         raise ApiProblem(
             400,
             "INVALID_POSTPROCESS_FIELD",
-            f"{name} 必须是数值",
+            f"{name} 必须是有限数值",
             details={"field": name},
         )
     number = float(value)
@@ -277,6 +282,7 @@ class PostprocessScanRequest:
     selection: dict[str, list[str]] | None = None
     accept_frame_counts: bool = False
     parameters_only: bool = False
+    accept_assembly_counts: bool = False
 
     @property
     def signature(self) -> tuple[Any, ...]:
@@ -289,6 +295,7 @@ class PostprocessScanRequest:
             repr(self.selection),
             self.accept_frame_counts,
             self.parameters_only,
+            self.accept_assembly_counts,
         )
 
     def summary(self) -> dict[str, Any]:
@@ -301,6 +308,7 @@ class PostprocessScanRequest:
             **({"outputSelection": self.selection} if self.selection else {}),
             **({"acceptFrameCounts": True} if self.accept_frame_counts else {}),
             **({"parametersOnly": True} if self.parameters_only else {}),
+            **({"acceptAssemblyCounts": True} if self.accept_assembly_counts else {}),
         }
 
     @classmethod
@@ -314,7 +322,8 @@ class PostprocessScanRequest:
             "forceRescan",
         }
         _validate_fields(
-            payload, allowed | {"outputSelection", "acceptFrameCounts", "parametersOnly"}, required=allowed
+            payload, allowed | {"outputSelection", "acceptFrameCounts", "parametersOnly", "acceptAssemblyCounts"},
+            required=allowed,
         )
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
@@ -332,6 +341,9 @@ class PostprocessScanRequest:
             selection=selection,
             accept_frame_counts=_flag(payload, "acceptFrameCounts") if "acceptFrameCounts" in payload else False,
             parameters_only=_flag(payload, "parametersOnly") if "parametersOnly" in payload else False,
+            accept_assembly_counts=(
+                _flag(payload, "acceptAssemblyCounts") if "acceptAssemblyCounts" in payload else False
+            ),
         )
 
 
@@ -368,6 +380,8 @@ class PostprocessRunRequest:
             "groupCount": len(self.plan.groups),
             "parallelWorkers": options.parallel_workers,
             "forceRescan": options.force_rescan,
+            **({"soilSectionCoordinate": options.settings["soil_section_coordinate"]}
+               if "soil_section_coordinate" in options.settings else {}),
             **({"reuseMatchingGroupImages": True} if options.reuse_matching_group_images else {}),
             **({"parallelFieldRendering": True} if options.parallel_field_rendering else {}),
             "batchId": self.plan.batch_id,
@@ -402,10 +416,14 @@ class PostprocessRunRequest:
             "reuseMatchingGroupImages",
             "parallelFieldRendering",
             "rebarCutToleranceMm",
+            "soilSectionCoordinate",
             "jobs",
             "groups",
         }
-        optional = {"animationDurationSeconds", "outputSelection", "reuseMatchingGroupImages", "parallelFieldRendering"}
+        optional = {
+            "animationDurationSeconds", "outputSelection", "reuseMatchingGroupImages",
+            "parallelFieldRendering", "soilSectionCoordinate",
+        }
         _validate_fields(payload, allowed, required=allowed - optional)
         try:
             selection = normalize_selection(payload["outputSelection"]) if "outputSelection" in payload else None
@@ -445,6 +463,9 @@ class PostprocessRunRequest:
                 ),
             }
         )
+        if "soilSectionCoordinate" in payload:
+            # Y position of the XZ soil section in model length units, independent of image units.
+            settings["soil_section_coordinate"] = _number(payload, "soilSectionCoordinate")
         if "animationDurationSeconds" in payload:
             settings["animation_duration_seconds"] = _number(
                 payload, "animationDurationSeconds", minimum=0.01, maximum=sys.float_info.max
@@ -966,6 +987,7 @@ class PostprocessOperationManager(OperationShutdownGuard):
             selection=request.selection,
             accept_frame_counts=request.accept_frame_counts,
             parameters_only=request.parameters_only,
+            accept_assembly_counts=request.accept_assembly_counts,
             progress=progress,
             log=log,
             controller=controller,

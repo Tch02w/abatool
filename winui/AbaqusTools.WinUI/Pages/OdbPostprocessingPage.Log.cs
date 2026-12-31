@@ -56,6 +56,7 @@ public sealed partial class OdbPostprocessingPage
         _postprocessLog = new("");
         _receivedLogCount = 0;
         _childLogId = null;
+        _liveGroupChild = null;
         _childLogVersion = -1;
         _logPointerDown = false;
         ApplyPostprocessLog(new("", ResetView: true));

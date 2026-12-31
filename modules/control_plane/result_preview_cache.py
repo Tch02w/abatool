@@ -6,16 +6,22 @@ import json
 import threading
 from collections import OrderedDict
 from dataclasses import replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from modules.postprocessor.result_catalog import CsvRowIndex
+
+
+class _StoredPage(NamedTuple):
+    raw: bytes
+    last: bool
+    viewed: bool
 
 
 class TablePreviewCache:
     """Recent deep pages belonging to one control plane, keyed by file revision and view."""
 
     def __init__(self, *, max_pages: int = 24, max_bytes: int = 4 * 1024 * 1024):
-        self._pages: OrderedDict[tuple[str, str | None, int, int], tuple[bytes, bool]] = OrderedDict()
+        self._pages: OrderedDict[tuple[str, str | None, int, int], _StoredPage] = OrderedDict()
         self._lock = threading.Lock()
         self._max_pages = max_pages
         self._max_bytes = max_bytes
@@ -31,12 +37,35 @@ class TablePreviewCache:
             self._csv.pop(revision, None)
             for key in list(self._pages):
                 if key[0] == revision:
-                    self._bytes -= len(self._pages.pop(key)[0])
+                    self._bytes -= len(self._pages.pop(key).raw)
 
     def selection(self) -> int:
         """Guard delayed workbook reads against an intervening file selection."""
         with self._lock:
             return self._selection
+
+    def workbook_neighbors(
+        self, revision: str, worksheet: str | None, size: int, offset: int, candidates: list[int],
+    ) -> set[int]:
+        """Leave room for an immediate return along the just-viewed sequence."""
+        view = (revision, worksheet, size)
+        with self._lock:
+            recent = [key for key in reversed(self._pages) if self._pages[key].viewed]
+        # Consecutive hits move the displayed pages to the end of the LRU.
+        # A jump, another sheet or a different page size starts a new sequence.
+        trail = 0
+        if recent and abs(step := recent[0][3] - offset) == size:
+            for key in recent:
+                if key != (*view, offset + step * (trail + 1)):
+                    break
+                trail += 1
+        if not trail:
+            return set(candidates)
+        # Keep at least a few slots for further movement on a long scan.
+        slots = max(self._max_pages // 6, self._max_pages - 1 - trail)
+        seen = {key[3] for key in recent[:trail]}
+        unseen = sorted(set(candidates) - seen, key=lambda pos: (abs(pos - offset), pos))
+        return set(unseen[:slots])
 
     def csv_indexes(self, revision: str) -> tuple[int, dict[str, CsvRowIndex]]:
         """Give the reader its own working copies. Never hold a lock during file I/O."""
@@ -62,7 +91,7 @@ class TablePreviewCache:
         with self._lock:
             view = (revision, worksheet, size)
             if offset is None:
-                key = next((k for k in reversed(self._pages) if k[:3] == view and self._pages[k][1]), None)
+                key = next((k for k in reversed(self._pages) if k[:3] == view and self._pages[k].last), None)
                 if key is None:
                     return None
             else:
@@ -70,10 +99,14 @@ class TablePreviewCache:
                 if key not in self._pages:
                     return None
             self._pages.move_to_end(key)
-            raw, _ = self._pages[key]
-        return json.loads(raw)
+            page = self._pages[key]
+            if not page.viewed:
+                self._pages[key] = page._replace(viewed=True)
+        return json.loads(page.raw)
 
-    def put(self, worksheet: str | None, page: dict[str, Any], *, selection: int | None = None) -> None:
+    def put(
+        self, worksheet: str | None, page: dict[str, Any], *, selection: int | None = None, neighbor: bool = False,
+    ) -> None:
         # Opening a file or switching sheets always reads the bounded first page.
         if not page["rowOffset"]:
             return
@@ -90,11 +123,13 @@ class TablePreviewCache:
         with self._lock:
             if selection is not None and selection != self._selection:
                 return
+            if neighbor and key in self._pages:
+                return
             old = self._pages.pop(key, None)
             if old:
-                self._bytes -= len(old[0])
-            self._pages[key] = raw, not page["truncated"]
+                self._bytes -= len(old.raw)
+            self._pages[key] = _StoredPage(raw, not page["truncated"], not neighbor)
             self._bytes += len(raw)
             while len(self._pages) > self._max_pages or self._bytes > self._max_bytes:
-                _, (discarded, _) = self._pages.popitem(last=False)
-                self._bytes -= len(discarded)
+                _, discarded = self._pages.popitem(last=False)
+                self._bytes -= len(discarded.raw)

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace AbaqusTools.WinUI.Services;
 
 /// <summary>
@@ -9,6 +11,7 @@ internal sealed class ResultBrowserLoadCoordinator
 {
     private long _scopeRevision;
     private long _recordRevision;
+    private long? _lastFilterChange;
     private long _contextRevision;
     private long _indexRevision;
     private readonly TaskCompletionSource _initialIndexCheck = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,6 +52,20 @@ internal sealed class ResultBrowserLoadCoordinator
     public long InvalidateRecords() => ++_recordRevision;
 
     public bool IsCurrentRecordRequest(long revision) => revision == _recordRevision;
+
+    internal async Task<bool> WaitForFilterAsync(long revision)
+    {
+        // Dispatch the first choice on the next UI turn. During key repeat, send the
+        // trailing choice after a short quiet period. Enter and explicit reads bypass it.
+        await Task.Yield();
+        if (!IsCurrentRecordRequest(revision)) return false;
+        var now = Stopwatch.GetTimestamp();
+        var previous = _lastFilterChange;
+        _lastFilterChange = now;
+        if (previous is long stamp && Stopwatch.GetElapsedTime(stamp, now).TotalMilliseconds < 100)
+            await Task.Delay(90);
+        return IsCurrentRecordRequest(revision);
+    }
 
     public void BeginIndex()
     {

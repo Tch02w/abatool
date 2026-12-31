@@ -1,10 +1,12 @@
 using AbaqusTools.WinUI.Controls;
+using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace ExplorerControlChecks;
@@ -30,6 +32,14 @@ public sealed partial class TestApp
         var pending = (TextBlock)host.FindName("PendingCount");
         var card = (Border)host.FindName("Card");
         var initial = page.TransformToVisual(surface).TransformPoint(default);
+        var success = new OdbPostprocessGroupQueueSnapshot
+        {
+            Phase = "全部分组已完成", Result = new OdbPostprocessResult { OutputCount = 2 },
+        };
+        Check(success.OutcomeMessage(0) == "全部分组已完成 · 已发布 2 个结果目录"
+            && success.OutcomeMessage(1).Contains("1 组荷载分担缺少接触力分量")
+            && success.OutcomeMessage(1).Contains("ContactHistoryDetail"),
+            "Short group outcomes and load sharing warnings retain their original text");
         foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
         {
             host.RequestedTheme = theme;
@@ -59,6 +69,7 @@ public sealed partial class TestApp
             CloseNativeInfoBar(bar);
             await DispatchAsync();
             Check(!bar.IsOpen && card.Visibility == Visibility.Collapsed, "Native close immediately dismisses the only card");
+            await CheckHistoryFeedbackAsync(surface, host, bar, card, theme);
         }
         host.Show("成功", "已保存", InfoBarSeverity.Success);
         host.Show("消息", "已应用", InfoBarSeverity.Informational);
@@ -104,6 +115,60 @@ public sealed partial class TestApp
         Check(!bar.IsOpen, "A stopped host no longer displays messages");
         _root.Children.Remove(surface);
         await DispatchAsync();
+    }
+
+    private async Task CheckHistoryFeedbackAsync(Grid surface, WorkbenchFeedbackHost host, InfoBar bar,
+        Border card, ElementTheme theme)
+    {
+        foreach (var (title, phase, variable, count, severity) in new[]
+        {
+            ("分组队列失败", "队列结束，没有可确认的结果", "CFT1", 0, InfoBarSeverity.Error),
+            ("分组队列失败", "队列结束，没有可确认的结果",
+                "CAREA、CFN1、CFN2、CFN3、CFNM、CFS1、CFS2、CFS3、CFSM、CFT1、CFT2、CFT3、CFTM", 0, InfoBarSeverity.Error),
+            ("分组队列部分完成", "部分结果已发布，请查看各组状态", "CFN1", 1, InfoBarSeverity.Warning),
+        })
+        {
+            var queue = new OdbPostprocessGroupQueueSnapshot
+            {
+                Phase = $"{phase}。所选分析步缺少 {variable} 接触历程。请核对分析步，或在「选择输出变量」中取消{(variable.Contains('、') ? "缺失项" : "该项")}。",
+                Result = new OdbPostprocessResult { OutputCount = count },
+            };
+            var message = queue.OutcomeMessage(0);
+            Check(message == $"{queue.Phase}{Environment.NewLine}已发布 {count} 个结果目录",
+                $"{theme} {variable}: result count follows advice on a separate line");
+            host.Show(title, message, severity);
+            await DispatchAsync();
+            surface.UpdateLayout();
+            var details = Descendants<TextBlock>(bar).Single(block => block.Text == message);
+            var close = FindClose(bar);
+            var textEnd = details.TransformToVisual(card).TransformPoint(new(details.ActualWidth, details.ActualHeight));
+            var closeEnd = close.TransformToVisual(card).TransformPoint(new(close.ActualWidth, close.ActualHeight));
+            Check(bar.IsOpen && bar.Severity == severity && !details.IsTextTrimmed
+                && details.ActualHeight > 30 && textEnd.Y <= card.ActualHeight + 1 && textEnd.X <= card.ActualWidth + 1
+                && close.IsEnabled && close.ActualWidth > 0 && closeEnd.X <= card.ActualWidth + 1
+                && closeEnd.Y <= card.ActualHeight + 1 && card.ActualWidth <= surface.ActualWidth - 23,
+                $"{theme} {variable}: complete wrapped notification and close button fit {card.ActualWidth} x {card.ActualHeight}");
+            if (Environment.GetEnvironmentVariable("ABAQUS_TOOLS_TEST_CAPTURE_NOTICES") == "1")
+            {
+                // Capture only the test card. No desktop, user files or live backend are involved.
+                var bitmap = new RenderTargetBitmap();
+                await bitmap.RenderAsync(card);
+                using var pixels = DataReader.FromBuffer(await bitmap.GetPixelsAsync());
+                var data = new byte[checked((int)pixels.UnconsumedBufferLength)];
+                pixels.ReadBytes(data);
+                var sample = variable.Contains('、') ? "all" : variable;
+                var path = Path.ChangeExtension(_receipt, $"{theme}.{sample}.png");
+                using var file = File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite);
+                using var stream = file.AsRandomAccessStream();
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                    (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, data);
+                await encoder.FlushAsync();
+            }
+            CloseNativeInfoBar(bar);
+            await DispatchAsync();
+            Check(!bar.IsOpen && card.Visibility == Visibility.Collapsed, $"{theme} {variable}: close dismisses the notice");
+        }
     }
 
     private static Button FindClose(InfoBar bar)

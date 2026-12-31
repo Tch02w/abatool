@@ -84,7 +84,13 @@ function Test-Package {
         $expected.Add($entry.Name, $entry.Value)
     }
     $required = @($front, $back, 'Check-Workbench.ps1', 'AbaqusTools.WinUI.pri', 'App.xbf', 'MainWindow.xbf',
-        'coreclr.dll', 'hostfxr.dll', 'Microsoft.UI.Xaml.dll')
+        'coreclr.dll', 'hostfxr.dll', 'Microsoft.UI.Xaml.dll',
+        'Help/index.html', 'Help/docs/INDEX.html', 'Help/docs/repowiki/postprocessor.html',
+        'Help/manual.css', 'Help/manual.js', 'Help/search.js')
+    foreach ($route in 'new-job','job-queue','job-overview','compute-resources','restart-chain',
+                        'odb-merge','odb-postprocessing','result-browser') {
+        $required += "Help/$route.html"
+    }
     foreach ($case in $cases) { $required += "Pages/$($case[1])Page.xbf" }
     foreach ($name in $required) {
         if ($expected[$name].bytes -le 0) { throw "清单缺少必要文件 $name" }
@@ -196,15 +202,28 @@ function Test-RuntimeOrigins($ClientModules, $BackendModules, $Verified) {
     return $origins
 }
 
-function Test-Desktop {
-    $report.stage = 'window'
+function Test-Desktop([switch]$Reopen) {
+    $prefix = ''
+    $attempt = $report
+    if ($Reopen) {
+        $prefix = 'reopen/'
+        $report.stage = 'reopen/session'
+        $report.reopen = [ordered]@{}
+        $attempt = $report.reopen
+        Save-Report
+        $session = Get-Content -LiteralPath "$run\profile\workbench-session.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($session.LastRoute -isnot [string] -or $session.LastRoute -cne 'result-browser') {
+            throw '关窗后未保存结果浏览页。'
+        }
+    }
+    $report.stage = $prefix + 'window'
     Save-Report
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     $window = $server = $null
     $descriptor = "$run\profile\runtime\control-plane.json"
     $client = Start-CheckProcess $front ''
-    $report.clientPid = $client.Id
+    $attempt.clientPid = $client.Id
     try {
         Save-Report
         $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $client.Id)
@@ -214,55 +233,64 @@ function Test-Desktop {
                 Select-Object -First 1
         } 120
         if ($client.Path -ne (Join-Path $bundle.FullName $front)) { throw '工作台路径不一致。' }
-        $report.stage = 'connection'
+        $report.stage = $prefix + 'connection'
+        Save-Report
         $null = Wait-Check { (Get-Component ControlPlaneStatusText).Current.Name -like '*已连接*' } 60
         $connection = Get-Content -LiteralPath $descriptor -Raw -Encoding UTF8 | ConvertFrom-Json
         $process = Get-Process -Id $connection.pid
         if ($connection.host -ne '127.0.0.1' -or $process.Path -ne (Join-Path $bundle.FullName $back) -or
             $process.StartTime -lt $client.StartTime) { throw '无法确认本次随包后台。' }
         $server = $process
-        $report.backendPid = $server.Id
-        $report.stage = 'navigation'
+        $attempt.backendPid = $server.Id
+        $report.stage = $prefix + 'navigation'
+        Save-Report
         $nav = Wait-Check { Get-Component TopNavMenuItemsHost }
         $tabType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
             [Windows.Automation.ControlType]::TabItem)
         $tabs = $nav.FindAll([Windows.Automation.TreeScope]::Descendants, $tabType)
         if ($tabs.Count -ne $cases.Count) { throw '页面数量不一致。请确认屏幕可容纳完整工作台。' }
-        for ($index = 0; $index -lt $cases.Count; $index++) {
+        $start = if ($Reopen) { $cases.Count - 1 } else { 0 }
+        for ($index = $start; $index -lt $cases.Count; $index++) {
             $title, $page, $first, $second = $cases[$index]
-            $report.stage = "page/$page"
+            $report.stage = $prefix + "page/$page"
             Save-Report
             $tab = $tabs[$index]
             if ($tab.Current.Name -ne $title) { throw "缺少预期页面 $title" }
             $choice = $tab.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
-            $choice.Select()
+            # On the second launch the workbench must restore this tab itself.
+            if (!$Reopen) { $choice.Select() }
             $null = Wait-Check {
                 $choice.Current.IsSelected -and (Get-Component WindowTitleText).Current.Name -eq "Abaqus Workbench — $title" -and
                 (Get-Component $first) -and (Get-Component $second)
             }
-            $report.pages += $title
-            Write-Host "已打开 $title"
+            if ($Reopen) {
+                $attempt.restoredPage = $title
+                Write-Host "已重新打开并自动恢复 $title"
+            } else {
+                $report.pages += $title
+                Write-Host "已打开 $title"
+            }
         }
         if ($server.HasExited -or (Get-Component ControlPlaneStatusText).Current.Name -notlike '*已连接*') {
             throw '检查页面时后台连接已丢失。'
         }
-        $report.stage = 'runtime-origins'
+        $report.stage = $prefix + 'runtime-origins'
         Save-Report
         $client.Refresh()
         $server.Refresh()
-        $report.runtimeOrigins = Test-RuntimeOrigins $client.Modules $server.Modules $verifiedModules
-        Write-Host "已确认随包 .NET、WinUI、Python 和 $($report.runtimeOrigins.pythonExtensions) 个 Python 扩展。"
-        $report.stage = 'shutdown'
+        $attempt.runtimeOrigins = Test-RuntimeOrigins $client.Modules $server.Modules $verifiedModules
+        Write-Host "已确认随包 .NET、WinUI、Python 和 $($attempt.runtimeOrigins.pythonExtensions) 个 Python 扩展。"
+        $report.stage = $prefix + 'shutdown'
         Save-Report
     } finally {
         if ($window -and !$client.HasExited -and $window.Current.ProcessId -eq $client.Id) {
             $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
         }
-        $report.clientExited = $client.WaitForExit(30000)
-        if ($server) { $report.backendExited = $server.WaitForExit(30000) }
-        $report.descriptorRemoved = !(Test-Path -LiteralPath $descriptor)
+        $attempt.clientExited = $client.WaitForExit(30000)
+        if ($server) { $attempt.backendExited = $server.WaitForExit(30000) }
+        $attempt.descriptorRemoved = !(Test-Path -LiteralPath $descriptor)
     }
-    if (!$report.clientExited -or !$report.backendExited -or !$report.descriptorRemoved -or $client.ExitCode -ne 0) {
+    if (!$attempt.clientExited -or !$attempt.backendExited -or !$attempt.descriptorRemoved -or $client.ExitCode -ne 0) {
         throw '前台或后台未正常关闭。请先检查测试进程，勿重复启动。'
     }
 }
@@ -273,6 +301,7 @@ try {
     if (!$FilesOnly) {
         Test-Dependencies
         Test-Desktop
+        Test-Desktop -Reopen
     }
     $report.stage = 'complete'
     $report.status = 'passed'

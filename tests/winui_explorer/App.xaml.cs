@@ -41,6 +41,8 @@ public sealed partial class TestApp : Application
             _root.Loaded += (_, _) => loaded.TrySetResult();
             _window.Activate();
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await CheckImagePreviewAsync();
+            await CheckReportPreviewAsync();
             await CheckResultCellsAsync();
             await CheckInfoBarLayoutAsync();
             await CheckFeedbackHostAsync();
@@ -52,6 +54,7 @@ public sealed partial class TestApp : Application
             await CheckQueueTableAsync();
             await CheckParameterComparisonAsync();
             await CheckOutputSelectionAsync();
+            await CheckOdbProgressAsync();
             Write(new { status = "passed", checks = _checks });
         }
         catch (Exception error)
@@ -81,7 +84,7 @@ public sealed partial class TestApp : Application
         _root.Children.Add(list);
         JobQueueItem Row(int index, string status = "等待", bool selected = true) => new()
         {
-            ItemId = $"queue-{index}", Index = index, JobName = $"GJA-8+2_{index}",
+            ItemId = $"queue-{index}", Index = index, JobName = $"Job-8+2_{index}",
             Status = status, Selected = selected, DependencyJobIds = ["parent"],
             RuntimeMemoryBytes = status == "运行中" ? 2147483648 : 0
         };
@@ -150,7 +153,7 @@ public sealed partial class TestApp : Application
             var rows = new ObservableCollection<JobQueueItem>(Enumerable.Range(1, 80).Select(index => new JobQueueItem
             {
                 ItemId = $"table-{index}", Index = index,
-                JobName = "GJA-8+2_U40D_V20D_" + new string('X', 70),
+                JobName = "Job-8+2_U40D_V20D_" + new string('X', 70),
                 InpPath = @"G:\isolated\" + new string('p', 180) + ".inp",
                 JobType = "Standard", Source = "隔离界面验收", Status = "等待", Selected = index == 2
             }));
@@ -219,20 +222,20 @@ public sealed partial class TestApp : Application
     {
         _window!.AppWindow.Resize(new Windows.Graphics.SizeInt32(1000, 900));
         foreach (var theme in new[] { ElementTheme.Light, ElementTheme.Dark })
-        foreach (var title in new[] { "添加服务器", "编辑服务器", "连接 计算节点01" })
+        foreach (var title in new[] { "添加服务器", "编辑服务器", "连接 示例节点01" })
         {
-            var host = new TextBox { Header = "主机名或 IP", Text = "192.168.1.202" };
+            var host = new TextBox { Header = "主机名或 IP", Text = "192.0.2.100" };
             var port = new TextBox { Header = "SSH 端口", Text = "65535", MaxLength = 5 };
             var username = new TextBox { Header = "用户名", Text = "Administrator" };
             var password = new PasswordBox { Header = "密码" };
             var panel = new StackPanel { Spacing = 10 };
-            panel.Children.Add(new TextBox { Header = "配置名称", Text = "计算节点01" });
+            panel.Children.Add(new TextBox { Header = "配置名称", Text = "示例节点01" });
             panel.Children.Add(ServerDialogLayout.EndpointRow(host, port));
             panel.Children.Add(username);
             panel.Children.Add(new ComboBox { Header = "认证方式", ItemsSource = new[] { "用户名/密码" },
                 SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch });
             panel.Children.Add(password);
-            panel.Children.Add(new TextBox { Header = "服务器计算目录", Text = @"D:\Abaqus_Cal\中文 路径" });
+            panel.Children.Add(new TextBox { Header = "服务器计算目录", Text = @"D:\ExampleJobs\中文 路径" });
             panel.Children.Add(new TextBox { Header = "允许访问的服务器根目录（每行一个）", AcceptsReturn = true, MinHeight = 70 });
             panel.Children.Add(new TextBox { Header = "Abaqus 命令", Text = "abaqus.bat" });
             panel.Children.Add(new TextBox { Header = "已验证主机指纹", Text = new string('x', 60) });

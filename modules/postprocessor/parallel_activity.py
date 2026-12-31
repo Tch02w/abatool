@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic
 
 import psutil
 
+from .member_progress import ActiveMember, AnimationProgress
 from .process_runner import ProcessCancelled
 from .scan_timing import elapsed_text
 
@@ -42,6 +44,17 @@ def run_timing_lines(snapshot):
         usage.append(f"累计读取 {_sample_size(reads)}（含系统缓存）")
     if usage:
         yield "进程采样 · " + " · ".join(usage)
+    prescan = [
+        f"{label} {elapsed_text(tasks[key])}"
+        for key, label in (
+            ("prescanLookup", "核对预扫缓存"), ("prescanData", "读取数据与时间轴"),
+            ("prescanFields", "读取场值与时间轴"), ("prescanStore", "保存预扫缓存"),
+            ("legendPublish", "写入分组色标"),
+        )
+        if key in tasks
+    ]
+    if prescan:
+        yield "预扫描分项累计（可并行） · " + " · ".join(prescan)
     work = [
         f"{label} {elapsed_text(tasks[key])}"
         for key, label in (
@@ -57,6 +70,19 @@ def run_timing_lines(snapshot):
     ]
     if work:
         yield "各模型累计用时（并行时段有重叠） · " + " · ".join(work)
+    # These are nested costs. Structure scanning reports its own file I/O.
+    for phase in ("预扫描", "提取与渲染"):
+        io = Counter()
+        for stage in snapshot["stages"]:
+            if stage["phase"] == phase:
+                io.update(stage["taskMs"])
+        details = [
+            f"{label} {elapsed_text(io[key])}"
+            for key, label in (("fileLockWait", "文件锁等待"), ("fileSync", "JSON 磁盘同步"))
+            if key in io
+        ]
+        if details:
+            yield f"{phase}文件明细（已计入阶段耗时） · " + " · ".join(details)
 
 
 class ParallelActivity:
@@ -75,12 +101,18 @@ class ParallelActivity:
         self._phase = ""
         self._peak = 0
         self._results = {}
+        self._members = {}
         self._roots = set()
         self._stop = Event()
         self._sampler = None
         self._reads = {}
         self._rss = None
         self._peak_processes = 0
+
+    @property
+    def limit(self):
+        with self._lock:
+            return self._limit
 
     def resize(self, expected_revision: int, limit: int) -> bool:
         with self._lock:
@@ -99,6 +131,7 @@ class ParallelActivity:
                 self._history.append(self._summary(now))
             self._phase, self._phase_start, self._total = phase, now, total
             self._results = {}
+            self._members.clear()
             self._queue_wait = 0.0
             self._phase_peak = 0
             self._process_peak = len(self._roots)
@@ -117,7 +150,10 @@ class ParallelActivity:
             self._phase_peak = max(self._phase_peak, self._active)
             self._peak = max(self._peak, self._active)
             self._results[key] = "active"
-            self._queue_wait += monotonic() - self._phase_start
+            now = monotonic()
+            self._queue_wait += now - self._phase_start
+            if isinstance(key, Path):
+                self._members[key] = ActiveMember(now)
             return True
 
     def report(self, key, status):
@@ -126,6 +162,7 @@ class ParallelActivity:
                 return
             if self._results.get(key) == "active":
                 self._active -= 1
+                self._members.pop(key, None)
             self._results[key] = status
             if status == "cached":
                 self._cache_hits.add(key)
@@ -136,9 +173,30 @@ class ParallelActivity:
         with self._lock:
             self._cache_hits.add(key)
 
-    @contextmanager
-    def timed(self, name):
+    def frame_reporter(self, key, totals):
+        """Bind both lanes to this draw only. Ignore late events from an older draw."""
+        if not totals:
+            return None
+        frames = AnimationProgress(totals)
         with self._lock:
+            row = self._members.get(key)
+            if row is None:
+                return None
+            row.frames = frames
+
+        def report(field, count, total):
+            with self._lock:
+                if self._members.get(key) is row and row.frames is frames and row.task == "renderWorker":
+                    frames.record(field, count, total, monotonic())
+
+        return report
+
+    @contextmanager
+    def timed(self, name, *, member=None):
+        with self._lock:
+            row = self._members.get(member)
+            if row:
+                previous, row.task = row.task, name
             inflight = self._inflight
             inflight[name] += 1
         start = monotonic()
@@ -146,6 +204,10 @@ class ParallelActivity:
             yield
         finally:
             with self._lock:
+                if row:
+                    row.task = previous
+                    if name == "renderWorker":
+                        row.frames = None
                 inflight[name] -= 1
                 if self._inflight is inflight and self._end is None:
                     self._timings[name] += monotonic() - start
@@ -212,6 +274,7 @@ class ParallelActivity:
             if self._end is not None:
                 return
             self._end = monotonic()
+            self._members.clear()
             self._stop.set()
             self.wake.set()
             # A retained Thread pins a Windows handle even after it exits. The
@@ -243,6 +306,20 @@ class ParallelActivity:
             reason = ""
             if max(active, len(self._roots)) > self._limit:
                 reason = "已调低上限，等待在途任务自然结束"
+            elif self._phase != "结构读取" and tasks.get("fileLockWait"):
+                reason = f"{tasks['fileLockWait']} 个模型等待文件锁"
+            elif self._phase != "结构读取" and tasks.get("fileSync"):
+                reason = "正在写入预扫描文件" if self._phase == "预扫描" else "正在写入结果文件"
+            elif tasks.get("legendPublish"):
+                reason = "正在写入分组色标"
+            elif tasks.get("prescanStore"):
+                reason = "正在保存预扫缓存"
+            elif tasks.get("prescanFields"):
+                reason = "正在读取场值与时间轴"
+            elif tasks.get("prescanData"):
+                reason = "正在读取数据与时间轴"
+            elif tasks.get("prescanLookup"):
+                reason = "正在核对预扫缓存"
             elif tasks.get("finalizeWait"):
                 reason = f"{tasks['finalizeWait']} 个模型等待整理结果"
             elif tasks.get("gifDrain"):
@@ -269,7 +346,7 @@ class ParallelActivity:
                 reason = "正在核对输入或准备派发"
             elif self._end is None and active and active > len(self._roots):
                 reason = "含缓存核对、启动或文件整理"
-            return dict(revision=self._revision, limit=self._limit, maximum=self.maximum,
+            result = dict(revision=self._revision, limit=self._limit, maximum=self.maximum,
                         phase=self._phase or "等待调度", active=active, waiting=waiting,
                         processes=len(self._roots), waitReason=reason, peakActive=self._peak,
                         peakProcesses=self._peak_processes, retriedPaths=self._retried_paths,
@@ -277,10 +354,13 @@ class ParallelActivity:
                         elapsedMs=round((now - self._start) * 1000),
                         readBytes=sum(self._reads.values()) if self._reads else None,
                         peakWorkingSetBytes=self._rss, stages=stages)
+            if self._members:
+                result["activeMembers"] = [row.snapshot(key, now) for key, row in self._members.items()]
+            return result
 
 
-def dispatch(items, workers, controller, name, work, receive, *, on_start=None):
-    """Submit only admitted items. A changed limit wakes a completely occupied pool."""
+def dispatch(items, workers, controller, name, work, receive, *, on_start=None, on_poll=None):
+    """Recheck admission on completion, live resize or an optional idle deadline."""
     activity = getattr(controller, "activity", None)
     capacity = min(len(items), activity.maximum if activity else workers)
     if not capacity:
@@ -292,6 +372,7 @@ def dispatch(items, workers, controller, name, work, receive, *, on_start=None):
         try:
             while True:
                 wake.clear()
+                timeout = on_poll() if on_poll else None
                 while index < len(items) and len(pending) < capacity:
                     if (controller and controller.cancel_requested) or any(f.done() for f in pending):
                         break
@@ -308,7 +389,7 @@ def dispatch(items, workers, controller, name, work, receive, *, on_start=None):
                     break
                 ready = [future for future in pending if future.done()]
                 if not ready:
-                    wake.wait()
+                    wake.wait(timeout)
                     continue
                 for future in ready:
                     key = pending.pop(future)

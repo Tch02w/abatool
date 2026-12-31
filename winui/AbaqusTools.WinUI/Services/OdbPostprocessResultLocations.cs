@@ -7,6 +7,7 @@ internal sealed class OdbPostprocessResultLocations
     private string? _root;
     private string? _requestId;
     private OdbPostprocessResult? _result;
+    private bool _terminal;
 
     public void DiscoveryAccepted(string root)
     {
@@ -14,6 +15,7 @@ internal sealed class OdbPostprocessResultLocations
         _root = null;
         _requestId = null;
         _result = null;
+        _terminal = false;
     }
 
     public void Begin(string requestId, string kind, string input)
@@ -22,6 +24,7 @@ internal sealed class OdbPostprocessResultLocations
         _root = FullPath(input);
         _requestId = requestId;
         _result = null;
+        _terminal = false;
     }
 
     public void Complete(OdbPostprocessOperationSnapshot snapshot)
@@ -29,13 +32,31 @@ internal sealed class OdbPostprocessResultLocations
         if (_requestId != snapshot.Request.ClientRequestId || !Paths.Equals(_root, FullPath(snapshot.Request.Root)))
             return;
         _result = snapshot.Status == "succeeded" ? snapshot.Result : null;
+        _terminal = snapshot.Status == "succeeded";
     }
 
-    public void SetGroupQueueResult(string operationId, string root, OdbPostprocessResult? result)
+    public void SetGroupQueueResult(string operationId, string root, OdbPostprocessResult? result, bool isTerminal)
     {
         _root = FullPath(root);
         _requestId = operationId;
         _result = result;
+        _terminal = isTerminal;
+    }
+
+    // Opening a historical directory, or browsing a queue while it is still publishing,
+    // never opts the user into writing an index. Only ordinary group/batch/model paths qualify.
+    public IReadOnlyList<string> PublishedOutputs(string resultRoot)
+    {
+        if (!_terminal || _root is null || _result is not { } result || !HasPublishedOutputs(result)
+            || FullPath(resultRoot) is not { } root || !IsBelow(root, _root)
+            || !result.ResultRoots.Any(path => Paths.Equals(FullPath(path), root))) return [];
+        return result.Outputs.Select(FullPath).OfType<string>().Distinct(Paths).Where(path =>
+        {
+            if (!IsBelow(path, root)) return false;
+            var parts = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar);
+            return parts.Length == 3 && !parts[0].StartsWith('_') && !Paths.Equals(parts[0], "ODB数据")
+                && Directory.Exists(path);
+        }).ToArray();
     }
 
     public static bool HasPublishedOutputs(OdbPostprocessResult? result) =>

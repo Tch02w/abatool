@@ -3,8 +3,20 @@ import json
 
 import pytest
 
-from modules.postprocessor.frame_selection import describe_selection
+from modules.postprocessor.frame_selection import canonical_manual_expression, describe_selection
 from modules.postprocessor.legends import choose_sequences
+
+
+@pytest.mark.parametrize("text,canonical", [
+    ("7, 7, 7-7", "7"),
+    ("5，3，4,0,7,9-8,1", "0-1,3-5,7-9"),
+    ("9999-0,1-4", "0-9999"),
+])
+def test_worker_expression_preserves_resolved_manual_selection(text, canonical):
+    scan = {"frame_catalog": [{"SequenceIndex": i} for i in range(10000)]}
+    selected = choose_sequences(scan, "manual", text)
+    assert canonical_manual_expression(selected) == canonical
+    assert choose_sequences(scan, "manual", canonical) == selected
 
 
 def explain(samples, *, first=None, before=None, mode="auto", override=-1, fields=None):
@@ -41,6 +53,13 @@ def explain(samples, *, first=None, before=None, mode="auto", override=-1, field
     assert [row["SequenceIndex"] for row in record["selected"]] == indices
     assert "None" not in message
     return record, message
+
+
+def test_last_receipt_ignores_supplementary_damage_detection():
+    record, message = explain([(0, 0), (1, 1)], mode="last", first=1, before=0, override=0)
+    assert record["mode"] == record["reason"] == "last"
+    assert record["selected"] == [{"SequenceIndex": 1, "StepName": "V40D", "FrameIndex": 4}]
+    assert "仅末帧" in message and "断裂" not in message and "auto_detection" not in record
 
 
 def test_first_eligible_point_is_distinct_from_global_peak_and_last():

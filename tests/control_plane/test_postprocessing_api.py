@@ -302,6 +302,87 @@ def test_postprocess_run_preserves_group_plan_and_reports_outputs(tmp_path: Path
         ]
 
 
+def test_last_frame_keeps_distinct_request_identity_and_ignores_hidden_fields(tmp_path):
+    from modules.postprocessor.postprocess_execution import _job_payload
+
+    if tmp_path.drive.upper() == "C:":
+        pytest.skip("需要非 C 盘测试目录")
+    odb = tmp_path / "input.odb"
+    odb.write_bytes(b"synthetic")
+    seen = []
+
+    def run(plan, *args):
+        seen.append(_job_payload(plan.jobs[odb], tmp_path, plan.options, plan.groups[0].name))
+        return {"outputCount": 0, "outputs": [], "groups": [], "resultRoots": []}
+
+    url = "/api/v1/odb-postprocess-operations"
+    with running_control_plane(tmp_path, postprocess_run_runner=run, postprocess_settings_provider=_settings) as runtime:
+        request = _run_payload(tmp_path, odb, "verify-last")
+        request["jobs"][0].update(frameMode="last", manualSequenceExpression="99", prefractureSequenceIndex=88)
+        response = api_request(runtime, url, method="POST", payload=request)
+        assert response[0] == 202
+        oid = json_response(response)["operationId"]
+        assert _wait(runtime, oid)["status"] == "succeeded"
+        assert json_response(api_request(runtime, url, method="POST", payload=request))["operationId"] == oid
+        request["jobs"][0]["frameMode"] = "auto"
+        assert api_request(runtime, url, method="POST", payload=request)[0] == 409
+    assert len(seen) == 1 and seen[0]["frame_mode"] == "last"
+    assert seen[0]["manual_sequence_expression"] == "" and seen[0]["prefracture_sequence_index"] == -1
+
+
+def test_soil_section_coordinate_reaches_job_and_history_without_changing_defaults(tmp_path):
+    from modules.postprocessor.postprocess_execution import _job_payload
+
+    if tmp_path.drive.upper() == "C:":
+        pytest.skip("需要非 C 盘测试目录")
+    odb = tmp_path / "input.odb"
+    odb.write_bytes(b"synthetic")
+    defaults = _settings()
+    defaults[2]["soil_section_coordinate"] = 3.25
+    seen = []
+
+    def runner(plan, *args):
+        job = _job_payload(plan.jobs[odb], tmp_path, plan.options, plan.groups[0].name)
+        seen.append(job["settings"]["soil_section_coordinate"])
+        return {"outputCount": 0, "outputs": [], "groups": [], "resultRoots": []}
+
+    url = "/api/v1/odb-postprocess-operations"
+    with running_control_plane(
+        tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=lambda: defaults
+    ) as runtime:
+        health = json_response(api_request(runtime, "/healthz"))
+        assert "odb.postprocess.soil-section-coordinate-v1" in health["capabilities"]
+        assert "odb.postprocess.assembly-counts-v1" in health["capabilities"]
+        assert "odb.postprocess.last-frame-v1" in health["capabilities"]
+        assert "odb.postprocess.contact-area-v1" in health["capabilities"]
+        for value in (None, False, True, "0", {}, [], float("nan"), float("inf"), -float("inf"), 10**400):
+            request = dict(_run_payload(tmp_path, odb), soilSectionCoordinate=value)
+            response = api_request(runtime, url, method="POST", payload=request)
+            assert response[0] == 400
+            error = json_response(response)["error"]
+            assert error["code"] == "INVALID_POSTPROCESS_FIELD"
+            assert error["details"]["field"] == "soilSectionCoordinate"
+        assert not seen
+        for i, value in enumerate((0, -7.25, 2.5e49, None)):
+            request = _run_payload(tmp_path, odb, f"coord-{i}")
+            if value is not None:
+                request["soilSectionCoordinate"] = value
+            response = api_request(runtime, url, method="POST", payload=request)
+            assert response[0] == 202
+            oid = json_response(response)["operationId"]
+            final = _wait(runtime, oid)
+            assert final["status"] == "succeeded"
+            assert final["request"]["soilSectionCoordinate"] == (value if value is not None else 3.25)
+            assert json_response(api_request(runtime, url, method="POST", payload=request))["operationId"] == oid
+            changed = dict(request, soilSectionCoordinate=-5)
+            assert api_request(runtime, url, method="POST", payload=changed)[0] == 409
+        history = json_response(api_request(runtime, url))["operations"]
+        assert {entry["request"]["clientRequestId"]: entry["request"]["soilSectionCoordinate"]
+                for entry in history} == {f"coord-{i}": value for i, value in enumerate(seen)}
+    assert seen == [0, -7.25, 2.5e49, 3.25]
+    assert defaults[2]["soil_section_coordinate"] == 3.25
+
+
 @pytest.mark.parametrize(("key", "attr"), [
     ("reuseMatchingGroupImages", "reuse_matching_group_images"),
     ("parallelFieldRendering", "parallel_field_rendering"),
@@ -342,9 +423,12 @@ def test_optional_variable_selection_validated_before_launch(tmp_path):
     with running_control_plane(tmp_path, postprocess_run_runner=runner, postprocess_settings_provider=_settings) as runtime:
         request = _run_payload(tmp_path, odb)
         request.update(exportWhiteBackgroundPng=False, exportTransparentBackgroundPng=False)
-        plan = {"data": ["U3", "RF3"], "staticFields": [], "animationFields": []}
+        plan = {"data": ["U3", "RF3", "H_CAREA"], "staticFields": [], "animationFields": []}
         for choice, problem in (
             (dict(plan, data=[]), "INVALID_OUTPUT_SELECTION"),
+            (dict(plan, data=["H_CAREA1"]), "INVALID_OUTPUT_SELECTION"),
+            (dict(plan, data=["H_CAREAM"]), "INVALID_OUTPUT_SELECTION"),
+            (dict(plan, animationFields=["H_CAREA"]), "INVALID_OUTPUT_SELECTION"),
             (dict(plan, staticFields=["U3"]), "INVALID_OUTPUT_SELECTION"),
             (dict(plan, staticFields=["PILE_U_MAG"]), "NO_IMAGE_OUTPUT"),
         ):
@@ -357,7 +441,7 @@ def test_optional_variable_selection_validated_before_launch(tmp_path):
         assert response[0] == 202
         final = _wait(runtime, json_response(response)["operationId"])
         assert final["status"] == "succeeded"
-        assert captured == [dict(plan, data=["RF3", "U3"])] == [final["request"]["outputSelection"]]
+        assert captured == [dict(plan, data=["H_CAREA", "RF3", "U3"])] == [final["request"]["outputSelection"]]
         request["clientRequestId"] = "incompatible-rebar"
         request["jobs"][0].update(reinforcementMode="none", rebarSet="", longitudinalMaterial="")
         request["outputSelection"] = dict(plan, data=["REBAR"])

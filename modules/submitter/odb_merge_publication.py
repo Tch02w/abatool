@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .odb_merge_core import (
     MergeConflictPolicy,
+    OdbMergeError,
     OdbMergeRequest,
     _is_later_output,
     _source_stem,
@@ -32,21 +33,72 @@ def file_identity(path: Path) -> dict[str, str] | None:
     }
 
 
+def verified_report(data: object, include_history: bool) -> bool:
+    """Apply the same minimal worker contract at validation and at recovery."""
+    if (
+        not isinstance(data, dict)
+        or type(data.get("schemaVersion")) is not int
+        or data["schemaVersion"] != 1
+        or data.get("status") != "verified"
+        or data.get("includeHistory") is not include_history
+    ):
+        return False
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    seen = set()
+    for step in steps:
+        if (
+            not isinstance(step, dict)
+            or not isinstance(step.get("name"), str)
+            or not step["name"].strip()
+            or step["name"] in seen
+            or type(step.get("frames")) is not int
+            or step["frames"] < 0
+        ):
+            return False
+        seen.add(step["name"])
+    return True
+
+
+def check_receipt(path: Path, payload: bytes) -> None:
+    if (
+        path.is_symlink()
+        or not path.is_file()
+        or path.stat().st_size != len(payload)
+        or path.read_bytes() != payload
+    ):
+        raise OdbMergeError("合并校验回执发生变化，无法确认发布。")
+
+
 def publish_receipt(
-    prepared: Path, receipt: Path, output: Path, identity: dict[str, str] | None
+    prepared: Path, receipt: Path, validation: dict, payload: bytes
 ) -> None:
-    if identity and file_identity(output) != identity:
-        raise ValueError("发布回执时目标 ODB 已改变")
+    def check_files() -> None:
+        for key, stamp in (
+            ("joinedPath", "validatedFile"),
+            ("originalBackup", "originalBackupFile"),
+            ("restartBackup", "restartBackupFile"),
+        ):
+            path = Path(validation[key])
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or (validation[stamp] and file_identity(path) != validation[stamp])
+            ):
+                raise OdbMergeError(f"发布回执时文件已改变：{path}")
+
+    check_receipt(prepared, payload)
+    check_files()
     os.link(prepared, receipt)
-    if identity:
-        confirmed = False
-        try:
-            confirmed = file_identity(output) == identity
-            if not confirmed:
-                raise ValueError("发布回执时目标 ODB 已改变")
-        finally:
-            if not confirmed and receipt.samefile(prepared):
-                receipt.unlink()
+    confirmed = False
+    try:
+        check_receipt(receipt, payload)
+        check_files()
+        confirmed = True
+    finally:
+        if not confirmed and not receipt.is_symlink() and receipt.samefile(prepared):
+            receipt.unlink()
 
 
 def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
@@ -89,7 +141,10 @@ def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
             return ""
         if path.is_symlink():
             return ""
-        validation = json.loads(path.read_text(encoding="utf-8"))
+        payload = path.read_bytes()
+        validation = json.loads(payload)
+        if not verified_report(validation, request.include_history):
+            return ""
         output = Path(validation["joinedPath"])
         if output != target and (
             request.conflict_policy != MergeConflictPolicy.AUTO_NUMBER
@@ -99,16 +154,20 @@ def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
         receipt = output.with_suffix(f".{attempt}.merge-validation.json")
         if (
             validation.get("attemptId") != attempt
-            or validation.get("status") != "verified"
             or Path(validation["originalPath"]) != request.original_odb
             or Path(validation["restartPath"]) != request.restart_odb
-            or validation.get("includeHistory") is not request.include_history
             or path not in (prepared, receipt)
         ):
             return ""
         identity = validation.get("validatedFile")
         if not identity:
             return "无法取得可靠的本机文件身份，发布状态待核对。"
+        # Older receipts predate the worker stamp. If present, the worker
+        # and publisher must agree on the exact version of the joined ODB.
+        if "checkedFile" in validation and validation["checkedFile"] != {
+            key: identity[key] for key in ("fileId", "size", "mtimeNs")
+        }:
+            return "校验与发布记录的文件身份不一致，已保留现场。"
         if not output.exists():
             return "目标位置没有 ODB，无法确认本次输出。"
         if output.is_symlink() or not output.is_file():
@@ -144,16 +203,21 @@ def recover_publication(request: OdbMergeRequest, attempt: str) -> str:
             backups.append(backup)
         if path == prepared:
             if receipt.exists():
-                if (
-                    receipt.is_symlink()
-                    or json.loads(receipt.read_text(encoding="utf-8")) != validation
-                ):
+                if receipt.is_symlink() or receipt.read_bytes() != payload:
                     return (
                         "目标与已验证候选身份一致，但已有同名回执内容不符，已保留现场。"
                     )
             else:
                 # Same-volume, exclusive creation. Never overwrite another receipt.
-                publish_receipt(prepared, receipt, output, identity)
+                publish_receipt(prepared, receipt, validation, payload)
         return f"已确认目标是本次验证过的本机 ODB，校验回执已保存：{receipt}。"
-    except OSError, UnicodeError, ValueError, KeyError, TypeError, AttributeError:
+    except (
+        OSError,
+        UnicodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        OdbMergeError,
+    ):
         return "无法核对本次发布文件和回执，请保留目标与工作目录。"

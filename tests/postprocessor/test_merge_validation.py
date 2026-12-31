@@ -394,14 +394,65 @@ def test_close_failure_closes_every_odb_and_emits_no_success(
         database.close = lambda index=index: close(index)
     remaining = iter(databases)
     report = tmp_path / "report.json"
+    target = tmp_path / "joined.odb"
+    target.write_bytes(b"sample")
     monkeypatch.setitem(
         sys.modules, "odbAccess", N(openOdb=lambda **kwargs: next(remaining))
     )
     monkeypatch.setattr(
-        sys, "argv", ["validate", "original", "restart", "joined", "1", str(report)]
+        sys, "argv", ["validate", "original", "restart", str(target), "1", str(report)]
     )
     with pytest.raises(RuntimeError, match="Close failed"):
         main()
     assert closed == [2, 1, 0]
     assert not report.exists()
     assert "ABASUB_ODB_VALIDATION_OK" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change_after_open", [False, True])
+def test_only_initial_open_may_adjust_joined_copy(
+    tmp_path, monkeypatch, capsys, change_after_open
+):
+    import json
+    import sys
+
+    base, restart = odb(Base=step(1)), odb(Restart=step(2))
+    joined = odb(**deepcopy({**base.steps, **restart.steps}))
+    target, report = tmp_path / "joined.odb", tmp_path / "report.json"
+    target.write_bytes(b"before")
+    base.close = restart.close = lambda: None
+
+    def close():
+        if change_after_open:
+            target.write_bytes(b"late change")
+
+    joined.close = close
+    remaining = iter([base, restart, joined])
+
+    def open_odb(**kwargs):
+        assert kwargs["readOnly"]
+        current = next(remaining)
+        if current is joined:
+            target.write_bytes(b"opened")
+        return current
+
+    monkeypatch.setitem(sys.modules, "odbAccess", N(openOdb=open_odb))
+    monkeypatch.setattr(
+        sys, "argv", ["validate", "original", "restart", str(target), "1", str(report)]
+    )
+    if change_after_open:
+        with pytest.raises(ValueError, match="changed"):
+            main()
+        assert (
+            not report.exists()
+            and "ABASUB_ODB_VALIDATION_OK" not in capsys.readouterr().out
+        )
+        return
+    main()
+    state = target.stat()
+    assert json.loads(report.read_bytes())["checkedFile"] == {
+        "fileId": str(state.st_ino),
+        "size": str(state.st_size),
+        "mtimeNs": str(state.st_mtime_ns),
+    }
+    assert "ABASUB_ODB_VALIDATION_OK" in capsys.readouterr().out.splitlines()

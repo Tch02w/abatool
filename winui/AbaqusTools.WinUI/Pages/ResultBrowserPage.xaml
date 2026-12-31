@@ -14,6 +14,11 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
+        <Style x:Key="ResultItemStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
         <Style x:Key="ResultSortHeaderStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="28" />
@@ -31,7 +36,7 @@
         </Grid.RowDefinitions>
 
         <Border
-            Padding="{StaticResource WorkbenchCardPadding}"
+            Padding="12,6"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
@@ -42,27 +47,27 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <TextBlock Text="结果根目录" VerticalAlignment="Center" />
                 <TextBox
-                    x:Name="RootTextBox"
-                    Header="结果根目录"
+                    x:Name="RootTextBox" Grid.Column="1"
+                    AutomationProperties.Name="结果根目录"
                     KeyDown="OnRootTextBoxKeyDown"
                     TextChanged="OnRootTextChanged"
                     PlaceholderText="例如 G:\Projects\Abaqus\AbaqusODBPostProcessor_Results" />
                 <Button
                     x:Name="BrowseButton"
-                    Grid.Column="1"
-                    Margin="0,24,0,0"
+                    Grid.Column="2"
                     Click="OnBrowseClicked"
                     Content="选择文件夹"
                     Style="{StaticResource WorkbenchPickerButtonStyle}" />
                 <Button
                     x:Name="RefreshScopesButton"
-                    Grid.Column="2"
-                    Margin="0,24,0,0"
+                    Grid.Column="3"
                     Click="OnRefreshScopesClicked"
                     HorizontalContentAlignment="Center"
                     VerticalContentAlignment="Center"
@@ -78,7 +83,7 @@
                         <TextBlock Text="读取目录" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <TextBlock x:Name="RootContextHint" Grid.Row="1" Grid.ColumnSpan="3"
+                <TextBlock x:Name="RootContextHint" Grid.Row="1" Grid.ColumnSpan="4"
                     Margin="0,6,0,0" Visibility="Collapsed" TextWrapping="Wrap"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
             </Grid>
@@ -142,316 +147,344 @@
                 </Grid>
             </Border>
 
-            <Grid x:Name="ResultPane" Grid.Column="1" RowSpacing="10">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="3*" />
-                    <!-- Preserve the sheet picker, paging controls, column headings and a wrapped data row. -->
-                    <RowDefinition Height="2*" MinHeight="192" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            <ScrollViewer x:Name="ResultViewport" Grid.Column="1" HorizontalContentAlignment="Stretch"
+                          HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <Grid x:Name="ResultPane" Height="450" RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <!-- Preserve the sheet picker, paging controls, column headings and a wrapped data row. -->
+                        <RowDefinition Height="192" MinHeight="192" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <Grid x:Name="DirectToolbar" Visibility="Collapsed" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button x:Name="DirectUpButton" VerticalAlignment="Center" Content="上一级" Click="OnDirectUpClicked" />
-                    <TextBlock x:Name="DirectPathText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <Button x:Name="DirectRefreshButton" Grid.Column="2" VerticalAlignment="Center" Content="刷新目录" Click="OnDirectRefreshClicked" />
-                    <Button x:Name="DirectBuildIndexButton" Grid.Column="3" VerticalAlignment="Center" Content="创建索引" Click="OnBuildIndexClicked" />
-                    <Button x:Name="DirectExitButton" Grid.Column="4" VerticalAlignment="Center" Content="返回索引视图" Click="OnDirectExitClicked" />
-                </Grid>
-                <Border
-                    x:Name="FilterPanel"
-                    Padding="12"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                    <Grid ColumnSpacing="10">
+                    <Grid x:Name="DirectToolbar" Visibility="Collapsed" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="160" />
-                            <ColumnDefinition Width="190" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ComboBox
-                            x:Name="SectionComboBox"
-                            Header="分类"
-                            SelectionChanged="OnFilterChanged" />
-                        <ComboBox
-                            x:Name="UseCaseComboBox"
-                            Grid.Column="1"
-                            Header="数据用途"
-                            SelectionChanged="OnFilterChanged" />
-                        <TextBox
-                            x:Name="SearchTextBox"
-                            Grid.Column="2"
-                            Header="搜索"
-                            KeyDown="OnSearchKeyDown"
-                            PlaceholderText="文件名、用途或说明" />
-                        <Button
-                            Grid.Column="3"
-                            Margin="0,24,0,0"
-                            Click="OnApplyFilterClicked"
-                            Content="筛选" />
-                        <Button
-                            x:Name="BuildIndexButton"
-                            Grid.Column="4"
-                            Margin="0,24,0,0"
-                            Click="OnBuildIndexClicked"
-                            Content="刷新索引" />
+                        <Button x:Name="DirectUpButton" VerticalAlignment="Center" Content="上一级" Click="OnDirectUpClicked" />
+                        <TextBlock x:Name="DirectPathText" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="DirectRefreshButton" Grid.Column="2" VerticalAlignment="Center" Content="刷新目录" Click="OnDirectRefreshClicked" />
+                        <Button x:Name="DirectBuildIndexButton" Grid.Column="3" VerticalAlignment="Center" Content="创建索引" Click="OnBuildIndexClicked" />
+                        <Button x:Name="DirectExitButton" Grid.Column="4" VerticalAlignment="Center" Content="返回索引视图" Click="OnDirectExitClicked" />
                     </Grid>
-                </Border>
-
-                <Border x:Name="FileListCard"
-                    Grid.Row="1"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="40" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid x:Name="SortHeaders" Padding="12,0" ColumnSpacing="10">
+                    <Border
+                        x:Name="FilterPanel"
+                        Padding="12,4"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="56" />
-                                <ColumnDefinition Width="180" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="120" />
-                                <ColumnDefinition Width="140" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="SortRecommendedButton" Content="推荐" Tag="recommended"
-                                    Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
-                            <Button x:Name="SortUseCaseButton" Grid.Column="1" Content="数据用途" Tag="useCase"
-                                    Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
-                            <Button x:Name="SortNameButton" Grid.Column="2" Content="文件与内容" Tag="name"
-                                    Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
-                            <Button x:Name="SortSizeButton" Grid.Column="3" Content="大小" Tag="size"
-                                    Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
-                            <Button x:Name="SortModifiedButton" Grid.Column="4" Content="修改时间" Tag="modified"
-                                    Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
-                        </Grid>
-                        <ListView
-                            x:Name="ResultList"
-                            Grid.Row="1"
-                            IsItemClickEnabled="False"
-                            SelectionChanged="OnResultSelectionChanged"
-                            SelectionMode="Extended">
-                            <ListView.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Padding="8" ColumnSpacing="10" DoubleTapped="OnResultRowDoubleTapped">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="56" />
-                                            <ColumnDefinition Width="180" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="120" />
-                                            <ColumnDefinition Width="140" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock
-                                            VerticalAlignment="Center"
-                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                            Text="{Binding RecommendedDisplay}" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            Text="{Binding UseCase}"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
-                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock
-                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                Text="{Binding Description}"
-                                                TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding SizeDisplay}" />
-                                        <TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding ModifiedDisplay}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <StackPanel
-                            x:Name="EmptyResultsPanel"
-                            Grid.RowSpan="2"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Spacing="6">
-                            <FontIcon Glyph="&#xE8A5;" FontSize="28" />
-                            <TextBlock x:Name="EmptyResultsText" Text="请选择结果范围" />
-                        </StackPanel>
-                        <StackPanel x:Name="RecordPager" Grid.Row="2" Orientation="Horizontal"
-                                    HorizontalAlignment="Right" Margin="8,4" Spacing="8" Visibility="Collapsed">
-                            <TextBlock x:Name="PageRange" VerticalAlignment="Center"/>
-                            <Button x:Name="PreviousPageButton" Content="上一页" Click="OnPreviousPageClicked"/>
-                            <Button x:Name="NextPageButton" Content="下一页" Click="OnNextPageClicked"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <Border x:Name="PreviewCard" KeyDown="OnPreviewKeyDown"
-                    Grid.Row="2"
-                    Padding="{StaticResource WorkbenchCardPadding}"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <Grid ColumnSpacing="8" MinHeight="28">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" MinWidth="146" MaxWidth="166" />
+                                <ColumnDefinition Width="1.25*" MaxWidth="190" />
+                                <ColumnDefinition Width="1.75*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="PreviewTitleText" FontSize="16" FontWeight="SemiBold" Text="预览"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <StackPanel x:Name="WorksheetPanel" Grid.Column="1" Orientation="Horizontal"
-                                        Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
-                                <TextBlock x:Name="WorksheetLabel" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                                <ComboBox x:Name="WorksheetPicker" MaxWidth="220" AutomationProperties.Name="工作表"
-                                          SelectionChanged="OnWorksheetChanged" />
-                            </StackPanel>
-                            <Button x:Name="LocateButton" Grid.Column="2" Content="定位" Visibility="Collapsed"
-                                    Style="{StaticResource SubtleButtonStyle}" MinHeight="28" Padding="8,2"
-                                    ToolTipService.ToolTip="按行号和列号定位表格内容">
-                                <Button.Flyout>
-                                    <Flyout x:Name="LocateFlyout" Placement="Bottom" Opened="OnLocateOpened">
-                                        <StackPanel Width="246" Spacing="8">
-                                            <TextBlock Text="定位到表格位置" FontWeight="SemiBold"/>
-                                            <TextBlock x:Name="LocateHint" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"/>
-                                            <TextBox x:Name="LocateRow" Header="行号" InputScope="Number" MaxLength="24"
-                                                     KeyDown="OnLocateKeyDown"/>
-                                            <TextBox x:Name="LocateColumn" Header="列（可选）" MaxLength="16"
-                                                     PlaceholderText="例如 27 或 AA" KeyDown="OnLocateKeyDown"/>
-                                            <TextBlock x:Name="LocateError" Visibility="Collapsed" TextWrapping="Wrap"
-                                                       AutomationProperties.LiveSetting="Polite"
-                                                       Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
-                                            <Button x:Name="LocateConfirm" Content="转到" Click="OnLocateConfirm"
-                                                    HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
-                                        </StackPanel>
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
-                            <StackPanel x:Name="PreviewRowPager" Grid.Column="3" Orientation="Horizontal"
-                                        VerticalAlignment="Center" Spacing="2" Visibility="Collapsed">
-                                <Button x:Name="FirstRows" Style="{StaticResource PreviewPageButtonStyle}"
-                                        AutomationProperties.Name="预览首页" ToolTipService.ToolTip="预览首页" Click="OnPreviewPageClicked">
-                                    <PathIcon Width="12" Height="12" Data="M 1,0 L 2.5,0 2.5,12 1,12 Z M 11,0 L 12,1 7,6 12,11 11,12 5,6 Z" />
-                                </Button>
-                                <Button x:Name="PreviousRows" Style="{StaticResource PreviewPageButtonStyle}"
-                                        AutomationProperties.Name="预览上一页" ToolTipService.ToolTip="预览上一页" Click="OnPreviewPageClicked">
-                                    <PathIcon Width="12" Height="12" Data="M 6,0 L 7,1 2,6 7,11 6,12 0,6 Z" />
-                                </Button>
-                                <Button x:Name="NextRows" Style="{StaticResource PreviewPageButtonStyle}"
-                                        AutomationProperties.Name="预览下一页" ToolTipService.ToolTip="预览下一页" Click="OnPreviewPageClicked">
-                                    <PathIcon Width="12" Height="12" Data="M 1,0 L 0,1 5,6 0,11 1,12 7,6 Z" />
-                                </Button>
-                                <Button x:Name="LastRows" Style="{StaticResource PreviewPageButtonStyle}"
-                                        AutomationProperties.Name="预览末页" ToolTipService.ToolTip="预览末页（需要读到表尾）" Click="OnPreviewPageClicked">
-                                    <PathIcon Width="12" Height="12" Data="M 10.5,0 L 12,0 12,12 10.5,12 Z M 2,0 L 1,1 6,6 1,11 2,12 8,6 Z" />
-                                </Button>
-                            </StackPanel>
-                            <Button x:Name="ExpandPreviewButton" Grid.Column="4" Click="OnExpandPreview"
-                                    Style="{StaticResource PreviewPageButtonStyle}" Visibility="Collapsed"
-                                    AutomationProperties.Name="放大预览" ToolTipService.ToolTip="放大预览">
-                                <FontIcon x:Name="ExpandPreviewIcon" FontSize="14" Glyph="&#xE740;"/>
-                            </Button>
-                        </Grid>
-                        <Grid Grid.Row="1" Margin="0,6,0,0">
+                            <ComboBox
+                                x:Name="SectionComboBox"
+                                AutomationProperties.Name="分类"
+                                ToolTipService.ToolTip="分类数量按当前范围统计，不受搜索和数据用途影响。常用是各分类中的推荐文件。"
+                                HorizontalAlignment="Stretch"
+                                SelectionChanged="OnFilterChanged" />
+                            <ComboBox
+                                x:Name="UseCaseComboBox"
+                                Grid.Column="1"
+                                AutomationProperties.Name="数据用途" ToolTipService.ToolTip="数据用途"
+                                HorizontalAlignment="Stretch"
+                                SelectionChanged="OnFilterChanged" />
                             <TextBox
-                                x:Name="PreviewTextBox"
-                                AcceptsReturn="True"
-                                FontFamily="Consolas"
-                                IsReadOnly="True"
-                                ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                Text="选择一个文件后显示预览。"
-                                TextWrapping="NoWrap" />
-                            <ScrollViewer x:Name="PreviewImageScrollViewer" Visibility="Collapsed" ZoomMode="Enabled">
-                                <Image x:Name="PreviewImage" Stretch="Uniform" />
-                            </ScrollViewer>
-                            <controls:ResultPreviewTable x:Name="PreviewTable" Visibility="Collapsed"/>
+                                x:Name="SearchTextBox"
+                                Grid.Column="2"
+                                AutomationProperties.Name="搜索" ToolTipService.ToolTip="搜索"
+                                HorizontalAlignment="Stretch"
+                                KeyDown="OnSearchKeyDown"
+                                PlaceholderText="文件名、用途或说明" />
+                            <Button
+                                x:Name="ApplyFilterButton"
+                                Grid.Column="3"
+                                VerticalAlignment="Bottom"
+                                Click="OnApplyFilterClicked"
+                                Content="筛选" />
+                            <Button
+                                x:Name="BuildIndexButton"
+                                Grid.Column="4"
+                                VerticalAlignment="Bottom"
+                                Click="OnBuildIndexClicked"
+                                Content="刷新索引" />
                         </Grid>
-                    </Grid>
-                </Border>
+                    </Border>
 
-                <Grid Grid.Row="3" ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Grid ColumnSpacing="10">
+                    <Border x:Name="FileListCard"
+                        Grid.Row="1"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="32" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid x:Name="SortHeaders" Padding="12,0,20,0" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="56" />
+                                    <ColumnDefinition Width="*" MaxWidth="180" />
+                                    <ColumnDefinition Width="1.8*" />
+                                    <ColumnDefinition Width="0.75*" MinWidth="76" MaxWidth="120" />
+                                    <ColumnDefinition Width="132" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="SortRecommendedButton" Content="推荐" Tag="recommended"
+                                        Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
+                                <Button x:Name="SortUseCaseButton" Grid.Column="1" Content="数据用途" Tag="useCase"
+                                        Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
+                                <Button x:Name="SortNameButton" Grid.Column="2" Content="文件与内容" Tag="name"
+                                        Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
+                                <Button x:Name="SortSizeButton" Grid.Column="3" Content="大小" Tag="size"
+                                        Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
+                                <Button x:Name="SortModifiedButton" Grid.Column="4" Content="修改时间" Tag="modified"
+                                        Style="{StaticResource ResultSortHeaderStyle}" Click="OnSortClicked" />
+                            </Grid>
+                            <ListView
+                                x:Name="ResultList"
+                                Grid.Row="1" MinHeight="0" ItemContainerStyle="{StaticResource ResultItemStyle}"
+                                IsItemClickEnabled="False"
+                                SelectionChanged="OnResultSelectionChanged"
+                                SelectionMode="Extended">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Padding="12,4,20,4" ColumnSpacing="10" DoubleTapped="OnResultRowDoubleTapped">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="56" />
+                                                <ColumnDefinition Width="*" MaxWidth="180" />
+                                                <ColumnDefinition Width="1.8*" />
+                                                <ColumnDefinition Width="0.75*" MinWidth="76" MaxWidth="120" />
+                                                <ColumnDefinition Width="132" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Text="{Binding RecommendedDisplay}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Text="{Binding UseCase}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{Binding Description}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding SizeDisplay}" />
+                                            <TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding ModifiedDisplay}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <StackPanel
+                                x:Name="EmptyResultsPanel"
+                                Grid.Row="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="6">
+                                <FontIcon Glyph="&#xE8A5;" FontSize="20" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                                    <TextBlock x:Name="EmptyResultsText" VerticalAlignment="Center" Text="请选择结果范围" />
+                                    <HyperlinkButton x:Name="ShowAllResultsButton" Visibility="Collapsed"
+                                                     Padding="4,0" MinHeight="20" Content="显示全部结果"
+                                                     ToolTipService.ToolTip="清空搜索和用途筛选，显示当前范围内的全部分类"
+                                                     Click="OnShowAllResultsClicked" />
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="RecordPager" Grid.Row="2" Orientation="Horizontal"
+                                        GotFocus="OnPagerFocusChanged" LostFocus="OnPagerFocusChanged"
+                                        HorizontalAlignment="Right" Margin="8,2" Spacing="8" Visibility="Collapsed">
+                                <TextBlock x:Name="PageRange" VerticalAlignment="Center"/>
+                                <Button x:Name="PreviousPageButton" MinHeight="28" Padding="8,2" Content="上一页" Click="OnPreviousPageClicked"/>
+                                <Button x:Name="NextPageButton" MinHeight="28" Padding="8,2" Content="下一页" Click="OnNextPageClicked"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="PreviewCard" KeyDown="OnPreviewKeyDown"
+                        Grid.Row="2"
+                        Padding="{StaticResource WorkbenchCardPadding}"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid ColumnSpacing="8" MinHeight="28">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="PreviewTitleText" FontSize="16" FontWeight="SemiBold" Text="预览"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <StackPanel x:Name="WorksheetPanel" Grid.Column="1" Orientation="Horizontal"
+                                            Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <TextBlock x:Name="WorksheetLabel" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                                    <ComboBox x:Name="WorksheetPicker" MaxWidth="220" AutomationProperties.Name="工作表"
+                                              SelectionChanged="OnWorksheetChanged" />
+                                </StackPanel>
+                                <Button x:Name="ReportEdgeButton" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource SubtleButtonStyle}" MinHeight="28" Padding="8,2" />
+                                <Button x:Name="ReloadPreviewButton" Grid.Column="3" Visibility="Collapsed"
+                                        Content="重新读取" Click="OnReloadPreviewClicked"
+                                        ToolTipService.ToolTip="重新读取当前文件的首页。Excel 将打开第一张可见工作表。"
+                                        Style="{StaticResource SubtleButtonStyle}" MinHeight="28" Padding="8,2" />
+                                <Button x:Name="LocateButton" Grid.Column="2" Content="定位" Visibility="Collapsed"
+                                        Style="{StaticResource SubtleButtonStyle}" MinHeight="28" Padding="8,2"
+                                        ToolTipService.ToolTip="按行号和列号定位表格内容">
+                                    <Button.Flyout>
+                                        <Flyout x:Name="LocateFlyout" Placement="Bottom" Opened="OnLocateOpened">
+                                            <StackPanel Width="246" Spacing="8">
+                                                <TextBlock Text="定位到表格位置" FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="LocateHint" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"/>
+                                                <TextBox x:Name="LocateRow" Header="行号" InputScope="Number" MaxLength="24"
+                                                         KeyDown="OnLocateKeyDown"/>
+                                                <TextBox x:Name="LocateColumn" Header="列（可选）" MaxLength="16"
+                                                         PlaceholderText="例如 27 或 AA" KeyDown="OnLocateKeyDown"/>
+                                                <TextBlock x:Name="LocateError" Visibility="Collapsed" TextWrapping="Wrap"
+                                                           AutomationProperties.LiveSetting="Polite"
+                                                           Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+                                                <Button x:Name="LocateConfirm" Content="转到" Click="OnLocateConfirm"
+                                                        HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                                <StackPanel x:Name="PreviewRowPager" Grid.Column="3" Orientation="Horizontal"
+                                            GotFocus="OnPagerFocusChanged" LostFocus="OnPagerFocusChanged"
+                                            VerticalAlignment="Center" Spacing="2" Visibility="Collapsed">
+                                    <Button x:Name="FirstRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                            AutomationProperties.Name="预览首页" ToolTipService.ToolTip="预览首页" Click="OnPreviewPageClicked">
+                                        <PathIcon Width="12" Height="12" Data="M 1,0 L 2.5,0 2.5,12 1,12 Z M 11,0 L 12,1 7,6 12,11 11,12 5,6 Z" />
+                                    </Button>
+                                    <Button x:Name="PreviousRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                            AutomationProperties.Name="预览上一页" ToolTipService.ToolTip="预览上一页" Click="OnPreviewPageClicked">
+                                        <PathIcon Width="12" Height="12" Data="M 6,0 L 7,1 2,6 7,11 6,12 0,6 Z" />
+                                    </Button>
+                                    <Button x:Name="NextRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                            AutomationProperties.Name="预览下一页" ToolTipService.ToolTip="预览下一页" Click="OnPreviewPageClicked">
+                                        <PathIcon Width="12" Height="12" Data="M 1,0 L 0,1 5,6 0,11 1,12 7,6 Z" />
+                                    </Button>
+                                    <Button x:Name="LastRows" Style="{StaticResource PreviewPageButtonStyle}"
+                                            AutomationProperties.Name="预览末页" ToolTipService.ToolTip="预览末页（需要读到表尾）" Click="OnPreviewPageClicked">
+                                        <PathIcon Width="12" Height="12" Data="M 10.5,0 L 12,0 12,12 10.5,12 Z M 2,0 L 1,1 6,6 1,11 2,12 8,6 Z" />
+                                    </Button>
+                                </StackPanel>
+                                <TextBlock x:Name="ImagePreviewDetails" Grid.Column="1" Grid.ColumnSpan="2"
+                                           Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" MaxWidth="340"
+                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+                                <Button x:Name="ImagePlaybackButton" Grid.Column="3" Visibility="Collapsed"
+                                        Style="{StaticResource PreviewPageButtonStyle}" AutomationProperties.Name="播放动画"/>
+                                <Button x:Name="ExpandPreviewButton" Grid.Column="4" Click="OnExpandPreview"
+                                        Style="{StaticResource PreviewPageButtonStyle}" Visibility="Collapsed"
+                                        AutomationProperties.Name="放大预览" ToolTipService.ToolTip="放大预览">
+                                    <FontIcon x:Name="ExpandPreviewIcon" FontSize="14" Glyph="&#xE740;"/>
+                                </Button>
+                            </Grid>
+                            <Grid Grid.Row="1" Margin="0,6,0,0">
+                                <TextBox
+                                    x:Name="PreviewTextBox"
+                                    AcceptsReturn="True"
+                                    FontFamily="Consolas"
+                                    IsReadOnly="True"
+                                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                    Text="选择一个文件后显示预览。"
+                                    TextWrapping="NoWrap" />
+                                <ScrollViewer x:Name="PreviewImageScrollViewer" Visibility="Collapsed" ZoomMode="Enabled">
+                                    <Image x:Name="PreviewImage" Stretch="Uniform" />
+                                </ScrollViewer>
+                                <controls:ResultPreviewTable x:Name="PreviewTable" Visibility="Collapsed"/>
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <Grid x:Name="ResultActions" Grid.Row="3" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ProgressBar
-                            x:Name="IndexProgressBar"
-                            Width="180"
-                            IsIndeterminate="True"
-                            Visibility="Collapsed" />
-                        <ProgressBar x:Name="ExportProgressBar" Width="100" Minimum="0" Maximum="100" Visibility="Collapsed" />
-                        <TextBlock x:Name="ResultStatusText" Grid.Column="1" VerticalAlignment="Center" Text="就绪" TextTrimming="CharacterEllipsis" />
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ProgressBar
+                                x:Name="IndexProgressBar"
+                                Width="180"
+                                IsIndeterminate="True"
+                                Visibility="Collapsed" />
+                            <ProgressBar x:Name="ExportProgressBar" Width="100" Minimum="0" Maximum="100" Visibility="Collapsed" />
+                            <TextBlock x:Name="ResultStatusText" Grid.Column="1" VerticalAlignment="Center" Text="就绪" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Button
+                            x:Name="CancelIndexButton"
+                            Grid.Column="1"
+                            Click="OnCancelIndexClicked"
+                            Content="取消索引"
+                            IsEnabled="False" />
+                        <Button
+                            x:Name="OpenFileButton"
+                            Grid.Column="2"
+                            Click="OnOpenFileClicked"
+                            Content="打开文件"
+                            IsEnabled="False" />
+                        <Button
+                            x:Name="RevealFileButton"
+                            Grid.Column="3"
+                            Click="OnRevealFileClicked"
+                            Content="打开所在文件夹"
+                            IsEnabled="False" />
+                        <DropDownButton Grid.Column="4" Content="更多">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem x:Name="CopyPathButton" Text="复制路径" Click="OnCopyPathClicked" IsEnabled="False" />
+                                    <MenuFlyoutItem x:Name="ExportButton" Text="导出所选" Click="OnExportClicked" IsEnabled="False" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem x:Name="SortPathMenuItem" Text="按文件路径排序" Tag="path" Click="OnSortClicked" />
+                                    <MenuFlyoutItem x:Name="SortDescriptionMenuItem" Text="按文件说明排序" Tag="description" Click="OnSortClicked" />
+                                    <MenuFlyoutItem x:Name="ResetSortMenuItem" Text="恢复默认排序" Tag="default" Click="OnSortClicked" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem x:Name="RecycleButton" Text="移到回收站" Click="OnRecycleClicked" IsEnabled="False" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
+                        <Button x:Name="CancelExportButton" Grid.Column="5" Content="取消导出"
+                                Click="OnCancelExportClicked" Visibility="Collapsed" />
                     </Grid>
-                    <Button
-                        x:Name="CancelIndexButton"
-                        Grid.Column="1"
-                        Click="OnCancelIndexClicked"
-                        Content="取消索引"
-                        IsEnabled="False" />
-                    <Button
-                        x:Name="OpenFileButton"
-                        Grid.Column="2"
-                        Click="OnOpenFileClicked"
-                        Content="打开文件"
-                        IsEnabled="False" />
-                    <Button
-                        x:Name="RevealFileButton"
-                        Grid.Column="3"
-                        Click="OnRevealFileClicked"
-                        Content="打开所在文件夹"
-                        IsEnabled="False" />
-                    <DropDownButton Grid.Column="4" Content="更多">
-                        <DropDownButton.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem x:Name="CopyPathButton" Text="复制路径" Click="OnCopyPathClicked" IsEnabled="False" />
-                                <MenuFlyoutItem x:Name="ExportButton" Text="导出所选" Click="OnExportClicked" IsEnabled="False" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem x:Name="SortPathMenuItem" Text="按文件路径排序" Tag="path" Click="OnSortClicked" />
-                                <MenuFlyoutItem x:Name="SortDescriptionMenuItem" Text="按文件说明排序" Tag="description" Click="OnSortClicked" />
-                                <MenuFlyoutItem x:Name="ResetSortMenuItem" Text="恢复默认排序" Tag="default" Click="OnSortClicked" />
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem x:Name="RecycleButton" Text="移到回收站" Click="OnRecycleClicked" IsEnabled="False" />
-                            </MenuFlyout>
-                        </DropDownButton.Flyout>
-                    </DropDownButton>
-                    <Button x:Name="CancelExportButton" Grid.Column="5" Content="取消导出"
-                            Click="OnCancelExportClicked" Visibility="Collapsed" />
+                    <Expander x:Name="ExportDetailsExpander" Grid.Row="4" Header="导出记录" Visibility="Collapsed"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <TextBox x:Name="ExportDetailsText" IsReadOnly="True" AcceptsReturn="True" MaxHeight="150"
+                                 TextWrapping="NoWrap" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                    </Expander>
                 </Grid>
-                <Expander x:Name="ExportDetailsExpander" Grid.Row="4" Header="导出记录" Visibility="Collapsed"
-                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                    <TextBox x:Name="ExportDetailsText" IsReadOnly="True" AcceptsReturn="True" MaxHeight="150"
-                             TextWrapping="NoWrap" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
-                </Expander>
-            </Grid>
+            </ScrollViewer>
         </Grid>
     </Grid>
 </Page>

@@ -12,6 +12,9 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     private string _postprocessStatusDisplay = "未分析";
     private string _postprocessSummary = "读取结构后可配置提取参数";
     private OdbPostprocessScanItem? _scanDetails;
+    private readonly string _sourceStamp;
+    private string? _compatibilityStamp;
+    private bool _scanFromCache;
     private string _comparisonGroup = "";
     private IReadOnlyList<string> _comparisonGroups = [];
     private bool _hasPostprocessConfiguration;
@@ -29,6 +32,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         SizeDisplay = item.SizeDisplay;
         ModifiedAt = item.ModifiedAt;
         ModifiedDisplay = item.ModifiedDisplay;
+        _sourceStamp = item.SourceStamp;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -46,9 +50,11 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             _legacyInputs = _legacyInputs,
             OutputSelection = OutputSelection,
         };
-        if (item.SizeBytes == SizeBytes && item.ModifiedAt == ModifiedAt)
+        if (item.SizeBytes == SizeBytes && item.ModifiedAt == ModifiedAt && item.SourceStamp == _sourceStamp)
         {
             refreshed.ScanDetails = ScanDetails;
+            refreshed._scanFromCache = _scanFromCache;
+            refreshed._compatibilityStamp = _compatibilityStamp;
             refreshed.NeedsStructureRetry = NeedsStructureRetry;
             refreshed.HasPostprocessConfiguration = HasPostprocessConfiguration;
             refreshed._firstParameterIssue = _firstParameterIssue;
@@ -63,6 +69,29 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             refreshed.MarkStructureAnalysisIncomplete("ODB 文件已变化，请重新读取结构；已编辑参数仍保留。");
         }
         return refreshed;
+    }
+
+    // Recovery rows are a temporary view, never the owner of drafts or group membership.
+    // Reapply each result independently after restoring the complete workspace.
+    internal (bool Scan, bool Compatibility) RestoreCheckedResults(OdbFileRow previous)
+    {
+        bool Matches(string? stamp) => !string.IsNullOrEmpty(stamp) && stamp == _sourceStamp;
+        var compatibility = previous.HasCompatibilityResult && Matches(previous._compatibilityStamp);
+        if (compatibility)
+        {
+            _compatibilityStamp = previous._compatibilityStamp;
+            CompatibilityStatus = previous.CompatibilityStatus;
+            CompatibilityStatusDisplay = previous.CompatibilityStatusDisplay;
+            CompatibilityMessage = previous.CompatibilityMessage;
+        }
+        if (previous.ScanDetails is { } scan && Matches(scan.SourceStamp))
+        {
+            ApplyPostprocessScan(scan, previous._scanFromCache);
+            return (true, compatibility);
+        }
+        if (previous.ScanDetails is not null || previous.NeedsStructureRetry)
+            MarkStructureAnalysisIncomplete("上次结构结果未完成或无法核对来源，请重新读取。", retry: true);
+        return (false, compatibility);
     }
 
     public string Path { get; }
@@ -114,7 +143,11 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             var previous = _scanDetails?.AnalysisWarning;
             _scanDetails = value;
             if (previous != value?.AnalysisWarning)
+            {
                 PropertyChanged?.Invoke(this, new(nameof(PostprocessSummary)));
+                PropertyChanged?.Invoke(this, new(nameof(RowDetail)));
+                PropertyChanged?.Invoke(this, new(nameof(RowTooltip)));
+            }
         }
     }
     public bool NeedsStructureRetry { get; private set; }
@@ -142,17 +175,52 @@ public sealed class OdbFileRow : INotifyPropertyChanged
 
     public string ComparisonGroupDisplay => string.IsNullOrWhiteSpace(ComparisonGroup) ? "独立模型" : ComparisonGroup;
 
+    // Keep the transient display separate from validation, filtering and saved jobs.
+    private string _liveStage = "", _liveElapsed = "", _liveFrames = "", _liveEstimate = "";
+    public string RowStatus => _liveStage.Length > 0 ? _liveStage : PostprocessStatusDisplay;
+    public string RowElapsed => _liveElapsed;
+    public string RowDetail => _liveFrames.Length > 0 ? _liveFrames : PostprocessSummary;
+    public string RowEstimate => _liveEstimate;
+    public string RowTooltip => _liveStage.Length == 0 ? PostprocessSummary :
+        string.Join(Environment.NewLine, new[]
+        {
+            $"{_liveStage} · 本阶段{_liveElapsed}",
+            _liveFrames.Length > 0 ? $"本次重绘动画合计 {_liveFrames}" : "",
+            _liveEstimate, PostprocessSummary,
+        }.Where(value => value.Length > 0));
+
+    internal void ShowProgress(string stage = "", string elapsed = "", string frames = "", string estimate = "")
+    {
+        if ((_liveStage, _liveElapsed, _liveFrames, _liveEstimate) == (stage, elapsed, frames, estimate)) return;
+        SetField(ref _liveStage, stage, nameof(RowStatus));
+        SetField(ref _liveElapsed, elapsed, nameof(RowElapsed));
+        SetField(ref _liveFrames, frames, nameof(RowDetail));
+        SetField(ref _liveEstimate, estimate, nameof(RowEstimate));
+        PropertyChanged?.Invoke(this, new(nameof(RowTooltip)));
+    }
+
     public string PostprocessStatusDisplay
     {
         get => _postprocessStatusDisplay;
-        private set => SetField(ref _postprocessStatusDisplay, value);
+        private set
+        {
+            if (_postprocessStatusDisplay == value) return;
+            SetField(ref _postprocessStatusDisplay, value);
+            if (_liveStage.Length == 0) PropertyChanged?.Invoke(this, new(nameof(RowStatus)));
+        }
     }
 
     public string PostprocessSummary
     {
         get => string.IsNullOrWhiteSpace(ScanDetails?.AnalysisWarning)
             ? _postprocessSummary : $"{ScanDetails.AnalysisWarning} · {_postprocessSummary}";
-        private set => SetField(ref _postprocessSummary, value);
+        private set
+        {
+            if (_postprocessSummary == value) return;
+            SetField(ref _postprocessSummary, value);
+            if (_liveFrames.Length == 0) PropertyChanged?.Invoke(this, new(nameof(RowDetail)));
+            PropertyChanged?.Invoke(this, new(nameof(RowTooltip)));
+        }
     }
 
     public bool HasPostprocessConfiguration
@@ -178,6 +246,9 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         get => _compatibilityMessage;
         private set => SetField(ref _compatibilityMessage, value);
     }
+
+    internal bool HasCompatibilityResult => CompatibilityStatus
+        is "valid" or "upgrade_required" or "newer_release" or "invalid" or "missing" or "empty";
 
     public void MarkPending()
     {
@@ -211,6 +282,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
             ? fallbackMessage
             : result.Message.Trim();
         SetCompatibility(normalizedStatus, statusDisplay, message, result.StepCount ?? 0);
+        _compatibilityStamp = result.SourceStamp;
     }
 
     public void MarkStructureAnalysisPending()
@@ -231,6 +303,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
     public void ApplyPostprocessScan(OdbPostprocessScanItem scan, bool cached = false)
     {
         ScanDetails = scan;
+        _scanFromCache = cached;
         NeedsStructureRetry = !string.IsNullOrWhiteSpace(scan.Error);
         if (NeedsStructureRetry)
         {
@@ -291,13 +364,16 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         if (PostprocessJob is not null) PostprocessJob.Path = Path;
         _hasEditedPostprocessJob = PostprocessJob is not null;
         _legacyInputs = saved.LegacyInputs;
-        MarkStructureAnalysisIncomplete(_legacyInputs is null ? "已恢复参数草稿，请重新读取 ODB 结构。" : "已载入旧版设置，请读取 ODB 结构以核对提取参数。");
+        if (PostprocessJob is null && _legacyInputs is null)
+            MarkStructureAnalysisIncomplete("读取结构后可配置提取参数", "未分析");
+        else
+            MarkStructureAnalysisIncomplete(_legacyInputs is null ? "已恢复参数草稿，请重新读取 ODB 结构。" : "已载入旧版设置，请读取 ODB 结构以核对提取参数。");
     }
 
     internal OdbFileRow CopyWithSettings(OdbPostprocessSavedRow saved)
     {
         var copy = new OdbFileRow(new() { Path = Path, RelativePath = RelativePath, Name = Name,
-            SizeBytes = SizeBytes, ModifiedAt = ModifiedAt, FileNameOrder = FileNameOrder });
+            SizeBytes = SizeBytes, ModifiedAt = ModifiedAt, FileNameOrder = FileNameOrder, SourceStamp = _sourceStamp });
         copy.RestoreSettings(saved);
         return copy;
     }
@@ -329,7 +405,7 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         HasPostprocessConfiguration = issues.Count == 0;
         PostprocessStatusDisplay = HasPostprocessConfiguration ? (_hasEditedPostprocessJob ? "已配置" : "已就绪") : "待配置";
         PostprocessSummary = HasPostprocessConfiguration
-            ? $"{draft.StartStep} → {draft.EndStep} · {FrameModeDisplay(draft.FrameMode)} · 方向 {draft.LoadDirection}"
+            ? $"{draft.StartStep} → {draft.EndStep} · {OdbFrameModes.Display(draft.FrameMode)} · 方向 {draft.LoadDirection}"
             : string.Join("；", issues.Select(issue => issue.Message));
     }
 
@@ -339,20 +415,13 @@ public sealed class OdbFileRow : INotifyPropertyChanged
         PostprocessSummary = message;
     }
 
-    private static string FrameModeDisplay(string frameMode) => frameMode switch
-    {
-        "auto" => "关键帧（自动）",
-        "all" => "全部帧",
-        "manual" => "手动帧",
-        _ => frameMode,
-    };
-
     private void SetCompatibility(
         string status,
         string statusDisplay,
         string message,
         int stepCount)
     {
+        _compatibilityStamp = null;
         CompatibilityStatus = status;
         CompatibilityStatusDisplay = statusDisplay;
         CompatibilityMessage = stepCount > 0

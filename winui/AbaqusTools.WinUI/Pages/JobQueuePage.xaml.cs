@@ -14,6 +14,10 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
     private ListView FormalQueueList => FormalTable.List;
     private readonly ObservableCollection<JobQueueItem> _candidates = [];
     private readonly ObservableCollection<JobQueueItem> _queueItems = [];
+    private readonly CandidateSelectionBuffer _candidateChecks = new();
+    private bool _candidateRefreshRequired;
+    private int _invalidCandidateCount;
+    private bool CanModifyCandidates => !_busy && !_candidateRefreshRequired;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _runtimeTimer;
     private readonly QueueExplorerAdapter _queueExplorerAdapter;
     private bool _busy;
@@ -199,16 +203,44 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
             return;
         }
 
-        await RunMutationAsync(
-            () => App.Current.ControlPlane.SetJobQueueCandidateSelectionAsync(
-                [item.ItemId],
-                checkBox.IsChecked is true),
-            "正在更新候选选择…",
-            showSuccess: false);
+        if (App.Current.Session.IsClosing || App.Current.Commands.Locked
+            || (!CanModifyCandidates && !_candidateChecks.HasPending))
+        {
+            // Click has already toggled the OneWay target. An unchanged poll will not rebind it.
+            item.RefreshCandidateCheck();
+            if (!App.Current.Session.IsClosing)
+                ShowNotice("勾选未更改", "请等待队列更新完成后再勾选。");
+            return;
+        }
+
+        _candidateChecks.Record(item, checkBox.IsChecked is true);
+        UpdateCandidateSummary();
+        if (_busy) return; // The active write will also flush any later clicks.
+
+        SetBusy(true, "正在保存候选勾选…");
+        try
+        {
+            await _candidateChecks.FlushAsync(
+                (ids, selected) => App.Current.ControlPlane.SetJobQueueCandidateSelectionAsync(ids, selected),
+                ApplySnapshot);
+            App.Current.MainWindow.ReportPageStatus("候选勾选已保存");
+        }
+        catch (Exception exception)
+        {
+            // If the reply was lost, the last write may have reached disk. Require a fresh
+            // snapshot before allowing a confirmation based on the last acknowledged state.
+            _candidateRefreshRequired = true;
+            _runtimeRevision = "0";
+            UpdateCandidateSummary();
+            var reason = exception is ControlPlaneException error ? error.ToDisplayMessage() : exception.Message;
+            ShowError($"候选勾选未全部确认，请在刷新后核对所选作业。{reason}");
+        }
+        finally { SetBusy(false); }
     }
 
     private async void OnSelectAllCandidatesClicked(object sender, RoutedEventArgs e)
     {
+        if (!CanModifyCandidates) return;
         if (_candidates.Count == 0)
         {
             ShowNotice("没有候选作业", "请先添加或扫描 INP 文件。");
@@ -224,6 +256,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
 
     private async void OnInvertCandidatesClicked(object sender, RoutedEventArgs e)
     {
+        if (!CanModifyCandidates) return;
         await RunMutationAsync(
             () => App.Current.ControlPlane.InvertJobQueueCandidateSelectionAsync(),
             "正在反选候选作业…");
@@ -231,6 +264,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
 
     private async void OnRemoveCandidatesClicked(object sender, RoutedEventArgs e)
     {
+        if (!CanModifyCandidates) return;
         var selectedRows = CandidateList.SelectedItems.OfType<JobQueueItem>().ToArray();
         var targets = selectedRows.Length > 0
             ? selectedRows
@@ -249,6 +283,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
 
     private async void OnConfirmCandidatesClicked(object sender, RoutedEventArgs e)
     {
+        if (!CanModifyCandidates) return;
         var itemIds = _candidates
             .Where(item => item.Selected)
             .Select(item => item.ItemId)
@@ -503,7 +538,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
     {
         if (!await ConfirmAsync(
                 "清理完成记录？",
-                "将移除已完成、失败、取消或终止的队列记录；不会删除结果文件。"))
+                "清理已完成、失败、取消或终止的记录。保留后续重启动所需的前置记录和所有结果文件。"))
         {
             return;
         }
@@ -541,8 +576,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
 
     private async Task RunMutationAsync(
         Func<Task<JobQueueCommandResponse>> operation,
-        string busyStatus,
-        bool showSuccess = true)
+        string busyStatus)
     {
         if (_busy)
         {
@@ -554,10 +588,7 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
         {
             var result = await operation();
             ApplySnapshot(result.Snapshot);
-            if (showSuccess)
-            {
-                ShowSuccess("队列已更新", result.Message, result.Message);
-            }
+            ShowSuccess("队列已更新", result.Message, result.Message);
         }
         catch (ControlPlaneException exception)
         {
@@ -668,6 +699,14 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
         }
     }
 
+    private void UpdateCandidateSummary(int? confirmedCount = null)
+    {
+        var count = !_candidateChecks.HasPending && confirmedCount.HasValue
+            ? confirmedCount.Value : _candidates.Count(row => row.CandidateChecked);
+        var summary = $"候选：{_candidates.Count} · 已选 {count} · 异常 {_invalidCandidateCount}";
+        if (CandidateSummaryText.Text != summary) CandidateSummaryText.Text = summary;
+    }
+
     private void ApplySnapshot(JobQueueSnapshot snapshot)
     {
         // Manual refreshes and command results are not based on the polling cursor.
@@ -686,10 +725,10 @@ public sealed partial class JobQueuePage : Page, IWorkbenchExplorerPage
         finally { _applyingSnapshot = false; }
         App.Current.Commands.SelectQueueItems(SelectedFormalItems().Select(item => item.ItemId));
         SelectPendingFormalItem();
+        _candidateRefreshRequired = false;
         UpdateEditorButtons();
-        var candidateSummary =
-            $"候选：{snapshot.CandidateCount} · 已选 {snapshot.SelectedCandidateCount} · 异常 {snapshot.InvalidCandidateCount}";
-        if (CandidateSummaryText.Text != candidateSummary) CandidateSummaryText.Text = candidateSummary;
+        _invalidCandidateCount = snapshot.InvalidCandidateCount;
+        UpdateCandidateSummary(snapshot.SelectedCandidateCount);
         var queueSummary = FormatQueueSummary(snapshot);
         ToolTipService.SetToolTip(FormalQueueSummaryText, null);
         if (FormalQueueSummaryText.Text != queueSummary) FormalQueueSummaryText.Text = queueSummary;

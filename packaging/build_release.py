@@ -12,12 +12,14 @@ from pathlib import Path
 from uuid import uuid4
 
 from build_installer import verify_winui_resources
+from build_help import build_help
 from release_inventory import write_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def copy_release_docs(root: Path, bundle: Path) -> None:
+    build_help(root, bundle / "Help")
     shutil.copytree(root / "docs", bundle / "docs")
     shutil.copy2(root / "packaging/Check-Workbench.ps1", bundle)
     # The feature index also links to this test's instructions outside docs/.
@@ -69,6 +71,7 @@ def main() -> None:
     print("Self-contained WinUI published", flush=True)
     copy_release_docs(ROOT, bundle)
     required = ["AbaqusTools.WinUI.exe", "coreclr.dll", "hostfxr.dll", "Microsoft.UI.Xaml.dll",
+                "Help/index.html", "Help/docs/INDEX.html", "Help/search.js", "Help/manual.js", "Help/manual.css",
                 "control-plane/AbaqusTools.ControlPlane.exe",
                 "control-plane/_internal/modules/postprocessor/defaults.json",
                 "control-plane/_internal/modules/postprocessor/abaqus_scripts/scan_odb.py",

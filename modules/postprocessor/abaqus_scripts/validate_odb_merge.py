@@ -322,6 +322,17 @@ def verify(original, restart, joined, include_history, check_locations=None):
     return report
 
 
+def _checked_file(path):
+    # The interpreter bundled with Abaqus can report a different volume
+    # number from project Python. The parent verifies the volume separately.
+    stat = os.stat(path)
+    return {
+        "fileId": str(stat.st_ino),
+        "size": str(stat.st_size),
+        "mtimeNs": str(stat.st_mtime_ns),
+    }
+
+
 def main():
     from odbAccess import openOdb
 
@@ -335,6 +346,9 @@ def main():
     try:
         for path in (original_path, restart_path, joined_path):
             opened.append(openOdb(path=path, readOnly=True, readInternalSets=restored))
+        # Opening the joined copy alongside its inputs can update it even
+        # with readOnly=True. Bind the evidence to what we actually verify.
+        checked = _checked_file(joined_path)
         steps = verify(opened[0], opened[1], opened[2], history == "1", check_locations)
     finally:
         close_error = None
@@ -345,8 +359,11 @@ def main():
                 close_error = close_error or error
         if close_error is not None:
             raise close_error
+    if _checked_file(joined_path) != checked:
+        raise ValueError("Joined ODB changed while checking its contents")
     payload = {
         "schemaVersion": 1,
+        "checkedFile": checked,
         "status": "verified",
         "joinedPath": os.path.abspath(joined_path),
         "originalPath": os.path.abspath(original_path),

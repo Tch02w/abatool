@@ -20,6 +20,71 @@ from modules.postprocessor.runner_parallel import MultiProcessController
 from modules.postprocessor.scan_timing import scan_summary
 
 
+def test_animation_counts_follow_actual_redraw_and_exclude_absent_frames():
+    from modules.postprocessor.render_integrity import animation_frame_totals
+
+    config = dict(pile_display_set="PILE", soil_set="SOIL", reinforcement_mode="none",
+                  selected_sequence_indices=[9], output_selection={
+                      "staticFields": ["SOIL_S33_XZ"],
+                      "animationFields": ["PILE_U_MAG", "SOIL_PEEQ_XZ", "SOIL_PEMAG_XZ"],
+                  }, unavailable_fields={
+                      "SOIL_PEEQ_XZ": {"missing": [0, 1], "other": [1, 5]},
+                      "SOIL_PEMAG_XZ": {"missing": list(range(10))},
+                  })
+    assert animation_frame_totals(config, 10) == {"PILE_U_MAG": 10, "SOIL_PEEQ_XZ": 7}
+    config["output_selection"]["animationFields"] = []
+    assert animation_frame_totals(config, 10) == {}
+
+
+def test_member_snapshot_tracks_each_draw_and_ignores_stale_notifications(monkeypatch, tmp_path):
+    clock = [200.0]
+    monkeypatch.setattr("modules.postprocessor.parallel_activity.monotonic", lambda: clock[0])
+    a = ParallelActivity(2, 2)
+    first, other = tmp_path / "a" / "x.odb", tmp_path / "b" / "x.odb"
+    a.begin("预扫描", 2)
+    assert a.claim(first)
+    clock[0] += 10
+    a.report(first, "succeeded")
+    assert "activeMembers" not in a.snapshot()
+    a.begin("提取与渲染", 2)
+    assert a.claim(first) and a.claim(other)
+    report = a.frame_reporter(first, {"A": 12, "B": 9})
+    with a.timed("numericWorker", member=other), a.timed("renderWorker", member=first):
+        report("A", 1, 12)
+        clock[0] += 1
+        report("A", 8, 12)
+        report("B", 3, 9)
+        assert "remainingMs" not in a.snapshot()["activeMembers"][0]
+        clock[0] += 1
+        report("B", 4, 9)
+        report("A", 8, 12)
+        report("A", 2, 12)
+        report("A", 12, 13)
+        report("C", 12, 12)
+        drawing, numeric = a.snapshot()["activeMembers"]
+        assert drawing == dict(path=str(first), task="renderWorker", elapsedMs=2000,
+                               framesDone=12, framesTotal=21, remainingMs=1636)
+        assert numeric == dict(path=str(other), task="numericWorker", elapsedMs=2000)
+        clock[0] += 6
+        assert "remainingMs" not in a.snapshot()["activeMembers"][0]
+        report("A", 12, 12)
+        report("B", 9, 9)
+        done = a.snapshot()["activeMembers"][0]
+        assert done["framesDone"] == 21 and "remainingMs" not in done
+        assert a.snapshot()["completed"] == 0
+    with a.timed("renderFinalize", member=first):
+        assert "framesTotal" not in a.snapshot()["activeMembers"][0]
+    new = a.frame_reporter(first, {"A": 12})
+    with a.timed("renderWorker", member=first):
+        report("A", 10, 12)
+        new("A", 1, 12)
+        assert a.snapshot()["activeMembers"][0]["framesDone"] == 1
+    a.report(first, "failed")
+    assert len(a.snapshot()["activeMembers"]) == 1
+    a.finish()
+    assert "activeMembers" not in a.snapshot()
+
+
 def test_process_crossing_stage_boundary_counts_only_new_io(monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
@@ -130,6 +195,8 @@ def test_finalizer_wait_can_cancel_without_releasing_another_models_slot(cancel_
     ("numericPublish", "正在校验并发布数值"),
     ("numericStore", "正在保存数值缓存"),
     ("groupPublish", "正在发布成员记录"),
+    ("fileSync", "正在写入结果文件"),
+    ("fileLockWait", "1 个模型等待文件锁"),
     ("derive", "正在整理数据表"),
 ])
 def test_live_reason_behind_process_count_and_lower_limit(task, reason):
@@ -144,6 +211,49 @@ def test_live_reason_behind_process_count_and_lower_limit(task, reason):
     assert activity.snapshot()["waitReason"] == "已达并发上限"
     activity.finish()
     assert activity.snapshot()["waitReason"] == ""
+
+
+def test_prescan_member_progress_tracks_nested_writes_and_restores_after_failure(tmp_path):
+    activity = ParallelActivity(1, 2)
+    activity.begin("预扫描", 1)
+    model = tmp_path / "one.odb"
+    assert activity.claim(model)
+    for task, expected in [
+        ("prescanLookup", "正在核对预扫缓存"),
+        ("prescanFields", "正在读取场值与时间轴"),
+        ("prescanData", "正在读取数据与时间轴"),
+        ("prescanStore", "正在保存预扫缓存"),
+    ]:
+        with activity.timed(task, member=model):
+            assert activity.snapshot()["waitReason"] == expected
+            with pytest.raises(OSError, match="sync failed"), activity.timed("fileSync", member=model):
+                current = activity.snapshot()
+                assert current["waitReason"] == "正在写入预扫描文件"
+                assert current["activeMembers"][0]["task"] == "fileSync"
+                raise OSError("sync failed")
+            assert activity.snapshot()["activeMembers"][0]["task"] == task
+    activity.report(model, "succeeded")
+    with activity.timed("legendPublish"):
+        assert activity.snapshot()["waitReason"] == "正在写入分组色标"
+    activity.finish()
+    assert activity.snapshot()["stages"][0]["activeTasks"] == {}
+
+
+def test_prescan_breakdown_keeps_overlapping_io_in_its_own_phase():
+    sample = dict(elapsedMs=500, stages=[
+        dict(phase="结构读取", elapsedMs=100, taskMs={"fileSync": 99}),
+        dict(phase="预扫描", elapsedMs=140, taskMs={"prescanFields": 120, "prescanLookup": 0,
+             "prescanStore": 22, "fileSync": 20, "fileLockWait": 1}),
+        dict(phase="提取与渲染", elapsedMs=160, taskMs={"groupPublish": 33, "fileSync": 26}),
+        dict(phase="预扫描", elapsedMs=100, taskMs={"prescanData": 43, "legendPublish": 15, "fileSync": 11}),
+    ])
+    elapsed, parts, work, scan_io, output_io = list(run_timing_lines(sample))
+    assert "后处理用时 0.50 秒" in elapsed and "预扫描 0.24 秒" in elapsed
+    assert "读取场值与时间轴 0.12 秒" in parts and "读取数据与时间轴 43 毫秒" in parts
+    assert "保存预扫缓存 22 毫秒" in parts and "写入分组色标 15 毫秒" in parts
+    assert "发布成员记录 33 毫秒" in work and "文件锁" not in work
+    assert "预扫描文件明细" in scan_io and "文件锁等待 1 毫秒" in scan_io and "磁盘同步 31 毫秒" in scan_io
+    assert "提取与渲染文件明细" in output_io and "磁盘同步 26 毫秒" in output_io and "文件锁" not in output_io
 
 
 def test_finish_drops_sampler_without_losing_metrics_or_restarting():

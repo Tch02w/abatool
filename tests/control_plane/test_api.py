@@ -30,6 +30,27 @@ def _poll(connection, path="/healthz", **headers):
     return response, json.loads(body)
 
 
+def test_http_diagnostics_exclude_request_data_and_exception_values(tmp_path, caplog, monkeypatch):
+    from modules.control_plane.server import ControlPlaneRequestHandler
+
+    def fail(*args):
+        raise ValueError("private-marker")
+
+    caplog.set_level("INFO", logger="modules.control_plane.server")
+    with running_control_plane(tmp_path) as runtime:
+        missing = api_request(runtime, "/private-marker?folder=private-marker")
+        unauthorized = api_request(runtime, "/healthz", token="private-marker")
+        monkeypatch.setattr(ControlPlaneRequestHandler, "_handle_health", fail)
+        broken = api_request(runtime, "/healthz")
+        monkeypatch.setattr(ControlPlaneRequestHandler, "_handle_job_queue_command", fail)
+        command = api_request(runtime, "/api/v1/job-queue-commands", method="POST", payload={"test": "private-marker"})
+        assert (missing[0], unauthorized[0], broken[0], command[0]) == (404, 401, 500, 500)
+        for code, headers, _ in (missing, unauthorized, broken, command):
+            assert str(code) in caplog.text and headers["X-Trace-Id"] in caplog.text
+        assert "ValueError" in caplog.text
+        assert "private-marker" not in caplog.text and TEST_TOKEN not in caplog.text
+
+
 def test_reused_poll_reauthorizes_each_request_and_closes_on_error(tmp_path):
     with running_control_plane(tmp_path) as runtime:
         client = HTTPConnection(runtime.host, runtime.port, timeout=5)

@@ -13,13 +13,15 @@ import re
 import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from modules.common.io_timing import io_span, measure_io
 
 from .cache import (
     abaqus_cache_version,
@@ -28,7 +30,7 @@ from .cache import (
 )
 from .config import save_json, write_worker_request
 from .file_attributes import ensure_windows_hidden
-from .frame_selection import describe_selection
+from .frame_selection import canonical_manual_expression, describe_selection
 from .gif_playback import validate_duration
 from .image_tasks import can_overlap_image_checks
 from .legends import (
@@ -38,7 +40,7 @@ from .legends import (
     member_legend_coverage,
 )
 from .load_sharing import sharing_warning
-from .member_cae import MemberCae
+from .member_cae import IdleMemberCae, MemberCae
 from .models import OdbScan, normalized_name
 from .naming import natural_sort_key, parse_odb_name
 from .numeric_publication import (
@@ -48,6 +50,7 @@ from .numeric_publication import (
 )
 from .output_selection import (
     ENGINEERING,
+    can_use_assembly_counts,
     channels_only,
     check_selection,
     configure_scan,
@@ -65,7 +68,7 @@ from .preflight import job_scan_issues
 from .prescan_reuse import prepare_prescan
 from .process_runner import ProcessCancelled
 from .render_fields import render_by_field
-from .render_integrity import MANUAL_VIEW_BASIS
+from .render_integrity import MANUAL_VIEW_BASIS, animation_frame_totals
 from .render_parallel_fields import can_share_model, render_frames
 from .render_reuse import RenderCache
 from .result_assets import INCOMPLETE_OUTPUT_MARKER, write_group_member_manifest
@@ -194,6 +197,7 @@ def suggested_job_from_scan(scan_payload: Mapping[str, Any], defaults: Mapping[s
         "structureCatalog": dict(scan.structure_catalog),
         "analysisWarning": analysis_warning(scan.structure_catalog),
         "contentFingerprint": scan.content_fingerprint,
+        "sourceStamp": scan_payload.get("source_stamp", ""),
         "suggested": {
             "startStep": useful_steps[0] if useful_steps else (scan.steps[0] if scan.steps else ""),
             "endStep": scan.steps[-1] if scan.steps else "",
@@ -265,6 +269,7 @@ def analyze_postprocess_inputs(
     selection: dict[str, list[str]] | None = None,
     accept_frame_counts: bool = False,
     parameters_only: bool = False,
+    accept_assembly_counts: bool = False,
 ) -> dict[str, Any]:
     """Read steps, sets, outputs and filename-derived defaults for selected ODBs."""
 
@@ -309,6 +314,10 @@ def analyze_postprocess_inputs(
         scan_event=report,
         parameters_only=quick,
         counts_only=accept_frame_counts and quick,
+        assembly_only=(
+            parameters_only and accept_frame_counts and accept_assembly_counts
+            and can_use_assembly_counts(selection)
+        ),
     )
     if payload.get("cancelled"):
         raise ProcessCancelled("ODB structure scan cancelled")
@@ -338,7 +347,7 @@ def _job_payload(
         "start_step": job.start_step,
         "end_step": job.end_step,
         "frame_mode": job.frame_mode,
-        "manual_sequence_expression": job.manual_sequence_expression,
+        "manual_sequence_expression": job.manual_sequence_expression if job.frame_mode == "manual" else "",
         "load_direction": job.load_direction,
         "load_set": job.load_set,
         "pile_type": job.pile_type,
@@ -350,7 +359,7 @@ def _job_payload(
         **({"reinforcement_mode": job.reinforcement_mode} if job.reinforcement_mode != "required" else {}),
         "longitudinal_material": job.longitudinal_material,
         "rebar_diameter_mm": job.rebar_diameter_mm,
-        "prefracture_sequence_index": job.prefracture_sequence_index,
+        "prefracture_sequence_index": -1 if job.frame_mode == "last" else job.prefracture_sequence_index,
         "full_timehistory_freebody": options.full_timehistory_freebody,
         "rebar_method": options.rebar_method,
         "expected_longitudinal_rebar_count": options.expected_longitudinal_rebar_count,
@@ -390,7 +399,7 @@ def _apply_legend_overrides(
 
 
 def _cae_for_member(options, controller, *, single):
-    """One slot can span a singleton scan, or just extraction and rendering."""
+    """A dedicated slot can span scanning or just extraction and rendering."""
     if str(options.settings.get("local_abaqus_release")) != "2025":
         return nullcontext()
     selection = options.selection
@@ -419,8 +428,8 @@ def execute_postprocess_plan(
     if progress:
         progress(0, "正在校验所有 ODB 的分析步与提取集合")
     identities = plan.source_identities or {path.resolve(): capture_odb_identity(path) for path in plan.jobs}
-    # job_scan_issues uses step counts, sets and actual element types. The
-    # subsequent group prescan checks the requested fields at real frames.
+    # Decide from the current output plan, even when it changed since the
+    # editor scan. All groups must still pass preflight before extraction.
     scans = scan_folder(
         plan.options.abaqus_command, plan.options.root, scan_cache_dir(plan.options.root),
         log, controller, selected_paths=tuple(plan.jobs), source_identities=identities,
@@ -428,6 +437,7 @@ def execute_postprocess_plan(
         force_rescan=plan.options.force_rescan,
         parameters_only=True,
         counts_only=True,
+        assembly_only=can_use_assembly_counts(plan.options.selection),
         abaqus_version=abaqus_cache_version(dict(plan.options.settings, abaqus_command=plan.options.abaqus_command)),
     )
     if scans.get("cancelled") or controller.cancel_requested:
@@ -456,10 +466,15 @@ def execute_postprocess_plan(
     for group_index, group in enumerate(groups):
         if controller.cancel_requested:
             raise ProcessCancelled("Process cancelled by user")
-        # A single ODB owns its slot across both dispatches. A group with
-        # several ODBs must release its scan pool before admitting extractions.
-        scope = _cae_for_member(plan.options, controller, single=True) if len(group.members) == 1 else nullcontext()
-        with scope as single_cae:
+        # Only groups that fit can dedicate one lazy session to each ODB.
+        # Larger groups still share the bounded scan pool, released as a unit.
+        with ExitStack() as scope:
+            member_sessions = {}
+            if len(group.members) <= plan.options.parallel_workers:
+                for member in group.members:
+                    cae = scope.enter_context(_cae_for_member(plan.options, controller, single=True))
+                    if cae is not None:
+                        member_sessions[Path(member).resolve()] = cae
             group_outputs = _execute_group(
                 plan,
                 group,
@@ -469,7 +484,7 @@ def execute_postprocess_plan(
                 controller,
                 finalizer_lock,
                 identities,
-                single_cae,
+                member_sessions,
             )
         outputs.extend(group_outputs)
         group_results.append(
@@ -540,7 +555,7 @@ def _execute_group(
     controller: MultiProcessController,
     finalizer_lock: threading.Lock,
     identities: Mapping[Path, OdbSourceIdentity] | None = None,
-    single_cae: MemberCae | None = None,
+    member_sessions: Mapping[Path, MemberCae] | None = None,
 ) -> list[str]:
     members = tuple(Path(path).resolve() for path in group.members)
     # Each member needs an independent destination, including after Windows
@@ -553,9 +568,7 @@ def _execute_group(
     prescan_names = {path: f"{index:04d}" for index, path in enumerate(members)}
     workers = min(plan.options.parallel_workers, max(1, len(members)))
     activity = getattr(controller, "activity", None)
-
-    def timed(name):
-        return activity.timed(name) if activity else nullcontext()
+    member_sessions = member_sessions or {}
     cache_root = scan_cache_dir(plan.options.root)
     group_batch_id = f"{plan.batch_id}_{group_index + 1:02d}"
     scratch_root = batch_temp_dir(group_batch_id)
@@ -568,6 +581,13 @@ def _execute_group(
     def tagged(path: Path, message: str) -> None:
         if log:
             log(f"[{path.name}] {message}")
+
+    def run_io(member=None):
+        # Install the observer on the thread that actually reads or publishes.
+        # A source check is nested, brief, and should not replace the current row status.
+        if not activity:
+            return nullcontext()
+        return measure_io(lambda name: activity.timed(name, member=None if name == "sourceRecheck" else member))
 
     def prepare_one(path: Path) -> tuple[Path, dict[str, Any]]:
         check_cancelled()
@@ -583,19 +603,21 @@ def _execute_group(
             config_path = scan_dir / "job_config.json"
             write_worker_request(config_path, dict(request, output_dir=str(scan_dir), comparison_group="范围预扫描"))
             tagged(path, "读取所选数据与时间轴" if request.get("scan_fields") == [] else "预扫描所需场值、帧目录与损伤")
-            return scan_field_ranges(
-                plan.options.abaqus_command,
-                config_path,
-                scan_dir / "frame_catalog_and_ranges.json",
-                (lambda line: log(f"[{path.name}] {line}")) if log else None,
-                controller,
-                single_cae if single_cae is not None and request.get("scan_fields") != [] else sessions,
-            )
+            with io_span("prescanData" if request.get("scan_fields") == [] else "prescanFields"):
+                return scan_field_ranges(
+                    plan.options.abaqus_command,
+                    config_path,
+                    scan_dir / "frame_catalog_and_ranges.json",
+                    (lambda line: log(f"[{path.name}] {line}")) if log else None,
+                    controller,
+                    member_sessions.get(path, sessions) if request.get("scan_fields") != [] else sessions,
+                )
 
-        range_scan, cached = prepare_prescan(
-            cache_root, source, abaqus_version, payload, force=plan.options.force_rescan,
-            worker=worker, log=lambda text: tagged(path, text), check_cancelled=check_cancelled,
-        )
+        with run_io(path):
+            range_scan, cached = prepare_prescan(
+                cache_root, source, abaqus_version, payload, force=plan.options.force_rescan,
+                worker=worker, log=lambda text: tagged(path, text), check_cancelled=check_cancelled,
+            )
         if cached and activity:
             activity.hit(path)
         check_cancelled()
@@ -607,13 +629,9 @@ def _execute_group(
             payload["manual_sequence_expression"],
             prefracture_override=override,
         )
-        detected = range_scan.get("auto_detection", {}).get(
-            "prefracture_sequence_index"
-        )
-        if override < 0:
-            payload["prefracture_sequence_index"] = (
-                -1 if detected is None else int(detected)
-            )
+        if payload["frame_mode"] != "last" and override < 0:
+            detected = range_scan.get("auto_detection", {}).get("prefracture_sequence_index")
+            payload["prefracture_sequence_index"] = -1 if detected is None else int(detected)
         payload["selected_sequence_indices"] = indices
         check_selection(payload, range_scan)
         validate_duration(payload, range_scan)
@@ -639,6 +657,7 @@ def _execute_group(
 
     def receive_prescan(path, future):
         _, prepared[path] = future.result()
+        idle.park(path)
         if sessions is not None:
             sessions.retire_excess()
         progress(
@@ -647,10 +666,12 @@ def _execute_group(
         )
 
     sessions = None
+    idle = IdleMemberCae(member_sessions, activity, tagged)
     if len(members) > workers and isinstance(controller, MultiProcessController):
         sessions = PrescanSessions(plan.options.abaqus_command, scratch_root / "prescan", controller)
     try:
-        dispatch(members, workers, controller, "odb-prescan", lambda _, path: prepare_one(path), receive_prescan)
+        dispatch(members, workers, controller, "odb-prescan", lambda _, path: prepare_one(path),
+                 receive_prescan, on_poll=idle.poll)
     finally:
         if sessions is not None:
             sessions.close()
@@ -685,34 +706,40 @@ def _execute_group(
     )
     extra_finalizer = threading.Lock() if may_overlap else None
     result_roots = {result_root_for_odb(path) for path in members}
-    for result_root in result_roots:
-        legends_path = (
-            result_root
-            / "_批次记录"
-            / group_batch_id
-            / "comparison_group_legends.json"
-        )
-        save_json(
-            legends_path,
-            {
-                group.group_id: {
-                    "name": group.name,
-                    "members": [str(path) for path in members],
-                    "frame_selection": {str(path): prepared[path]["frame_selection"] for path in members},
-                    "ranges": group_ranges,
-                    "animation_ranges": animation_ranges,
-                }
-            },
-        )
-        ensure_windows_hidden(legends_path)
+    with run_io(), io_span("legendPublish"):
+        for result_root in result_roots:
+            legends_path = (
+                result_root
+                / "_批次记录"
+                / group_batch_id
+                / "comparison_group_legends.json"
+            )
+            save_json(
+                legends_path,
+                {
+                    group.group_id: {
+                        "name": group.name,
+                        "members": [str(path) for path in members],
+                        "frame_selection": {str(path): prepared[path]["frame_selection"] for path in members},
+                        "ranges": group_ranges,
+                        "animation_ranges": animation_ranges,
+                    }
+                },
+            )
+            ensure_windows_hidden(legends_path)
 
     def extract_one(path: Path) -> str:
-        if len(members) == 1:
-            return extract_member(path, single_cae)
-        with _cae_for_member(plan.options, controller, single=False) as cae:
-            return extract_member(path, cae)
+        with run_io(path):
+            retained = member_sessions.get(path)
+            if len(members) == 1 or (retained is not None and retained.active):
+                return extract_member(path, retained)
+            with _cae_for_member(plan.options, controller, single=False) as cae:
+                return extract_member(path, cae)
 
     def extract_member(path: Path, cae: MemberCae | None) -> str:
+        def timed(name):
+            return activity.timed(name, member=path) if activity else nullcontext()
+
         check_cancelled()
         result_root = result_root_for_odb(path)
         output_dir = (
@@ -724,6 +751,16 @@ def _execute_group(
             / safe_folder_name(path.stem)
         )
         payload = copy.deepcopy(prepared[path]["payload"])
+        if payload["frame_mode"] == "last":
+            # Keep the requested mode in the queue and group receipt. Use
+            # the exact resolved single-frame request for the existing CAE
+            # camera, section targets and numeric/render cache identities.
+            (last_index,) = payload["selected_sequence_indices"]
+            payload.update(frame_mode="manual", manual_sequence_expression=str(last_index))
+        elif payload["frame_mode"] == "manual":
+            # Keep the original expression for validation and queue editing.
+            # Numeric and image keys should depend on the resolved selection.
+            payload["manual_sequence_expression"] = canonical_manual_expression(payload["selected_sequence_indices"])
         payload["output_dir"] = str(output_dir)
         payload["comparison_group"] = group.name
         payload["legend_ranges"] = group_ranges
@@ -878,10 +915,19 @@ def _execute_group(
                        + " · 动画 " + ("、".join(chosen["animationFields"]) or "无"))
             else:
                 tagged(path, f"按对比组渲染所选图像，组={group.name}")
+
+            report_frame = None
+            if activity and "unavailable_fields" in request and (not chosen or chosen["animationFields"]):
+                # Use the same timeline and exclusions as the final receipt.
+                # A partial redraw counts only fields still requiring CAE.
+                count = len(prepared[path]["range_scan"]["frame_catalog"])
+                report_frame = activity.frame_reporter(path, animation_frame_totals(request, count))
+
             def run_render(config_file, stream, *, session=None):
+                stream.on_frame = report_frame
                 render_group_contours(
                     plan.options.abaqus_command, config_file, stream.receive, controller, session,
-                    notify_frames=stream.future is not None,
+                    notify_frames=stream.future is not None or report_frame is not None,
                 )
 
             # An existing CAE owns one slot. Give its pipe to exactly one
@@ -890,7 +936,7 @@ def _execute_group(
             with render_frames(
                 request_path, request, run_render, check_cancelled, lambda text: tagged(path, text),
                 timed, parallelism=workers, can_split=lambda: can_share_model(plan.options, members, activity),
-                reuse_render=reuse,
+                reuse_render=reuse, keep_animation_frames=selection is None,
             ) as prepared_gifs:
                 check_cancelled()
                 require_odb_identity(Path(path), source)
@@ -905,6 +951,7 @@ def _execute_group(
                         export_transparent_background_png=bool(settings.get("export_transparent_background_png", True)),
                         prepared=prepared_gifs,
                         worker_cap=worker_cap,
+                        **({"publish_manifest": False} if request_path != config_path else {}),
                         **({"keep_animation_frames": True} if selection is None and chosen else {}),
                     )
 
@@ -915,6 +962,7 @@ def _execute_group(
             if not plan.options.force_rescan:
                 mixed = render_by_field(
                     renderer, draw, check_cancelled, timed, include_peers=plan.options.reuse_matching_group_images,
+                    conversion_slot=partial(_render_slot, finalizer_lock, extra_finalizer, None, check_cancelled, timed),
                 )
             if mixed is None:
                 manifest = draw(config_path, payload)
@@ -937,8 +985,12 @@ def _execute_group(
                     wall = (f"同步编码 {costs['gifStreamFrames']} 帧 · 渲染后等候 {costs['gifDrain']} ms · "
                             f"GIF 收尾 {costs['gifWall']} ms · ")
                 if costs.get("gifCheckedAhead") or costs.get("transparentAhead"):
-                    wall += (f"提前校验 {costs['gifCheckedAhead']} 个 GIF · "
-                             f"提前制作 {costs['transparentAhead']} 张透明图 · ")
+                    wall += f"提前校验 {costs['gifCheckedAhead']} 个 GIF"
+                    if costs.get("gifCheckedLive"):
+                        wall += f"（其中 {costs['gifCheckedLive']} 个边写边校验）"
+                    wall += f" · 提前制作 {costs['transparentAhead']} 张透明图 · "
+                if costs.get("whiteAhead"):
+                    wall += f"提前制作 {costs['whiteAhead']} 张白底图 · "
                 tagged(path, f"图像整理 · PNG 准备 {costs['pngPrepare']} ms · {wall}"
                              f"GIF 编码累计 {costs['gifEncode']} ms · 动画校验累计 {costs['gifVerify']} ms · "
                              f"清单与清理 {costs['cleanupAndInventory']} ms")
@@ -964,6 +1016,10 @@ def _execute_group(
             renderer.remember(drawn)
             check_cancelled()
             require_odb_identity(path, source)
+        if renderer is not None and renderer.converted:
+            renderer.remember_conversions(check_cancelled)
+            check_cancelled()
+            require_odb_identity(path, source)
         pending_marker.unlink()
         if log:
             log(f"INDEX_INCREMENTAL|{output_dir}")
@@ -982,7 +1038,8 @@ def _execute_group(
             f"对比组 {group.name} · 提取 {len(outputs_by_path)}/{len(members)} · {path.name}",
         )
 
-    dispatch(members, workers, controller, "odb-extract", lambda _, path: extract_one(path), receive_output)
+    dispatch(members, workers, controller, "odb-extract", lambda _, path: extract_one(path),
+             receive_output, on_start=idle.resume, on_poll=idle.poll)
     check_cancelled()
     # Worker completion order and filename sorting must not replace the user's order.
     return [outputs_by_path[path] for path in members]

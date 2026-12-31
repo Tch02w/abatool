@@ -213,7 +213,7 @@ class MainWindow(_base.MainWindow):
             "exportWhiteBackgroundPng"
         )
         self.export_white_background_checkbox.setToolTip(
-            "保留 Abaqus 直接输出的白色背景 PNG；GIF 始终由该原始帧生成。"
+            "导出全幅不透明的白底 PNG。GIF 始终由 Abaqus 原始帧生成。"
         )
         output_layout.addWidget(self.export_white_background_checkbox)
         self.export_transparent_background_checkbox = QCheckBox("透明底 PNG")

@@ -53,7 +53,7 @@ static class PostprocessDraftChecks
         Directory.CreateDirectory(directory);
         // These paths are metadata only: no ODB placeholder, copy or solver is needed.
         var root = Path.Combine(directory, "中文 工作区");
-        var source = new OdbDraftSource(Path.Combine(root, "GJB-1.odb"), 1234, DateTime.UtcNow.Ticks);
+        var source = new OdbDraftSource(Path.Combine(root, "Example-1.odb"), 1234, DateTime.UtcNow.Ticks);
         var workspace = new OdbPostprocessWorkspace { Rows = [new() { Path = source.Path, Group = "组 A", Selected = true,
             Draft = new() { Path = source.Path, ReinforcementMode = "none", ManualSequenceExpression = "0,5-9" } }],
             GroupMemberOrder = new() { ["组 A"] = [source.Path] } };
@@ -119,7 +119,7 @@ static class PostprocessDraftChecks
         Check(OdbPostprocessDraftRecovery.Fingerprint(new Dictionary<string, int> { ["b"] = 2, ["a"] = 1 })
             == OdbPostprocessDraftRecovery.Fingerprint(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }), "Dictionary order created false conflict");
         Check(OdbPostprocessDraftRecovery.Fingerprint(new[] { "a", "b" }) != OdbPostprocessDraftRecovery.Fingerprint(new[] { "b", "a" }), "Member order lost in fingerprint");
-        var item = new OdbFileRow(new() { Path = source.Path, Name = "GJB-1.odb", SizeBytes = source.Size,
+        var item = new OdbFileRow(new() { Path = source.Path, Name = "Example-1.odb", SizeBytes = source.Size,
             ModifiedAt = new DateTimeOffset(source.ModifiedUtcTicks, TimeSpan.Zero) });
         var rows = OdbPostprocessDraftRecovery.PrepareRows(restored, [item]);
         Check(rows.Single().PostprocessJob?.ReinforcementMode == "none" && rows.Single().ComparisonGroup == "组 A"

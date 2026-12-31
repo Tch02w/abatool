@@ -15,14 +15,29 @@ from modules.postprocessor.runner_parallel import MultiProcessController
 
 
 @pytest.mark.parametrize("early", [False, True])
-def test_group_results_preserve_requested_order_after_parallel_completion(tmp_path, monkeypatch, early):
+@pytest.mark.parametrize("mode", ["auto", "all", "manual", "last"])
+def test_group_results_preserve_requested_order_after_parallel_completion(tmp_path, monkeypatch, early, mode):
     paths = [tmp_path / name for name in ("z-last-alphabetically.odb", "a-first-alphabetically.odb")]
     counts = dict(zip(paths, (3, 7), strict=True))
+    expression = "2，1-0, 2" if mode == "manual" else "123"
+
+    def expected(count):
+        if mode == "all":
+            return list(range(count))
+        if mode == "manual":
+            return [0, 1, 2]
+        return [count - 1]
+
+    def worker_expression(count):
+        return {"manual": "0-2", "last": str(count - 1)}.get(mode, "")
+
     for path in paths:
         path.write_bytes(path.name.encode())
     group = execution.PostprocessGroup("g", "comparison", tuple(paths))
     plan = execution.PostprocessPlan(
         jobs={path: execution.PostprocessJob(path=path, start_step="Load", end_step="Load",
+                                            frame_mode=mode, manual_sequence_expression=expression,
+                                            prefracture_sequence_index=88 if mode == "last" else -1,
                                             pile_display_set="PILE", reinforcement_mode="none") for path in paths},
         groups=(group,), options=execution.PostprocessOptions(
             "abaqus", tmp_path, 2, True, False, "element_cut", 0,
@@ -38,6 +53,9 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
         ]}
 
     def prepare(source, **kwargs):
+        count = counts[source.path]
+        assert kwargs["numeric_snapshot"]["manual_sequence_expression"] == worker_expression(count)
+        assert kwargs["numeric_snapshot"]["selected_sequence_indices"] == expected(count)
         asset = tmp_path / source.path.stem
         (asset / "data").mkdir(parents=True)
         metadata = {}
@@ -63,10 +81,18 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
         frames = output / "frames" / "PILE_U_MAG"
         frames.mkdir(parents=True)
         count = counts[Path(payload["odb_path"])]
+        assert payload["manual_sequence_expression"] == worker_expression(count)
+        assert payload["selected_sequence_indices"] == expected(count)
+        assert payload["frame_mode"] == ("manual" if mode == "last" else mode)
+        if mode == "last":
+            assert payload["prefracture_sequence_index"] == -1
         for index in range(count):
             Image.new("RGB", (8, 8), (index, 0, 0)).save(frames / f"{index:04d}_Load_F{index:04d}.png")
             if notify_frames and Path(payload["odb_path"]) == paths[0]:
                 receive(f"GIF_READY|{payload['render_request_id']}|PILE_U_MAG|{index + 1}|{count}")
+                row = next(r for r in controller.activity.snapshot()["activeMembers"] if r["path"] == str(paths[0]))
+                assert row["task"] == "renderWorker"
+                assert (row["framesDone"], row["framesTotal"]) == (index + 1, count)
         (output / "contours").mkdir()
         Image.new("RGB", (8, 8)).save(output / "contours/PILE_U_MAG_LAST.png")
         (output / "metadata.json").write_text(json.dumps({
@@ -109,7 +135,9 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
         controller.activity.finish()
         assert gif_stream._reserved == 0
         assert "finalizeWait" not in controller.activity.snapshot()["stages"][-1]["taskMs"]
-    assert any("[a-first-alphabetically.odb] 帧选择 6" in message for message in messages)
+    assert all(job.manual_sequence_expression == expression for job in plan.jobs.values())
+    summary = "共 7 帧" if mode == "all" else "0、1、2" if mode == "manual" else "6"
+    assert any(f"[a-first-alphabetically.odb] 帧选择 {summary}" in message for message in messages)
     warnings = [message for message in messages if "荷载分担 ·" in message]
     assert len(warnings) == 1 and "[z-last-alphabetically.odb]" in warnings[0] and "1/3" in warnings[0]
     assert [Path(output).name for output in outputs] == [path.stem for path in paths]
@@ -129,8 +157,9 @@ def test_group_results_preserve_requested_order_after_parallel_completion(tmp_pa
         assert data["members"] == list(data["frame_selection"]) == [str(path) for path in paths]
         for path in paths:
             item = data["frame_selection"][str(path)]
-            assert item["selected"] == [{"SequenceIndex": counts[path] - 1}]
-            assert item["reason"] == "unknown"
+            assert item["selected"] == [{"SequenceIndex": i} for i in expected(counts[path])]
+            assert item["mode"] == mode
+            assert item["reason"] == ("unknown" if mode == "auto" else mode)
 
 
 @pytest.mark.parametrize("name", ["case.odb", "case .odb"])

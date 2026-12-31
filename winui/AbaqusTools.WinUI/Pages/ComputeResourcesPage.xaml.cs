@@ -1065,7 +1065,11 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
             if (i == ResourceNodes.Count || ResourceNodes[i].Key != next.Key)
             {
                 var existing = ResourceNodes.FirstOrDefault(row => row.Key == next.Key);
-                if (existing is null) ResourceNodes.Insert(i, next);
+                if (existing is null)
+                {
+                    next.SetCompactValues(_compactResourceValues);
+                    ResourceNodes.Insert(i, next);
+                }
                 else ResourceNodes.Move(ResourceNodes.IndexOf(existing), i);
             }
             var current = ResourceNodes[i];
@@ -1130,8 +1134,19 @@ public sealed partial class ComputeResourcesPage : Page, IWorkbenchExplorerPage
         return item;
     }
 
-    private void OnResourceViewportSizeChanged(object sender, SizeChangedEventArgs args) =>
+    private bool _compactResourceValues;
+
+    private void OnResourceViewportSizeChanged(object sender, SizeChangedEventArgs args)
+    {
         ResourceTable.Width = Math.Max(ResourceTable.MinWidth, args.NewSize.Width);
+        // Only viewport width may change the line count. Samples must never reflow a row.
+        var compact = ResourceTable.Width < 940;
+        if (_compactResourceValues == compact) return;
+        _compactResourceValues = compact;
+        ResourceNameHeading.Text = compact ? "名称 / 地址" : "资源名称 / 地址";
+        ResourceJobsHeading.Text = compact ? "运行 / 等待" : "运行 / 等待（个）";
+        foreach (var row in ResourceNodes) row.SetCompactValues(compact);
+    }
 
     private void SelectExplorerResource(ExplorerItem item)
     {
@@ -1242,14 +1257,30 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
 
     internal void UpdateFrom(ResourceNodeRow next)
     {
-        // Key and name identify this row. Only the six fields used by the
-        // table have bindings; the details pane reads the other values directly.
+        // Keep the active row layout when applying a new sample.
         if (Endpoint != next.Endpoint) { Endpoint = next.Endpoint; Changed(nameof(Endpoint)); }
         if (StatusDisplay != next.StatusDisplay) { StatusDisplay = next.StatusDisplay; Changed(nameof(StatusDisplay)); }
-        if (CpuDisplay != next.CpuDisplay) { CpuDisplay = next.CpuDisplay; Changed(nameof(CpuDisplay)); }
-        if (MemoryDisplay != next.MemoryDisplay) { MemoryDisplay = next.MemoryDisplay; Changed(nameof(MemoryDisplay)); }
+        if (CpuDisplay != next.CpuDisplay)
+        {
+            CpuDisplay = next.CpuDisplay;
+            CompactCpu = next.CompactCpu;
+            Changed(nameof(CpuDisplay));
+            Changed(nameof(CpuCell));
+        }
+        if (MemoryDisplay != next.MemoryDisplay)
+        {
+            MemoryDisplay = next.MemoryDisplay;
+            CompactMemory = next.CompactMemory;
+            Changed(nameof(MemoryDisplay));
+            Changed(nameof(MemoryCell));
+        }
         if (QueueDisplay != next.QueueDisplay) { QueueDisplay = next.QueueDisplay; Changed(nameof(QueueDisplay)); }
-        if (ComputeRoot != next.ComputeRoot) { ComputeRoot = next.ComputeRoot; Changed(nameof(ComputeRoot)); }
+        if (ComputeRoot != next.ComputeRoot)
+        {
+            ComputeRoot = next.ComputeRoot;
+            Changed(nameof(ComputeRoot));
+            Changed(nameof(DirectoryCell));
+        }
         AbaqusDisplay = next.AbaqusDisplay;
         Fingerprint = next.Fingerprint;
         UpdatedDisplay = next.UpdatedDisplay;
@@ -1264,6 +1295,21 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
     public string Name { get; set; } = string.Empty;
     public string Endpoint { get; set; } = string.Empty;
     public string StatusDisplay { get; set; } = string.Empty;
+    private bool _compact;
+    private string? CompactCpu { get; set; }
+    private string? CompactMemory { get; set; }
+    public string CpuCell => _compact && CompactCpu is not null ? CompactCpu : CpuDisplay;
+    public string MemoryCell => _compact && CompactMemory is not null ? CompactMemory : MemoryDisplay;
+    public string DirectoryCell => string.IsNullOrWhiteSpace(ComputeRoot) ? "—" : ComputeRoot;
+
+    internal void SetCompactValues(bool value)
+    {
+        if (_compact == value) return;
+        _compact = value;
+        Changed(nameof(CpuCell));
+        Changed(nameof(MemoryCell));
+    }
+
     public string CpuDisplay { get; set; } = "未获取";
     public string MemoryDisplay { get; set; } = "未获取";
     public string QueueDisplay { get; set; } = "—";
@@ -1294,6 +1340,8 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
                 StatusDisplay = "在线",
                 CpuDisplay = snapshot.CpuDisplay,
                 MemoryDisplay = snapshot.MemoryDisplay,
+                CompactCpu = $"{snapshot.BusyCpus}/{snapshot.LogicalCpus} 线程\n{snapshot.CpuPercent:0.#}%",
+                CompactMemory = $"{snapshot.MemoryUsedBytes / 1073741824d:0.0}/{snapshot.MemoryTotalBytes / 1073741824d:0.0} GB\n{snapshot.MemoryPercent:0.#}%",
                 HasQueueCounts = snapshot.HasQueueCounts,
                 QueueDisplay = snapshot.HasQueueCounts ? $"{snapshot.RunningJobs} / {snapshot.WaitingJobs}" : "暂不可读",
                 AbaqusDisplay = snapshot.AbaqusDisplay,
@@ -1315,6 +1363,8 @@ public sealed class ResourceNodeRow : INotifyPropertyChanged
             StatusDisplay = connected ? "在线" : "未连接",
             CpuDisplay = resource?.CpuDisplay ?? "未获取",
             MemoryDisplay = resource?.MemoryDisplay ?? "未获取",
+            CompactCpu = resource is null ? null : $"{resource.CpuUsed}/{resource.CpuTotal} 线程\n{resource.CpuPercent:0.#}%",
+            CompactMemory = resource is null ? null : $"{resource.MemoryUsedGb:0.0}/{resource.MemoryTotalGb:0.0} GB",
             HasQueueCounts = resource is not null,
             QueueDisplay = resource is null
                 ? "—"

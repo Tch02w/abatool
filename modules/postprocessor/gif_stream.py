@@ -8,7 +8,7 @@ import queue
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -96,11 +96,14 @@ class FrameStream:
         self.log = log
         selection = config.get("output_selection")
         self.fields = set(selection["animationFields"] if selection else FIELD_SETS)
+        self.keep_frames = not selection
+        self.lanes = 1
         self.prefix = f"GIF_READY|{config['render_request_id']}|"
         self.events = queue.Queue(maxsize=256)
         self.aborted = threading.Event()
         self.input_closed = False
         self.last_update = 0.0
+        self.on_frame: Callable[[str, int, int], None] | None = None
         self.future = None
 
     def receive(self, line):
@@ -117,6 +120,8 @@ class FrameStream:
             return
         if not 0 < int(count) <= int(total):
             return
+        if self.on_frame is not None:
+            self.on_frame(name, int(count), int(total))
         if self.future is not None and not self.future.done():
             try:
                 self.events.put_nowait((name, int(count), int(total)))
@@ -139,10 +144,14 @@ class FrameStream:
 
     def encode(self, stage, size, parallelism):
         with _reserve(size, assist=True, parallelism=parallelism) as granted:
-            transparent = not self.config.get("output_selection") and self.config["settings"].get(
-                "export_transparent_background_png", True
-            )
-            helper = ImagePreparation(stage, self.check, transparent=transparent) if granted else None
+            helper = None
+            if granted:
+                settings = self.config["settings"]
+                helper = ImagePreparation(
+                    stage, self.check, lanes=self.lanes,
+                    transparent=self.keep_frames and settings.get("export_transparent_background_png", True),
+                    white=self.keep_frames and settings.get("export_white_background_png", True),
+                )
             try:
                 return self._encode_fields(stage, size, helper)
             finally:
@@ -161,8 +170,6 @@ class FrameStream:
             if not paths or name in pending.fields or first != 1 or total != len(paths):
                 raise _Incomplete
             pending.fields[name] = self._encode_field(name, stage, size, paths, pending)
-            if helper:
-                helper.animation(name, pending.fields[name])
         if not animations or pending.fields.keys() != animations.keys():
             raise _Incomplete
         return pending
@@ -195,18 +202,25 @@ class FrameStream:
             digest = hashlib.sha256(raw).hexdigest()
             with verified_png(raw, path.name, expected_size=size) as image:
                 pending.sources[key] = digest
-                if pending.preparation:
+                if self.keep_frames and pending.preparation:
                     pending.preparation.frame(key, raw)
                 yield image
 
         start = perf_counter()
         target = stage / (name + ".gif")
-        with target.open("xb") as stream:
+        helper = pending.preparation
+        # Full exports already use the assistant for individual PNGs.
+        live = helper and not self.keep_frames and len(paths) > 3
+        verification = helper.live_animation(target, size) if live else nullcontext()
+        with verification as notify, target.open("xb") as stream:
             runs, actual, layout = _write_gif(
-                stream, ready_paths(), playback.delays(), self.check, open_frame=open_frame
+                stream, ready_paths(), playback.delays(), self.check, open_frame=open_frame, on_run=notify
             )
         elapsed = round(1000 * (perf_counter() - start - waiting))
-        return EncodedField(target, playback, runs, actual, layout, elapsed)
+        ready = EncodedField(target, playback, runs, actual, layout, elapsed)
+        if helper and notify is None:
+            helper.animation(name, ready)
+        return ready
 
     def close_input(self):
         """The producer has returned. Let a shared encoder pick up its next job."""
@@ -247,7 +261,7 @@ def _stream_size(stream):
 
 
 @contextmanager
-def stream_animation_batch(requests, check, *, parallelism, shared_first=0):
+def stream_animation_batch(requests, check, *, parallelism, shared_first=0, keep_animation_frames=False):
     """Reserve all encoders of one model before admitting optional GIF checks."""
     streams = [FrameStream(config, check, log) for config, log in requests]
     sizes = [_stream_size(stream) for stream in streams]
@@ -271,10 +285,23 @@ def stream_animation_batch(requests, check, *, parallelism, shared_first=0):
 
         if shared:
             streams[0].log("两路 CAE 并行绘图，共用 1 个 GIF 编码线程")
-        stages = [
-            stack.enter_context(TemporaryDirectory(dir=s.config["output_dir"], prefix=".gif-work-"))
-            for s in streams
-        ]
+        if keep_animation_frames:
+            # Each CAE child gets a restricted field selection, even when
+            # the parent owes every frame. Disjoint fields can safely use
+            # one private tree until the finalizer verifies both receipts.
+            seen = set()
+            for stream in streams:
+                if seen.intersection(stream.fields):
+                    raise ValueError("并行绘图不能重复准备同一动画变量")
+                seen.update(stream.fields)
+                stream.keep_frames = True
+                stream.lanes = len(streams)
+
+        def stage(stream):
+            directory = TemporaryDirectory(dir=stream.config["output_dir"], prefix=".gif-work-")
+            return Path(stack.enter_context(directory))
+
+        stages = [stage(streams[0])] * len(streams) if keep_animation_frames else [stage(s) for s in streams]
         pool = stack.enter_context(
             ThreadPoolExecutor(len(reservations), thread_name_prefix="render-gif")
         )
@@ -287,11 +314,13 @@ def stream_animation_batch(requests, check, *, parallelism, shared_first=0):
         for i in order:
             stream = streams[i]
             stack.callback(stream.aborted.set)
-            stream.future = pool.submit(stream.encode, Path(stages[i]), sizes[i], pending + 1)
+            stream.future = pool.submit(stream.encode, stages[i], sizes[i], pending + 1)
         yield streams
 
 
 @contextmanager
-def stream_animations(config, check, log, *, parallelism=1):
-    with stream_animation_batch([(config, log)], check, parallelism=parallelism) as streams:
+def stream_animations(config, check, log, *, parallelism=1, keep_animation_frames=False):
+    with stream_animation_batch(
+        [(config, log)], check, parallelism=parallelism, keep_animation_frames=keep_animation_frames
+    ) as streams:
         yield streams[0]

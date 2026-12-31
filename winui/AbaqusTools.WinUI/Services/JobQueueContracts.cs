@@ -83,6 +83,7 @@ public sealed class JobQueueItem : INotifyPropertyChanged
             if (inputs.Any(changed.Contains)) changed.Add(name);
         }
         Derived(nameof(SelectedDisplay), nameof(Selected));
+        if (_pendingCheck is null) Derived(nameof(CandidateChecked), nameof(Selected));
         Derived(nameof(FortranName), nameof(FortranPath));
         Derived(nameof(CoresDisplay), nameof(Cores));
         Derived(nameof(PriorityDisplay), nameof(Priority));
@@ -120,6 +121,21 @@ public sealed class JobQueueItem : INotifyPropertyChanged
 
     [JsonPropertyName("selected")]
     public bool Selected { get; set; }
+
+    // Keep the server value available for rollback and never send a tentative check to the queue.
+    private bool? _pendingCheck;
+    [JsonIgnore]
+    public bool CandidateChecked => _pendingCheck ?? Selected;
+
+    internal void SetPendingCheck(bool? value)
+    {
+        var previous = CandidateChecked;
+        _pendingCheck = value;
+        if (CandidateChecked != previous) RefreshCandidateCheck();
+    }
+
+    internal void RefreshCandidateCheck() =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CandidateChecked)));
 
     [JsonPropertyName("valid")]
     public bool Valid { get; set; }

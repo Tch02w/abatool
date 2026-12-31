@@ -1,5 +1,31 @@
 namespace AbaqusTools.WinUI.Services;
 
+// A scan can finish between saving the session and opening the next window.
+// Follow only that request, even when another operation is now active.
+internal sealed record OdbScanBookmark(string Root, string RequestId, string? OperationId)
+{
+    internal static OdbScanBookmark? Read(IReadOnlyDictionary<string, string> fields)
+    {
+        if (!fields.TryGetValue("ScanRequestId", out var id) || string.IsNullOrWhiteSpace(id)
+            || id.StartsWith("pgq:", StringComparison.OrdinalIgnoreCase)
+            || !fields.TryGetValue("RootTextBox", out var root) || !Path.IsPathFullyQualified(root)) return null;
+        fields.TryGetValue("ScanOperationId", out var operation);
+        return new(root, id, string.IsNullOrWhiteSpace(operation) ? null : operation);
+    }
+
+    internal static void Capture(Dictionary<string, string> fields, OdbPostprocessRecoveryState tracking)
+    {
+        if (tracking is not { Active: true, Kind: "odb.postprocess.scan", ClientRequestId: { } request }) return;
+        fields["ScanRequestId"] = request;
+        if (tracking.OperationId is { } operation) fields["ScanOperationId"] = operation;
+    }
+
+    internal bool Matches(OdbPostprocessOperationSnapshot snapshot) =>
+        snapshot.Kind == "odb.postprocess.scan" && snapshot.Request.ClientRequestId == RequestId
+        && (OperationId is null || snapshot.OperationId == OperationId)
+        && OdbDiscoveryReconciler.MatchingRoot(snapshot.Request.Root, Root) is not null;
+}
+
 /// <summary>Keeps uncertain HTTP outcomes distinct from confirmed operation terminal states.</summary>
 public sealed class OdbPostprocessRecoveryState
 {

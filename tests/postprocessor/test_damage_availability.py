@@ -6,6 +6,7 @@ import csv
 import io
 import math
 import os
+import time
 import traceback
 from itertools import count
 from pathlib import Path
@@ -35,6 +36,26 @@ def functions(file, names, **scope):
     ]
     exec(compile(tree, str(path), "exec"), scope)  # noqa: S102 - local, named worker functions
     return scope
+
+
+def test_missing_histories_skip_viewport_and_release_odb():
+    closed = []
+    odb = SimpleNamespace(steps={"A": SimpleNamespace(historyRegions={})}, close=lambda: closed.append(True))
+    run = functions(
+        "scan_legend_limits.py", {"scan", "scan_open_odb"},
+        report=lambda *_: None, time=SimpleNamespace(perf_counter=lambda: 0), os=os,
+        session=SimpleNamespace(
+            openOdb=lambda **_: odb,
+            Viewport=lambda **_: pytest.fail("unexpected viewport before validating channels"),
+        ),
+    )["scan"]
+    cfg = {
+        "odb_path": "x", "start_step": "A", "end_step": "A",
+        "output_selection": {"data": ["H_CFT2", "H_CFT1"], "staticFields": ["PILE_U_MAG"]},
+    }
+    with pytest.raises(ValueError, match="^No history output for CFT1, CFT2$"):
+        run(cfg, selected_values)
+    assert closed == [True]
 
 
 def _damage_reader():
@@ -240,6 +261,112 @@ def test_numeric_csv_separates_absence_empty_region_and_measured_zero():
         "available",
         "available",
     ]
+
+
+@pytest.mark.parametrize(
+    "mode", ["late", "earlier", "absent", "unconfirmed", "conflict", "small"]
+)
+def test_damage_xy_never_supplies_the_contour_or_the_coverage(mode):
+    peaks = [0.0, 0.4, 0.9 if mode == "earlier" else 0.7, 0.8, 0.95]
+    frames = [frame(i, {"DAMAGET": Field(v)}) for i, v in enumerate(peaks)]
+    if mode == "absent":
+        frames[1].fieldOutputs.clear()
+    if mode == "conflict":
+        frames[3].fieldOutputs.clear()
+    odb = SimpleNamespace(
+        rootAssembly=SimpleNamespace(elementSets={"concrete": "concrete"}),
+        steps={"Load": SimpleNamespace(frames=frames)},
+    )
+    options = SimpleNamespace(setValues=lambda **kw: None)
+    display = SimpleNamespace(
+        setFrame=lambda step, frame: setattr(options, "index", frame),
+        contourOptions=options,
+        display=SimpleNamespace(setValues=lambda **kw: None),
+    )
+
+    def refresh():
+        options.autoMaxValue = peaks[options.index]
+        options.autoMinValue = 0.0
+
+    view = SimpleNamespace(
+        setValues=lambda **kw: None, forceRefresh=refresh, odbDisplay=display
+    )
+    checked, covered, log = [], [], []
+
+    def confirm(*args):
+        checked.append(True)
+        return mode != "absent"
+
+    helpers = SimpleNamespace(
+        indexed_step=lambda *a: {
+            i: (f.frameValue, f.incrementNumber, f if i in (0, 4) else None)
+            for i, f in enumerate(frames)
+        },
+        damage_step=confirm,
+    )
+    scanner = functions(
+        "scan_legend_limits.py",
+        {"scan_open_odb", "available_field"},
+        session=SimpleNamespace(Viewport=lambda **kw: view),
+        VIEWPORT="Test",
+        cae_load_series=helpers,
+        time=time,
+        os=SimpleNamespace(
+            path=SimpleNamespace(
+                abspath=os.path.abspath,
+                getsize=lambda _: 1024**3 - int(mode == "small"),
+            )
+        ),
+        builtins=builtins,
+        active_specs=lambda config: [
+            ("PILE_CON_DAMAGET", "DAMAGET", "concrete", None, "IP", False)
+        ],
+        region_elements=lambda *args: [("pile", 1)],
+        element_data=lambda *args: ({}, {1: (0, 0, 0)}),
+        longitudinal_data=lambda *args: ({}, {}),
+        primary=lambda *args: None,
+        set_group=lambda *args: None,
+        view_confirms_fields=lambda *args: mode != "unconfirmed",
+        INTEGRATION_POINT="IP",
+        CONTOURS_ON_DEF="contours",
+        ON=True,
+        damaged_elements=lambda field, *a: covered.append(field) or {1},
+        ring_coverage=lambda *args: 1.0,
+    )["scan_open_odb"]
+    cfg = {
+        "odb_path": "test",
+        "start_step": "Load",
+        "end_step": "Load",
+        "pile_concrete_set": "concrete",
+        "pile_display_set": "pile",
+        "soil_set": "soil",
+        "settings": {"damage_threshold": 0.8, "local_abaqus_release": "2025"},
+    }
+    if mode == "conflict":
+        with pytest.raises(ValueError, match="原始积分点不一致"):
+            scanner(odb, cfg, selected_values, log.append)
+        return
+    result = scanner(odb, cfg, selected_values, log.append)
+    assert checked == ([] if mode in ("earlier", "small") else [True])
+    assert covered == [
+        f.fieldOutputs["DAMAGET"]
+        for f, v in zip(frames, peaks, strict=True)
+        if v >= 0.8
+    ]
+    if mode == "absent":
+        peaks[1] = None
+        assert result["unavailable_fields"] == {
+            "PILE_CON_DAMAGET": {"field_absent": [1]}
+        }
+        assert result["auto_detection"]["first_fracture_sequence_index"] is None
+    else:
+        assert result["auto_detection"]["prefracture_sequence_index"] == (
+            1 if mode == "earlier" else 2
+        )
+    assert [item["MaxDAMAGET"] for item in result["frame_catalog"]] == peaks
+    if mode == "late":
+        assert frames[1].fieldOutputs["DAMAGET"].subsets == 0
+        assert any("回读全区积分点 2 帧" in line for line in log)
 
 
 @pytest.mark.parametrize("partial", [True, False])

@@ -1,5 +1,6 @@
 """Validated native-client requests for generic region extraction."""
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -27,9 +28,34 @@ REGION_KIND = "odb.postprocess.region"
 class RegionExtractionResult(dict):
     """Internal publication handle; marker paths never come from API payloads."""
 
-    def __init__(self, values, marker):
+    def __init__(self, values, marker, csv_path, csv_stamp):
         super().__init__(values)
         self.publication_marker = marker
+        self.csv_path = csv_path
+        self.csv_stamp = csv_stamp
+
+
+def _csv_stamp(path):
+    if not path.is_file() or path.resolve() != path:
+        raise RuntimeError("对象提取 CSV 路径已改变")
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _verify_csv(path, report, controller):
+    """Read once outside the operation lock. Recheck the file at commit."""
+    stamp = _csv_stamp(path)
+    if type(report.get("csvBytes")) is not int or report["csvBytes"] != stamp[2] or not stamp[2]:
+        raise RuntimeError("对象提取 CSV 大小与回执不一致")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            if controller is not None and controller.cancel_requested:
+                raise ProcessCancelled("Process cancelled by user")
+            digest.update(block)
+    if digest.hexdigest() != report.get("csvSha256") or _csv_stamp(path) != stamp:
+        raise RuntimeError("对象提取 CSV 内容与回执不一致")
+    return stamp
 
 
 def finalize_region_extraction(request, result):
@@ -37,6 +63,8 @@ def finalize_region_extraction(request, result):
     if not isinstance(result, RegionExtractionResult):
         raise RuntimeError("Missing internal region publication handle")  # noqa: TRY004 - publication lifecycle violation
     require_source_identity(request.path, json.loads(request.extraction_json)["sourceIdentity"])
+    if _csv_stamp(result.csv_path) != result.csv_stamp:
+        raise RuntimeError("对象提取 CSV 在发布前发生变化")
     result.publication_marker.unlink()
 
 
@@ -153,7 +181,9 @@ def execute_region_extraction(request, progress, log, controller):
         detail = json.loads(failure.read_text(encoding="utf-8")).get("error", "") if failure.is_file() else ""
         raise RuntimeError("所选对象提取未完成：" + (detail or "缺少成功回执"))
     report = json.loads(manifest.read_text(encoding="utf-8"))
+    expected = "section_stress_integration" if solid else "none_per_element_per_output_location"
     if (not isinstance(report, dict) or report.get("status") != "succeeded"
+            or report.get("aggregation") != expected
             or type(report.get("rows")) is not int or report["rows"] <= 0
             or report.get("request") != extraction
             or report.get("sourceIdentity") != extraction["sourceIdentity"]
@@ -162,8 +192,12 @@ def execute_region_extraction(request, progress, log, controller):
             or Path(report.get("csv", "")).resolve() != output / "region_values.csv"
             or not (output / "region_values.csv").is_file()):
         raise RuntimeError("所选对象提取回执与任务不一致")
+    if solid and report["rows"] != 9 * len(extraction["frames"]) * len(extraction["section"]["offsets"]):
+        raise RuntimeError("实体截面回执行数不完整，每帧每个切面应有 9 个分量")
+    csv_path = output / "region_values.csv"
+    stamp = _verify_csv(csv_path, report, controller)
     if progress:
         progress(95, "已校验 {} 条结果，正在确认发布".format(report["rows"]))
     return RegionExtractionResult(
         {"batchId": batch_id, "resultRoots": [str(result_root)], "outputCount": 1,
-         "outputs": [str(output)], "rowCount": report["rows"]}, marker)
+         "outputs": [str(output)], "rowCount": report["rows"]}, marker, csv_path, stamp)

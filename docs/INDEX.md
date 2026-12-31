@@ -36,8 +36,9 @@
 | 开发/测试/文件整理约定 | [维护工作流](05-development/WORKFLOW.md) |
 | Windows 完整目录包、运行诊断和发布限制 | [发布构建](05-development/RELEASE.md) |
 | Windows 安装、升级、卸载与数据保留 | [安装说明](05-development/INSTALLATION.md) |
-| 哪些验收已通过，证据证明什么 | [验收记录与缺口](06-testing/VALIDATION.md) |
+| 怎样复测及确定验证范围 | [回归验证](06-testing/VALIDATION.md) |
 | 完整迁移合同还缺什么 | [交付核对清单](06-testing/COMPLETION_AUDIT.md) |
+| 旧版和新版的页面、菜单与关闭如何对照 | [工作台迁移基线](06-testing/WORKBENCH_BASELINE.md) |
 | 八页原生交互怎样逐项验收 | [原生验收步骤](06-testing/NATIVE_ACCEPTANCE.md) |
 | 接手时先做什么、目前未完成什么 | [当前状态](08-handoff/CURRENT_STATUS.md) |
 | 任务过程、失败定位、后续动作 | [任务索引](08-handoff/TASK_INDEX.md) |
@@ -45,7 +46,7 @@
 
 ## 保留的参考文档
 
-11 月 17 日候选包含结果列表翻页、CSV / Excel 预览和分组色标校验。图例窗口可按中文物理量填写上下限并就地纠错。操作步骤见[后处理说明](03-features/POSTPROCESSING.md)，现有两模型实际出图和异常路径见[验收记录](06-testing/VALIDATION.md)。数字输入、日志选区、参数说明与窗口布局的历史验收见 [TASK-004](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md)。
+结果列表翻页、CSV / Excel 预览和分组色标操作见[后处理说明](03-features/POSTPROCESSING.md)。
 
 - [RepoWiki](repowiki/README.md)：提交器、原生界面、开发概述。
 - [整体架构](architecture.md)：既有分层说明。

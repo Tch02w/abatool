@@ -59,6 +59,10 @@ def choose_sequences(
     catalog = [int(item["SequenceIndex"]) for item in scan["frame_catalog"]]
     if not catalog:
         raise ValueError("所选 Step 范围没有可用帧")
+    if mode == "last":
+        # Resolve against this member's canonical time rows, never the
+        # last field-bearing frame or a frame count from a different ODB.
+        return [catalog[-1]]
     if prefracture_override >= 0 and prefracture_override not in catalog:
         raise ValueError(f"断裂前帧序号不存在：{prefracture_override}")
     if mode == "all":
@@ -354,6 +358,16 @@ def _read_pair(sequence, outputs, region, load_set, pair):
         column.append(row["load"][key])
 
 
+def _step_range(names, config):
+    for key in ("start_step", "end_step"):
+        if config[key] not in names:
+            raise ValueError(f"找不到分析步“{config[key]}”，请重新读取结构并检查分析步范围。")
+    start, end = names.index(config["start_step"]), names.index(config["end_step"])
+    if end < start:
+        raise ValueError("结束分析步早于起始分析步，请检查分析步范围。")
+    return start, end
+
+
 def timeline(odb, config, observe=None, *, verified=None, siblings=None, display=None, log=None,
              batch=None, pair=None, index_step=None):
     """Pass the live frame and any already needed load repository to the observer."""
@@ -361,12 +375,7 @@ def timeline(odb, config, observe=None, *, verified=None, siblings=None, display
         pair.clear()
     steps = odb.steps
     names = list(steps.keys())
-    for key in ("start_step", "end_step"):
-        if config[key] not in names:
-            raise ValueError(f"找不到分析步“{config[key]}”，请重新读取结构并检查分析步范围。")
-    start, end = names.index(config["start_step"]), names.index(config["end_step"])
-    if end < start:
-        raise ValueError("结束分析步早于起始分析步，请检查分析步范围。")
+    start, end = _step_range(names, config)
     vectors = {}
     for key in config.get("output_selection", {}).get("data", ()):
         if key[:-1] in ("U", "UR", "RF", "RM") and key[-1:] in ("1", "2", "3"):
@@ -466,19 +475,32 @@ def contact_history_column(output_name):
     return ""
 
 
-def collect_history(steps, names, timeline, history, *, align):
-    """Read each requested raw channel once, also aligning contact series when needed."""
+class MissingHistoryError(ValueError):
+    """Expected request failure, already explained by a complete worker diagnostic."""
+
+
+def _history_sources(steps, names, history, *, align, inventory=None):
+    """Read samples once. Keep only plain values, never ODB objects."""
     sources, metadata, columns = {}, [], set()
     for name in names:
         groups = sources[name] = {}
         for region, source in steps[name].historyRegions.items():
             for channel, output in source.historyOutputs.items():
                 key = (channel.upper().split() or [""])[0]
+                # An opt-in raw scan can prove that it read every channel the
+                # engineering table would use. Never read extra data to do so.
+                if inventory is not None and key not in history and contact_history_column(channel):
+                    inventory.clear()
+                    inventory = None
                 column = contact_history_column(channel) if align else ""
                 if key not in history and not column:
                     continue
                 series = []
-                for t, value in output.data:
+                data = output.data
+                if data is None:
+                    continue
+                before = len(history[key]) if inventory is not None else 0
+                for t, value in data:
                     t, value = float(t), float(value)
                     if not math.isfinite(value) or not math.isfinite(t):
                         raise ValueError("Invalid history sample: " + channel)
@@ -486,6 +508,8 @@ def collect_history(steps, names, timeline, history, *, align):
                         history[key].append([name, region, channel, t, value])
                     if column:
                         series.append((t, value))
+                if inventory is not None and len(history[key]) > before:
+                    inventory.append([name, str(region), channel, len(history[key]) - before])
                 if not series:
                     continue
                 groups.setdefault(column, []).append((series, [p[0] for p in series]))
@@ -500,13 +524,18 @@ def collect_history(steps, names, timeline, history, *, align):
                         "point_count": len(series),
                     }
                 )
-    for key, samples in history.items():
-        if not samples:
-            raise ValueError("No history output for " + key)
-    ordered = sorted(columns)
+    missing = sorted(key for key, samples in history.items() if not samples)
+    if missing:
+        raise MissingHistoryError("No history output for " + ", ".join(missing))
+    return sources, sorted(columns), metadata
+
+
+def _align_history(sources, ordered, timeline, check_cancelled=None):
     aligned = []
     if ordered:
-        for row in timeline:
+        for index, row in enumerate(timeline):
+            if check_cancelled is not None and not index % 64:
+                check_cancelled()
             groups = sources[row["StepName"]]
             aligned.append(
                 [
@@ -519,28 +548,93 @@ def collect_history(steps, names, timeline, history, *, align):
                     for column in ordered
                 ]
             )
-    return ordered, aligned, metadata
+    return aligned
 
 
-def add_history(odb, config, result):
-    selection = config["output_selection"]["data"]
+def collect_history(steps, names, timeline, history, *, align):
+    """Standalone reader for the full engineering export."""
+    sources, columns, metadata = _history_sources(steps, names, history, align=align)
+    return columns, _align_history(sources, columns, timeline), metadata
+
+
+def contact_from_raw(scan, keys, check_cancelled):
+    """Replay a complete, ordered channel inventory from one verified ODB scan."""
+    samples = scan["history_samples"]
+    inventory = scan["raw_contact_sources_v1"]
+    if not isinstance(inventory, list) or not keys or set(samples) != keys:
+        return None
+    if any(not isinstance(data, list) or not data for data in samples.values()):
+        return None
+    frames = scan["frame_catalog"]
+    groups = {row["StepName"]: {} for row in frames}
+    offsets = dict.fromkeys(keys, 0)
+    seen, columns = set(), set()
+    for step, region, channel, count in inventory:
+        check_cancelled()
+        key = channel.upper().split()[0]
+        identity = (step, region, channel)
+        if (step not in groups or not isinstance(region, str) or identity in seen
+                or type(count) is not int or count <= 0 or key not in keys):
+            return None
+        seen.add(identity)
+        data = samples[key]
+        start = offsets[key]
+        end = start + count
+        if end > len(data):
+            return None
+        offsets[key] = end
+        column = contact_history_column(channel)
+        series, times = [], []
+        for i in range(start, end):
+            if i > start and i % 4096 == 0:
+                check_cancelled()
+            name, source, variable, t, value = data[i]
+            if ((name, source, variable) != identity
+                    or type(t) not in (int, float) or not math.isfinite(t)
+                    or type(value) not in (int, float) or not math.isfinite(value)):
+                return None
+            if column:
+                series.append((t, value))
+                times.append(t)
+        if column:
+            columns.add(column)
+            groups[step].setdefault(column, []).append((series, times))
+    if not columns or any(offsets[k] != len(samples[k]) for k in keys):
+        return None
+    ordered = sorted(columns)
+    rows = _align_history(groups, ordered, frames, check_cancelled)
+    return {"columns": ordered, "rows": rows}
+
+
+def prepare_history(odb, config):
+    """Check selected channels before traversing field frames or creating a viewport."""
+    selection = config.get("output_selection", {}).get("data", ())
     history = {key[2:]: [] for key in selection if key.startswith("H_")}
     align = config.get("collect_contact_v1", False)
     if not history and not align:
-        return
+        return None
     steps = odb.steps
     names = list(steps.keys())
-    names = names[
-        names.index(config["start_step"]) : names.index(config["end_step"]) + 1
-    ]
-    columns, rows, _ = collect_history(
-        steps, names, result["frame_catalog"], history, align=align
+    start, end = _step_range(names, config)
+    inventory = [] if not align and any(k.startswith(("CFN", "CFS")) for k in history) else None
+    sources, columns, _ = _history_sources(
+        steps, names[start : end + 1], history, align=align, inventory=inventory
     )
+    if align and not columns:
+        raise ValueError("荷载分担需要接触历程输出")
+    return history, sources, columns, inventory
+
+
+def add_history(result, prepared):
+    if prepared is None:
+        return
+    history, sources, columns, inventory = prepared
     if history:
         result["history_samples"] = history
-    if align:
-        if not columns:
-            raise ValueError("荷载分担需要接触历程输出")
+    if inventory:
+        result["raw_contact_sources_v1"] = inventory
+    if columns:
+        rows = _align_history(sources, columns, result["frame_catalog"])
         result["contact_history_v1"] = {"columns": columns, "rows": rows}
 
 
@@ -561,6 +655,7 @@ def write_channels(job, reply):
     started = perf_counter()
     odb = openOdb(path=os.path.abspath(config["odb_path"]), readOnly=True)
     try:
+        prepared = prepare_history(odb, config)
         siblings, pair = {}, {}
         result = {
             "odb_path": config["odb_path"],
@@ -575,7 +670,7 @@ def write_channels(job, reply):
             result["load_siblings_v1"] = siblings
         if pair:
             result["load_pair_v1"] = pair
-        add_history(odb, config, result)
+        add_history(result, prepared)
     finally:
         odb.close()
     with open(reply, "x", encoding="utf-8") as stream:
@@ -618,6 +713,9 @@ def report_error(error):
 if __name__ == "__main__":
     try:
         main()
+    except MissingHistoryError as error:
+        report_error(error)
+        sys.exit(1)
     except Exception as error:
         report_error(error)
         raise

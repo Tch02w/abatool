@@ -3,11 +3,16 @@
 import json
 import shutil
 import sys
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from modules.postprocessor import member_cae, runner_parallel
+from modules.postprocessor import postprocess_execution as execution
 from modules.postprocessor.config import abaqus_script, write_worker_request
+from modules.postprocessor.parallel_activity import ParallelActivity
 from modules.postprocessor.postprocess_execution import (
     PostprocessOptions,
     _cae_for_member,
@@ -39,7 +44,10 @@ from pathlib import Path
 import json,os
 def write_scan(reader, job, reply, reusable):
     assert reusable
-    odb = json.loads(Path(job).read_bytes())["odb_path"]
+    cfg = json.loads(Path(job).read_bytes())
+    if cfg.get("mode") == "history":
+        raise ValueError("No history output for CFT1, CFT2")
+    odb = cfg["odb_path"]
     result = dict(odb_path=odb, frame_catalog=[dict(SequenceIndex=0, ranges={})], pid=os.getpid())
     Path(reply).write_text(json.dumps(result), encoding="utf-8")
 """,
@@ -117,6 +125,28 @@ print("GIF_READY|test|U|1|1",flush=True)
     assert not list(folder.glob("member-*"))
 
 
+@pytest.mark.parametrize("selected", [["H_CFT1", "H_CFT2"], ["H_CFT1"]])
+def test_cae_missing_history_identifies_member_and_translates_only_selected_channels(pipeline, selected):
+    controller, job, logs = pipeline
+    scan = job("scan", "history")
+    cfg = json.loads(scan.read_bytes())
+    cfg["output_selection"] = {"data": selected}
+    scan.write_text(json.dumps(cfg), encoding="utf-8")
+    out = scan.parent / "out.json"
+    diagnostic = "预扫描失败 · No history output for CFT1, CFT2"
+    with (
+        pytest.raises(RuntimeError) as failure,
+        member_cae.MemberCae("test", controller) as cae,
+    ):
+        scan_field_ranges("test", scan, out, logs.append, controller, cae)
+    assert str(failure.value) == "测试.odb · " + diagnostic
+    if len(selected) == 2:
+        assert "缺少 CFT1、CFT2 接触历程" in logs[-1]
+    else:
+        assert logs[-1] == diagnostic
+    assert not out.exists()
+
+
 def test_singleton_handoff_restores_view_and_checks_each_receipt(pipeline):
     controller, job, logs = pipeline
     with member_cae.MemberCae("test", controller) as cae:
@@ -143,6 +173,77 @@ def test_singleton_handoff_restores_view_and_checks_each_receipt(pipeline):
         assert "GIF_READY|test|U|1|1" in logs
         assert sum("复用本模型" in line for line in logs) == 2
         assert sum("CAE 启动就绪" in line for line in logs) == 1
+
+
+def test_group_handoff_keeps_one_pid_per_odb_across_both_dispatches(
+    pipeline, tmp_path, monkeypatch
+):
+    controller, _, logs = pipeline
+    controller.activity = ParallelActivity(2, 2)
+    # Identical stems in different directories require two separate sessions.
+    paths = [tmp_path / group / "same.odb" for group in ("first", "second")]
+    for path in paths:
+        path.parent.mkdir()
+        path.write_bytes(path.parent.name.encode())
+    plan = execution.PostprocessPlan(
+        jobs={path: execution.PostprocessJob(path, "Load", "Load") for path in paths},
+        groups=(execution.PostprocessGroup("group", "pair", tuple(paths)),),
+        options=PostprocessOptions(
+            "test",
+            tmp_path,
+            2,
+            True,
+            False,
+            "element_cut",
+            0,
+            {"local_abaqus_release": "2025"},
+        ),
+    )
+    pids = {}
+
+    def scan(*args):
+        response = scan_field_ranges(*args)
+        pids[Path(response["odb_path"])] = response["pid"]
+        return response
+
+    def prepare(source, *, payload, extract, **kwargs):
+        assert len(pids) == 2
+        config = source.path.parent / "asset" / "job_config.json"
+        write_worker_request(config, payload)
+        extract(config)
+        assert int(config.with_suffix(".pid").read_text()) == pids[source.path]
+        (config.parent / "metadata.json").write_text("{}", encoding="utf-8")
+        return config.parent
+
+    @contextmanager
+    def frames(config_path, config, *args, reuse_render, **kwargs):
+        assert reuse_render is not None
+        reuse_render(config_path, SimpleNamespace(receive=logs.append, future=True))
+        yield None
+
+    monkeypatch.setattr(
+        execution,
+        "scan_folder",
+        lambda *a, **kw: {"odbs": [{"path": str(p)} for p in paths]},
+    )
+    monkeypatch.setattr(execution, "job_scan_issues", lambda *a: [])
+    monkeypatch.setattr(execution, "scan_field_ranges", scan)
+    monkeypatch.setattr(execution, "prepare_numeric_asset", prepare)
+    monkeypatch.setattr(execution, "render_frames", frames)
+    monkeypatch.setattr(execution, "finalize_render_output", lambda *a, **kw: None)
+    monkeypatch.setattr(execution, "write_group_member_manifest", lambda *a, **kw: None)
+    try:
+        result = execution.execute_postprocess_plan(
+            plan, log=logs.append, controller=controller
+        )
+    finally:
+        controller.activity.finish()
+    assert len(set(pids.values())) == 2
+    for path, out in zip(paths, result["outputs"], strict=True):
+        assert (
+            json.loads((Path(out) / "metadata.json").read_bytes())["pid"] == pids[path]
+        )
+    assert controller.activity.snapshot()["peakProcesses"] == 2
 
 
 @pytest.mark.parametrize(

@@ -46,6 +46,25 @@ public sealed class OdbResultBatchSnapshot
 
 public sealed record OdbResultBatchTarget(string TargetJobName, string OutputOdb);
 
+// Until the POST returns we only know the client request. Once acknowledged,
+// both identifiers must keep referring to the same batch, even after a reconnect.
+internal readonly record struct OdbResultBatchIdentity(string ClientRequestId, string? OperationId = null)
+{
+    public OdbResultBatchSnapshot? Find(IReadOnlyList<OdbResultBatchSnapshot> operations)
+    {
+        OdbResultBatchSnapshot? match = null;
+        foreach (var item in operations)
+        {
+            if (item.ClientRequestId != ClientRequestId && item.OperationId != OperationId) continue;
+            if (match is not null || item.ClientRequestId != ClientRequestId ||
+                (OperationId is not null && item.OperationId != OperationId))
+                throw new ControlPlaneException("请求和批次记录不一致，无法确认本次合并状态。");
+            match = item;
+        }
+        return match;
+    }
+}
+
 public sealed class OdbResultBatchListResponse
 {
     public int SchemaVersion { get; init; }

@@ -9,8 +9,12 @@ public sealed partial class JobQueuePage
 {
     private void UpdateEditorButtons()
     {
-        SetEnabledIfChanged(EditCandidateButton, !_busy && CandidateList.SelectedItems.Count == 1);
-        SetEnabledIfChanged(CandidateDirectoriesButton, !_busy && _candidates.Any(item => item.Selected));
+        SetEnabledIfChanged(SelectAllCandidatesButton, CanModifyCandidates);
+        SetEnabledIfChanged(InvertCandidatesButton, CanModifyCandidates);
+        SetEnabledIfChanged(RemoveCandidatesButton, CanModifyCandidates);
+        SetEnabledIfChanged(ConfirmCandidatesButton, CanModifyCandidates);
+        SetEnabledIfChanged(EditCandidateButton, CanModifyCandidates && CandidateList.SelectedItems.Count == 1);
+        SetEnabledIfChanged(CandidateDirectoriesButton, CanModifyCandidates && _candidates.Any(item => item.Selected));
     }
 
     private async void OnEditCandidateClicked(object sender, RoutedEventArgs e) =>
@@ -18,7 +22,7 @@ public sealed partial class JobQueuePage
 
     private async Task EditSelectedItemAsync(bool candidate)
     {
-        if (_busy) return;
+        if (_busy || (candidate && _candidateRefreshRequired)) return;
         var rows = candidate ? CandidateList.SelectedItems.OfType<JobQueueItem>().ToArray() : SelectedFormalItems();
         if (rows.Length != 1)
         {
@@ -120,7 +124,7 @@ public sealed partial class JobQueuePage
     {
         var selected = _candidates.Where(item => item.Selected).ToArray();
         var ids = selected.Select(item => item.ItemId).ToArray();
-        if (_busy || ids.Length == 0) return;
+        if (!CanModifyCandidates || ids.Length == 0) return;
         var revisions = selected.All(item => item.EditRevision is not null)
             ? selected.ToDictionary(item => item.ItemId, item => item.EditRevision!)
             : null;

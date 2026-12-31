@@ -4,11 +4,11 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <Page.Resources>
-        <GridLength x:Key="ResourceNameWidth">150</GridLength>
-        <GridLength x:Key="ResourceStatusWidth">72</GridLength>
-        <GridLength x:Key="ResourceCpuWidth">170</GridLength>
-        <GridLength x:Key="ResourceMemoryWidth">208</GridLength>
-        <GridLength x:Key="ResourceJobsWidth">116</GridLength>
+        <GridLength x:Key="ResourceNameWidth">108*</GridLength>
+        <GridLength x:Key="ResourceStatusWidth">64</GridLength>
+        <GridLength x:Key="ResourceCpuWidth">98*</GridLength>
+        <GridLength x:Key="ResourceMemoryWidth">126*</GridLength>
+        <GridLength x:Key="ResourceJobsWidth">86*</GridLength>
         <!-- Keep the scrollbar gutter inside the row so a selected item spans
              the full horizontal scroll extent, including at the right edge. -->
         <Thickness x:Key="ResourceCellPadding">10,8,26,8</Thickness>
@@ -105,25 +105,25 @@
                     <ScrollViewer Grid.Row="1" x:Name="ResourceViewport" HorizontalScrollMode="Enabled"
                                   HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
                                   VerticalScrollBarVisibility="Disabled" SizeChanged="OnResourceViewportSizeChanged">
-                        <Grid x:Name="ResourceTable" MinWidth="940">
+                        <Grid x:Name="ResourceTable" MinWidth="568">
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <Grid x:Name="ResourceColumnHeader" Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="12"
+                            <Grid x:Name="ResourceColumnHeader" Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="8"
                                   Background="{ThemeResource LayerFillColorAltBrush}">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="{StaticResource ResourceNameWidth}" />
+                                    <ColumnDefinition Width="{StaticResource ResourceNameWidth}" MaxWidth="176" />
                                     <ColumnDefinition Width="{StaticResource ResourceStatusWidth}" />
-                                    <ColumnDefinition Width="{StaticResource ResourceCpuWidth}" />
-                                    <ColumnDefinition Width="{StaticResource ResourceMemoryWidth}" />
-                                    <ColumnDefinition Width="{StaticResource ResourceJobsWidth}" />
-                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="{StaticResource ResourceCpuWidth}" MaxWidth="184" />
+                                    <ColumnDefinition Width="{StaticResource ResourceMemoryWidth}" MaxWidth="216" />
+                                    <ColumnDefinition Width="{StaticResource ResourceJobsWidth}" MaxWidth="116" />
+                                    <ColumnDefinition Width="86*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Style="{StaticResource ResourceHeadingStyle}" Text="资源名称 / 地址" />
+                                <TextBlock x:Name="ResourceNameHeading" Style="{StaticResource ResourceHeadingStyle}" Text="资源名称 / 地址" />
                                 <TextBlock Grid.Column="1" Style="{StaticResource ResourceHeadingStyle}" Text="连接状态" />
                                 <TextBlock Grid.Column="2" Style="{StaticResource ResourceHeadingStyle}" Text="CPU 占用"
                                            ToolTipService.ToolTip="折算占用线程数 / 逻辑线程总数（整机占用率）。前者按整机占用率估算，包含其他程序的负载。" />
                                 <TextBlock Grid.Column="3" Style="{StaticResource ResourceHeadingStyle}" Text="内存占用"
                                            ToolTipService.ToolTip="已用内存 / 总内存，单位为 GB" />
-                                <TextBlock Grid.Column="4" Style="{StaticResource ResourceHeadingStyle}" Text="运行 / 等待（个）"
+                                <TextBlock x:Name="ResourceJobsHeading" Grid.Column="4" Style="{StaticResource ResourceHeadingStyle}" Text="运行 / 等待（个）"
                                            ToolTipService.ToolTip="运行中的作业数 / 等待中的作业数" />
                                 <TextBlock Grid.Column="5" Style="{StaticResource ResourceHeadingStyle}" Text="计算目录" />
                             </Grid>
@@ -133,24 +133,24 @@
                                       ItemsSource="{x:Bind ResourceNodes}" SelectionChanged="OnResourceSelectionChanged" SelectionMode="Single">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="12">
+                                        <Grid Padding="{StaticResource ResourceCellPadding}" ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="{StaticResource ResourceNameWidth}" />
+                                                <ColumnDefinition Width="{StaticResource ResourceNameWidth}" MaxWidth="176" />
                                                 <ColumnDefinition Width="{StaticResource ResourceStatusWidth}" />
-                                                <ColumnDefinition Width="{StaticResource ResourceCpuWidth}" />
-                                                <ColumnDefinition Width="{StaticResource ResourceMemoryWidth}" />
-                                                <ColumnDefinition Width="{StaticResource ResourceJobsWidth}" />
-                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="{StaticResource ResourceCpuWidth}" MaxWidth="184" />
+                                                <ColumnDefinition Width="{StaticResource ResourceMemoryWidth}" MaxWidth="216" />
+                                                <ColumnDefinition Width="{StaticResource ResourceJobsWidth}" MaxWidth="116" />
+                                                <ColumnDefinition Width="86*" />
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                                 <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}" />
                                                 <TextBlock FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding Endpoint}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Endpoint}" />
                                             </StackPanel>
                                             <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding StatusDisplay}" />
-                                            <TextBlock Grid.Column="2" Style="{StaticResource ResourceValueStyle}" Text="{Binding CpuDisplay}" ToolTipService.ToolTip="{Binding CpuDisplay}" />
-                                            <TextBlock Grid.Column="3" Style="{StaticResource ResourceValueStyle}" Text="{Binding MemoryDisplay}" ToolTipService.ToolTip="{Binding MemoryDisplay}" />
+                                            <TextBlock Grid.Column="2" Style="{StaticResource ResourceValueStyle}" Text="{Binding CpuCell}" ToolTipService.ToolTip="{Binding CpuDisplay}" />
+                                            <TextBlock Grid.Column="3" Style="{StaticResource ResourceValueStyle}" Text="{Binding MemoryCell}" ToolTipService.ToolTip="{Binding MemoryDisplay}" />
                                             <TextBlock Grid.Column="4" Style="{StaticResource ResourceValueStyle}" Text="{Binding QueueDisplay}" ToolTipService.ToolTip="{Binding QueueDisplay}" />
-                                            <TextBlock Grid.Column="5" VerticalAlignment="Center" Text="{Binding ComputeRoot}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding ComputeRoot}" />
+                                            <TextBlock Grid.Column="5" VerticalAlignment="Center" Text="{Binding DirectoryCell}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding ComputeRoot}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

@@ -105,7 +105,7 @@ def test_overflow_probe_fits_windows_command_length_for_long_unicode_workdir():
 def test_real_marker_scan_respects_job_name_and_does_not_echo_file_contents(tmp_path):
     directory = tmp_path / "带空格 [+]"
     directory.mkdir()
-    job = "GJA-8+2"
+    job = "Job-8+2"
     command = _command_for(_history_probe(), work_directory=str(directory), job_name=job)
     status_command = _command_for(_job_status_script(), work_directory=str(directory), job_name=job,
                                   process_id=0, process_start_ticks="exited", operation_id="")
@@ -125,13 +125,13 @@ def test_real_marker_scan_respects_job_name_and_does_not_echo_file_contents(tmp_
     (directory / (job + ".msg")).write_text("***WARNING: ZERO PIVOT\n0 ERRORS DETECTED\n" + padding)
     (directory / (job + ".dat")).write_text("** ***ERROR: echoed input\n" + padding)
     log = directory / (job + ".log")
-    log.write_text("Abaqus JOB GJA-882 COMPLETED\nAbaqus JOB another TERMINATED\n" + padding)
+    log.write_text("Abaqus JOB Job-882 COMPLETED\nAbaqus JOB another TERMINATED\n" + padding)
     seen = execute(status_command)
     assert seen["probe_complete"] and not seen["lock_exists"]
     assert seen["output_signature"].startswith("sta:missing|")
     assert seen["output_signature"] == execute(command)["history_signature"]
     assert probe() == {}
-    log.write_text("  Abaqus JOB GJA-8+2 COMPLETED\n" + padding)
+    log.write_text("  Abaqus JOB Job-8+2 COMPLETED\n" + padding)
     assert probe() == {"completed": "log"}
     (directory / (job + ".sta")).write_text("  THE ANALYSIS HAS BEEN TERMINATED\n" + padding)
     (directory / (job + ".dat")).write_text("  ***ERROR: invalid\n" + padding)

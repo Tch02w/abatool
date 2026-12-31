@@ -1,8 +1,22 @@
-"""Explain the existing frame decision without changing selection or cache keys."""
+"""Describe validated frame selections and encode them for execution."""
 
 from __future__ import annotations
 
 from typing import Any
+
+
+def canonical_manual_expression(indices: list[int]) -> str:
+    """Compact a nonempty, sorted selection after validation against this ODB."""
+    parts = []
+    remaining = iter(indices)
+    start = end = next(remaining)
+    for index in remaining:
+        if index != end + 1:
+            parts.append(str(start) if start == end else f"{start}-{end}")
+            start = index
+        end = index
+    parts.append(str(start) if start == end else f"{start}-{end}")
+    return ",".join(parts)
 
 
 def _location(row):
@@ -26,6 +40,8 @@ def _below(value, limit, spec):
 
 def _reason(payload, scan, override, record):
     mode = payload["frame_mode"]
+    if mode == "last":
+        return "last", "仅末帧"
     if mode == "all":
         return "all", "全部帧"
     if mode == "manual":

@@ -35,6 +35,10 @@ internal sealed class OdbPostprocessScanCreateRequest
     [JsonPropertyName("acceptFrameCounts")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AcceptFrameCounts => ParametersOnly || OutputSelection is not null;
+
+    [JsonPropertyName("acceptAssemblyCounts")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AcceptAssemblyCounts { get; init; }
 }
 
 public sealed class OdbOutputSelection
@@ -75,6 +79,9 @@ public sealed class OdbOutputSelection
     [JsonPropertyName("animationFields")]
     public required string[] AnimationFields { get; init; }
 
+    internal bool RequestsSoilSection =>
+        Data.Concat(StaticFields).Concat(AnimationFields).Any(key => key.StartsWith("SOIL_", StringComparison.Ordinal));
+
     internal bool RequestsRebar => Data.Contains("REBAR") ||
         Data.Concat(StaticFields).Concat(AnimationFields).Any(k => k.StartsWith("REBAR_", StringComparison.Ordinal));
 
@@ -92,7 +99,7 @@ public sealed class OdbOutputSelection
     public void Validate()
     {
         var fields = Fields.Select(f => f.Field).ToHashSet();
-        var data = fields.Concat(Engineering.Select(e => e.Key)).Append("FULL")
+        var data = fields.Concat(Engineering.Select(e => e.Key)).Append("FULL").Append("H_CAREA")
             .Concat(Vectors.SelectMany(v => "123".Select(axis => v.Key + axis)))
             .Concat(Histories.SelectMany(v => "123M".Select(axis => "H_" + v.Key + axis))).ToHashSet();
         static bool Valid(string[] keys, HashSet<string> allowed) =>
@@ -161,6 +168,9 @@ public sealed record OdbPostprocessRunCreateRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? AnimationDurationSeconds { get; init; }
 
+    [JsonPropertyName("soilSectionCoordinate"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? SoilSectionCoordinate { get; init; }
+
     [JsonPropertyName("rebarCutToleranceMm")]
     public double RebarCutToleranceMm { get; init; } = 0.0001;
 
@@ -173,6 +183,21 @@ public sealed record OdbPostprocessRunCreateRequest
 
     [JsonPropertyName("groups")]
     public IReadOnlyList<OdbPostprocessGroupDraft> Groups { get; init; } = [];
+}
+
+internal static class OdbFrameModes
+{
+    // Keep the original order for recovered dialogs. Persist codes, not labels or indices.
+    public static IReadOnlyList<string> Codes { get; } = ["auto", "all", "manual", "last"];
+
+    public static string Display(string mode) => mode switch
+    {
+        "auto" => "关键帧（自动）",
+        "all" => "全部帧",
+        "manual" => "手动帧序号",
+        "last" => "仅末帧",
+        _ => mode,
+    };
 }
 
 public sealed class OdbPostprocessJobDraft
@@ -292,8 +317,19 @@ public sealed class OdbScanChange
         };
 }
 
+public sealed class OdbActiveMember
+{
+    [JsonPropertyName("path")] public string Path { get; init; } = "";
+    [JsonPropertyName("task")] public string Task { get; init; } = "";
+    [JsonPropertyName("elapsedMs")] public long ElapsedMs { get; init; }
+    [JsonPropertyName("framesDone")] public long? FramesDone { get; init; }
+    [JsonPropertyName("framesTotal")] public long? FramesTotal { get; init; }
+    [JsonPropertyName("remainingMs")] public long? RemainingMs { get; init; }
+}
+
 public sealed class OdbParallelismSnapshot
 {
+    [JsonPropertyName("activeMembers")] public IReadOnlyList<OdbActiveMember> ActiveMembers { get; init; } = [];
     [JsonPropertyName("revision")] public long Revision { get; init; }
     [JsonPropertyName("limit")] public int Limit { get; init; }
     [JsonPropertyName("maximum")] public int Maximum { get; init; }
@@ -497,6 +533,9 @@ public sealed class OdbPostprocessResult
 
 public sealed class OdbPostprocessScanItem
 {
+    [JsonPropertyName("sourceStamp")]
+    public string SourceStamp { get; init; } = "";
+
     [JsonPropertyName("analysisWarning")]
     public string AnalysisWarning { get; init; } = "";
 

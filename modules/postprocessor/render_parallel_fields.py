@@ -240,13 +240,13 @@ def _join_streams(streams):
         joined.fields.update(result.fields)
         joined.sources.update(result.sources)
         joined.drain_ms += result.drain_ms
-        # Restricted jobs never precompute transparent frames. The finalizer
-        # can still verify the prepared GIFs against the individual hashes.
         if result.preparation:
             if joined.preparation is None:
                 joined.preparation = result.preparation
             else:
+                joined.preparation.white_frames.update(result.preparation.white_frames)
                 joined.preparation.gif_ms.update(result.preparation.gif_ms)
+                joined.preparation.live_gifs += result.preparation.live_gifs
                 joined.preparation.hashes.update(result.preparation.hashes)
     return joined
 
@@ -263,9 +263,11 @@ def render_frames(
     parallelism,
     can_split,
     reuse_render=None,
+    keep_animation_frames=False,
 ):
     """Keep encoder stages alive until the caller finishes the original member."""
     check()
+    keep_animation_frames = keep_animation_frames or not config.get("output_selection")
     eligible = can_split()
     batches = field_batches(config) if eligible else None
     if eligible and not batches:
@@ -279,7 +281,9 @@ def render_frames(
     if not batches or not can_split():
         if batches:
             log("并行上限已调低，本模型使用一个 CAE 进程绘图")
-        with stream_animations(config, check, log, parallelism=parallelism) as stream:
+        with stream_animations(
+            config, check, log, parallelism=parallelism, keep_animation_frames=keep_animation_frames,
+        ) as stream:
             with timed("renderWorker"):
                 (reuse_render or render)(path, stream)
             check()
@@ -304,7 +308,9 @@ def render_frames(
         weights = [_reuse_priority(plan, job) for job in jobs]
         # Process the shorter lane first if both lanes share a single encoder.
         first = min(range(len(jobs)), key=weights.__getitem__)
-        with stream_animation_batch(requests, check, parallelism=2, shared_first=first) as streams:
+        with stream_animation_batch(
+            requests, check, parallelism=2, shared_first=first, keep_animation_frames=keep_animation_frames,
+        ) as streams:
             check()
             log(
                 "单模型并行绘图 · 2 个 CAE 进程 · "

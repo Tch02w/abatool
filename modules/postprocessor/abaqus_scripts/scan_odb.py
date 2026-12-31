@@ -32,7 +32,10 @@ destination.add_argument("--session")
 parser.add_argument("--selection")
 parser.add_argument("--parameters-only", action="store_true")
 parser.add_argument("--frame-counts", action="store_true")
+parser.add_argument("--assembly-only", action="store_true")
 args = parser.parse_args(arguments)
+if args.assembly_only and not (args.parameters_only and args.frame_counts and (args.session or args.selection)):
+    parser.error("Assembly preflight requires explicit frame-count requests")
 
 folder = os.path.abspath(args.folder)
 
@@ -69,7 +72,7 @@ def serve(directory):
             raise ValueError("Invalid scan ticket")
         job = os.path.join(directory, ticket)
         path, = selected_paths(os.path.join(job, "scan_selection.json"))
-        item = core.inspect_odb(path, parameters_only=True, counts_only=True)
+        item = core.inspect_odb(path, parameters_only=True, counts_only=True, assembly_only=args.assembly_only)
         # inspect_odb closes the handle before returning, even on a model error.
         result = os.path.join(job, "scan_report.json")
         with open(result + ".tmp", "x", encoding="utf-8") as stream:
@@ -125,7 +128,7 @@ save_partial()
 for index, path in enumerate(paths, 1):
     publish("SCAN_START|{0}|{1}|{2}".format(index, len(paths), os.path.basename(path)))
     report["odbs"].append(core.inspect_odb(
-        path, parameters_only=args.parameters_only, counts_only=args.frame_counts
+        path, parameters_only=args.parameters_only, counts_only=args.frame_counts, assembly_only=args.assembly_only
     ))
     report["completed_count"] = index
     save_partial()

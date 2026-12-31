@@ -17,6 +17,28 @@ from tests.winui_host import test_shutdown_api
 queue_client = test_shutdown_api.close_client
 
 
+def test_candidate_clicks_coalesce_and_reconcile_failed_writes(tmp_path, queue_client):
+    from modules.submitter.queue_store import load_joblist_state
+    from tests.control_plane.test_job_queue_commands_api import command, post_command
+
+    paths = [tmp_path / f"{name}.inp" for name in ("A", "B", "C")]
+    for path in paths:
+        path.write_text("*Heading\n", encoding="ascii")
+    queue = tmp_path / "joblist.json"
+    with running_control_plane(tmp_path, joblist_path=queue) as runtime:
+        assert post_command(runtime, command("addCandidates", paths=list(map(str, paths)), source="文件",
+                                             skipRestartNames=False, skipExistingResults=False))[0] == 200
+        result = subprocess.run(
+            ["dotnet", str(queue_client), "--candidate-selection-api", str(runtime.descriptor_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40, check=False,
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+    candidates, formal, error = load_joblist_state(queue, restore_active_state=False)
+    assert not error
+    assert [(row.job_name, row.selected) for row in candidates] == [("B", False)]
+    assert [row.job_name for row in formal] == ["A"]
+
+
 def test_resource_counters_never_turn_unreadable_data_into_zeroes(tmp_path, queue_client):
     with running_control_plane(tmp_path) as runtime:
         path = tmp_path / "joblist.json"

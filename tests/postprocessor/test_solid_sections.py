@@ -53,8 +53,9 @@ def cae(tmp_path, monkeypatch):
     def report(**kwargs):
         with open(kwargs["fileName"], "w", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["StepName", "FrameId", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "CutX", "CutY", "CutZ"])
-            writer.writerow(["Load", 0, 2, 3, 4, 5, 6, 7, .5, .5, .5])
+            writer.writerow(["StepName", "FrameId", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "CutX", "CutY", "CutZ", "CutName"])
+            writer.writerow(["Load", 0, 2, 3, 4, 5, 6, 7, .5, .5, .5,
+                             settings.get("report_name", cuts[-1]["name"])])
     session = NS(Viewport=lambda **kw: viewport, freeBodyReportOptions=NS(setValues=update), writeFreeBodyReport=report)
     monkeypatch.setitem(sys.modules, "abaqus", NS(session=session))
     constants = "OFF ON UNDEFORMED PLANE CURRENT_DISPLAY_GROUP CSYS GLOBAL SCIENTIFIC COMMA_SEPARATED_VALUES SPECIFY CENTROID".split()
@@ -94,6 +95,19 @@ def test_plane_missing_selected_elements_rejected(cae):
     with pytest.raises(ValueError, match="does not intersect"):
         list(core.extract_solid_rows(odb, request, str(output)))
     assert cuts == []
+
+
+@pytest.mark.parametrize("case", ["name", "point", "centroid"])
+def test_cut_and_reference_match_request(cae, case):
+    core, odb, request, output, settings, _ = cae
+    if case == "name":
+        settings["report_name"] = "RegionCut_0_1"
+    elif case == "point":
+        request["section"].update(momentReference="point", momentPoint=[0., 0., 0.])
+    else:
+        request["section"]["offsets"] = [0.75]
+    with pytest.raises(ValueError, match="section cut|reference point|centroid"):
+        list(core.extract_solid_rows(odb, request, str(output)))
 
 
 def test_wrong_solid_family_rejected(cae):

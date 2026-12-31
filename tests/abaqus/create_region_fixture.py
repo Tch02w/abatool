@@ -3,17 +3,31 @@
 Run with Abaqus Python; the caller must supply a NEW .odb path.
 Values are deliberately prescribed, not claimed as a solved engineering model.
 """
+import hashlib
+import json
 import os
 import sys
-import json
-import hashlib
+from pathlib import Path
 
+from abaqusConstants import (
+    DEFORMABLE_BODY,
+    INTEGRATION_POINT,
+    NODAL,
+    TENSOR_3D_FULL,
+    THREE_D,
+    TIME,
+    VECTOR,
+)
 from odbAccess import Odb
-from abaqusConstants import (THREE_D, DEFORMABLE_BODY, TIME, VECTOR,
-                            TENSOR_3D_FULL, INTEGRATION_POINT, NODAL)
 
 
 def create(path):
+    destination = Path(path).resolve()
+    if (destination.drive.upper().endswith("C:") or destination.suffix.lower() != ".odb"
+            or destination != Path(path) or destination.parent != Path.cwd().resolve()
+            or any(Path(os.environ[key]).resolve() != destination.parent
+                   for key in ("TEMP", "TMP", "TMPDIR", "ABQ_TMPDIR"))):
+        raise ValueError("Expected a new non-C ODB in the isolated temporary directory")
     if os.path.exists(path):
         raise RuntimeError("Refusing to overwrite an existing ODB")
     odb = Odb(name="Known region values", path=path,
@@ -61,7 +75,7 @@ def create(path):
     with open(path, "rb") as stream:
         digest = hashlib.sha256(stream.read()).hexdigest()
     with open(path + ".created.json", "x", encoding="utf-8") as stream:
-        json.dump(dict(status="created", sha256=digest, frames=2), stream)
+        json.dump({"status": "created", "sha256": digest, "frames": 2}, stream)
 
 
 if __name__ == "__main__":

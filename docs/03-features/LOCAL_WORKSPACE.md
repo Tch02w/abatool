@@ -32,7 +32,7 @@
 
 源码回归包括：已存在 LCK 时字节和路径保持、前置缺失、错误参数、取消、复制失败、源变化、同文件输入、真实 NTFS junction/硬链接、临时文件碰撞；实际 Windows 回显进程验证含空格/`&` 的 INP 是一个参数。真实 HTTP 测试验证拒绝原因、失败持久恢复和禁止自动重试。均使用 GPTWork 下微小夹具，未修改原始工程数据、未启动 Abaqus 求解。
 
-归档在完整复制和校验后发布，可以从作业概览恢复原执行的归档，也可取消后再次恢复。阶段、文件核对、现有跨卷测试及环境范围见[归档说明](LOCAL_ARCHIVE.md)和[原生窗口恢复记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#在作业概览恢复中断的归档)。
+归档在完整复制和校验后发布，可以从作业概览恢复原执行的归档，也可取消后再次恢复。阶段、文件核对、现有跨卷测试及环境范围见[归档说明](LOCAL_ARCHIVE.md)和[迁移复测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)。
 
 源码入口：`modules/submitter/local_workspace.py` 的 `LocalWorkspacePlan`、`plan_workspace`、`prepare_workspace`、`check_existing_results`；`modules/submitter/local_job_execution.py` 的 `execute_local_job`、`LocalJobProcessController.start`；`modules/submitter/command.py`。
 

@@ -23,6 +23,7 @@ from .render_integrity import (
     MANIFEST,
     MANUAL_VIEW_BASIS,
     render_image_paths,
+    verify_render_files,
     verify_render_manifest,
 )
 from .render_subset import narrow_output, projected_config, selection_digest_reader
@@ -31,6 +32,7 @@ from .result_assets import (
     INCOMPLETE_OUTPUT_MARKER,
     SHARED_DATA_ROOT_NAME,
 )
+from .white_background import finish_white_pngs
 
 _INVALID = (
     csv.Error,
@@ -225,8 +227,9 @@ def _prepare(stage, out, config, ref, check_cancelled, *, legacy, subset=False, 
         target = stage / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
-    save_json(stage / MANIFEST, manifest)
-    verify_render_manifest(stage, selection=current, check_cancelled=check_cancelled)
+    # The final manifest is published below, after retiming and updating the receipt.
+    verify_render_files(stage, manifest, selection=current, check_cancelled=check_cancelled)
+    finish_white_pngs(stage, manifest, check_cancelled)
     copied = round(1000 * (perf_counter() - start))
     settings = config["settings"]
     fps = int(settings.get("animation_fps", 5))
@@ -287,6 +290,7 @@ class RenderCache:
         self.config = config
         self.log = log
         self.out = Path(config["output_dir"])
+        self.converted = []
         self.legacy_key = None
         try:
             self.snapshot = render_snapshot(config)
@@ -435,7 +439,10 @@ class RenderCache:
                             selective and self.config.get("frame_mode") == old.get("frame_mode") == "manual"
                             and indices and previous and old.get("manual_view_basis") == basis
                             and (basis == MANUAL_VIEW_BASIS or indices[0] == previous[0])
-                            and self.config["output_selection"]["animationFields"]
+                            and (
+                                self.config["output_selection"]["animationFields"]
+                                or (basis == MANUAL_VIEW_BASIS and indices[-1] == previous[-1])
+                            )
                         ):
                             continue
                         if selection_digest is None:
@@ -501,6 +508,73 @@ class RenderCache:
             note += f"，来源对比组 {group_dir.name}"
         self.log(f"复用已发布云图，{note}，来源批次 {ref['batch']}")
         return manifest
+
+    def converted_source(self, snapshot, check):
+        """Find a direct conversion of this already verified original, never a copy."""
+        key = stable_config_hash(snapshot)
+        try:
+            ref = load_json_cache(
+                self.root, "png_conversion", self.source.fingerprint, self.version, key,
+                source_identity=self.source, verify_snapshot=True, check_wait=check,
+            )
+            if not ref:
+                return None
+            batch = ref["batch"]
+            if not _BATCH.fullmatch(batch) or batch == self.out.parent.name:
+                return None
+            src = self.out.parent.parent / batch / self.out.name
+            if src.resolve(strict=True) != src or (src / INCOMPLETE_OUTPUT_MARKER).exists():
+                return None
+            member = _load_checked(src / GROUP_MEMBER_MANIFEST_NAME, ref["member"])
+            meta = _load_checked(src / "metadata.json", ref["metadata"])
+            receipt = meta["group_render_receipt"]
+            if (
+                member["kind"] != "comparison_group_member"
+                or member["odb_path"] != str(self.source.path)
+                or member["content_fingerprint"] != self.source.fingerprint
+                or member["comparison_group"] != self.config["comparison_group"]
+                or meta["comparison_group"] != self.config["comparison_group"]
+                or receipt["request_id"] != ref["request"]
+                or receipt["status"] != "succeeded"
+                or receipt.get("method") not in ("partial", "assembled")
+                or not any(
+                    item.get("conversionKey") == key
+                    and item.get("convertedPngs") == snapshot["count"]
+                    and item["request_id"] == snapshot["originalRequest"]
+                    and item["batch"] == snapshot["originalBatch"]
+                    and item["group"] == snapshot["originalGroup"]
+                    for item in receipt["sources"]
+                )
+            ):
+                return None
+            manifest = _load_checked(src / MANIFEST, member["render_manifest_sha256"])
+            verify_render_manifest(
+                src, expected_digest=member["render_manifest_sha256"],
+                selection=manifest.get("outputSelection"), check_cancelled=check,
+            )
+            return src, manifest
+        except _INVALID:
+            # A moved or damaged conversion cannot invalidate the original.
+            return None
+
+    def remember_conversions(self, check):
+        """Publish references only for PNGs actually converted in this request."""
+        for snapshot in self.converted:
+            check()
+            try:
+                ref = {
+                    "batch": self.out.parent.name,
+                    "request": self.config["render_request_id"],
+                    "member": file_digest(self.out / GROUP_MEMBER_MANIFEST_NAME),
+                    "metadata": file_digest(self.out / "metadata.json"),
+                }
+                save_json_cache(
+                    self.root, "png_conversion", self.source.path, self.source.fingerprint,
+                    self.version, ref, config_hash=stable_config_hash(snapshot),
+                    config_snapshot=snapshot, source_identity=self.source, check_wait=check,
+                )
+            except _INVALID as error:
+                self.log(f"底色转换索引无法更新：{error}")
 
     def remember(self, drawn=None):
         if self.key is None:

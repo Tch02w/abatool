@@ -141,10 +141,11 @@ class _ScanPool:
 
 
 class ScanSessions(_ScanPool):
-    def __init__(self, abaqus_command: str, folder: Path, scratch: Path, controller):
+    def __init__(self, abaqus_command: str, folder: Path, scratch: Path, controller, *, assembly_only=False):
         super().__init__([
             abaqus_command, "python", str(abaqus_script("scan_odb.py")),
             "--folder", str(folder), "--session", str(scratch), "--parameters-only", "--frame-counts",
+            *(["--assembly-only"] if assembly_only else []),
         ], controller, "结构读取", MAX_FILES)
 
     def run(self, job_dir: Path, log):

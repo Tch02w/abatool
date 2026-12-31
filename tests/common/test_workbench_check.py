@@ -4,12 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
-
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell 5.1 is required")
@@ -22,6 +21,13 @@ def package(tmp_path):
     script = ROOT / "packaging/Check-Workbench.ps1"
     assert script.read_bytes().startswith(b"\xef\xbb\xbf"), "Windows PowerShell needs UTF-8 BOM"
     shutil.copy2(script, folder)
+    for route in ("new-job", "job-queue", "job-overview", "compute-resources", "restart-chain",
+                  "odb-merge", "odb-postprocessing", "result-browser", "index", "docs/INDEX", "docs/repowiki/postprocessor"):
+        help_page = folder / "Help" / (route + ".html")
+        help_page.parent.mkdir(parents=True, exist_ok=True)
+        help_page.write_bytes(b"manual")
+    for name in ("manual.css", "manual.js", "search.js"):
+        (folder / "Help" / name).write_bytes(b"asset")
     for name in ("AbaqusTools.WinUI.exe", "control-plane/AbaqusTools.ControlPlane.exe", "AbaqusTools.WinUI.pri",
                  "coreclr.dll", "hostfxr.dll", "Microsoft.UI.Xaml.dll", "docs/本机[说明].md"):
         path = folder / name
@@ -71,10 +77,10 @@ def test_files_only_is_repeatable_and_does_not_enter_runtime(package, tmp_path):
         assert list(path.parent.iterdir()) == [path]
         assert str(tmp_path) not in json.dumps(report, ensure_ascii=False)
         assert "clientPid" not in report and "probePid" not in report
-        assert "runtimeOrigins" not in report
+        assert "runtimeOrigins" not in report and "reopen" not in report
 
 
-@pytest.mark.parametrize("fault", ["dirty", "empty-page", "missing", "extra", "same-size", "traversal", "bad-hash"])
+@pytest.mark.parametrize("fault", ["dirty", "empty-page", "missing-help", "missing", "extra", "same-size", "traversal", "bad-hash"])
 def test_bad_release_stops_before_startup(package, tmp_path, fault):
     folder, manifest = package
     if fault == "dirty":
@@ -83,6 +89,10 @@ def test_bad_release_stops_before_startup(package, tmp_path, fault):
         page = "Pages/JobQueuePage.xbf"
         (folder / page).write_bytes(b"")
         manifest["files"][page] = {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+    elif fault == "missing-help":
+        name = "Help/odb-postprocessing.html"
+        (folder / name).unlink()
+        del manifest["files"][name]
     elif fault == "missing":
         (folder / "docs/本机[说明].md").unlink()
     elif fault == "extra":
@@ -157,6 +167,67 @@ foreach ($name in 'python3.dll','python313.dll','_imaging.pyd') {
                    timeout=30, check=True)
 
 
+def test_upgrade_profile_requires_the_same_draft_and_browser_state(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(ROOT / "packaging"))
+    from verify_installer import check_saved_session, digest, user_data_hashes
+
+    profile = tmp_path / "upgrade-profile"
+    profile.mkdir()
+    path = profile / "workbench-session.json"
+    directory = tmp_path / "验收 结果"
+    fields = {"RootTextBox": str(directory), "ShowInternalCheckBox": "true"}
+    pages = {"new-job": {"JobNameTextBox": "Upgrade_12"}, "result-browser": fields}
+    session = {"LastRoute": "result-browser", "Pages": pages}
+    path.write_text(json.dumps(session), encoding="utf-8-sig")
+    assert check_saved_session(profile, "Upgrade_12", directory) == digest(path)
+    assert user_data_hashes(tmp_path) == {"upgrade-profile/workbench-session.json": digest(path)}
+
+    for broken in (
+        {}, dict(session, LastRoute="new-job"), dict(session, Pages=None),
+        dict(session, Pages={**pages, "new-job": {"JobNameTextBox": "Upgrade_13"}}),
+        dict(session, Pages={**pages, "result-browser": dict(fields, RootTextBox="")}),
+        dict(session, Pages={**pages, "result-browser": dict(fields, ShowInternalCheckBox="false")}),
+    ):
+        path.write_text(json.dumps(broken), encoding="utf-8")
+        with pytest.raises(ValueError):
+            check_saved_session(profile, "Upgrade_12", directory)
+
+    path.write_text(json.dumps(session), encoding="utf-8")
+    (profile / "runtime").mkdir()
+    (profile / "runtime/control-plane.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        check_saved_session(profile, "Upgrade_12", directory)
+
+
+@pytest.mark.parametrize("code,output", [(1, b"SESSION_OK restore"), (0, b""), (0, b"SESSION_OK save")])
+def test_upgrade_restore_requires_explicit_ui_success(monkeypatch, tmp_path, code, output):
+    monkeypatch.syspath_prepend(str(ROOT / "packaging"))
+    import verify_installer
+
+    profile = tmp_path / "upgrade-profile"
+    directory = tmp_path / "验收 结果"
+    payload = tmp_path / "payload"
+    for path in (profile, directory, payload):
+        path.mkdir()
+    job = "Upgrade_" + tmp_path.name.rsplit("-", 1)[-1]
+    state = {"LastRoute": "result-browser", "Pages": {
+        "new-job": {"JobNameTextBox": job},
+        "result-browser": {"RootTextBox": str(directory), "ShowInternalCheckBox": "true"},
+    }}
+    (profile / "workbench-session.json").write_text(json.dumps(state), encoding="utf-8")
+
+    def fake_run(arguments, log_path, owners, *, environment, timeout):
+        assert environment["ABAQUS_TOOLS_PROFILE_DIR"] == str(profile)
+        assert environment["ABQ_TMPDIR"] == str(tmp_path)
+        assert arguments[arguments.index("-Phase") + 1] == "restore"
+        log_path.write_bytes(output + b"\r\n")
+        return code
+
+    monkeypatch.setattr(verify_installer, "run", fake_run)
+    with pytest.raises(RuntimeError, match="Desktop session restore failed"):
+        verify_installer.exercise_upgrade_session(tmp_path, payload, None, restore=True)
+
+
 def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch, package):
     monkeypatch.syspath_prepend(str(ROOT / "packaging"))
     from verify_installer import check_desktop_receipt, digest, verified_bundle
@@ -173,6 +244,8 @@ def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch,
     assert set(installed) == set(manifest["files"]) | {"release-manifest.json"}
     build = {"bundleSourceCommit": payload["sourceCommit"], "bundleManifestSha256": digest(path)}
     origins = {"coreClr": True, "winUI": True, "python": True, "pythonExtensions": 1}
+    reopen = {"restoredPage": "结果浏览", "runtimeOrigins": origins,
+              "clientExited": True, "backendExited": True, "descriptorRemoved": True}
     receipt = {
         "schemaVersion": 1, "scope": "files-and-startup", "status": "passed", "stage": "complete",
         "filesVerified": len(payload["files"]), "is64Bit": True, "runtimeOrigins": origins,
@@ -180,8 +253,14 @@ def test_installed_desktop_check_requires_matching_complete_receipt(monkeypatch,
         "checks": ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"],
         "pages": ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"],
         "clientExited": True, "backendExited": True, "descriptorRemoved": True,
+        "reopen": reopen,
     }
     check_desktop_receipt(receipt, build, manifest)
+    for invalid in (None, [], {}, dict(reopen, restoredPage="新建作业"), dict(reopen, runtimeOrigins=None),
+                    dict(reopen, runtimeOrigins=dict(origins, winUI=False)), dict(reopen, clientExited=False),
+                    dict(reopen, backendExited=1), dict(reopen, descriptorRemoved=False)):
+        with pytest.raises(ValueError, match="Incomplete or mismatched"):
+            check_desktop_receipt(dict(receipt, reopen=invalid), build, manifest)
     for key, invalid in (("scope", "files"), ("status", "failed"), ("stage", "shutdown"), ("sourceCommit", "f" * 40),
                          ("schemaVersion", True), ("is64Bit", 1), ("filesVerified", 1), ("filesVerified", len(installed)),
                          ("runtimeOrigins", None),

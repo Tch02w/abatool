@@ -24,8 +24,70 @@ internal static class PostprocessGroupLogChecks
         Logs = ["current group " + groupId],
     };
 
+    private static async Task CheckQueueDisplayAsync()
+    {
+        var first = Queue(1, "A", groupStatus: "succeeded").Groups.Single();
+        var second = Queue(1, "B", groupStatus: "failed").Groups.Single();
+        var mixed = new OdbPostprocessGroupQueueSnapshot
+        {
+            OperationId = "mixed", Version = 3, Status = "partial", Groups = [first, second],
+        };
+        var selection = new OdbQueuedGroupSession();
+        if (selection.Resolve(mixed) != "B")
+            throw new Exception("Partial queue did not select the failed group by default.");
+        selection.Select(mixed, "A");
+        if (selection.Resolve(mixed) != "A") throw new Exception("Failed group replaced manual selection.");
+        var display = GroupQueueDisplay.From(mixed, new() { Status = "succeeded" });
+        if (display.Phase != "部分完成 · 成功 1 组 · 失败 1 组" || display.Status != display.Phase || display.Percent != null)
+            throw new Exception("Partial parent inherited the last worker percentage or lost outcome counts.");
+        var active = new OdbPostprocessGroupQueueSnapshot
+        {
+            OperationId = "mixed", Version = 2, Status = "running", CurrentGroupId = "B",
+            Groups = [first, Queue(1, "B").Groups.Single()],
+        };
+        var live = GroupQueueDisplay.From(active, new()
+        {
+            OperationId = "op-B", Status = "running", Progress = new() { Phase = "对比组 B · 正在准备预扫描", Percent = 2 },
+        });
+        var confirming = GroupQueueDisplay.From(active, new() { OperationId = "op-B", Status = "failed" });
+        if (confirming.Status != "第 2/2 组 · 正在核对结果" || confirming.Percent != null
+            || GroupQueueDisplay.From(active, new() { OperationId = "op-A", Status = "failed" }).Percent != 76
+            || GroupQueueDisplay.From(Queue(3, "A", "failed", "failed")).Status != "1 组失败")
+            throw new Exception("An unconfirmed/old worker status conflicted with parent progress.");
+        if (live.Phase != "第 2/2 组 · 对比组 B · 正在准备预扫描" || live.Percent != 2
+            || live.Status != "第 2/2 组 · 2% · 运行中" || GroupQueueDisplay.From(active).Percent != 76
+            || OdbPostprocessGroupLogReader.TargetGroup(active, "A")?.GroupId != "B")
+            throw new Exception("Worker phase/percentage did not follow current group.");
+        if (GroupQueueDisplay.From(Queue(1, "A", "succeeded", "succeeded")).Percent != 100
+            || GroupQueueDisplay.From(Queue(1, "A", "cancelled", "cancelled")).Percent != null
+            || GroupQueueDisplay.From(Queue(1, "A", "failed", "failed")).Percent != null
+            || GroupQueueDisplay.From(Queue(1, "A", "suspended", "interrupted")).Percent != null
+            || GroupQueueDisplay.From(Queue(1, "A", groupStatus: "cancelling")).Status != "正在取消当前组"
+            || GroupQueueDisplay.From(Queue(1, "")).Status != "正在汇总结果")
+            throw new Exception("Parent outcome or transition was presented as worker progress.");
+
+        var reader = new OdbPostprocessGroupLogReader();
+        var seen = new List<string>();
+        void Show(OdbPostprocessGroupQueueItem item, OdbPostprocessOperationSnapshot? op) =>
+            seen.Add($"{item.GroupId}:{op?.OperationId}");
+        var delayed = new TaskCompletionSource<OdbPostprocessOperationSnapshot>();
+        var old = reader.ReadAsync(mixed, (_, _) => delayed.Task, () => mixed, Show, "B");
+        await reader.ReadAsync(mixed, (_, _) => Task.FromResult(Child("A")), () => mixed, Show, "A");
+        delayed.SetResult(Child("B"));
+        await old;
+        var skipped = new OdbPostprocessGroupQueueSnapshot
+        {
+            OperationId = "skipped", Version = 1, Status = "partial",
+            Groups = [first, new() { GroupId = "C", Status = "skipped" }],
+        };
+        await reader.ReadAsync(skipped, (_, _) => throw new Exception("No worker"), () => skipped, Show, "C");
+        if (!seen.SequenceEqual(["A:op-A", "C:"]))
+            throw new Exception("A late or unrelated worker replaced the selected terminal receipt.");
+    }
+
     internal static async Task RunAsync()
     {
+        await CheckQueueDisplayAsync();
         var reader = new OdbPostprocessGroupLogReader();
         var schedule = new GroupQueuePollSchedule();
         var cancelling = Queue(2, "A", groupStatus: "cancelling");

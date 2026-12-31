@@ -142,6 +142,9 @@ public sealed class OdbDiscoveryResponse
 
 public sealed class OdbDiscoveryItem
 {
+    [JsonPropertyName("sourceStamp")]
+    public string SourceStamp { get; init; } = "";
+
     [JsonPropertyName("fileNameOrder")]
     public int? FileNameOrder { get; init; }
 
@@ -280,6 +283,9 @@ public sealed class OdbCompatibilityProgress
 
 public sealed class OdbCompatibilityResult
 {
+    [JsonPropertyName("sourceStamp")]
+    public string SourceStamp { get; init; } = "";
+
     [JsonPropertyName("path")]
     public string Path { get; init; } = string.Empty;
 

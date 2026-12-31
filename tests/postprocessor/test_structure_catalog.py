@@ -1,10 +1,13 @@
 import importlib.util
+import json
+import runpy
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
+from modules.postprocessor import runner
 from modules.postprocessor.postprocess_execution import suggested_job_from_scan
 
 
@@ -165,6 +168,111 @@ def test_parameters_can_count_frames_without_accessing_them(scanner, tmp_path):
     assert catalog["steps"] == [{"name": "Empty", "frameCount": 0}, {"name": "Load", "frameCount": 75000}]
     with pytest.raises(ValueError, match="parameter scan"):
         scanner.structure_catalog(odb, counts_only=True)
+
+
+def test_assembly_preflight_uses_only_group_lengths_and_closes_odb(scanner, tmp_path):
+    class LengthOnly:
+        def __len__(self):
+            return 3
+
+        def __getitem__(self, index):
+            pytest.fail("accessed a frame or element")
+
+    path = tmp_path / "case.odb"
+    path.write_bytes(b"fake")
+    closed = []
+    odb = NS(
+        rootAssembly=NS(  # No instance repository required, even for mixed sets.
+            nodeSets={"Load": NS(nodes=(LengthOnly(),))},
+            elementSets={"Load": NS(elements=(LengthOnly(), [], LengthOnly())), "Empty": NS(elements=())},
+        ),
+        steps={"A": NS(frames=LengthOnly())}, diagnosticData=NS(jobStatus="JOB_STATUS_EXITED_WITH_ERROR"),
+        close=lambda: closed.append(True),
+    )
+    scanner.openOdb = lambda name, readOnly: odb if readOnly else pytest.fail("not read only")
+    row = scanner.inspect_odb(str(path), parameters_only=True, counts_only=True, assembly_only=True)
+    assert not row["error"] and closed == [True]
+    assert row["set_details"]["Load"] == {"node_count": 3, "element_count": 6, "bbox": None}
+    assert row["set_details"]["Empty"]["element_count"] == 0
+    assert row["step_details"] == [{"name": "A", "frame_count": 3}]
+    assert row["instances"] == {} and runner.analysis_warning(row["structure_catalog"])
+    assert runner._matches_structure_report(row, "assembly")
+    assert not any(runner._matches_structure_report(row, scope) for scope in ("counts", "parameters", "full"))
+    with pytest.raises(ValueError, match="frame counts"):
+        scanner.structure_catalog(odb, parameters_only=True, assembly_only=True)
+
+
+@pytest.mark.parametrize("corruption", ["kind", "model", "empty", "negative", "boolean", "frame", "scope"])
+def test_assembly_preflight_rejects_invalid_counts_and_role_types(scanner, tmp_path, corruption):
+    path = tmp_path / "case.odb"
+    path.write_bytes(b"fake")
+    scanner.openOdb = lambda *args, **kwargs: fake_odb()
+    row = scanner.inspect_odb(str(path), parameters_only=True, counts_only=True, assembly_only=True)
+    catalog = row["structure_catalog"]
+    assert runner._matches_structure_report(row, "assembly")
+    if corruption == "kind":
+        catalog["regions"][0]["kind"] = "element_set"
+    elif corruption == "model":
+        catalog["regions"][0]["scope"] = "instance"
+    elif corruption == "empty":
+        row["set_details"].clear()
+    elif corruption == "negative":
+        row["set_details"]["SAME"]["element_count"] = catalog["regions"][1]["elementCount"] = -1
+    elif corruption == "boolean":
+        row["set_details"]["SAME"]["node_count"] = True
+    elif corruption == "frame":
+        catalog["steps"][0]["frameCount"] = 9
+    else:
+        catalog["scope"] = "parameters"
+    assert not runner._matches_structure_report(row, "assembly")
+
+
+def test_assembly_preflight_cache_is_one_way_across_all_structure_scopes(scanner, tmp_path, monkeypatch):
+    path = tmp_path / "case.odb"
+    path.write_bytes(b"fake")
+    cache = tmp_path / "cache"
+    opened = []
+
+    def open_odb(source, readOnly):
+        assert readOnly and Path(source) == path
+        opened.append(source)
+        return fake_odb()
+
+    def worker(args, *_):
+        with monkeypatch.context() as m:
+            m.setattr(sys, "argv", args[2:])
+            m.setattr(sys.modules["odbAccess"], "openOdb", open_odb)
+            runpy.run_path(args[2])
+
+    monkeypatch.setattr(runner, "run_process", worker)
+
+    def scan(level, force=False):
+        return runner.scan_folder(
+            "unused", tmp_path, cache, selected_paths=[path], force_rescan=force,
+            parameters_only=level >= 1, counts_only=level >= 2, assembly_only=level == 3,
+        )
+
+    counts = cache / "parameter_counts_report.json"
+    assert scan(3)["cache_hits"] == 0
+    assert not counts.exists() and (cache / "assembly_counts_report.json").is_file()
+    assert scan(3)["cache_hits"] == 1
+    meta, = cache.rglob("cache_metadata.json")
+    content = json.loads(meta.read_bytes())
+    content["config_snapshot"]["scope"] = "parameters"
+    meta.write_text(json.dumps(content), encoding="utf-8")
+    assert scan(3)["cache_hits"] == 0
+    for level in (2, 1, 0):
+        richer = scan(level)
+        assert richer["cache_hits"] == 0
+        reused = scan(3)
+        assert reused["cache_hits"] == 1 and reused["odbs"] == richer["odbs"]
+        candidate = richer["odbs"][0]
+        candidate["step_details"][0]["frame_count"] += 1
+        assert not runner._has_assembly_counts(candidate)
+        assert not runner._has_assembly_counts({"path": str(path)})
+    before = counts.read_bytes()
+    assert scan(3, force=True)["cache_hits"] == 0
+    assert counts.read_bytes() == before and len(opened) == 6
 
 
 def test_empty_and_streamed_2d_bounds(scanner):

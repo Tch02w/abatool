@@ -4,7 +4,7 @@ internal static class QueuedGroupSessionChecks
 {
     private static OdbPostprocessGroupQueueSnapshot Queue(long version, string id = "parent",
         string target = "b", string status = "queued", double max = 100, bool force = false,
-        string[]? paths = null, string parentStatus = "running")
+        string[]? paths = null, string parentStatus = "running", OdbOutputSelection? output = null, double? y = null)
     {
         paths ??= ["one", "two"];
         OdbPostprocessGroupDraft plan = new()
@@ -20,7 +20,9 @@ internal static class QueuedGroupSessionChecks
                 new()
                 {
                     GroupId = target, Status = status, Name = plan.Name, Members = plan.Members,
-                    Run = new() { ClientRequestId = "fixed", ForceRescan = force, Groups = [plan] },
+                    SoilSectionCoordinate = y,
+                    Run = new() { ClientRequestId = "fixed", ForceRescan = force, Groups = [plan],
+                        OutputSelection = output, SoilSectionCoordinate = y },
                 },
             ],
         };
@@ -89,9 +91,51 @@ internal static class QueuedGroupSessionChecks
         Console.WriteLine("Pending membership, per-path settings, reset and skip checks passed.");
     }
 
+    private static async Task CheckSameCountConflictsAsync()
+    {
+        static OdbOutputSelection Fields(int axis = 1, string still = "PILE_CON_S_MISES", string gif = "PILE_U_MAG") =>
+            new() { Data = [$"RF{axis}", "RF3", $"U{axis}", "U3"], StaticFields = [still], AnimationFields = [gif] };
+
+        var soil = Fields(still: "SOIL_S33_XZ");
+        var frozen = Queue(1, output: soil, y: 0);
+        var soilEdit = new OdbPendingGroupEdit(frozen, frozen.Groups[1]);
+        if (soilEdit.BlockReason(Queue(2, output: soil, y: 0)) is not null ||
+            soilEdit.BlockReason(Queue(3, output: soil, y: -2.75))?.Contains("设置已变化", StringComparison.Ordinal) != true)
+            throw new Exception("Changing only the soil section must invalidate a stale pending edit.");
+        var original = Queue(1, output: Fields());
+        var entry = original.Groups[1];
+        var edit = new OdbPendingGroupEdit(original, entry);
+        var current = Queue(2, output: Fields());
+        if (edit.BlockReason(current) is not null)
+            throw new Exception("Reloading the same output variables must not block a pending edit.");
+        foreach (var replacement in new[] { Fields(axis: 2), Fields(still: "PILE_U_MAG"), Fields(gif: "PILE_CON_S_MISES") })
+        {
+            var changed = Queue(3, output: replacement);
+            if (edit.BlockReason(changed)?.Contains("设置已变化", StringComparison.Ordinal) != true)
+                throw new Exception("Equal counts concealed a change to the open group's variables.");
+
+            int sends = 0;
+            try
+            {
+                await OdbQueuedGroupSession.SavePendingAsync(original, entry, current, _ =>
+                {
+                    sends++;
+                    throw new ControlPlaneException("changed", "POSTPROCESS_QUEUE_CONFLICT", statusCode: 409);
+                }, () => Task.FromResult(changed));
+                throw new Exception("A stale plan replaced another selection with the same counts.");
+            }
+            catch (InvalidOperationException error) when (error.Message.Contains("设置已变化", StringComparison.Ordinal))
+            {
+                if (sends != 1) throw new Exception("A stale plan was submitted again after refresh.");
+            }
+        }
+        Console.WriteLine("Pending data, still and animation changes with equal counts block stale retries.");
+    }
+
     internal static async Task RunAsync()
     {
         CheckMemberDraft();
+        await CheckSameCountConflictsAsync();
         var selection = new OdbQueuedGroupSession();
         var first = Queue(1);
         if (selection.Resolve(first) != "a") throw new Exception("No saved entry must follow the active group.");

@@ -36,12 +36,23 @@ def test_pending_odb_directory_uses_existing_header_space_and_preserves_discover
     nodes = {n.get(key): n for n in page.iter() if n.get(key)}
     parents = {child: node for node in page.iter() for child in node}
     notice = nodes["PendingRootPanel"]
-    assert parents[notice] is parents[nodes["RecursiveCheckBox"]]
+    choices = nodes["OutputChoicePanel"]
+    directory_row = parents[nodes["RecursiveCheckBox"]]
+    settings_row = parents[notice]
+    assert directory_row is parents[nodes["RootTextBox"]]
+    assert parents[settings_row] is parents[directory_row]
+    assert directory_row.get("Grid.Row", "0") == "0"
+    assert settings_row.get("Grid.Row") == "1"
+    assert settings_row is parents[choices]
+    for position in ("Grid.Column", "Grid.Row"):
+        assert notice.get(position, "0") == choices.get(position, "0")
     assert notice.get("Visibility") == "Collapsed"
     assert nodes["PendingRootText"].get("TextTrimming") == "CharacterEllipsis"
     assert nodes["RestoreRootButton"].get("Click") == "OnRestoreRootClicked"
 
     source = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "PendingRootPanel.Visibility = showPendingRoot ? Visibility.Visible : Visibility.Collapsed;" in source
+    assert "OutputChoicePanel.Visibility = showPendingRoot ? Visibility.Collapsed : Visibility.Visible;" in source
     assert "var idle = canEditRoot && !pending;" in source
     assert "DiscoverButton.IsEnabled = BrowseButton.IsEnabled;" in source
     for file in ("xaml.cs", "StructureBrowser.cs", "Upgrade.cs"):

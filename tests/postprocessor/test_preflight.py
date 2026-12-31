@@ -101,7 +101,28 @@ def test_missing_type_metadata_is_not_treated_as_proof_of_missing_bars():
 
 
 @pytest.mark.parametrize("invalid_second", [False, True])
-def test_all_groups_are_validated_before_any_extraction(tmp_path, monkeypatch, invalid_second):
+@pytest.mark.parametrize(("data", "static", "animated", "assembly_only"), [
+    (None, [], [], False),
+    (["U3", "RF3"], [], [], True),
+    (["H_CFN1"], [], [], True),
+    (["LOAD_SHARING"], [], [], True),
+    (["U3", "RF3", "H_CFN3", "LOAD_SHARING"], [], [], True),
+    (["U3", "RF3"], ["PILE_U_MAG"], [], True),
+    (["LOAD_SHARING"], [], ["PILE_CON_S_MISES"], True),
+    (["U3", "PILE_U_MAG"], [], [], True),
+    ([], ["PILE_STEEL_S_MISES"], ["SOIL_S_MISES_XZ"], True),
+    (["SOIL_S33_XZ"], ["PILE_CON_DAMAGEC"], ["PILE_CON_DAMAGET"], True),
+    (["H_CFT3", "REBAR_LONG_S11_UNDEFORMED"], ["PILE_U_MAG"], [], False),
+    ([], ["REBAR_LONG_S_MISES_UNDEFORMED"], [], False),
+    (["U1"], [], ["REBAR_LONG_S11_UNDEFORMED"], False),
+    (["MOMENT"], ["PILE_U_MAG"], [], False),
+    (["LOAD_SHARING", "AXIAL"], [], [], False),
+    (["REBAR"], [], [], False),
+    (["FULL"], [], [], False),
+])
+def test_all_groups_are_validated_before_any_extraction(
+    tmp_path, monkeypatch, invalid_second, data, static, animated, assembly_only,
+):
     from modules.postprocessor import postprocess_execution as execution
 
     job, scan = fixture()
@@ -113,7 +134,12 @@ def test_all_groups_are_validated_before_any_extraction(tmp_path, monkeypatch, i
     if invalid_second:
         reports[1]["assembly_node_sets"] = []
     calls = []
-    monkeypatch.setattr(execution, "scan_folder", lambda *a, **kw: {"odbs": reports})
+    def scan_folder(*args, **kw):
+        assert kw["parameters_only"] and kw["counts_only"]
+        assert kw["assembly_only"] is assembly_only
+        return {"odbs": reports}
+
+    monkeypatch.setattr(execution, "scan_folder", scan_folder)
     monkeypatch.setattr(execution, "_execute_group", lambda plan, group, *a: calls.append(group.group_id) or [])
     plan = execution.PostprocessPlan(
         jobs=jobs,
@@ -122,6 +148,7 @@ def test_all_groups_are_validated_before_any_extraction(tmp_path, monkeypatch, i
             abaqus_command="abaqus", root=tmp_path, parallel_workers=2, force_rescan=False,
             full_timehistory_freebody=False, rebar_method="element_cut",
             expected_longitudinal_rebar_count=0, settings={},
+            selection=None if data is None else {"data": data, "staticFields": static, "animationFields": animated},
         ),
     )
     if invalid_second:

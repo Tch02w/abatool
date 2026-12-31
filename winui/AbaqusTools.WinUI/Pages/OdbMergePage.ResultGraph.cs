@@ -12,7 +12,7 @@ public sealed partial class OdbMergePage
     private OdbResultBatchPlan? _batchPlan;
     private bool _batchBusy;
     private string? _activeBatchId;
-    private string? _resumableBatchId;
+    private OdbResultBatchSnapshot? _resumableBatch;
     private string? _displayedBatchId;
     private int _batchTotalSteps;
     private int _batchCompletedSteps;
@@ -25,9 +25,9 @@ public sealed partial class OdbMergePage
             return;
         }
         var manual = MergeModeComboBox.SelectedIndex == 1;
-        ResultGraphEditor.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
         ManualOdbCard.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
         ManualNamingPanel.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
+        if (NeedsBatchCheck) return;
         DetachMaterializationPlan();
         InvalidatePlan();
         UpdateExplorer();
@@ -35,7 +35,7 @@ public sealed partial class OdbMergePage
 
     private void OnResultGraphChanged(object? sender, EventArgs e)
     {
-        if (!_batchBusy && _batchPlan is not null)
+        if (!_batchBusy && !NeedsBatchCheck && _batchPlan is not null)
         {
             DetachMaterializationPlan();
             InvalidatePlan();
@@ -46,12 +46,21 @@ public sealed partial class OdbMergePage
     private void OnGraphPlansRequested(object? sender, OdbResultBatchPlan batch)
     {
         if (MergeModeComboBox.SelectedIndex != 0 || _operationBusy || _previewBusy || _batchBusy
-            || !batch.Valid || batch.Plans.Count == 0)
+            || NeedsBatchCheck || !batch.Valid || batch.Plans.Count == 0)
         {
             return;
         }
         _materializationPlan = null;
+        _submittedRestart = null;
         _batchPlan = batch;
+        _displayedBatchId = null;
+        _resumableBatch = null;
+        _batchResults.Clear();
+        BatchResultsList.Visibility = Visibility.Collapsed;
+        _lastResultPath = string.Empty;
+        OpenResultButton.IsEnabled = RevealResultButton.IsEnabled = false;
+        MergeResultText.Text = "等待执行当前批量计划。";
+        UpdateMergeLog(null, string.Empty);
         _planReady = true;
         var stepCount = DisplayGraphPlan(batch.Plans);
         MergeProgressBar.Value = 0;
@@ -64,6 +73,7 @@ public sealed partial class OdbMergePage
     private int DisplayGraphPlan(IReadOnlyList<RestartResultPlan> plans)
     {
         var steps = OdbResultBatchPlan.DisplaySteps(plans);
+        MaterializationHeading.Text = "完整结果执行计划";
         MaterializationPlanCard.Visibility = Visibility.Visible;
         MaterializationTargetText.Text = $"{plans.Count} 个完整结果目标：" + string.Join("、", plans.Select(plan => plan.TargetJobName));
         MaterializationAncestryList.ItemsSource = plans.Count == 1 ? plans[0].Ancestry : null;
@@ -73,7 +83,7 @@ public sealed partial class OdbMergePage
 
     private async Task ExecuteResultBatchAsync()
     {
-        if (_batchBusy) return;
+        if (_batchBusy || NeedsBatchCheck) return;
         object source;
         if (_batchPlan is { } batch)
         {
@@ -88,26 +98,60 @@ public sealed partial class OdbMergePage
         else if (_materializationPlan is { } plan)
             source = new { kind = "restart", expectedPlan = plan };
         else return;
+        var requestId = Guid.NewGuid();
+        var identity = new OdbResultBatchIdentity(requestId.ToString("D"));
+        var options = new OdbResultBatchOptions { IncludeHistory = IncludeHistoryCheckBox.IsChecked is true,
+            CompressResult = CompressResultCheckBox.IsChecked is true, CopyOriginal = CopyOriginalCheckBox.IsChecked is true };
+        var bookmark = OdbBatchBookmark.Create(identity, _materializationPlan is not null,
+            _batchPlan?.Plans ?? [_materializationPlan!], options);
+        var awaitingAdmission = true;
+        var sent = false;
         _batchBusy = true;
         _cancelRequested = false;
-        _resumableBatchId = null;
+        _resumableBatch = null;
         RefreshInteractionState();
         try
         {
-            var initial = await App.Current.ControlPlane.StartOdbResultBatchAsync(source,
-                new OdbResultBatchOptions { IncludeHistory = IncludeHistoryCheckBox.IsChecked is true,
-                    CompressResult = CompressResultCheckBox.IsChecked is true, CopyOriginal = CopyOriginalCheckBox.IsChecked is true },
-                Guid.NewGuid());
+            await _batchStore.BeginAsync(bookmark);
+            if (_cancelRequested || App.Current.Session.IsClosing)
+            {
+                await _batchStore.CompleteAsync();
+                MergePlanSummaryText.Text = "合并请求已取消，尚未提交。";
+                return;
+            }
+            sent = true;
+            var initial = await App.Current.ControlPlane.StartOdbResultBatchAsync(source, options, requestId);
+            awaitingAdmission = false;
+            await _batchStore.AcknowledgeAsync(initial);
+            identity = identity with { OperationId = initial.OperationId };
+            AcceptBatch(initial);
             _activeBatchId = initial.OperationId;
             if (_cancelRequested) initial = await App.Current.ControlPlane.CancelOdbResultBatchAsync(initial.OperationId);
             await ObserveBatchAsync(initial);
         }
+        catch (ControlPlaneException exception) when (awaitingAdmission && _materializationPlan is not null &&
+            OdbMergeExecution.RestartPlanRejected(exception.StatusCode, exception.Code))
+        {
+            if (await ClearRejectedBatchAsync(identity)) MarkRestartPreviewStale(exception.Message, exception.Code);
+        }
+        catch (ControlPlaneException exception) when (awaitingAdmission &&
+            (exception.StatusCode, exception.Code) is (409, "RESULT_GRAPH_REVISION_CONFLICT" or "IDEMPOTENCY_CONFLICT")
+                or (400, "INVALID_ODB_BATCH_REQUEST" or "INVALID_ODB_BATCH_PLAN"))
+        {
+            if (!await ClearRejectedBatchAsync(identity)) return;
+            DetachMaterializationPlan();
+            ShowPlanError(exception.Message);
+        }
         catch (Exception exception)
         {
+            if (!sent && _batchStore.Current is null)
+            {
+                ShowPlanState("无法保存合并记录，尚未提交", exception.Message, InfoBarSeverity.Error);
+                return;
+            }
             // A lost POST response does not prove that no batch was created.
-            _planReady = false;
-            _recoveryAttempted = false;
-            ShowPlanState("批量状态需要重新读取", exception.Message + "；请点击读取后台任务，确认后再开始新的批次。", InfoBarSeverity.Warning);
+            if (_pendingBatch is null) RequireBatchRecovery(identity);
+            ShowPlanState("批量状态需要重新读取", exception.Message + " " + MergePlanSummaryText.Text, InfoBarSeverity.Warning);
         }
         finally
         {
@@ -117,19 +161,65 @@ public sealed partial class OdbMergePage
         }
     }
 
+    private async Task<bool> ClearRejectedBatchAsync(OdbResultBatchIdentity identity)
+    {
+        try { await _batchStore.CompleteAsync(); return true; }
+        catch (Exception error)
+        {
+            RequireBatchRecovery(identity);
+            ShowPlanState("请求未受理，恢复记录未能清除", error.Message, InfoBarSeverity.Warning);
+            return false;
+        }
+    }
+
+    private void AcceptBatch(OdbResultBatchSnapshot initial)
+    {
+        if (_batchStore.Current is { FromRestart: true })
+        {
+            _submittedRestart = (initial.OperationId, initial.Plans.Single());
+            _materializationPlan = null;
+        }
+        _planReady = false;
+    }
+
+    private void RequireBatchRecovery(OdbResultBatchIdentity identity)
+    {
+        _pendingBatch = identity;
+        _displayedBatchId = null;
+        _activeBatchId = null;
+        _planReady = false;
+        _recoveryAttempted = false;
+        _resumableBatch = null;
+        MaterializationPlanCard.Visibility = Visibility.Visible;
+        MaterializationHeading.Text = "合并状态待核对";
+        MergePlanSummaryText.Text = "请点「读取后台任务」核对本次请求。退出核对不会停止后台任务。";
+        UpdateExplorer();
+    }
+
     private async Task ObserveBatchAsync(OdbResultBatchSnapshot snapshot)
     {
+        var identity = new OdbResultBatchIdentity(snapshot.ClientRequestId, snapshot.OperationId);
         _activeBatchId = snapshot.OperationId;
         _batchBusy = snapshot.IsActive;
         try
         {
+            _batchStore.Current?.Verify(snapshot);
             ApplyBatchSnapshot(snapshot);
             while (snapshot.IsActive)
             {
                 await Task.Delay(400);
                 snapshot = await App.Current.ControlPlane.GetOdbResultBatchAsync(snapshot.OperationId);
+                if (snapshot.ClientRequestId != identity.ClientRequestId)
+                    throw new ControlPlaneException("合并请求标识发生变化，请重新核对后台任务。");
+                _batchStore.Current?.Verify(snapshot);
                 ApplyBatchSnapshot(snapshot);
             }
+            await _batchStore.CompleteAsync();
+        }
+        catch
+        {
+            RequireBatchRecovery(_batchStore.Current?.Identity ?? identity);
+            throw;
         }
         finally
         {
@@ -142,7 +232,7 @@ public sealed partial class OdbMergePage
 
     private void ApplyBatchSnapshot(OdbResultBatchSnapshot snapshot, bool notifyTerminal = true)
     {
-        _resumableBatchId = snapshot.CanResume ? snapshot.OperationId : null;
+        _resumableBatch = snapshot.CanResume ? snapshot : null;
         _batchTotalSteps = snapshot.TotalSteps;
         var stageChanged = _batchCompletedSteps != snapshot.CompletedSteps;
         _batchCompletedSteps = snapshot.CompletedSteps;
@@ -151,7 +241,10 @@ public sealed partial class OdbMergePage
         if (batchChanged)
         {
             _displayedBatchId = snapshot.OperationId;
+            if (_submittedRestart?.Id != snapshot.OperationId) _submittedRestart = null;
+            _materializationPlan = null;
             DisplayGraphPlan(snapshot.Plans);
+            if (_submittedRestart is not null) MaterializationHeading.Text = "重启动链 · 执行记录";
             IncludeHistoryCheckBox.IsChecked = snapshot.Options.IncludeHistory;
             CompressResultCheckBox.IsChecked = snapshot.Options.CompressResult;
             CopyOriginalCheckBox.IsChecked = snapshot.Options.CopyOriginal;
@@ -195,13 +288,31 @@ public sealed partial class OdbMergePage
 
     private async void OnResumeBatchClicked(object sender, RoutedEventArgs e)
     {
-        if (_resumableBatchId is not { } id || _batchBusy) return;
+        if (_resumableBatch is not { } saved || _batchBusy || NeedsBatchCheck) return;
         _displayedBatchId = null;
         _batchBusy = true;
         RefreshInteractionState();
-        try { await ObserveBatchAsync(await App.Current.ControlPlane.ResumeOdbResultBatchAsync(id)); }
-        catch (Exception exception) { ShowPlanState("未能继续批量任务", exception.Message, InfoBarSeverity.Warning); }
-        finally { _batchBusy = false; RefreshInteractionState(); }
+        var identity = new OdbResultBatchIdentity(saved.ClientRequestId, saved.OperationId);
+        try
+        {
+            await _batchStore.BeginAsync(OdbBatchBookmark.Create(identity,
+                _submittedRestart?.Id == saved.OperationId, saved.Plans, saved.Options));
+            if (_cancelRequested || App.Current.Session.IsClosing)
+            {
+                await _batchStore.CompleteAsync();
+                MergePlanSummaryText.Text = "继续请求已取消，批次仍暂停。";
+                return;
+            }
+            var resumed = await App.Current.ControlPlane.ResumeOdbResultBatchAsync(saved.OperationId);
+            if (_cancelRequested) resumed = await App.Current.ControlPlane.CancelOdbResultBatchAsync(saved.OperationId);
+            await ObserveBatchAsync(resumed);
+        }
+        catch (Exception exception)
+        {
+            if (_batchStore.Current is not null) RequireBatchRecovery(identity);
+            ShowPlanState("未能继续批量任务", exception.Message, InfoBarSeverity.Warning);
+        }
+        finally { _batchBusy = false; _cancelRequested = false; RefreshInteractionState(); }
     }
 
     private void OnRefreshBatchClicked(object sender, RoutedEventArgs e)
@@ -236,7 +347,7 @@ public sealed partial class OdbMergePage
             Badge = string.IsNullOrWhiteSpace(node.OdbPath) ? "待配置" : "阶段 ODB",
             IconGlyph = "\uE8B7",
         });
-        var plans = _batchPlan?.Plans ?? (_materializationPlan is null ? [] : new[] { _materializationPlan });
+        var plans = _batchPlan?.Plans ?? [];
         var steps = plans.SelectMany(plan => plan.Steps).GroupBy(step => step.OutputOdb).Select(group => group.First())
             .Select(step => MergeFileItem($"step:{step.JobId}", step.Title, step.OutputOdb));
         var results = _batchResults.Select((result, index) => MergeFileItem($"batch:{index}", result.TargetJobName, result.OutputOdb, true));

@@ -64,8 +64,13 @@ def test_postprocess_group_queue_poll_preserves_controls_and_updates_both_progre
     assert "QueryGroupQueueButton.IsEnabled = !_groupQueueCommandBusy;" in page
     assert "finally { _groupQueueReadBusy = false; }" in poll
     assert "_groupQueueSchedule.Interval(queue, Environment.TickCount64)" in page
-    assert 'queue.IsCancelling ? "正在取消当前组"' in page
-    assert 'queue.Status == "cancelling" ? "正在停止队列"' in page
+    display = (WINUI_ROOT / "Services" / "OdbPostprocessGroupLogReader.cs").read_text(encoding="utf-8")
+    assert 'queue.Status == "cancelling" ? "正在停止队列" : "正在取消当前组"' in display
+    assert 'if (queue.IsCancelling)' in display
+    assert 'ReportPageStatus($"ODB 后处理 · {display.Status}")' in poll
+    assert 'PostprocessProgressRow.Visibility = queue.IsActive || display.Percent.HasValue' in poll
+    assert 'SelectedQueueGroup?.GroupId == selection' in poll
+    assert 'ShowGroupProgress(queue)' in child
     assert "if (_updatingQueueChoices || GroupQueueDetail is null)" in page
     assert "GroupQueueEntries.ItemsSource =" not in page
     assert "_queueSelection.UpdateChoices(queue," in page
@@ -153,10 +158,16 @@ def test_postprocess_legend_errors_keep_the_dialog_and_draft() -> None:
 def test_frame_mode_explains_scope_and_keeps_the_manual_draft() -> None:
     page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
     editor = page.split("private async Task<OdbPostprocessJobDraft?> ShowJobConfigurationDialogAsync", 1)[1]
-    update = editor.split("void UpdateManualFrames()", 1)[1].split("var dialog =", 1)[0]
-    assert 'SelectedText(frameMode) == "手动帧序号"' in update
-    assert "manualFrames.Visibility = manual ? Visibility.Visible : Visibility.Collapsed" in update
-    assert "frameMode.SelectionChanged" in update and "manualFrames.Text =" not in update
+    setup, save = editor.split("var dialog =", 1)
+    modes = (WINUI_ROOT / "Services" / "OdbPostprocessContracts.cs").read_text(encoding="utf-8")
+    assert '"manual" => "手动帧序号"' in modes and '"last" => "仅末帧"' in modes
+    assert "OdbFrameModes.Codes[frameMode.SelectedIndex]" in setup
+    assert 'SelectedMode() == "manual"' in setup
+    assert "manualFrames.Visibility = manual ? Visibility.Visible : Visibility.Collapsed" in setup
+    assert 'prefracture.Visibility = SelectedMode() == "last" ? Visibility.Collapsed : Visibility.Visible' in setup
+    assert "frameMode.SelectionChanged" in setup and "manualFrames.Text =" not in setup
+    assert "Text = current.ManualSequenceExpression" in setup
+    assert "current.ManualSequenceExpression = manualFrames.Text.Trim()" in save
     assert '["手动帧序号"] = manualFrames' in editor
     assert 'WithHeader(frameMode, "extraction-frames")' in editor
     header = (WINUI_ROOT / "Controls" / "ParameterHelpButton.cs").read_text(encoding="utf-8")
@@ -184,6 +195,36 @@ def _named_element(root: ET.Element, name: str) -> ET.Element:
     return next(element for element in root.iter() if element.attrib.get(XAML_NAME) == name)
 
 
+def test_postprocessing_keeps_selection_and_run_actions_outside_the_scrolling_settings():
+    pages = WINUI_ROOT / "Pages"
+    page = ET.parse(pages / "OdbPostprocessingPage.xaml").getroot()
+    actions = _named_element(page, "PostprocessActions")
+    assert actions.get("RowDefinitions") == "Auto,Auto,Auto"
+    assert not any(actions in list(node.iter()) for node in page.iter() if node.tag.endswith("}ScrollViewer"))
+    directory, output, execution = list(actions)
+    for row, names in (
+        (directory, ("RootTextBox", "BrowseButton", "RecursiveCheckBox", "DiscoverButton", "OpenResultsButton")),
+        (output, ("OutputSelectionButton", "OutputSelectionSummary", "ParallelWorkersNumberBox",
+                  "ShowExecutionButton", "PendingRootPanel", "RestoreRootButton")),
+        (execution, ("RunScopeComboBox", "RunScopePreviewText", "RunOrderPreviewButton",
+                     "RunPostprocessButton", "CancelPostprocessButton")),
+    ):
+        for name in names:
+            assert [e for e in page.iter() if e.get(XAML_NAME) == name] == [_named_element(row, name)]
+    assert _named_element(output, "OutputSelectionButton").get("Click") == "OnOutputSelectionClicked"
+    assert _named_element(execution, "RunPostprocessButton").get("Click") == "OnRunPostprocessClicked"
+    preview = _named_element(execution, "RunScopePreviewText")
+    assert preview.get("TextWrapping") == "NoWrap" and preview.get("MaxLines") == "1"
+    assert _named_element(execution, "CancelPostprocessButton").get("Click") == "OnCancelPostprocessClicked"
+    assert _named_element(output, "ShowExecutionButton").get("Click") == "OnShowExecutionClicked"
+    code = (pages / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "OutputChoicePanel.Visibility = showPendingRoot ? Visibility.Collapsed : Visibility.Visible" in code
+    assert "PendingRootPanel.Visibility = showPendingRoot ? Visibility.Visible : Visibility.Collapsed" in code
+    jump = code.split("private void OnShowExecutionClicked", 1)[1].split("private async void", 1)[0]
+    assert "GroupQueuePanel" in jump and "ExecutionPanel" in jump and "StartBringIntoView" in jump
+    assert "RunPostprocessAsync(" not in jump and "SubmitGroupQueueAsync(" not in jump
+
+
 def test_direct_result_toolbar_can_build_the_same_index_as_the_filtered_view():
     page = ET.parse(WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml").getroot()
     direct = _named_element(page, "DirectToolbar")
@@ -203,6 +244,10 @@ def test_preview_navigation_is_separate_from_the_file_pager_and_reuses_the_previ
         assert _named_element(card, field).get("KeyDown") == "OnLocateKeyDown"
     actions = ["WorksheetPanel", "LocateButton", "PreviewRowPager", "ExpandPreviewButton"]
     assert [_named_element(card, name).get("Grid.Column") for name in actions] == ["1", "2", "3", "4"]
+    reload = _named_element(card, "ReloadPreviewButton")
+    assert reload.get("Visibility") == "Collapsed"
+    assert reload.get("Grid.Column") == _named_element(card, "PreviewRowPager").get("Grid.Column")
+    assert reload.get("Click") == "OnReloadPreviewClicked"
     assert len(page.findall(".//{*}ResultPreviewTable")) == 1
     for name in ("PreviewTable", "PreviewTextBox", "PreviewImageScrollViewer"):
         assert _named_element(card, name) is _named_element(page, name)
@@ -225,6 +270,74 @@ def test_result_sort_headers_match_record_columns_and_offer_secondary_orders():
     menu = [_named_element(page, name) for name in ("SortPathMenuItem", "SortDescriptionMenuItem", "ResetSortMenuItem")]
     assert [item.get("Tag") for item in menu] == ["path", "description", "default"]
     assert all(control.get("Click") == "OnSortClicked" for control in buttons + menu)
+
+
+def test_result_filters_can_supersede_a_pending_page_without_unlocking_file_actions():
+    page = (WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml.cs").read_text(encoding="utf-8")
+    assert "var canFilter = _loads.CanLoadRecords && !FileOperationBusy;" in page
+    for name in ("SectionComboBox", "UseCaseComboBox", "SearchTextBox", "ApplyFilterButton"):
+        assert f"{name}.IsEnabled = canFilter;" in page
+    assert "var idle = canFilter && !_recordsBusy;" in page
+    for name in ("ExportButton", "RecycleButton", "OpenFileButton"):
+        assert f"{name}.IsEnabled = idle &&" in page
+
+
+def test_result_filter_submissions_keep_pending_order_and_ignore_later_draft_edits():
+    page = (WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml.cs").read_text(encoding="utf-8")
+    apply = page.split("private Task ApplyListFiltersAsync", 1)[1].split("private async void OnFilterChanged", 1)[0]
+    assert apply.index("var order = _pendingSort;") < apply.index("ClearResults(keepSectionCounts: true)")
+    assert "LoadRecordsAsync(sort: order, coalesceFilter: coalesce)" in apply
+    assert page.count("ClearResults(keepSectionCounts: true)") == 1
+    assert page.count("ApplyListFiltersAsync(coalesce: true)") == 1
+    load = page.split("private async Task LoadRecordsAsync", 1)[1].split("private void UpdateSections", 1)[0]
+    assert load.index("SearchTextBox.Text") < load.index("WaitForFilterAsync(request)") < load.index("GetResultRecordsAsync(")
+
+
+def test_minimum_result_viewport_keeps_the_file_column_and_actions_reachable():
+    page = ET.parse(WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml").getroot()
+    viewport = _named_element(page, "ResultViewport")
+    assert viewport.attrib["VerticalScrollBarVisibility"] == "Auto"
+    assert _named_element(viewport, "ResultActions").get("Grid.Row") == "3"
+    assert _named_element(viewport, "EmptyResultsPanel").get("Grid.Row") == "1"
+    assert _named_element(viewport, "RecordPager").get("Grid.Row") == "2"
+    category = _named_element(viewport, "SectionComboBox")
+    assert category.attrib["AutomationProperties.Name"] == "分类"
+    hint = category.attrib["ToolTipService.ToolTip"]
+    assert hint.startswith("分类") and "常用是各分类中的推荐文件" in hint
+    reset = _named_element(_named_element(viewport, "EmptyResultsPanel"), "ShowAllResultsButton")
+    assert reset.get("Click") == "OnShowAllResultsClicked"
+    assert reset.get("Visibility") == "Collapsed" and reset.get("Content") == "显示全部结果"
+    for name in ("UseCaseComboBox", "SearchTextBox"):
+        field = _named_element(viewport, name)
+        assert field.attrib["AutomationProperties.Name"] == field.attrib["ToolTipService.ToolTip"]
+
+    header = _named_element(viewport, "SortHeaders")
+    records = _named_element(viewport, "ResultList")
+    row = records.find(".//{*}DataTemplate/{*}Grid")
+    assert row is not None
+    assert row.attrib["ColumnSpacing"] == header.attrib["ColumnSpacing"]
+    assert row.attrib["Padding"].split(",")[::2] == header.attrib["Padding"].split(",")[::2]
+    assert records.get("ItemContainerStyle") == "{StaticResource ResultItemStyle}"
+    style = next(s for s in page.findall(".//{*}Style") if s.get(XAML_KEY) == "ResultItemStyle")
+    setters = {s.attrib["Property"]: s.attrib["Value"] for s in style.findall("{*}Setter")}
+    assert setters["Padding"] == setters["Margin"] == "0"
+    cols = header.findall("{*}Grid.ColumnDefinitions/{*}ColumnDefinition")
+    assert [c.attrib for c in cols] == [c.attrib for c in row.findall("{*}Grid.ColumnDefinitions/{*}ColumnDefinition")]
+    assert cols[1].get("Width") == "*" and cols[2].get("Width") == "1.8*"
+    assert cols[3].get("MinWidth") == "76"
+
+
+def test_cached_postprocessing_keeps_rows_and_draft_until_explicit_discovery():
+    window = (WINUI_ROOT / "MainWindow.xaml.cs").read_text(encoding="utf-8")
+    page = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml.cs").read_text(encoding="utf-8")
+    assert "&& ContentFrame.Content is not OdbPostprocessingPage { HasLoadedDirectory: true }" in window
+    assert "HasLoadedDirectory => DisplayedRoot is not null" in page
+    assert "ReportPageStatus(postprocess.StatusBarMessage)" in window
+    assert "ReferenceEquals(Frame?.Content, this) && !App.Current.Session.IsClosing" in page
+    assert page.count("if (canApply?.Invoke() is false || App.Current.Session.IsClosing) return AbandonDiscovery();") == 2
+    assert "ReportPageStatus(previousStatus);" in page
+    assert page.count("App.Current.MainWindow.ReportPageStatus(") == 1
+    assert "Task.CompletedTask : DiscoverAsync()" in page
 
 
 def test_cached_result_page_reattaches_its_snapshot_and_reports_status_only_while_visible():
@@ -352,7 +465,23 @@ def test_native_shell_keeps_the_eight_page_information_architecture() -> None:
     ]
 
 
-def test_native_shell_exposes_the_four_menu_groups_and_honest_statuses() -> None:
+def test_offline_help_follows_the_selected_tab_and_works_without_the_backend() -> None:
+    root = ET.parse(WINUI_ROOT / "MainWindow.xaml")
+    shortcut = root.find(".//xaml:KeyboardAccelerator[@Key='F1']", XAML_NAMESPACE)
+    assert shortcut is not None and shortcut.get("Invoked") == "OnPageHelpInvoked"
+    assert not shortcut.get("Modifiers")
+    menu = root.find(".//xaml:MenuBarItem[@AccessKey='H']", XAML_NAMESPACE)
+    assert menu is not None
+    actions = {e.get("Text"): e.get("Click") for e in menu.findall("xaml:MenuFlyoutItem", XAML_NAMESPACE)}
+    assert actions == {"当前页面说明": "OnPageHelpClicked", "使用手册": "OnManualClicked", "开发与交接": "OnHandoffClicked"}
+    code = (WINUI_ROOT / "MainWindow.Help.cs").read_text(encoding="utf-8")
+    assert "ShellNavigation.SelectedItem" in code and "WorkbenchPages.ContainsKey" in code
+    assert "Launcher.LaunchFileAsync" in code and "AppContext.BaseDirectory" in code
+    assert "File.Exists(path)" in code and "ShowFeedback" in code
+    assert "Commands.Locked" not in code and "ControlPlane" not in code
+
+
+def test_native_shell_exposes_the_five_menu_groups_and_honest_statuses() -> None:
     root = ET.parse(WINUI_ROOT / "MainWindow.xaml").getroot()
     menu_items = root.findall(".//xaml:MenuBarItem", XAML_NAMESPACE)
     text = (WINUI_ROOT / "MainWindow.xaml").read_text(encoding="utf-8")
@@ -362,8 +491,9 @@ def test_native_shell_exposes_the_four_menu_groups_and_honest_statuses() -> None
         "作业(J)",
         "服务器(S)",
         "后处理(P)",
+        "帮助(H)",
     ]
-    assert [item.get("AccessKey") for item in menu_items] == ["F", "J", "S", "P"]
+    assert [item.get("AccessKey") for item in menu_items] == ["F", "J", "S", "P", "H"]
     assert "队列待读取" in text
     assert "队列 0 · 运行 0 · 等待 0" not in text
     assert "远端 ○ 未连接" in text
@@ -444,6 +574,26 @@ def test_result_browser_is_native_and_uses_async_index_contracts() -> None:
     assert "CancelResultIndexOperationAsync" in page
 
 
+def test_result_pagers_keep_only_the_active_button_focusable_during_reads() -> None:
+    xaml = WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml"
+    name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    controls = {node.get(name): node for node in ET.parse(xaml).iter() if node.get(name)}
+    for group, buttons in (
+        ("RecordPager", {"PreviousPageButton", "NextPageButton"}),
+        ("PreviewRowPager", {"FirstRows", "PreviousRows", "NextRows", "LastRows"}),
+    ):
+        panel = controls[group]
+        assert panel.get("GotFocus") == panel.get("LostFocus") == "OnPagerFocusChanged"
+        assert {child.get(name) for child in panel if child.tag.endswith("}Button")} == buttons
+
+    page = xaml.with_suffix(".xaml.cs").read_text(encoding="utf-8")
+    handler = page.split("private void OnPagerFocusChanged(", 1)[1].split("\n    }", 1)[0]
+    assert "e.OriginalSource is Button button" in handler
+    assert "button.AllowFocusWhenDisabled = button.FocusState != FocusState.Unfocused" in handler
+    assert "if (_tablePending ||" in page
+    assert "if (!_recordsBusy &&" in page
+
+
 def test_restored_index_uses_same_progress_indicator_as_new_index() -> None:
     page = (WINUI_ROOT / "Pages" / "ResultBrowserPage.xaml.cs").read_text(encoding="utf-8")
     refresh = page.split("private void RefreshInteractionState()", 1)[1].split("\n    }", 1)[0]
@@ -471,9 +621,14 @@ def test_odb_page_routes_its_result_directory_into_the_native_browser() -> None:
     accepted = discovery.split("_lastDiscoveryRoot = result.Root;", 1)[1]
     assert "_resultLocations.DiscoveryAccepted(result.Root);" in accepted
     assert odb_page.count("_resultLocations.DiscoveryAccepted(") == 1
-    assert "OpenResultBrowserAsync(resultRoot)" in odb_page
+    assert "OpenResultBrowserAsync(resultRoot, _resultLocations.PublishedOutputs(resultRoot))" in odb_page
+    assert "SetResultRootAsync(root, publishedOutputs)" in window
     routed_read = result_page.split("public Task SetResultRootAsync", 1)[1].split("private async Task<bool>", 1)[0]
-    assert "_loads.OpenRootAsync(" in routed_read and "RefreshScopesAsync(explicitRoot: target)" in routed_read
+    assert "_loads.OpenRootAsync(" in routed_read and "RefreshScopesAsync(selectPath: model, explicitRoot: target)" in routed_read
+    assert "_location.BeginPublishedVisit(target, publishedOutputs)" in routed_read
+    assert "_location.EndPublishedVisit()" in result_page
+    assert "_location.TakeMissingIndex(scope)" in result_page
+    assert "SupportsMissingIndexBuild" in result_page and "BuildIndexAsync(onlyIfMissing: true)" in result_page
     assert "if (IsLoaded)" not in routed_read
     assert "Directory.CreateDirectory" not in odb_page
 
@@ -614,10 +769,10 @@ def test_reported_workbench_layout_regressions_stay_fixed() -> None:
         ".//xaml:NavigationView.MenuItems/xaml:NavigationViewItem",
         XAML_NAMESPACE,
     )
-    assert {item.attrib["MinWidth"] for item in navigation_items} == {"118"}
+    assert {item.attrib["MinWidth"] for item in navigation_items} == {"112"}
     assert _named_element(shell_root, "ShellNavigation").attrib["KeyboardAcceleratorPlacementMode"] == "Hidden"
     shortcuts = shell_root.findall(".//xaml:NavigationView.KeyboardAccelerators/xaml:KeyboardAccelerator", XAML_NAMESPACE)
-    assert {item.attrib["Key"] for item in shortcuts} == {"B", "Number7", "Number8"}
+    assert {item.attrib["Key"] for item in shortcuts} == {"B", "Number7", "Number8", "F1"}
 
     output_settings = _named_element(odb_root, "OutputSettingsExpander")
     assert output_settings.attrib["HorizontalAlignment"] == "Stretch"
@@ -826,6 +981,46 @@ def test_resource_samples_update_live_rows_and_use_one_header_viewport() -> None
     tips = {el.get("Text"): el.get("ToolTipService.ToolTip", "") for el in header.iter()}
     assert "整机占用率" in tips["CPU 占用"] and "折算" in tips["CPU 占用"]
     assert "GB" in tips["内存占用"] and "作业数" in tips["运行 / 等待（个）"]
+
+
+def test_compute_table_fits_all_six_headings_and_switches_metrics_only_on_resize() -> None:
+    page = WINUI_ROOT / "Pages" / "ComputeResourcesPage.xaml"
+    code = page.with_suffix(".xaml.cs").read_text(encoding="utf-8")
+    tree = ET.parse(page)
+    key = "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
+    name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+    sizes = {el.get(key): el.text for el in tree.iter() if el.tag.endswith("}GridLength")}
+    table = next(el for el in tree.iter() if el.get(name) == "ResourceTable")
+    assert float(table.get("MinWidth")) <= 574  # 600 DIP minimum card minus border and padding
+    header = next(el for el in table.iter() if el.get(name) == "ResourceColumnHeader")
+    body = next(el for el in table.iter() if el.get(name) == "ResourceList")
+    rows = next(el for el in body.iter() if el.tag.endswith("}Grid"))
+
+    def columns(grid):
+        return [dict(el.attrib) for el in grid.iter() if el.tag.endswith("}ColumnDefinition")]
+
+    assert columns(header) == columns(rows)
+    widths = [col["Width"] for col in columns(header)]
+    widths = [sizes.get(s.removeprefix("{StaticResource ").removesuffix("}"), s) for s in widths]
+    # The minimum layout never hits a star column's maximum width.
+    fixed = sum(float(s) for s in widths if not s.endswith("*"))
+    scale = (float(table.get("MinWidth")) - 36 - 5 * float(header.get("ColumnSpacing")) - fixed) / sum(
+        float(s[:-1]) for s in widths if s.endswith("*")
+    )
+    available = [scale * float(s[:-1]) if s.endswith("*") else float(s) for s in widths]
+    assert all(width >= required for width, required in zip(available, (76, 60, 80, 104, 72, 60), strict=True))
+    resize = code.split("private void OnResourceViewportSizeChanged", 1)[1].split("\n    }", 1)[0]
+    assert 'compact ? "名称 / 地址" : "资源名称 / 地址"' in resize
+    assert 'compact ? "运行 / 等待" : "运行 / 等待（个）"' in resize
+    assert "if (_compactResourceValues == compact) return;" in resize
+    assert "row.SetCompactValues(compact)" in resize
+    assert "next.SetCompactValues(_compactResourceValues)" in code
+    for field in ("Cpu", "Memory"):
+        block = next(el for el in rows.iter() if el.get("Text") == "{Binding " + field + "Cell}")
+        assert block.get("ToolTipService.ToolTip") == "{Binding " + field + "Display}"
+        assert f"Changed(nameof({field}Cell))" in code
+    assert "resource is null ? null" in code
+    assert any(el.get("Text") == "{Binding DirectoryCell}" for el in rows.iter())
 
 
 def test_resource_navigation_is_separate_from_sample_updates() -> None:
@@ -1093,6 +1288,29 @@ def test_job_queue_page_restores_persisted_candidates_and_formal_jobs() -> None:
     assert 'FormalTable.List' in page
 
 
+def test_candidate_checkboxes_wait_for_confirmed_selection_before_enqueue() -> None:
+    page = (WINUI_ROOT / "Pages" / "JobQueuePage.xaml.cs").read_text(encoding="utf-8")
+    editor = (WINUI_ROOT / "Pages" / "JobQueuePage.Edit.cs").read_text(encoding="utf-8")
+    row = (WINUI_ROOT / "Controls" / "QueueTableRow.cs").read_text(encoding="utf-8")
+    layout = ET.parse(WINUI_ROOT / "Pages" / "JobQueuePage.xaml").getroot()
+    assert 'Field("CandidateChecked")' in row
+    assert _named_element(layout, "CandidateTable").get("CandidateCheckClicked") == "OnCandidateCheckClicked"
+    check = page.split("private async void OnCandidateCheckClicked", 1)[1].split("private async void", 1)[0]
+    assert "item.RefreshCandidateCheck()" in check
+    assert check.index("_candidateChecks.Record(") < check.index("if (_busy) return") < check.index("_candidateChecks.FlushAsync(")
+    assert "_candidates.Count(row => row.CandidateChecked)" in page
+    assert "_candidateRefreshRequired = true" in check and '_runtimeRevision = "0"' in check
+    assert "CanModifyCandidates => !_busy && !_candidateRefreshRequired" in page
+    for action in ("SelectAll", "Invert", "Remove", "Confirm"):
+        name = f"{action}Candidates"
+        assert _named_element(layout, name + "Button").get("Click") == f"On{name}Clicked"
+        assert f"SetEnabledIfChanged({name}Button, CanModifyCandidates)" in editor
+        handler = page.split(f"private async void On{name}Clicked", 1)[1].split("private async void", 1)[0]
+        assert "if (!CanModifyCandidates) return" in handler
+        if action == "Confirm":
+            assert "Where(item => item.Selected)" in handler and "ConfirmJobQueueCandidatesAsync(itemIds)" in handler
+
+
 def test_job_overview_uses_the_shared_queue_snapshot_and_safe_file_launchers() -> None:
     page = (WINUI_ROOT / "Pages" / "JobOverviewPage.xaml.cs").read_text(
         encoding="utf-8"
@@ -1214,6 +1432,64 @@ def test_merge_execute_button_and_click_dispatch_use_the_same_checked_plan() -> 
     assert "_savedSnapshot.HasEdits(OutputDirectoryTextBox.Text, _nodes)" in editor
 
 
+def test_restart_repreview_stays_read_only_and_separate_from_batch_recovery():
+    page = (WINUI_ROOT / "Pages" / "OdbMergePage.xaml.cs").read_text(encoding="utf-8")
+    graph = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
+    recheck = page.split("private async Task RefreshRestartPreviewAsync(", 1)[1].split(
+        "private async void OnPreviewClicked", 1)[0]
+    assert "Path.GetDirectoryName(previous.FinalOutputOdb)" in recheck
+    assert "CreateRestartResultPlanAsync(previous.TargetItemId, directory)" in recheck
+    assert recheck.index("SameRestartTarget(previous, next)") < recheck.index("ShowRestartPreview(next)")
+    assert "StartOdbResultBatchAsync" not in recheck and "ExecuteResultBatchAsync" not in recheck
+    assert "if (!next.Valid)" in recheck and "MarkRestartPreviewStale" in recheck
+    assert 'PreviewButton.Content = restart ? "重新预览"' in page
+    assert "ResultGraphEditor.Visibility = manual || restart" in page
+    assert "plan.Ancestry.Select" in page and "plan.Steps.Select" in page
+    admission = graph.split("private async Task ExecuteResultBatchAsync", 1)[1].split(
+        "private async Task ObserveBatchAsync", 1)[0]
+    assert admission.index("awaitingAdmission = false") < admission.index("await ObserveBatchAsync")
+    assert "when (awaitingAdmission && _materializationPlan is not null" in admission
+    assert "RestartPlanRejected(exception.StatusCode, exception.Code)" in admission
+    assert "RequireBatchRecovery(identity)" in admission
+    assert "if (awaitingAdmission) DetachMaterializationPlan();" not in admission
+    assert "_submittedRestart = (initial.OperationId, initial.Plans.Single());" in admission
+    assert "MarkRestartPreviewStale(exception.Message, exception.Code)" in admission
+    assert "MergePlanSummaryText.Text = OdbMergeExecution.RestartPreviewHint(code, reason)" in page
+    assert "_recoveryAttempted = false" in admission
+
+
+def test_unacknowledged_batch_recovery_precedes_history_and_never_resubmits():
+    page = (WINUI_ROOT / "Pages" / "OdbMergePage.xaml.cs").read_text(encoding="utf-8")
+    graph = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
+    recovery = page.split("var batches = await", 1)[1].split("var batch = batches.Operations.FirstOrDefault", 1)[0]
+    assert "pending.Find(batches.Operations)" in recovery
+    missing, matched = recovery.split("_pendingBatch = null;", 1)
+    assert "if (recovered is null)" in missing and "return;" in missing
+    assert "AcceptBatch(recovered)" in matched and "await ObserveBatchAsync(recovered);" in matched
+    assert "StartOdbResultBatchAsync" not in recovery and "FirstOrDefault" not in recovery
+    assert "new OdbResultBatchIdentity(requestId" in graph and "OperationId = initial.OperationId" in graph
+    assert "snapshot.ClientRequestId != identity.ClientRequestId" in graph
+    assert "ClearMaterializationButton.IsEnabled = RefreshBatchButton.IsEnabled" in page
+    assert "RefreshBatchButton.IsEnabled && !NeedsBatchCheck" in page
+    assert "退出核对" in page and "退出核对不会停止后台任务" in graph
+
+
+def test_batch_bookmark_is_durable_before_submission_and_checked_before_display():
+    page = (WINUI_ROOT / "Pages" / "OdbMergePage.xaml.cs").read_text(encoding="utf-8")
+    graph = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
+    assert page.index("ReadBatchBookmark();") < page.index("Loaded += OnPageLoaded;")
+    assert page.index("await _batchStore.AcknowledgeAsync(recovered)") < page.index("AcceptBatch(recovered)")
+    assert "await _batchStore.ArchiveAsync()" in page
+    assert graph.index("await _batchStore.BeginAsync(bookmark)") < graph.index("StartOdbResultBatchAsync")
+    assert graph.index("await _batchStore.AcknowledgeAsync(initial)") < graph.index("AcceptBatch(initial)")
+    observer = graph.split("private async Task ObserveBatchAsync", 1)[1].split(
+        "private void ApplyBatchSnapshot", 1)[0]
+    assert observer.index("Current?.Verify(snapshot)") < observer.index("ApplyBatchSnapshot(snapshot)")
+    assert observer.rindex("ApplyBatchSnapshot(snapshot)") < observer.index("await _batchStore.CompleteAsync()")
+    resume = graph.split("private async void OnResumeBatchClicked", 1)[1]
+    assert resume.index("_batchStore.BeginAsync") < resume.index("ResumeOdbResultBatchAsync")
+
+
 def test_result_graph_switch_only_invalidates_a_plan_based_on_the_editing_node():
     editor = (WINUI_ROOT / "Controls" / "OdbResultGraphEditor.xaml.cs").read_text(encoding="utf-8")
     graph = (WINUI_ROOT / "Pages" / "OdbMergePage.ResultGraph.cs").read_text(encoding="utf-8")
@@ -1241,6 +1517,16 @@ def test_postprocess_partial_scan_recovery_cannot_overwrite_workspace() -> None:
     )[0]
     assert "_lastDiscoveryRoot = null;" in compatibility
     assert "_lastDiscoveryRoot = request.Root;" not in compatibility
+    discovery = page.split("private async Task<bool> DiscoverCoreAsync(", 1)[1].split(
+        "private readonly Dictionary<OdbFileRow,", 1
+    )[0]
+    assert discovery.index("row.RestoreSettings(previous)") < discovery.index(
+        "OdbDiscoveryReconciler.RestoreRecoveredResults("
+    ) < discovery.index("ReplaceOdbRows(refreshed.Rows)")
+    assert "result.Root, _recoveredRowsRoot, refreshed.Rows, previousRows" in discovery
+    assert "recoveringSelection: recovering" in discovery
+    assert "已有 {checks} 份兼容性检查结果" in discovery
+    assert 'partial ? "恢复完整列表" : "发现 ODB"' in page
     save = page.split("private bool SaveWorkspace(bool forClose = false)", 1)[1].split(
         "private OdbPostprocessOutputOptions", 1
     )[0]
@@ -1266,7 +1552,8 @@ def test_postprocess_execution_uses_isolated_group_identity() -> None:
     xaml = (WINUI_ROOT / "Pages" / "OdbPostprocessingPage.xaml").read_text(encoding="utf-8")
     assert 'Click="OnGroupOrderClicked"' in xaml
     assert 'Click="OnManageGroupsClicked"' in xaml
-    assert 'x:Name="RunScopeComboBox" Header="运行范围"' in xaml
+    root = ET.fromstring(xaml)
+    assert _named_element(root, "RunScopeComboBox").get("AutomationProperties.Name") == "运行范围"
     assert "OdbComparisonGroups.ChangeGroup(_odbItems, oldName," in page
     assert 'Click="OnCreateGroupsClicked"' in xaml
     assert "ManageGroupsButton.IsEnabled = CreateGroupsButton.IsEnabled" in page
@@ -1280,7 +1567,9 @@ def test_group_execution_order_uses_the_saved_workspace_and_the_actual_run_plan(
     drafts = (pages / "OdbPostprocessingPage.Drafts.cs").read_text(encoding="utf-8")
     for event in ("OnGroupOrderClicked", "OnGroupExecutionOrderClicked", "OnRunOrderPreviewClicked"):
         assert f'Click="{event}"' in xaml
-    assert "RunScopePreviewText.Text = runScope.Summary;" in page
+    assert "RunScopePreviewText.Text = runScope.ToolbarSummary;" in page
+    assert "AutomationProperties.SetHelpText(RunScopePreviewText, runScope.Summary);" in page
+    assert "ToolTipService.SetToolTip(RunScopePreviewText, runScope.Summary);" in page
     assert "BuildQueueRequest(plan.Rows, plan.Groups)" in page
     preview = editor.split("private async void OnRunOrderPreviewClicked", 1)[1]
     assert "ResolveRunScope(" in preview and "plan.Groups.Select(" in preview
@@ -1346,7 +1635,7 @@ def test_odb_merge_page_executes_tracks_cancels_and_recovers_operations() -> Non
     assert 'Click="OnExecuteClicked"' in xaml
     assert 'Click="OnStopClicked"' in xaml
     assert "StopButton.IsEnabled = OdbMergeExecution.CanStop(_batchBusy, _operationBusy, _activeOperationId, _cancelRequested)" in page
-    observer = page.split("private async Task<OdbMergeOperationSnapshot> ObserveOperationAsync", 1)[1].split("private void OnClearMaterializationClicked", 1)[0]
+    observer = page.split("private async Task<OdbMergeOperationSnapshot> ObserveOperationAsync", 1)[1].split("private async void OnClearMaterializationClicked", 1)[0]
     assert observer.index("_activeOperationId = initial.IsTerminal ? null : initial.OperationId") < observer.index("RefreshInteractionState()") < observer.index("PollOdbMergeUntilTerminalAsync")
     assert "_activeOperationId ??= snapshot.OperationId" not in page
     assert 'x:Name="MergeOperationLogTextBox"' in xaml

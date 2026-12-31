@@ -51,4 +51,4 @@
 
 实际回执、失败和未验收范围见 [TASK-002](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)。
 
-2026-11-18 对已运行的 GJA-13_V40D 做只读核对：Standard 主进程及 SMAEqsDirSolverUnsymmetric 子进程均被识别，三个快照 PID/创建时间一致，快照内 RSS 求和与监测输出一致，最后合计 20514975744 字节。未控制作业、未读写 ODB 内容或启动新求解。扫描耗时首轮 13.43 秒、后两轮 0.258/0.298 秒；这是单次环境实测，冷启动延迟仍需关注，不能泛化为全负载性能结论。回执 `GPTWork/live-solver-memory-045301de9317/verification.json`，不代表 MPI/多作业高负载/原生显示验收。
+核对主进程与子进程创建时间后，比较同一快照内进程 RSS 之和与监测结果。采样时间不同的数值不直接比较。

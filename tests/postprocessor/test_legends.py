@@ -54,6 +54,15 @@ def test_manual_range_reports_first_gap_in_sparse_catalog():
     assert parse_sequence_expression("5-3,4，3", range(6)) == [3, 4, 5]
 
 
+def test_last_is_the_final_row_not_a_count_or_a_fracture_override():
+    for ids in ([0], [0, 1, 3], [0, 1, 2, 3, 4, 5]):
+        assert choose_sequences(
+            catalog(ids, prefracture=0), "last", "99", prefracture_override=20
+        ) == [ids[-1]]
+    with pytest.raises(ValueError, match="没有可用帧"):
+        choose_sequences(catalog([]), "last")
+
+
 def test_auto_selects_prefracture_and_last():
     assert choose_sequences(catalog([0, 1, 2, 3], prefracture=2), "auto") == [2, 3]
 

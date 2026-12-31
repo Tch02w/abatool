@@ -5,18 +5,23 @@
     xmlns:controls="using:AbaqusTools.WinUI.Controls">
 
     <Page.Resources>
-        <DataTemplate x:Key="PendingMemberTemplate">
-            <Grid ColumnSpacing="6" ToolTipService.ToolTip="{Binding FullPath}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <CheckBox MinWidth="0" Padding="0" IsChecked="{Binding Included, Mode=TwoWay}"
-                          AutomationProperties.Name="{Binding RelativePath}" />
-                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           Text="{Binding RelativePath}" />
-            </Grid>
-        </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="ms-appx:///Controls/OdbMemberResources.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="PendingMemberTemplate">
+                <Grid ColumnSpacing="6" ToolTipService.ToolTip="{Binding FullPath}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <CheckBox MinWidth="0" Padding="0" IsChecked="{Binding Included, Mode=TwoWay}"
+                              AutomationProperties.Name="{Binding RelativePath}" />
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Text="{Binding RelativePath}" />
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
     </Page.Resources>
 
     <Grid Padding="{StaticResource WorkbenchPagePadding}" RowSpacing="{StaticResource WorkbenchSectionSpacing}">
@@ -33,71 +38,65 @@
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
             CornerRadius="8">
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <TextBox
-                    x:Name="RootTextBox"
-                    Header="ODB 根目录"
-                    KeyDown="OnRootTextBoxKeyDown"
-                    PlaceholderText="选择包含待处理 ODB 的工程目录" />
-                <Button
-                    x:Name="BrowseButton"
-                    Grid.Column="1"
-                    Margin="0,24,0,0"
-                    Click="OnBrowseClicked"
-                    Content="选择文件夹"
-                    Style="{StaticResource WorkbenchPickerButtonStyle}" />
-                <Button
-                    x:Name="DiscoverButton"
-                    Grid.Column="2"
-                    Margin="0,24,0,0"
-                    Click="OnDiscoverClicked"
-                    HorizontalContentAlignment="Center"
-                    VerticalContentAlignment="Center"
-                    Style="{StaticResource AccentButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <ProgressRing x:Name="DiscoveryProgress" Width="16" Height="16" IsActive="False"
-                            Visibility="Collapsed" Foreground="{Binding Foreground, ElementName=DiscoverButton}" />
-                        <TextBlock x:Name="DiscoverButtonText" Text="发现 ODB" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <Button
-                    x:Name="OpenResultsButton"
-                    Grid.Column="3"
-                    Margin="0,24,0,0"
-                    Click="OnOpenResultsClicked"
-                    Content="打开结果浏览"
-                    IsEnabled="False" />
-                <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                    <CheckBox x:Name="RecursiveCheckBox" Content="递归扫描子目录" IsChecked="True" />
-                    <Grid x:Name="PendingRootPanel" Grid.Column="1" ColumnDefinitions="*,Auto"
-                          ColumnSpacing="8" Visibility="Collapsed">
+            <Grid x:Name="PostprocessActions" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock Text="ODB 根目录" VerticalAlignment="Center" />
+                    <TextBox x:Name="RootTextBox" Grid.Column="1" AutomationProperties.Name="ODB 根目录"
+                             KeyDown="OnRootTextBoxKeyDown" PlaceholderText="选择包含待处理 ODB 的工程目录" />
+                    <Button x:Name="BrowseButton" Grid.Column="2" Click="OnBrowseClicked"
+                            Content="选择文件夹" Style="{StaticResource WorkbenchPickerButtonStyle}" />
+                    <CheckBox x:Name="RecursiveCheckBox" Grid.Column="3" Content="递归扫描子目录" IsChecked="True" />
+                    <Button
+                        x:Name="DiscoverButton"
+                        Grid.Column="4"
+                        Click="OnDiscoverClicked"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        Style="{StaticResource AccentButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ProgressRing x:Name="DiscoveryProgress" Width="16" Height="16" IsActive="False"
+                                Visibility="Collapsed" Foreground="{Binding Foreground, ElementName=DiscoverButton}" />
+                            <TextBlock x:Name="DiscoverButtonText" Text="发现 ODB" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="OpenResultsButton" Grid.Column="5" Click="OnOpenResultsClicked"
+                            Content="打开结果浏览" IsEnabled="False" />
+                </Grid>
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                    <Grid x:Name="OutputChoicePanel" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <Button x:Name="OutputSelectionButton" Click="OnOutputSelectionClicked" Content="选择输出变量…" />
+                        <TextBlock x:Name="OutputSelectionSummary" Grid.Column="1" Text="完整输出"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                    <Grid x:Name="PendingRootPanel" ColumnDefinitions="*,Auto" ColumnSpacing="8" Visibility="Collapsed">
                         <TextBlock x:Name="PendingRootText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    ToolTipService.ToolTip="{Binding Text, ElementName=PendingRootText}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button x:Name="RestoreRootButton" Grid.Column="1" Content="还原路径" Click="OnRestoreRootClicked" />
                     </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                        <TextBlock VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="并行 Abaqus 进程" />
+                        <controls:ParameterHelpButton Title="并行 Abaqus 进程" Topic="postprocess-parallel" />
+                        <controls:WorkbenchNumberBox x:Name="ParallelWorkersNumberBox" Width="160" Minimum="1" SpinButtonPlacementMode="Inline" Value="2" />
+                    </StackPanel>
+                    <Button x:Name="ShowExecutionButton" Grid.Column="2" Click="OnShowExecutionClicked" Content="进度与队列"
+                            ToolTipService.ToolTip="定位到右侧的执行进度、并行调整和分组队列" />
                 </Grid>
-                <StackPanel
-                    Grid.Row="1"
-                    Grid.Column="2"
-                    Grid.ColumnSpan="2"
-                    Margin="0,8,0,0"
-                    Orientation="Horizontal"
-                    Spacing="8">
-                    <TextBlock VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="并行 Abaqus 进程" />
-                    <controls:ParameterHelpButton Title="并行 Abaqus 进程" Topic="postprocess-parallel" />
-                    <controls:WorkbenchNumberBox x:Name="ParallelWorkersNumberBox" Width="160" Minimum="1" SpinButtonPlacementMode="Inline" Value="2" />
-                </StackPanel>
+                <Grid Grid.Row="2" ColumnDefinitions="Auto,224,*,Auto,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock Text="运行范围" VerticalAlignment="Center" />
+                    <ComboBox x:Name="RunScopeComboBox" Grid.Column="1" AutomationProperties.Name="运行范围"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Center" PlaceholderText="请选择运行范围" SelectionChanged="OnRunScopeChanged"
+                              ToolTipService.ToolTip="{Binding SelectedItem, ElementName=RunScopeComboBox}" />
+                    <TextBlock x:Name="RunScopePreviewText" Grid.Column="2" VerticalAlignment="Center"
+                               TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource CaptionTextBlockStyle}" />
+                    <HyperlinkButton x:Name="RunOrderPreviewButton" Grid.Column="3" Content="查看完整执行顺序"
+                                     Click="OnRunOrderPreviewClicked" Visibility="Collapsed" />
+                    <Button x:Name="RunPostprocessButton" Grid.Column="4" Click="OnRunPostprocessClicked"
+                            Content="运行后处理" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
+                    <Button x:Name="CancelPostprocessButton" Grid.Column="5" Click="OnCancelPostprocessClicked"
+                            Content="停止当前操作" IsEnabled="False" />
+                </Grid>
             </Grid>
         </Border>
 
@@ -164,6 +163,8 @@
                 <Grid>
                         <ListView
                             x:Name="OdbList"
+                            ItemTemplate="{StaticResource OdbMemberTemplate}"
+                            ItemContainerStyle="{StaticResource OdbMemberStyle}"
                             ContextRequested="OnOdbContextRequested"
                             IsItemClickEnabled="False"
                             IsMultiSelectCheckBoxEnabled="True"
@@ -195,33 +196,6 @@
                                     <StaticResource x:Key="ListViewItemBackgroundSelectedDisabled" ResourceKey="ListViewItemBackgroundSelected" />
                                 </ResourceDictionary>
                             </ListView.Resources>
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Padding="8,9" ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="1.5*" />
-                                            <ColumnDefinition Width="1.5*" />
-                                            <ColumnDefinition Width="110" />
-                                            <ColumnDefinition Width="110" />
-                                            <ColumnDefinition Width="1.7*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Spacing="2">
-                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding RelativePath}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Spacing="2">
-                                            <TextBlock Text="{Binding ComparisonGroupDisplay}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding SizeDisplay}" />
-                                        </StackPanel>
-                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding CompatibilityStatusDisplay}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding CompatibilityMessage}" />
-                                        <TextBlock Grid.Column="3" VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding PostprocessStatusDisplay}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="4" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding PostprocessSummary}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding PostprocessSummary}" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
                         </ListView>
                         <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
                             <FontIcon HorizontalAlignment="Center" FontSize="32" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE8B7;" />
@@ -282,11 +256,6 @@
                         Header="输出与计算设置"
                         IsExpanded="True">
                         <StackPanel Padding="{StaticResource WorkbenchCardPadding}" Spacing="10">
-                            <Grid ColumnSpacing="10">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Button x:Name="OutputSelectionButton" Click="OnOutputSelectionClicked" Content="选择输出变量…" />
-                                <TextBlock x:Name="OutputSelectionSummary" Grid.Column="1" Text="完整输出" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            </Grid>
                             <CheckBox x:Name="FullTimehistoryCheckBox" Content="全部帧模式下逐帧计算截面力"
                                       ToolTipService.ToolTip="逐帧执行 FreeBodyCut 耗时较长。关键帧和手动模式始终按选定帧计算截面力。" />
                             <Grid x:Name="OutputSettingsGrid" MinWidth="0" ColumnSpacing="10" RowSpacing="8">
@@ -330,13 +299,13 @@
                     </Expander>
 
                     <Border Padding="{StaticResource WorkbenchCardPadding}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
-                        <StackPanel Spacing="10">
+                        <StackPanel x:Name="ExecutionPanel" Spacing="10">
                             <TextBlock FontSize="16" FontWeight="SemiBold" Text="执行" />
                             <TextBlock x:Name="PostprocessPhaseText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="读取结构并完成配置后即可运行" TextWrapping="Wrap" />
                             <Button x:Name="RetryStructureButton" Visibility="Collapsed" Click="OnRetryStructureClicked"
                                     Content="继续读取未完成项" HorizontalAlignment="Stretch"
                                     ToolTipService.ToolTip="只读取选中模型里上次失败或未完成的项目，保留已完成的结构和编辑参数。" />
-                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Grid x:Name="PostprocessProgressRow" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <ProgressBar x:Name="PostprocessProgress" Height="6" Maximum="100" Value="0" />
                                 <TextBlock x:Name="PostprocessPercentText" Grid.Column="1" VerticalAlignment="Center" Text="0%" />
                             </Grid>
@@ -352,17 +321,6 @@
                                 </Grid>
                                 <TextBlock x:Name="LiveParallelScope" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <ComboBox x:Name="RunScopeComboBox" Header="运行范围" HorizontalAlignment="Stretch"
-                                      PlaceholderText="请选择运行范围" SelectionChanged="OnRunScopeChanged" />
-                            <TextBlock x:Name="RunScopePreviewText" ToolTipService.ToolTip="{Binding Text, ElementName=RunScopePreviewText}"
-                                       TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
-                                       Style="{StaticResource CaptionTextBlockStyle}" />
-                            <HyperlinkButton x:Name="RunOrderPreviewButton" Content="查看完整执行顺序" HorizontalAlignment="Left"
-                                             Click="OnRunOrderPreviewClicked" Visibility="Collapsed" />
-                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Button x:Name="RunPostprocessButton" HorizontalAlignment="Stretch" Click="OnRunPostprocessClicked" Content="运行后处理" IsEnabled="False" Style="{StaticResource AccentButtonStyle}" />
-                                <Button x:Name="CancelPostprocessButton" Grid.Column="1" HorizontalAlignment="Stretch" Click="OnCancelPostprocessClicked" Content="停止当前操作" IsEnabled="False" />
-                            </Grid>
                             <Button x:Name="RecoverPostprocessButton" HorizontalAlignment="Stretch" Click="OnRecoverPostprocessClicked" Content="查询原操作状态" IsEnabled="False" Visibility="Collapsed" />
                             <StackPanel x:Name="GroupQueuePanel" Spacing="6" Visibility="Collapsed">
                                 <TextBlock x:Name="GroupQueueRecoveryHint" Text="队列状态待确认。请点“刷新队列状态”核对原请求，暂勿重复提交。" TextWrapping="Wrap" Visibility="Collapsed" />

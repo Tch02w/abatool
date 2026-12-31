@@ -57,6 +57,21 @@ internal static class ParameterComparisonChecks
             Check(!editor.TryBuild(out var drafts, out var issues) && drafts.Count == 0 &&
                 issues.Any(issue => issue.Path == path && issue.FieldKey == key), $"Missing {path} {key} validation");
         }
+        var final = new OdbPostprocessParameterComparison([a, b]);
+        Check(final.GetChoices(a.Path, mode).SequenceEqual(["auto", "all", "manual", "last"])
+            && OdbFrameModes.Display("last") == "仅末帧", "Missing last frame choice");
+        final.SetValue(a.Path, mode, "last");
+        final.SetValue(a.Path, pre, "90");
+        final.SetValue(a.Path, frames, "99");
+        final.CopyFields(a.Path, [b.Path], [mode]);
+        Check(final.TryBuild(out var lastJobs, out _) && lastJobs.Count == 2
+            && lastJobs.Values.All(j => j.FrameMode == "last") && lastJobs[b.Path].PrefractureSequenceIndex == -1,
+            "Copying last frame mode should not copy fixed frame numbers");
+        final.SetValue(a.Path, mode, "auto");
+        ExpectInvalid(final, a.Path, pre);
+        final.SetValue(a.Path, pre, "-1");
+        final.SetValue(a.Path, mode, "manual");
+        ExpectInvalid(final, a.Path, frames);
         var allFields = typeof(OdbPostprocessJobDraft).GetProperties().Select(p => p.Name)
             .Where(name => name != nameof(OdbPostprocessJobDraft.Path)).ToHashSet();
         Check(allFields.SetEquals(OdbPostprocessParameterComparison.Fields.Select(f => f.Key)), "Every editable field is represented");

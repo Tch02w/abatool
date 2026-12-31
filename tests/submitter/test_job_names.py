@@ -16,7 +16,7 @@ import pytest
 from modules.submitter.command import SubmitOptions, build_abaqus_command, literal_windows_command, validate_job_name
 
 
-@pytest.mark.parametrize("name", ["GJA-8+2_U40D_V20D", "GJA-8+2_U100D", "1_case", "a-b_c", "a" * 80,
+@pytest.mark.parametrize("name", ["Job-8+2_U40D_V20D", "Job-8+2_U100D", "1_case", "a-b_c", "a" * 80,
                                  "a+b", "a=b", "a@b", "a#b", "a%b", "a^b"])
 def test_documented_job_names_are_accepted(name):
     assert validate_job_name(name) == (True, "")
@@ -32,8 +32,8 @@ def test_documented_invalid_names_report_the_reason(name):
 
 def test_user_plus_names_reach_candidate_and_restart_validation(tmp_path):
     from modules.control_plane.job_queue_commands import JobQueueService
-    parent = tmp_path / "GJA-8+2_U40D.inp"
-    child = tmp_path / "GJA-8+2_U40D_V20D.inp"
+    parent = tmp_path / "Job-8+2_U40D.inp"
+    child = tmp_path / "Job-8+2_U40D_V20D.inp"
     parent.write_text("*Heading\n", encoding="utf-8")
     child.write_text("*Heading\n*Restart, read\n", encoding="utf-8")
     service = JobQueueService(tmp_path / "joblist.json", external_monitor_interval=999)
@@ -54,7 +54,7 @@ def test_user_plus_names_reach_candidate_and_restart_validation(tmp_path):
 @pytest.mark.skipif(os.name != "nt", reason="Windows command expansion regression")
 @pytest.mark.parametrize("launcher_mode", ["local", "remote", "qt"])
 def test_allowed_punctuation_reaches_command_as_literal_arguments(tmp_path, launcher_mode):
-    name = "GJA-8+2_%PATH%^@#=test"
+    name = "Job-8+2_%PATH%^@#=test"
     assert validate_job_name(name)[0]
     recorder = tmp_path / "record.py"
     recorder.write_text(

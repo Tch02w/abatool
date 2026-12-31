@@ -35,6 +35,11 @@ try
         finally { await host.DetachForCloseAsync(); }
         return 0;
     }
+    if (args.Length == 2 && args[0] == "--readiness-checks")
+    {
+        await ReadinessChecks.RunAsync(args[1]);
+        return 0;
+    }
     if (args.Length == 1 && args[0] == "--remote-observation-checks")
     {
         await RemoteObservationChecks.RunAsync();
@@ -83,7 +88,7 @@ try
         return 0;
     }
     if (args.Length == 2 && args[0] is "--command-state-api" or "--command-target-api" or "--command-poll-api"
-        or "--legacy-poll-api" or "--resource-error-api")
+        or "--legacy-poll-api" or "--resource-error-api" or "--candidate-selection-api")
     {
         var descriptor = JsonSerializer.Deserialize<ControlPlaneDescriptor>(await File.ReadAllTextAsync(args[1]),
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
@@ -93,6 +98,7 @@ try
         try
         {
             if (args[0] == "--command-target-api") await WorkbenchCommandChecks.RunTargetApiAsync(host);
+            else if (args[0] == "--candidate-selection-api") await CandidateSelectionChecks.RunAsync(host);
             else if (args[0] == "--resource-error-api") await WorkbenchCommandChecks.RunResourceErrorApiAsync(host);
             else if (args[0] is "--command-poll-api" or "--legacy-poll-api")
                 await WorkbenchCommandChecks.RunPollApiAsync(host, args[0] == "--legacy-poll-api");
@@ -304,6 +310,16 @@ try
     if (args.Length == 3 && args[0] == "--close-api")
     {
         await CheckCloseApi(args[1], args[2]);
+        return 0;
+    }
+    if (args.Length == 2 && args[0] == "--batch-identity-api")
+    {
+        var descriptor = JsonSerializer.Deserialize<ControlPlaneDescriptor>(
+            await File.ReadAllTextAsync(args[1]), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        await using var host = new ControlPlaneHost();
+        SetField(host, "_descriptor", descriptor);
+        SetField(host, "_descriptorPath", args[1]);
+        await BatchIdentityChecks.RunAsync(host, Path.GetDirectoryName(args[1])!);
         return 0;
     }
     if (args.Length == 4 && args[0] is "--batch-api" or "--batch-recover-api")

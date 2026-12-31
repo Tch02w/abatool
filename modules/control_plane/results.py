@@ -21,6 +21,7 @@ from typing import Any
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+from modules.postprocessor.file_attributes import windows_change_time
 from modules.postprocessor.naming import natural_sort_key
 from modules.postprocessor.result_assets import (
     ASSET_MANIFEST_NAME,
@@ -30,6 +31,9 @@ from modules.postprocessor.result_assets import (
 )
 from modules.postprocessor.result_catalog import (
     SECTION_TABS,
+    REPORT_DESCRIPTIONS,
+    TABLE_SUFFIXES,
+    TEXT_SUFFIXES,
     NoVisibleWorksheet,
     ResultRecord,
     WorksheetUnavailable,
@@ -39,6 +43,7 @@ from modules.postprocessor.result_catalog import (
     index_diagnostic_record,
     preview_row_limit,
     read_csv_page,
+    read_report_preview,
     read_text_preview,
     read_workbook_preview,
     result_section,
@@ -56,7 +61,6 @@ from .result_preview_cache import TablePreviewCache
 
 MAX_RESULT_PAGE_SIZE = 500
 MAX_TEXT_PREVIEW_BYTES = 256 * 1024
-TEXT_SUFFIXES = frozenset({".json", ".ndjson", ".log", ".rpy", ".txt"})
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif"})
 RESULT_SECTIONS = frozenset(key for key, _label in SECTION_TABS) | {"other"}
 
@@ -168,6 +172,26 @@ def _published_members(batch: Path, warnings: list[str]) -> list[Path] | None:
 def _require_published(directory: Path) -> None:
     if is_incomplete_output(directory):
         raise ApiProblem(409, "RESULT_OUTPUT_INCOMPLETE", "该结果尚未完成发布，请核对提取状态")
+
+
+def require_indexable_time_directory(root: Path, batch: Path) -> None:
+    """Check just the requested batch, without enumerating other groups or runs."""
+    group = batch.parent
+    if (
+        group.parent != root
+        or group == root
+        or not is_indexable_group(group)
+        or batch.name.startswith(("_", "."))
+        or _is_link_or_junction(index_path(batch))
+    ):
+        raise ApiProblem(400, "INVALID_INDEX_SCOPE", "只能补建普通对比组下的时间目录索引")
+    _require_published(batch)
+    warnings: list[str] = []
+    members = _published_members(batch, warnings)
+    if warnings:
+        raise ApiProblem(400, "RESULT_SCOPE_UNREADABLE", "无法完整读取索引范围", details={"warnings": warnings})
+    if members is None:
+        raise ApiProblem(409, "RESULT_OUTPUT_INCOMPLETE", "该时间目录尚无已发布成员")
 
 
 def index_scope_directories(root: Path, scope: Path) -> list[Path]:
@@ -719,8 +743,10 @@ def list_result_records(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _preview_revision(path: Path, info: os.stat_result) -> str:
     # Changes to ordinary result files must not silently mix two versions.
     # Reading the contents to compute a digest would defeat bounded first pages.
+    # CPython on Windows still reports creation time in st_ctime_ns. A
+    # same-size overwrite can restore mtime without restoring ChangeTime.
     identity = (os.path.normcase(str(path)), info.st_dev, info.st_ino, info.st_size,
-                info.st_mtime_ns, info.st_ctime_ns)
+                info.st_mtime_ns, info.st_ctime_ns, windows_change_time(path))
     return hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
 
 
@@ -771,8 +797,8 @@ def preview_result(
 
     suffix = path.suffix.casefold()
     worksheet = payload.get("worksheet")
-    if suffix not in {".xlsx", ".csv"} and navigation.intersection(payload):
-        raise ApiProblem(400, "INVALID_PREVIEW_PAGE", "只有 CSV 和 XLSX 表格支持按行翻页。")
+    if suffix not in TABLE_SUFFIXES and navigation.intersection(payload):
+        raise ApiProblem(400, "INVALID_PREVIEW_PAGE", "只有 CSV、TSV 和 XLSX 表格支持按行翻页。")
     if "worksheet" in payload and (suffix != ".xlsx" or not isinstance(worksheet, str) or not worksheet):
         raise ApiProblem(400, "INVALID_RESULT_WORKSHEET", "worksheet 必须是 XLSX 工作簿内的非空工作表名称")
     info = path.stat()
@@ -783,7 +809,7 @@ def preview_result(
         "sizeBytes": info.st_size,
     }
     try:
-        if suffix in {".csv", ".xlsx"}:
+        if suffix in TABLE_SUFFIXES:
             revision = _preview_revision(path, info)
             offset = _preview_offset(payload, max_rows, revision)
             if cache is not None and "fileRevision" not in payload:
@@ -808,8 +834,11 @@ def preview_result(
                     books = []
                 book = read_workbook_preview(path, limit, worksheet, row_offset=offset, neighbors=books)
                 headers, rows, start = book.headers, book.rows, book.row_offset
-                if books:
-                    neighbors = [(item.row_offset, item.headers, item.rows) for item in books]
+                if cache is not None and books:
+                    keep = cache.workbook_neighbors(
+                        revision, worksheet, max_rows, start, [item.row_offset for item in books],
+                    )
+                    neighbors = [(item.row_offset, item.headers, item.rows) for item in books if item.row_offset in keep]
             else:
                 records = deque(maxlen=3) if collect else None
                 if cache is not None and offset != 0:
@@ -833,12 +862,22 @@ def preview_result(
                     cache.remember_csv(revision, selection, indexes)
                 for number, names, data in neighbors:
                     page = table | {"headers": names, "rows": data, "rowOffset": number, "truncated": True}
-                    cache.put(worksheet, page, selection=selection)
+                    cache.put(worksheet, page, selection=selection, neighbor=suffix == ".xlsx")
                 cache.put(worksheet, table, selection=selection)
             return base | table
         if suffix in TEXT_SUFFIXES:
-            text, truncated = read_text_preview(path, MAX_TEXT_PREVIEW_BYTES)
-            return base | {"kind": "text", "text": text, "truncated": truncated}
+            revision = _preview_revision(path, info)
+            if suffix in REPORT_DESCRIPTIONS or suffix == ".log":
+                text, truncated, tail = read_report_preview(path, MAX_TEXT_PREVIEW_BYTES)
+            else:
+                text, truncated = read_text_preview(path, MAX_TEXT_PREVIEW_BYTES)
+                tail = ""
+            if _preview_revision(path, path.stat()) != revision:
+                raise ApiProblem(409, "RESULT_PREVIEW_CHANGED", "读取期间文件发生变化，请重新选择文件。")
+            result = base | {"kind": "text", "text": text, "truncated": truncated}
+            if tail:
+                result["textTail"] = tail
+            return result
         if suffix in IMAGE_SUFFIXES:
             return base | {"kind": "image", "mediaPath": str(path)}
         return base | {
@@ -857,6 +896,8 @@ def preview_result(
         ) from exc
     except (OSError, ValueError, LookupError, BadZipFile, ParseError, EOFError, zlib.error, csv.Error) as exc:
         message = "无法读取结果预览"
+        if suffix in REPORT_DESCRIPTIONS and isinstance(exc, ValueError):
+            message = "只能预览文本格式的 Abaqus 报告。请检查文件内容和编码。"
         if suffix == ".xlsx" and not isinstance(exc, OSError):
             message = "无法解析 Excel 工作簿。请确认文件已写完且能正常打开，再重新选择文件。"
         raise ApiProblem(

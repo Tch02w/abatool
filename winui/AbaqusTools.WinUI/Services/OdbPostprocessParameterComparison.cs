@@ -83,7 +83,7 @@ public sealed class OdbPostprocessParameterComparison
         return fieldKey switch
         {
             nameof(OdbPostprocessJobDraft.StartStep) or nameof(OdbPostprocessJobDraft.EndStep) => scan.Steps,
-            nameof(OdbPostprocessJobDraft.FrameMode) => ["auto", "all", "manual"],
+            nameof(OdbPostprocessJobDraft.FrameMode) => OdbFrameModes.Codes,
             nameof(OdbPostprocessJobDraft.LoadDirection) => ["1", "3", "1+3"],
             nameof(OdbPostprocessJobDraft.PileType) => ["RC", "CFST"],
             nameof(OdbPostprocessJobDraft.ReinforcementMode) => ["required", "none"],
@@ -166,7 +166,7 @@ public sealed class OdbPostprocessParameterComparison
             Add(nameof(d.RebarSet), "请重新选择纵筋集合");
         if (useBars && string.IsNullOrWhiteSpace(d.LongitudinalMaterial))
             Add(nameof(d.LongitudinalMaterial), "请填写纵筋材料");
-        if (d.FrameMode is not ("auto" or "all" or "manual")) Add(nameof(d.FrameMode), "请选择提取帧方式");
+        if (!OdbFrameModes.Codes.Contains(d.FrameMode)) Add(nameof(d.FrameMode), "请选择提取帧方式");
         else if (d.FrameMode == "manual" && string.IsNullOrWhiteSpace(d.ManualSequenceExpression))
             Add(nameof(d.ManualSequenceExpression), "请填写手动帧序号");
         if (d.PileType is not ("RC" or "CFST")) Add(nameof(d.PileType), "请选择桩体类型");
@@ -182,7 +182,7 @@ public sealed class OdbPostprocessParameterComparison
         if (available == 0) issues.Add(new(d.Path, nameof(d.EndStep), "所选分析步范围没有可用帧"));
         if (d.PrefractureSequenceIndex is < -1 or > 1_000_000)
             issues.Add(new(d.Path, nameof(d.PrefractureSequenceIndex), "断裂前帧序号应为 -1（自动）或 0–1000000 的整数"));
-        else if (available.HasValue && d.PrefractureSequenceIndex >= available)
+        else if (d.FrameMode != "last" && available.HasValue && d.PrefractureSequenceIndex >= available)
             issues.Add(new(d.Path, nameof(d.PrefractureSequenceIndex), "断裂前帧序号超出本模型所选分析步范围"));
         if (d.FrameMode != "manual" || string.IsNullOrWhiteSpace(d.ManualSequenceExpression)) return;
         var tokens = d.ManualSequenceExpression.Replace('，', ',').Split(',',

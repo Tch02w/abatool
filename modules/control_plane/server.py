@@ -197,8 +197,10 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
     sys_version = ""
     disable_nagle_algorithm = True
     _waiting_for_request = False
+    _response_trace_id = "-"
 
     def handle_one_request(self) -> None:
+        self._response_trace_id = "-"
         try:
             super().handle_one_request()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -435,8 +437,8 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         except BrokenPipeError, ConnectionResetError:
             self.close_connection = True
             return
-        except Exception:
-            LOGGER.exception("Unhandled GET request failure; trace_id=%s", trace_id)
+        except Exception as exc:  # noqa: BLE001 - translate all handler failures without logging raw input
+            LOGGER.error("Unhandled GET failure %s trace_id=%s", type(exc).__name__, trace_id)
             self._send_problem(
                 ApiProblem(500, "INTERNAL_ERROR", "控制面发生未处理错误"),
                 trace_id,
@@ -741,8 +743,8 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             self._send_problem(problem, trace_id)
         except BrokenPipeError, ConnectionResetError:
             return
-        except Exception:
-            LOGGER.exception("Unhandled POST request failure; trace_id=%s", trace_id)
+        except Exception as exc:  # noqa: BLE001 - translate all handler failures without logging raw input
+            LOGGER.error("Unhandled POST failure %s trace_id=%s", type(exc).__name__, trace_id)
             self._send_problem(
                 ApiProblem(500, "INTERNAL_ERROR", "控制面发生未处理错误"),
                 trace_id,
@@ -797,7 +799,11 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             "capabilities": ["jobQueue.scanExternalJobs", "job.execution-options-v1", "job.notifications-v1",
                              "odb.resultGraph", "odb.resultBatch.history-v1", "odb.upgrade.safe-v1",
                              "odb.upgrade.history-v1", "odb.postprocess.group-queue-v1", "odb.postprocess.legacy-workspace-v1",
-                             "odb.postprocess.literal-group-names-v1", "result.index.batch-v1",
+                             "odb.postprocess.literal-group-names-v1", "odb.postprocess.soil-section-coordinate-v1",
+                             "odb.postprocess.assembly-counts-v1",
+                             "odb.postprocess.last-frame-v1",
+                             "odb.postprocess.contact-area-v1",
+                             "result.index.batch-v1", "result.index.only-if-missing-v1",
                              "controlPlane.shutdown.all-workers-v1", "controlPlane.shutdown.protocol-v1"],
             "instanceId": self.context.instance_id,
             "pid": os.getpid(),
@@ -1441,6 +1447,7 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        self._response_trace_id = trace_id
         self.send_response(int(status))
         if status != HTTPStatus.NOT_MODIFIED:
             self.send_header("Content-Type", content_type)
@@ -1460,12 +1467,14 @@ class ControlPlaneRequestHandler(BaseHTTPRequestHandler):
             self._waiting_for_request = True
             self.connection.settimeout(self.control_server.idle_seconds)
 
+    def log_request(self, code="-", size="-") -> None:
+        # BaseHTTPRequestHandler includes the entire URL, even for rejected requests.
+        method = self.command if self.command in {"GET", "POST", "OPTIONS"} else "OTHER"
+        LOGGER.info("HTTP %s %s trace_id=%s", method, code, self._response_trace_id)
+
     def log_message(self, format_string: str, *args: object) -> None:
-        LOGGER.info(
-            "%s - %s",
-            self.client_address[0],
-            format_string % args,
-        )
+        # Parser failures can include the request line or other untrusted text.
+        LOGGER.info("HTTP protocol diagnostic trace_id=%s", self._response_trace_id)
 
 
 class ControlPlaneRuntime:

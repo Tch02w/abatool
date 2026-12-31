@@ -29,8 +29,10 @@ from .odb_merge_publication import (
     COPY_MARKER,
     PREPARED_RECEIPT,
     PREVIOUS_TARGET,
+    check_receipt,
     file_identity,
     publish_receipt,
+    verified_report,
 )
 
 _COPY_CHUNK = 8 * 1024 * 1024
@@ -230,6 +232,7 @@ def execute_odb_merge(
             25,
             "正在复制原始 ODB 的安全副本",
         )
+        original_copy = _identity(plan.staged_original_backup)
         copy_file(
             plan.request.restart_odb,
             plan.staged_restart_backup,
@@ -237,6 +240,16 @@ def execute_odb_merge(
             45,
             "正在复制重启动 ODB 的安全副本",
         )
+        restart_copy = _identity(plan.staged_restart_backup)
+
+        def check_copies() -> None:
+            for path, expected in (
+                (plan.staged_original_backup, original_copy),
+                (plan.staged_restart_backup, restart_copy),
+            ):
+                if path.is_symlink() or _identity(path) != expected:
+                    raise OdbMergeError(f"合并期间隔离副本发生变化，结果未发布：{path}")
+
         copy_file(
             plan.staged_original_backup,
             plan.working_odb,
@@ -259,6 +272,8 @@ def execute_odb_merge(
         ):
             raise OdbMergeError("restartjoin 未生成有效的非空 ODB。")
 
+        check_copies()
+        candidate_id = _identity(plan.restartjoin_output_odb)[:2]
         report(82, "正在核对分析步、帧数和历史输出…")
         restored_history = False
         try:
@@ -268,6 +283,7 @@ def execute_odb_merge(
                 raise
             check_cancelled()
             check_sources()
+            check_copies()
             report(84, "检测到额外的起始零点，正在按源记录重建历史…")
             check_cancelled()
             if log:
@@ -308,11 +324,13 @@ def execute_odb_merge(
             if "ABASUB_ODB_HISTORY_RESTORED" not in restore_output.splitlines():
                 raise OdbMergeError("历史数据重建未完成，合并未发布。")
             check_cancelled()
+            check_copies()
+            candidate_id = _identity(plan.restartjoin_output_odb)[:2]
             report(88, "正在重新打开结果，逐项核对场帧、历史位置及数据…")
             check_cancelled()
             validation_output = run((*plan.validation_arguments, "--restored"))
             restored_history = True
-        if "ABASUB_ODB_VALIDATION_OK" not in validation_output:
+        if "ABASUB_ODB_VALIDATION_OK" not in validation_output.splitlines():
             raise OdbMergeError("Abaqus 未返回 ODB 只读验证成功标记。")
         try:
             validation = json.loads(validation_file.read_text(encoding="utf-8"))
@@ -322,14 +340,11 @@ def execute_odb_merge(
                 "joinedPath": plan.restartjoin_output_odb,
             }
             if (
-                validation.get("schemaVersion") != 1
-                or validation.get("status") != "verified"
-                or validation.get("includeHistory") is not plan.request.include_history
+                not verified_report(validation, plan.request.include_history)
                 or (
                     restored_history
                     and validation.get("historyMethod") != "source-samples"
                 )
-                or not validation.get("steps")
                 or any(
                     Path(validation.get(key, "")).resolve() != value.resolve()
                     for key, value in expected_paths.items()
@@ -349,6 +364,30 @@ def execute_odb_merge(
             )
         check_cancelled()
         check_sources()
+        check_copies()
+
+        # Compare the pre-open file ID and the post-open validation stamp.
+        candidate = _identity(plan.restartjoin_output_odb)
+        if candidate[:2] != candidate_id or validation.get("checkedFile") != {
+            "fileId": str(candidate[1]),
+            "size": str(candidate[2]),
+            "mtimeNs": str(candidate[3]),
+        }:
+            raise OdbMergeError("候选 ODB 与实际校验文件不一致，合并未发布。")
+
+        def check_candidate() -> None:
+            path = plan.restartjoin_output_odb
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or candidate[2] <= 0
+                or _identity(path) != candidate
+            ):
+                raise OdbMergeError(
+                    "只读验证期间或发布前候选 ODB 发生变化，结果未发布。"
+                )
+
+        check_candidate()
         validation.update(
             originalPath=str(plan.request.original_odb),
             restartPath=str(plan.request.restart_odb),
@@ -385,9 +424,9 @@ def execute_odb_merge(
             validation["previousBackupFile"] = file_identity(previous)
             if file_identity(plan.request.output_odb) != validation["previousFile"]:
                 raise OdbMergeError("发布准备期间已有目标 ODB 发生变化。")
-        prepared.write_text(
-            json.dumps(validation, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        payload = json.dumps(validation, ensure_ascii=False, indent=2).encode("utf-8")
+        with prepared.open("xb") as stream:
+            stream.write(payload)
         if published_validation.exists():
             raise OdbMergeError(f"目标目录已有本次编号的回执：{published_validation}")
         check_cancelled()
@@ -403,23 +442,27 @@ def execute_odb_merge(
                 validation[key] and file_identity(path) != validation[key]
             ):
                 raise OdbMergeError(f"发布期间安全副本发生变化，合并未发布：{path}")
-        if (
-            previous.exists()
-            and file_identity(plan.request.output_odb) != validation["previousFile"]
+        # Only the original overwrite decision authorizes replacement.
+        # Do not infer permission from files currently in the staging folder.
+        check_sources()
+        check_candidate()
+        check_receipt(prepared, payload)
+        if initial_target is not None and (
+            previous.is_symlink()
+            or not previous.is_file()
+            or not validation["previousBackupFile"]
+            or file_identity(previous) != validation["previousBackupFile"]
+            or target.is_symlink()
+            or not target.is_file()
+            or not validation["previousFile"]
+            or file_identity(target) != validation["previousFile"]
         ):
-            raise OdbMergeError("已有目标在最终替换前发生变化，合并未发布。")
+            raise OdbMergeError("已有目标或回滚副本在最终替换前发生变化，合并未发布。")
         publish(
-            plan.restartjoin_output_odb,
-            plan.request.output_odb,
-            overwrite=previous.exists(),
+            plan.restartjoin_output_odb, target, overwrite=initial_target is not None
         )
         # Readers must never see a public success receipt before its ODB is in place.
-        publish_receipt(
-            prepared,
-            published_validation,
-            plan.request.output_odb,
-            validation["validatedFile"],
-        )
+        publish_receipt(prepared, published_validation, validation, payload)
         published.append(published_validation)
         try:
             report(100, "ODB 合并与只读验证完成。")
@@ -443,14 +486,16 @@ def execute_odb_merge(
             keep_staging = True
             try:
                 if (
-                    not validation["validatedFile"]
+                    plan.request.output_odb.is_symlink()
+                    or not validation["validatedFile"]
                     or file_identity(plan.request.output_odb)
                     != validation["validatedFile"]
                 ):
                     raise OdbMergeError("目标文件身份已改变")
                 if "previousFile" in validation:
                     if (
-                        not validation["previousBackupFile"]
+                        previous.is_symlink()
+                        or not validation["previousBackupFile"]
                         or file_identity(previous) != validation["previousBackupFile"]
                     ):
                         raise OdbMergeError("旧目标备份身份已改变")

@@ -2,7 +2,9 @@
 
 在资源管理器中双击本目录的 [AbaqusTools.WinUI.exe](AbaqusTools.WinUI.exe) 启动工作台。安装版也可以从 Windows 开始菜单打开。移动免安装版时，请复制整个程序目录，包括 `control-plane` 子目录。
 
-## 第一次打开
+## 第一次启动
+
+按 **F1** 打开当前页面的说明。也可以直接打开[离线使用手册](Help/index.html)，按 / 搜索操作名称或变量。开发者可从[交接入口](Help/docs/INDEX.html)查阅源码、验收和发布说明。移动程序时请保留整个 `Help` 目录。
 
 1. 查看窗口底部的「控制面」状态，显示「已连接」后即可操作。目录中已附带 Python 和界面运行库，启动工作台无需另装 Python 或 .NET SDK。
 2. 如已有工作台提取的结果，在「结果浏览」页点「选择文件夹」，选中结果根目录，再点「读取目录」。在结果树选择模型，点击文件即可预览。
@@ -14,4 +16,4 @@
 
 本包的源码提交为 `{source_commit}`，构建时的工作区{source_state}。反馈问题时可以一并提供此提交号。随包的 [release-manifest.json](release-manifest.json) 记录同一提交号、工作区状态以及各文件的 SHA-256 校验值。
 
-换电脑或遇到启动故障时，可在本目录用 Windows PowerShell 运行 [Check-Workbench.ps1](Check-Workbench.ps1)。它能单独检查文件，也能用独立配置依次打开八个页面。请先核实安装包来源，参阅[运行命令和报告说明](docs/repowiki/user-guide.md#在新电脑上检查工作台)。
+换电脑或遇到启动故障时，可在本目录用 Windows PowerShell 运行 [Check-Workbench.ps1](Check-Workbench.ps1)。它能单独检查文件，也能用独立配置依次打开八个页面，关闭后再重开，核对「结果浏览」页面是否自动恢复。请先核实安装包来源，参阅[运行命令和报告说明](docs/repowiki/user-guide.md#在新电脑上检查工作台)。

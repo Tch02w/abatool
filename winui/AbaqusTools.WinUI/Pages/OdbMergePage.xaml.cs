@@ -15,10 +15,15 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
     private bool _cancelRequested;
     private bool _planReady;
     private bool _recoveryAttempted;
+    private OdbResultBatchIdentity? _pendingBatch;
+    private readonly OdbBatchRecoveryStore _batchStore = new(WorkbenchProfile.Current.StateDirectory);
+    private bool _bookmarkUnreadable;
+    private bool NeedsBatchCheck => _pendingBatch is not null || _bookmarkUnreadable;
     private string? _activeOperationId;
     private long _lastOperationVersion = -1;
     private string _lastResultPath = string.Empty;
     private RestartResultPlan? _materializationPlan;
+    private (string Id, RestartResultPlan Plan)? _submittedRestart;
     private readonly OdbMergeExplorerAdapter _explorerAdapter;
     private readonly RuntimeLogUpdateState _mergeLog = new(string.Empty);
 
@@ -39,6 +44,7 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
             ["MergeModeComboBox", "OriginalOdbTextBox", "RestartOdbTextBox", "OutputOdbTextBox", "IncludeHistoryCheckBox",
              "CompressResultCheckBox", "CopyOriginalCheckBox", "ResultNamingComboBox", "ConflictPolicyComboBox"],
             ResultGraphEditor.SaveForCloseAsync);
+        ReadBatchBookmark();
         Loaded += OnPageLoaded;
         UpdateExplorer();
         RefreshInteractionState();
@@ -47,37 +53,85 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
     public IWorkbenchExplorerAdapter ExplorerAdapter => _explorerAdapter;
 
     private OdbMergeCommand ExecutionCommand => OdbMergeExecution.Resolve(
-        MergeModeComboBox.SelectedIndex, _previewBusy || _operationBusy || _batchBusy,
+        MergeModeComboBox.SelectedIndex, _previewBusy || _operationBusy || _batchBusy || NeedsBatchCheck,
         _planReady, _batchPlan is not null || _materializationPlan is not null);
 
     public void LoadMaterializationPlan(RestartResultPlan plan)
     {
+        if (NeedsBatchCheck)
+        {
+            ShowPlanState("合并状态待核对", "请先读取后台任务，或点「退出核对」后再加载计划。", InfoBarSeverity.Warning);
+            return;
+        }
         if (_batchBusy || _operationBusy || _previewBusy)
         {
             ShowPlanState("合并正在运行", "当前操作结束后再加载其他计划。", InfoBarSeverity.Warning);
             return;
         }
+        ShowRestartPreview(plan);
+    }
+
+    private void ShowRestartPreview(RestartResultPlan plan)
+    {
         MergeModeComboBox.SelectedIndex = 0;
         ResultGraphEditor.InvalidatePlanRequest();
+        _displayedBatchId = null;
+        _resumableBatch = null;
         _batchPlan = null;
         _materializationPlan = plan;
+        _submittedRestart = null;
+        _lastResultPath = string.Empty;
+        _batchResults.Clear();
+        BatchResultsList.Visibility = Visibility.Collapsed;
+        OpenResultButton.IsEnabled = RevealResultButton.IsEnabled = false;
+        MergeResultText.Text = "等待执行当前重启动计划。";
+        MergeProgressBar.Value = 0;
+        MergePlanExpander.IsExpanded = false;
+        MergeLogExpander.IsExpanded = false;
+        UpdateMergeLog(null, string.Empty);
+        MaterializationHeading.Text = "重启动链 · 完整结果计划";
         MaterializationPlanCard.Visibility = Visibility.Visible;
         MaterializationTargetText.Text =
-            $"目标节点：{plan.TargetJobName} · 仅沿该节点的唯一祖先路径生成完整 ODB；兄弟分支不会参与。";
+            $"目标节点：{plan.TargetJobName} · 仅合并下列祖先路径";
         MaterializationAncestryList.ItemsSource = plan.Ancestry;
         MaterializationStepsList.ItemsSource = plan.Steps;
         _planReady = plan.Valid && plan.Steps.Count > 0;
         MergePlanSummaryText.Text = plan.Valid
-            ? $"完整结果计划包含 {plan.Steps.Count} 个顺序合并步骤。"
+            ? $"共 {plan.Steps.Count} 个步骤。请核对来源和输出路径，再点「执行合并」。"
             : string.Join(Environment.NewLine, plan.Issues);
         ShowPlanState(
             plan.Valid ? "完整结果计划已加载" : "完整结果计划不可执行",
             plan.Valid
-                ? "计算依赖图与结果生成链保持分离；执行时将逐步验证并发布结果。"
+                ? $"已读取 {plan.TargetJobName} 的最新依赖，尚未开始合并。"
                 : MergePlanSummaryText.Text,
             plan.Valid ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         UpdateExplorer();
         RefreshInteractionState();
+    }
+
+    private void ReadBatchBookmark()
+    {
+        try
+        {
+            var saved = _batchStore.Load();
+            if (saved is null && _bookmarkUnreadable)
+                throw new InvalidDataException("尚未找到可用的原合并记录。请恢复原文件或选择退出核对。");
+            _bookmarkUnreadable = false;
+            if (saved is null) return;
+            RequireBatchRecovery(saved.Identity);
+            MaterializationTargetText.Text = string.Join(Environment.NewLine,
+                saved.Targets.Take(3).Select(t => $"{t.Name} · {t.Output}"))
+                + (saved.Targets.Length > 3 ? $"\n共 {saved.Targets.Length} 个目标" : "");
+            MergeResultText.Text = "上次合并的实际输出待核对。";
+        }
+        catch (Exception error)
+        {
+            _bookmarkUnreadable = true;
+            MaterializationPlanCard.Visibility = Visibility.Visible;
+            MaterializationHeading.Text = "上次合并记录无法读取";
+            MaterializationTargetText.Text = "可修复记录后点「读取后台任务」，或保留备份后退出核对。";
+            MergePlanSummaryText.Text = error.Message;
+        }
     }
 
     private async void OnPageLoaded(object sender, RoutedEventArgs e)
@@ -87,6 +141,22 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
             return;
         }
 
+        if (NeedsBatchCheck)
+        {
+            MergeModeComboBox.SelectedIndex = 0;
+            if (_bookmarkUnreadable)
+            {
+                ReadBatchBookmark();
+                RefreshInteractionState();
+                if (_bookmarkUnreadable) return;
+            }
+            if (_batchStore.Current is { } saved)
+            {
+                IncludeHistoryCheckBox.IsChecked = saved.IncludeHistory;
+                CompressResultCheckBox.IsChecked = saved.CompressResult;
+                CopyOriginalCheckBox.IsChecked = saved.CopyOriginal;
+            }
+        }
         _recoveryAttempted = true;
         var explicitRead = ReferenceEquals(sender, RefreshBatchButton);
         _previewBusy = true;
@@ -94,6 +164,21 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         try
         {
             var batches = await App.Current.ControlPlane.ListOdbResultBatchesAsync();
+            if (_pendingBatch is { } pending)
+            {
+                var recovered = pending.Find(batches.Operations);
+                if (recovered is null)
+                {
+                    MergePlanSummaryText.Text = "暂未查到本次请求。请稍后再点「读取后台任务」，避免重复提交。";
+                    ShowPlanState("仍待核对", MergePlanSummaryText.Text, InfoBarSeverity.Warning);
+                    return;
+                }
+                await _batchStore.AcknowledgeAsync(recovered);
+                _pendingBatch = null;
+                AcceptBatch(recovered);
+                await ObserveBatchAsync(recovered);
+                return;
+            }
             var batch = batches.Operations.FirstOrDefault(b => b.IsActive || b.CanResume);
             if (batch is not null)
             {
@@ -147,10 +232,12 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         catch (ControlPlaneException exception)
         {
             _recoveryAttempted = false;
+            if (NeedsBatchCheck) MergePlanSummaryText.Text = exception.Message;
             ShowPlanState("无法恢复合并状态", exception.ToDisplayMessage(), InfoBarSeverity.Warning);
         }
         catch (Exception exception)
         {
+            if (NeedsBatchCheck) MergePlanSummaryText.Text = exception.Message;
             ShowPlanState("无法恢复合并状态", exception.Message, InfoBarSeverity.Warning);
         }
         finally
@@ -212,12 +299,69 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         }
     }
 
+    private void MarkRestartPreviewStale(string reason, string? code = null)
+    {
+        _planReady = false;
+        MaterializationHeading.Text = "重启动链 · 上次预览（不可执行）";
+        MergePlanSummaryText.Text = OdbMergeExecution.RestartPreviewHint(code, reason);
+        MergeResultText.Text = "尚未提交合并任务。";
+        ShowPlanState("重启动计划需要重新检查", reason, InfoBarSeverity.Warning);
+        UpdateExplorer();
+    }
+
+    private async Task RefreshRestartPreviewAsync(RestartResultPlan previous)
+    {
+        _previewBusy = true;
+        _planReady = false;
+        RefreshInteractionState();
+        MergePlanSummaryText.Text = "正在重新读取正式队列和各阶段 ODB 路径…";
+        try
+        {
+            var directory = Path.GetDirectoryName(previous.FinalOutputOdb);
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                MarkRestartPreviewStale("缺少原输出目录，请从重启动链重新选择目标。");
+                return;
+            }
+            var next = await App.Current.ControlPlane.CreateRestartResultPlanAsync(previous.TargetItemId, directory);
+            if (!ReferenceEquals(previous, _materializationPlan)) return;
+            if (!OdbMergeExecution.SameRestartTarget(previous, next))
+            {
+                MarkRestartPreviewStale("原作业标识已变化，请从重启动链重新选择目标。");
+                return;
+            }
+            if (!next.Valid)
+            {
+                MarkRestartPreviewStale(next.Issues.Count == 0 ? "当前依赖不可用。" : string.Join("\n", next.Issues));
+                return;
+            }
+            // Only replace the preview. Submission always requires a separate click.
+            ShowRestartPreview(next);
+        }
+        catch (Exception exception)
+        {
+            if (!ReferenceEquals(previous, _materializationPlan)) return;
+            if (exception is ControlPlaneException api)
+                MarkRestartPreviewStale(api.ToDisplayMessage(), api.Code);
+            else
+                MarkRestartPreviewStale(exception.Message);
+        }
+        finally
+        {
+            _previewBusy = false;
+            RefreshInteractionState();
+        }
+    }
+
     private async void OnPreviewClicked(object sender, RoutedEventArgs e)
     {
-        if (MergeModeComboBox.SelectedIndex != 1 || _previewBusy || _operationBusy || _batchBusy)
+        if (_previewBusy || _operationBusy || _batchBusy) return;
+        if (MergeModeComboBox.SelectedIndex == 0 && _materializationPlan is { } previous)
         {
+            await RefreshRestartPreviewAsync(previous);
             return;
         }
+        if (MergeModeComboBox.SelectedIndex != 1) return;
 
         _previewBusy = true;
         RefreshInteractionState();
@@ -401,20 +545,54 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         }
     }
 
-    private void OnClearMaterializationClicked(object sender, RoutedEventArgs e)
+    private async void OnClearMaterializationClicked(object sender, RoutedEventArgs e)
     {
+        if (NeedsBatchCheck)
+        {
+            await ExitBatchCheckAsync();
+            return;
+        }
+        ClearExecutionPlan(leavingRecovery: false);
+    }
+
+    private async Task ExitBatchCheckAsync()
+    {
+        _previewBusy = true;
+        RefreshInteractionState();
+        try
+        {
+            if (_batchStore.Current is not null || _bookmarkUnreadable)
+                await _batchStore.ArchiveAsync();
+            _pendingBatch = null;
+            _bookmarkUnreadable = false;
+            ClearExecutionPlan(leavingRecovery: true);
+        }
+        catch (Exception error)
+        {
+            ShowPlanState("无法备份合并记录，仍在核对", error.Message, InfoBarSeverity.Warning);
+        }
+        finally { _previewBusy = false; RefreshInteractionState(); }
+    }
+
+    private void ClearExecutionPlan(bool leavingRecovery)
+    {
+        if (_materializationPlan is not null || (leavingRecovery && _lastResultPath.Length == 0))
+            MergeResultText.Text = leavingRecovery ? "后台任务状态待确认。" : "尚未生成合并结果。";
         DetachMaterializationPlan();
         InvalidatePlan();
-        MergePlanSummaryText.Text = "已清除当前执行计划。";
+        MergePlanSummaryText.Text = leavingRecovery
+            ? "已退出核对。此操作不会停止后台任务，请确认状态后再提交。"
+            : "已清除当前执行计划。";
     }
 
     private void DetachMaterializationPlan()
     {
         ResultGraphEditor.InvalidatePlanRequest();
         _displayedBatchId = null;
-        _resumableBatchId = null;
+        _resumableBatch = null;
         _batchPlan = null;
         _materializationPlan = null;
+        _submittedRestart = null;
         MaterializationPlanCard.Visibility = Visibility.Collapsed;
         MaterializationAncestryList.ItemsSource = null;
         MaterializationStepsList.ItemsSource = null;
@@ -423,6 +601,43 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
 
     private void UpdateExplorer()
     {
+        if ((_materializationPlan ?? _submittedRestart?.Plan) is { } plan)
+        {
+            var stale = !_planReady && _submittedRestart is null;
+            var ancestry = plan.Ancestry.Select(item => new ExplorerItem
+            {
+                StableId = $"merge:ancestor:{item.JobId}",
+                Kind = ExplorerItemKind.MergeSource,
+                Title = item.JobName,
+                Subtitle = Path.GetFileName(item.OutputOdb),
+                Path = item.OutputOdb,
+                Badge = stale ? "上次预览" : item.Status,
+                IconGlyph = "\uE8B7",
+            });
+            var outputs = plan.Steps.Select(step => new ExplorerItem
+            {
+                StableId = $"merge:step:{step.Index}:{step.JobId}",
+                Kind = ExplorerItemKind.MergeResult,
+                Title = step.Title,
+                Subtitle = Path.GetFileName(step.OutputOdb),
+                Path = step.OutputOdb,
+                Badge = stale ? "上次预览" : "计划输出",
+                IconGlyph = "\uE895",
+            });
+            var groups = new List<ExplorerItem>
+            {
+                WorkbenchExplorerAdapterBase.Group("merge:sources", "源 ODB", ancestry),
+                WorkbenchExplorerAdapterBase.Group("merge:steps", "生成步骤", outputs),
+            };
+            if (_batchResults.Count > 0)
+                groups.Add(WorkbenchExplorerAdapterBase.Group("merge:results", "已验证完整结果",
+                    _batchResults.Select((result, index) =>
+                        MergeFileItem($"batch:{index}", result.TargetJobName, result.OutputOdb, true))));
+            _explorerAdapter.Update($"重启动链 · {plan.TargetJobName}",
+                _pendingBatch is not null ? "合并状态待核对" :
+                    stale ? "需要重新预览" : $"源 {plan.Ancestry.Count} · 步骤 {plan.Steps.Count}", groups);
+            return;
+        }
         if (MergeModeComboBox.SelectedIndex == 0 && ResultGraphEditor.Snapshot is not null)
         {
             UpdateResultGraphExplorer();
@@ -437,27 +652,14 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         {
             sources.Add(MergeFileItem("restart", "重启动 ODB", RestartOdbTextBox.Text));
         }
-        var steps = _materializationPlan?.Steps.Select(step => new ExplorerItem
-        {
-            StableId = $"merge:step:{step.Index}:{step.JobId}",
-            Kind = ExplorerItemKind.MergeResult,
-            Title = step.Title,
-            Subtitle = Path.GetFileName(step.OutputOdb),
-            Path = step.OutputOdb,
-            Badge = step.Status,
-            IconGlyph = "\uE895",
-        }).ToArray() ?? [];
         var results = string.IsNullOrWhiteSpace(_lastResultPath)
             ? Array.Empty<ExplorerItem>()
             : [MergeFileItem("result", "已验证完整结果", _lastResultPath, true)];
         _explorerAdapter.Update(
-            _materializationPlan is null
-                ? "手工单次合并"
-                : $"目标：{_materializationPlan.TargetJobName}",
-            $"源 {sources.Count} · 步骤 {steps.Length} · 结果 {results.Length}",
+            "手工单次合并",
+            $"源 {sources.Count} · 结果 {results.Length}",
             [
                 WorkbenchExplorerAdapterBase.Group("merge:sources", "源 ODB", sources, sources.Count.ToString()),
-                WorkbenchExplorerAdapterBase.Group("merge:steps", "生成步骤", steps, steps.Length.ToString()),
                 WorkbenchExplorerAdapterBase.Group("merge:results", "完整结果", results, results.Length.ToString()),
             ]);
     }
@@ -476,6 +678,8 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
 
     private void SelectExplorerItem(ExplorerItem item)
     {
+        if (_materializationPlan is not null || (_submittedRestart is not null &&
+            !item.StableId.StartsWith("merge:batch:", StringComparison.Ordinal))) return;
         if (item.Kind == ExplorerItemKind.MergeSource && !string.IsNullOrWhiteSpace(item.EntityId))
         {
             ResultGraphEditor.SelectNode(item.EntityId);
@@ -766,13 +970,15 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
 
     private void RefreshInteractionState()
     {
-        ResumeBatchButton.Visibility = _resumableBatchId is null ? Visibility.Collapsed : Visibility.Visible;
+        ResumeBatchButton.Visibility = _resumableBatch is null ? Visibility.Collapsed : Visibility.Visible;
         ResumeBatchButton.IsEnabled = !_batchBusy && !_operationBusy && !_previewBusy;
         RefreshBatchButton.IsEnabled = !_batchBusy && !_operationBusy && !_previewBusy;
-        var editingEnabled = !_previewBusy && !_operationBusy && !_batchBusy;
+        var editingEnabled = RefreshBatchButton.IsEnabled && !NeedsBatchCheck;
         MergeModeComboBox.IsEnabled = editingEnabled;
         ResultGraphEditor.SetExecutionBusy(!editingEnabled);
-        ClearMaterializationButton.IsEnabled = editingEnabled;
+        ClearMaterializationButton.IsEnabled = RefreshBatchButton.IsEnabled;
+        ClearMaterializationButton.Content = _bookmarkUnreadable ? "备份并退出核对" :
+            _pendingBatch is null ? "清除计划" : "退出核对";
         ChooseOriginalButton.IsEnabled = editingEnabled;
         ChooseRestartButton.IsEnabled = editingEnabled;
         ChooseOutputButton.IsEnabled = editingEnabled;
@@ -782,7 +988,14 @@ public sealed partial class OdbMergePage : Page, IWorkbenchExplorerPage
         CopyOriginalCheckBox.IsEnabled = editingEnabled;
         ResultNamingComboBox.IsEnabled = editingEnabled;
         ConflictPolicyComboBox.IsEnabled = editingEnabled;
-        PreviewButton.IsEnabled = editingEnabled && MergeModeComboBox.SelectedIndex == 1;
+        var manual = MergeModeComboBox.SelectedIndex == 1;
+        var restart = !manual && _materializationPlan is not null;
+        ResultGraphEditor.Visibility = manual || restart || _submittedRestart is not null || NeedsBatchCheck
+            ? Visibility.Collapsed : Visibility.Visible;
+        PreviewButton.Content = restart ? "重新预览" : "检查合并计划";
+        PreviewButton.Visibility = manual || restart ? Visibility.Visible : Visibility.Collapsed;
+        PreviewButton.IsEnabled = editingEnabled && (manual || restart);
+        MergePlanExpander.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
         ExecuteButton.IsEnabled = ExecutionCommand != OdbMergeCommand.None;
         StopButton.IsEnabled = OdbMergeExecution.CanStop(_batchBusy, _operationBusy, _activeOperationId, _cancelRequested);
     }

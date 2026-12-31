@@ -126,8 +126,27 @@ def test_replaced_source_does_not_publish_or_cache_stale_verdict(tmp_path, monke
     result = runner.check_odb_compatibility("abaqus", [source], cache)
     assert result["results"][0]["status"] == "invalid"
     assert "变化" in result["results"][0]["message"]
+    assert "source_stamp" not in result["results"][0]
     assert not list(cache.rglob("payload.json"))
     monkeypatch.setattr(runner, "run_process", successful_worker)
     second = runner.check_odb_compatibility("abaqus", [source], cache)
     assert second["cache_hits"] == 0
     assert second["results"][0]["status"] == "valid"
+
+
+def test_compatibility_stamps_are_rebound_to_the_current_source_on_cache_hits(tmp_path, monkeypatch):
+    from modules.control_plane.compatibility import CompatibilityOperationManager
+    from modules.control_plane.discovery import _to_dto
+
+    first, second = tmp_path / "one.odb", tmp_path / "two.odb"
+    for path in (first, second):
+        path.write_bytes(b"same bytes")
+    monkeypatch.setattr(runner, "run_process", successful_worker)
+    stamps = []
+    for path in (first, second):
+        payload = runner.check_odb_compatibility("abaqus", [path], tmp_path / "cache")
+        assert payload["cache_hits"] == int(path == second)
+        row, = CompatibilityOperationManager._normalize_results((path,), payload)
+        assert row["sourceStamp"] == _to_dto(path, tmp_path).source_stamp
+        stamps.append(row["sourceStamp"])
+    assert stamps[0] and stamps[0] != stamps[1]

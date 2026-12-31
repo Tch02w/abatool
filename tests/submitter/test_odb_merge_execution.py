@@ -22,8 +22,14 @@ from modules.submitter.odb_merge_publication import (
 
 
 def write_validation_receipt(arguments, cwd):
+    stat = (cwd / arguments[5]).stat()
     payload = {
         "schemaVersion": 1,
+        "checkedFile": {
+            "fileId": str(stat.st_ino),
+            "size": str(stat.st_size),
+            "mtimeNs": str(stat.st_mtime_ns),
+        },
         "status": "verified",
         "includeHistory": arguments[6] == "1",
         "originalPath": str(cwd / arguments[3]),
@@ -95,6 +101,104 @@ def test_frame_counter_alone_is_not_a_success_receipt(tmp_path, monkeypatch):
         execute_odb_merge(OdbMergeRequest(original, restart, target))
     assert not target.exists()
     assert not list(tmp_path.glob("*.merge-validation.json"))
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "source_changed",
+        "candidate_during_validation",
+        "staged_backup_before_validation",
+        "rollback_copy_replaced",
+        "prepared_rewritten",
+        "link_rewritten",
+        "invalid_steps",
+        "missing_stamp",
+        "switched_candidate",
+        "partial_marker",
+        "foreign_previous",
+    ],
+)
+def test_changed_inputs_and_receipts_cannot_publish(tmp_path, monkeypatch, fault):
+    import os
+
+    original = tmp_path / "base.odb"
+    restart = tmp_path / "restart.odb"
+    target = tmp_path / "full_joined.odb"
+    original.write_bytes(b"base")
+    restart.write_bytes(b"child")
+    target.write_bytes(b"existing")
+    auto = fault == "foreign_previous"
+    request = OdbMergeRequest(
+        original,
+        restart,
+        target,
+        attempt_id="f" * 32,
+        conflict_policy=MergeConflictPolicy.AUTO_NUMBER
+        if auto
+        else MergeConflictPolicy.OVERWRITE,
+    )
+    stage = tmp_path / (".abasub-odb-merge-" + request.attempt_id)
+    attempted = tmp_path / "full_joined_002.odb" if auto else target
+    evidence = attempted.with_suffix(f".{request.attempt_id}.merge-validation.json")
+
+    def run(args, cwd, log, controller):
+        if args[1] == "restartjoin":
+            (cwd / "abasub_join_working.odb").write_bytes(b"new")
+            if fault == "staged_backup_before_validation":
+                (cwd / "restart_original.odb").write_bytes(b"wrong source")
+        else:
+            if fault == "switched_candidate":
+                other = cwd / "unrelated.odb"
+                other.write_bytes(b"new")
+                other.replace(cwd / args[5])
+            write_validation_receipt(args, cwd)
+            if fault == "candidate_during_validation":
+                (cwd / args[5]).write_bytes(b"not the validated candidate")
+            if fault in ("invalid_steps", "missing_stamp"):
+                path = cwd / args[7]
+                doc = json.loads(path.read_bytes())
+                if fault == "invalid_steps":
+                    doc["steps"][0]["frames"] = -1
+                else:
+                    del doc["checkedFile"]
+                path.write_text(json.dumps(doc))
+            log(
+                ("missing " if fault == "partial_marker" else "")
+                + "ABASUB_ODB_VALIDATION_OK"
+            )
+
+    def progress(percent, phase):
+        if percent != 92:
+            return
+        if fault == "rollback_copy_replaced":
+            (stage / PREVIOUS_TARGET).unlink()
+            (stage / PREVIOUS_TARGET).write_bytes(b"unrelated")
+        if fault == "prepared_rewritten":
+            (stage / PREPARED_RECEIPT).write_text("{}")
+        if fault == "source_changed":
+            original.write_bytes(b"new input data")
+        if auto:
+            (stage / PREVIOUS_TARGET).write_bytes(b"unexpected")
+            attempted.write_bytes(b"another writer")
+
+    real_link = os.link
+
+    def link(src, dst):
+        real_link(src, dst)
+        if fault == "link_rewritten" and dst == evidence:
+            dst.write_text("{}")
+
+    monkeypatch.setattr(os, "link", link)
+    monkeypatch.setattr("modules.submitter.odb_merge_execution.run_process", run)
+    with pytest.raises(OdbMergeError):
+        execute_odb_merge(request, progress)
+    assert target.read_bytes() == b"existing"
+    if auto:
+        assert attempted.read_bytes() == b"another writer"
+    assert not evidence.exists()
+    assert not list(tmp_path.glob("*_original.odb"))
+    assert not stage.exists()
 
 
 @pytest.mark.parametrize("exists_at_start", [False, True])
@@ -511,9 +615,13 @@ def test_receipt_link_failure_restores_existing_target_or_removes_new_target(
             write_validation_receipt(args, cwd)
             log("ABASUB_ODB_VALIDATION_OK")
 
-    def fail_receipt(prepared, destination, joined, stamp):
-        assert joined.read_bytes() == b"validated new"
-        assert file_identity(joined) == stamp and not destination.exists()
+    def fail_receipt(prepared, destination, validation, payload):
+        assert prepared.read_bytes() == payload
+        assert output.read_bytes() == b"validated new"
+        assert (
+            file_identity(output) == validation["validatedFile"]
+            and not destination.exists()
+        )
         raise OSError("Receipt unavailable")
 
     monkeypatch.setattr("modules.submitter.odb_merge_execution.run_process", run)
@@ -584,6 +692,8 @@ def test_final_notification_failure_after_overwrite_still_returns_committed_rece
         "receipt_exists",
         "conflict",
         "legacy",
+        "invalid_report",
+        "conflicting_stamp",
         "missing_backup",
         "swapped_backups",
         "renumbered",
@@ -629,6 +739,8 @@ def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, sit
     identity = file_identity(candidate)
     assert identity is not None
     document = {
+        "schemaVersion": 1,
+        "steps": [{"name": "Load", "frames": 1}],
         "status": "verified",
         "attemptId": attempt,
         "validatedFile": identity,
@@ -644,6 +756,10 @@ def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, sit
         backup.write_text(stem)
         document[key + "Backup"] = str(backup)
         document[key + "BackupFile"] = file_identity(backup)
+    if situation == "conflicting_stamp":
+        document["checkedFile"] = {"fileId": "other", "size": "3", "mtimeNs": "0"}
+    if situation == "invalid_report":
+        document["steps"][0]["frames"] = False
     if situation == "missing_backup":
         backup.unlink()
     if situation == "swapped_backups":
@@ -666,6 +782,8 @@ def test_recovered_receipt_is_only_exposed_for_the_matching_target(tmp_path, sit
     if situation in (
         "before",
         "copy",
+        "invalid_report",
+        "conflicting_stamp",
         "missing_backup",
         "swapped_backups",
         "earlier_number",

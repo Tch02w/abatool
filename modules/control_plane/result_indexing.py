@@ -39,7 +39,11 @@ from .contracts import (
     utc_now_text,
 )
 from .events import EventStore
-from .results import index_scope_directories, is_indexable_group
+from .results import (
+    index_scope_directories,
+    is_indexable_group,
+    require_indexable_time_directory,
+)
 from .shutdown_guard import OperationShutdownGuard
 
 RESULT_INDEX_OPERATION_KIND = "result.index.build"
@@ -62,10 +66,17 @@ class ResultIndexBuildRequest:
     root: str
     time_directory: str
     schema_version: int = SCHEMA_VERSION
+    only_if_missing: bool = False
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any]) -> ResultIndexBuildRequest:
-        return cls(*parse_index_paths(payload, "timeDirectory"))
+        fields = dict(payload)
+        only_if_missing = fields.pop("onlyIfMissing", False)
+        if not isinstance(only_if_missing, bool):
+            raise ApiProblem(400, "INVALID_ONLY_IF_MISSING", "onlyIfMissing 必须是布尔值")
+        return cls(
+            *parse_index_paths(fields, "timeDirectory"), only_if_missing=only_if_missing
+        )
 
 
 def parse_index_paths(
@@ -130,6 +141,11 @@ class ValidatedResultIndexRequest:
     client_request_id: str
     root: Path
     time_directory: Path
+    missing_target: tuple[int, int] | None = None
+
+    @property
+    def only_if_missing(self) -> bool:
+        return self.missing_target is not None
 
     @property
     def signature(self) -> tuple[str, str]:
@@ -137,6 +153,12 @@ class ValidatedResultIndexRequest:
             os.path.normcase(str(self.root)),
             os.path.normcase(str(self.time_directory)),
         )
+
+
+def _missing_target_identity(root: Path, directory: Path) -> tuple[int, int]:
+    require_indexable_time_directory(root, directory)
+    info = directory.stat()
+    return info.st_dev, info.st_ino
 
 
 def validate_result_index_request(
@@ -167,10 +189,19 @@ def validate_result_index_request(
             "timeDirectory 必须位于结果根目录内",
             details={"root": str(root), "timeDirectory": str(time_directory)},
         ) from exc
+    missing_target = None
+    if request.only_if_missing:
+        if Path(request.root) != root or Path(request.time_directory) != time_directory:
+            raise ApiProblem(400, "INVALID_INDEX_SCOPE", "补建索引需要未重定向的绝对目录")
+        try:
+            missing_target = _missing_target_identity(root, time_directory)
+        except OSError as exc:
+            raise ApiProblem(400, "RESULT_SCOPE_UNREADABLE", "无法核对索引目录") from exc
     return ValidatedResultIndexRequest(
         request.client_request_id,
         root,
         time_directory,
+        missing_target,
     )
 
 
@@ -239,7 +270,10 @@ class ResultIndexOperationManager(OperationShutdownGuard):
             existing_id = self._client_requests.get(validated.client_request_id)
             if existing_id is not None:
                 existing = self._operations[existing_id]
-                if existing.request.signature != validated.signature:
+                if (
+                    existing.request.signature != validated.signature
+                    or existing.request.only_if_missing != validated.only_if_missing
+                ):
                     raise ApiProblem(
                         409,
                         "IDEMPOTENCY_CONFLICT",
@@ -482,12 +516,17 @@ class ResultIndexOperationManager(OperationShutdownGuard):
                 self._transition_locked(operation, RUNNING, "result.index.running")
 
             builder = self._builder
-            if operation.batch_id:
+            if operation.batch_id or operation.request.only_if_missing:
                 directory = operation.request.time_directory
                 if directory.resolve(strict=True) != directory or is_incomplete_output(
                     directory
                 ):
                     raise ValueError("目录身份或发布状态已改变，请重新读取结果目录")
+                if operation.request.only_if_missing and (
+                    _missing_target_identity(operation.request.root, directory)
+                    != operation.request.missing_target
+                ):
+                    raise ValueError("时间目录已被替换，请重新读取结果目录")
                 builder = self._missing_builder
             metadata = builder(
                 operation.request.time_directory,
@@ -610,6 +649,7 @@ class ResultIndexOperationManager(OperationShutdownGuard):
                 "clientRequestId": operation.request.client_request_id,
                 "root": str(operation.request.root),
                 "timeDirectory": str(operation.request.time_directory),
+                **({"onlyIfMissing": True} if operation.request.only_if_missing else {}),
             },
             "progress": {
                 "processed": operation.processed,

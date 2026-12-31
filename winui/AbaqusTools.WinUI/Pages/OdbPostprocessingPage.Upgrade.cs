@@ -193,7 +193,7 @@ public sealed partial class OdbPostprocessingPage
         else if (!initial.IsTerminal && final.Status == "succeeded") ShowSuccess(UpgradeStatusText.Text, "ODB 升级完成");
         else if (!initial.IsTerminal && final.Status == "cancelled")
             App.Current.MainWindow.ShowFeedback("ODB 升级已取消", UpgradeStatusText.Text, InfoBarSeverity.Informational);
-        App.Current.MainWindow.ReportPageStatus(UpgradeStatusText.Text);
+        ReportPageStatus(UpgradeStatusText.Text);
         // Other queued upgrades may still own files. Do not unlock editing merely
         // because the one currently displayed has finished.
         _upgradeUncertain = true;

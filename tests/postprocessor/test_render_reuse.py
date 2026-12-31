@@ -62,7 +62,7 @@ def noop():
 
 
 def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, published_config=False,
-          peer=False, standalone=False):
+          peer=False, standalone=False, backgrounds=None):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
     source = capture_odb_identity(odb)
@@ -79,6 +79,8 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
         legend_ranges={FIELD: {"min": 0, "max": 1}},
     )
     asset = Path(config["source_output_dir"])
+    if backgrounds:
+        config["settings"].update(backgrounds)
     if full:
         (asset / "rebar").mkdir()
         (asset / "rebar/rebar_element_stress_force_timehistory.csv").write_text(
@@ -122,7 +124,7 @@ def setup(tmp_path, full=False, still=True, animation=True, *, scan=False, publi
         (out / "job_config.json").write_text(json.dumps(config))
     log = []
     producer = RenderCache(cache, source, "2025", config, log.append)
-    receipt = finalize_render_output(out, 25, render_config=config)
+    receipt = finalize_render_output(out, 25, render_config=config, **(backgrounds or {}))
     write_group_member_manifest(
         out,
         asset_dir=asset,
@@ -456,9 +458,21 @@ def test_v1_exact_validation_seeds_visual_cache_without_chaining_copies(tmp_path
         (False, False, True),
     ],
 )
-def test_reuse_publishes_independent_verified_files(tmp_path, full, still, animation):
+def test_reuse_publishes_independent_verified_files(tmp_path, full, still, animation, monkeypatch):
     consume, out, target, config, receipt, log = setup(tmp_path, full, still, animation)
+    from modules.postprocessor import render_reuse
+
+    writes = []
+    save = render_reuse.save_json
+
+    def record(path, value):
+        if path.name == MANIFEST:
+            writes.append(value["files"])
+        save(path, value)
+
+    monkeypatch.setattr(render_reuse, "save_json", record)
     result = consume()
+    assert writes == [receipt["files"]]
     assert result["files"] == receipt["files"] and "复用已发布" in log[-1]
     verify_render_manifest(target, selection=config.get("output_selection"))
     assert (target / "frames").exists() is full

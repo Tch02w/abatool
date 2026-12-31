@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -47,6 +48,19 @@ public sealed class OdbPostprocessOutputOptions
     public OdbOutputSelection? OutputSelection { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AllFramesForCurves { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? SoilSectionCoordinate { get; set; }
+
+    internal static bool TryParseSectionCoordinate(string text, out double? coordinate)
+    {
+        coordinate = null;
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            || !double.IsFinite(value)) return false;
+        coordinate = value;
+        return true;
+    }
+
     public int ParallelWorkers { get; set; } = 2;
     public bool FullTimehistory { get; set; }
     public string RebarMethod { get; set; } = "element_cut";
@@ -79,6 +93,8 @@ public sealed class OdbPostprocessOutputOptions
     public void Validate()
     {
         OutputSelection?.Validate();
+        if (SoilSectionCoordinate is double y && !double.IsFinite(y))
+            throw new InvalidDataException("土体 XZ 切面的 Y 坐标必须是有限数值。");
         if (AllFramesForCurves && OutputSelection?.SupportsFullCurve != true)
             throw new InvalidDataException("全程曲线仅适用于荷载分担、加载点与接触历程数据。");
         var (min, max) = ImageLimits(ImageUnit);

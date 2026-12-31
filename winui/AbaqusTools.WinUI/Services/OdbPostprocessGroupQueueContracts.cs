@@ -28,6 +28,7 @@ public sealed class OdbPostprocessGroupQueueItem
     public OdbPostprocessChildSummary? ChildSummary { get; init; }
     public string Message { get; init; } = "";
     public int SharingWarnings { get; init; }
+    public double? SoilSectionCoordinate { get; init; }
     public OdbPostprocessRunCreateRequest? Run { get; init; }
     [JsonRequired] public OdbPostprocessResult Result { get; init; } = new();
 }
@@ -72,6 +73,16 @@ public sealed class OdbPostprocessGroupQueueSnapshot
         && Groups.Any(group => group.GroupId == CurrentGroupId && group.Status == "cancelling"));
     [JsonIgnore] internal bool IsTransitioning => Status == "running" && CurrentGroupId.Length == 0;
 
+    internal string OutcomeMessage(int sharingWarnings)
+    {
+        // Keep a full sentence of recovery advice separate from the output count.
+        var separator = Phase.EndsWith('。') ? Environment.NewLine : " · ";
+        var message = $"{Phase}{separator}已发布 {Result.OutputCount} 个结果目录";
+        if (sharingWarnings > 0)
+            message += $"。{sharingWarnings} 组荷载分担缺少接触力分量，相关值已留空。请查看 Load_Sharing 的 ContactHistoryDetail 列。";
+        return message;
+    }
+
     internal void Validate(string? expectedId = null)
     {
         if (SchemaVersion != 1 || Kind != "odb.postprocess.group-queue" || string.IsNullOrWhiteSpace(OperationId)
@@ -95,6 +106,7 @@ public sealed class OdbPostprocessGroupQueueSnapshot
                 if (group.Run is not { Groups.Count: 1 } run
                     || !string.Equals(run.Root, Root, StringComparison.OrdinalIgnoreCase)
                     || run.ClientRequestId != "pgq:" + group.GroupId
+                    || run.SoilSectionCoordinate != group.SoilSectionCoordinate
                     || run.Groups[0]?.Members is not { } members || !members.SequenceEqual(group.Members, StringComparer.OrdinalIgnoreCase))
                     throw new ControlPlaneException("分组执行草稿与当前队列条目不匹配。");
             }

@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented in source on 2026-11-18. On 2026-11-28 the Windows release received query, cancelled, confirmed and repeated session messages at its own HWND on a private desktop. A second instance restored the new-job draft and reattached to the same backend. The test left the Windows session running. [Native verification and scope](../../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#窗口关不掉或系统结束会话时的草稿). Extends [ADR 0009](0009-reversible-workbench-close.md).
+Implemented in source on 2026-11-18. On 2026-11-28 the Windows release received query, cancelled, confirmed and repeated session messages at its own HWND on a private desktop. A second instance restored the new-job draft and reattached to the same backend. The test left the Windows session running. [迁移复测](../../08-handoff/ACTIVE_TASKS/TASK-002-migration.md). Extends [ADR 0009](0009-reversible-workbench-close.md).
 
 ## Decision
 

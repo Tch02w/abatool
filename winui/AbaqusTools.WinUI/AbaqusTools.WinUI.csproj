@@ -25,6 +25,19 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7705" />
   </ItemGroup>
 
+  <!-- Developer launches use the same offline manual as the directory release. -->
+  <PropertyGroup>
+    <HelpRoot>$(MSBuildProjectDirectory)\..\..</HelpRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <HelpSource Include="$(HelpRoot)\docs\**\*.md;$(HelpRoot)\docs\**\*.png;$(HelpRoot)\packaging\help\*;$(HelpRoot)\packaging\build_help.py;$(HelpRoot)\AGENTS.md;$(HelpRoot)\README.md;$(HelpRoot)\tests\winui_explorer\README.md" />
+  </ItemGroup>
+  <Target Name="BuildLocalHelp" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and Exists('$(HelpRoot)\.venv\Scripts\python.exe')"
+          Inputs="@(HelpSource)" Outputs="$(TargetDir)Help\search.js">
+    <Exec Command="&quot;$(HelpRoot)\.venv\Scripts\python.exe&quot; -B -X utf8 &quot;$(HelpRoot)\packaging\build_help.py&quot; --output &quot;$(TargetDir)Help&quot;" />
+  </Target>
+
   <!-- The unpackaged SDK copies XAML/PRI to build output, but does not include
        these application resources in dotnet publish's resolved file list. -->
   <Target Name="PublishWorkbenchXamlResources" AfterTargets="ComputeFilesToPublish"

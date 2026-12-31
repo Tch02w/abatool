@@ -5,17 +5,37 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from modules.common import json_io
 from modules.common import qt_compat as common_qt
 from modules.common.app_paths import resolve_app_data_dir
+from modules.common.io_timing import measure_io
 from modules.common.json_io import json_file_lock, load_json_mapping, save_json_mapping
 from modules.submitter import qt_compat as submitter_qt
 
 
 class SharedInfrastructureTests(unittest.TestCase):
+    def test_json_timings_are_local_to_the_current_worker(self) -> None:
+        monitor = Mock(return_value=nullcontext())
+        inner = Mock(return_value=nullcontext())
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(1) as pool:
+            # Use a worker that already exists before the observation starts.
+            pool.submit(threading.get_ident).result(timeout=10)
+            target = Path(folder) / "sample.json"
+            with measure_io(monitor):
+                pool.submit(save_json_mapping, target, {}).result(timeout=10)
+                monitor.assert_not_called()
+                with self.assertRaisesRegex(ValueError, "interrupted"), measure_io(inner):
+                    save_json_mapping(target, {})
+                    raise ValueError("interrupted")
+                save_json_mapping(target, {})
+            save_json_mapping(target, {})
+        inner.assert_called_once_with("fileSync")
+        monitor.assert_called_once_with("fileSync")
+
     def test_cancellable_lock_retries_quickly_then_caps_polling(self) -> None:
         for busy in (PermissionError, BlockingIOError):
             acquire = Mock(side_effect=[busy] * 7 + [None])

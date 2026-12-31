@@ -190,8 +190,8 @@ public sealed class OdbParameterComparisonEditor : UserControl
 
     private static string Display(string field, string value) => (field, value) switch
     {
-        ("FrameMode", "auto") => "关键帧（自动）", ("FrameMode", "all") => "全部帧",
-        ("FrameMode", "manual") => "手动帧序号", ("ReinforcementMode", "none") => "无纵筋",
+        ("FrameMode", _) => OdbFrameModes.Display(value),
+        ("ReinforcementMode", "none") => "无纵筋",
         ("ReinforcementMode", "required") => "有纵筋", (_, "") => "（空）", _ => value
     };
 

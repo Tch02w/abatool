@@ -89,7 +89,21 @@ def test_worker_field_roles_match_host_contract():
         fields[spec["name"].value] = (
             None if role is None else role.slice.value if isinstance(role, ast.Subscript) else role.args[0].value
         )
-    assert fields == FIELD_SETS
+        if spec["name"].value in render_integrity.UNCUT_PILE_FIELDS:
+            assert "soil" not in spec and "longitudinal" not in spec
+    assert list(fields.items()) == list(FIELD_SETS.items())
+    pile = render_integrity.UNCUT_PILE_FIELDS
+    assert set(list(fields)[: len(pile)]) == pile
+    scan = worker.with_name("scan_legend_limits.py")
+    definitions = next(
+        node.value.elts for node in ast.parse(scan.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "SPECS"
+    )
+    assert {
+        spec.elts[0].value for spec in definitions
+        if spec.elts[2].value in {"pile", "concrete", "steel"} and spec.elts[-1].value is False
+    } == pile
 
 
 def render_case(root):

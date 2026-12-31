@@ -5,6 +5,7 @@ namespace AbaqusTools.WinUI.Pages;
 
 public sealed partial class OdbPostprocessingPage
 {
+    private readonly OdbLiveMemberRows _liveRows = new();
     private readonly OdbLiveParallelism _liveParallelism = new();
 
     private string? LiveGroupChildId()
@@ -23,6 +24,7 @@ public sealed partial class OdbPostprocessingPage
     private void ClearLiveParallelism()
     {
         _liveParallelism.Clear();
+        _liveRows.Apply(null, _ => null);
         LiveParallelPanel.Visibility = Visibility.Collapsed;
     }
 
@@ -36,6 +38,8 @@ public sealed partial class OdbPostprocessingPage
             ClearLiveParallelism();
             return;
         }
+
+        _liveRows.Apply(sample, path => _odbByPath.GetValueOrDefault(PathKey(path)));
 
         // Do not overwrite an uncommitted edit on every polling tick.
         if (!OdbLiveParallelism.SameAttempt(previous, snapshot))

@@ -1,4 +1,5 @@
 using AbaqusTools.WinUI.Models;
+using static AbaqusTools.WinUI.Services.GroupQueueDisplay;
 using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -32,6 +33,7 @@ public sealed partial class OdbPostprocessingPage
     private readonly OdbPostprocessGroupLogReader _groupLogs = new();
     private string? _childLogId;
     private long _childLogVersion = -1;
+    private OdbPostprocessOperationSnapshot? _liveGroupChild;
 
     private bool GroupQueueBlocksOtherOperations => _queueUnconfirmed || _groupQueueCommandBusy
         || _groupQueue is { IsTerminal: false };
@@ -272,7 +274,7 @@ public sealed partial class OdbPostprocessingPage
                 return;
             }
             if (_queueBookmark?.OperationId != queue.OperationId) await AttachGroupQueueAsync(queue);
-            else ApplyGroupQueue(queue);
+            else ApplyGroupQueue(queue, refreshPresentation: explicitRead);
             StartGroupQueuePolling();
         }
         catch (Exception error)
@@ -294,25 +296,45 @@ public sealed partial class OdbPostprocessingPage
         // Keep the bookmark, but never present a finished queue as a result of a different project.
         ResetPostprocessLog();
         PostprocessPhaseText.Text = "读取结构并完成配置后即可运行";
+        PostprocessProgressRow.Visibility = Visibility.Visible;
+        PostprocessProgress.IsIndeterminate = false;
         PostprocessProgress.Value = 0;
         PostprocessPercentText.Text = "0%";
         if (!_queueUnconfirmed && _groupQueue is { IsTerminal: true } queue && IsVisibleQueue(queue))
             ApplyGroupQueue(queue, refreshPresentation: true);
     }
 
+    private void ShowGroupProgress(OdbPostprocessGroupQueueSnapshot queue)
+    {
+        if (!queue.IsActive) _liveGroupChild = null;
+        var display = GroupQueueDisplay.From(queue, _liveGroupChild);
+        PostprocessPhaseText.Text = display.Phase;
+        PostprocessProgressRow.Visibility = queue.IsActive || display.Percent.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        PostprocessProgress.IsIndeterminate = queue.IsActive && !display.Percent.HasValue;
+        if (display.Percent is { } percent)
+        {
+            PostprocessProgress.Value = percent;
+            PostprocessPercentText.Text = $"{percent}%";
+        }
+        else PostprocessPercentText.Text = "";
+        ReportPageStatus($"ODB 后处理 · {display.Status}");
+    }
+
     private async Task RefreshGroupLogAsync(OdbPostprocessGroupQueueSnapshot queue)
     {
         if (!IsVisibleQueue(queue)) return;
+        var selection = queue.IsTerminal ? SelectedQueueGroup?.GroupId ?? _queueSelection.Resolve(queue) : null;
         try
         {
             await _groupLogs.ReadAsync(queue,
                 (childId, token) => App.Current.ControlPlane.GetOdbPostprocessOperationAsync(childId, token),
                 () => IsLoaded && !_queueUnconfirmed && !_postprocessBusy && IsVisibleQueue(queue)
+                    && (selection is null || SelectedQueueGroup?.GroupId == selection)
                     && _queueBookmark?.OperationId == _groupQueue?.OperationId
                     ? _groupQueue : null,
                 (group, child) =>
                 {
-                    if (LiveGroupChildId() == group.ChildOperationId)
+                    if (group.ChildOperationId is not null && LiveGroupChildId() == group.ChildOperationId)
                     {
                         if (child is null) ClearLiveParallelism();
                         else ShowLiveParallelism(child);
@@ -330,12 +352,12 @@ public sealed partial class OdbPostprocessingPage
                     }
                     _childLogId = group.ChildOperationId;
                     _childLogVersion = child?.Version ?? -1;
-                    if (!queue.IsActive || group.GroupId != queue.CurrentGroupId || child is null) return;
-                    var percent = Math.Clamp(child.Progress.Percent, 0, 100);
-                    PostprocessProgress.Value = percent;
-                    PostprocessPercentText.Text = $"{percent}%";
-                    PostprocessPhaseText.Text = $"{group.Name} · {child.Progress.Phase}";
-                });
+                    if (queue.IsActive && group.GroupId == queue.CurrentGroupId)
+                    {
+                        _liveGroupChild = child;
+                        ShowGroupProgress(queue);
+                    }
+                }, selection);
         }
         catch (Exception error)
         {
@@ -357,10 +379,9 @@ public sealed partial class OdbPostprocessingPage
         if (!_postprocessBusy && _liveParallelism.Current is { } live && live.OperationId != LiveGroupChildId())
             ClearLiveParallelism();
         if (!queue.IsActive) _groupQueueTimer.Stop();
-        if (!_postprocessBusy && !deferLog) _ = RefreshGroupLogAsync(queue);
-        if (!changed && !refreshPresentation)
+        if (!changed && !refreshPresentation && !wasUnconfirmed)
         {
-            if (wasUnconfirmed) RefreshInteractionState();
+            if (!_postprocessBusy && !deferLog) _ = RefreshGroupLogAsync(queue);
             return;
         }
         if (!IsVisibleQueue(queue))
@@ -369,7 +390,7 @@ public sealed partial class OdbPostprocessingPage
             return;
         }
         if (OdbDiscoveryReconciler.MatchingRoot(DisplayedRoot ?? RootTextBox.Text, queue.Root) is not null)
-            _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result);
+            _resultLocations.SetGroupQueueResult(queue.OperationId, queue.Root, queue.Result, queue.IsTerminal);
         _updatingQueueChoices = true;
         try
         {
@@ -384,31 +405,14 @@ public sealed partial class OdbPostprocessingPage
         UpdateQueueGroupDetail();
         var waiting = queue.Groups.Count(item => item.Status == "queued");
         var warnings = queue.Groups.Count(item => item.SharingWarnings > 0);
-        var progress = waiting == 0 && warnings > 0 ? $"荷载分担缺项 {warnings} 组" : $"等待 {waiting} 组";
-        var status = queue.Status == "cancelling" ? "正在停止队列"
-            : queue.IsTransitioning ? (waiting > 0 ? "正在准备下一组" : "正在汇总结果")
-            : queue.IsCancelling ? "正在取消当前组" : QueueStatus(queue.Status);
-        GroupQueueSummary.Text = $"{status} · {progress} · 已发布 {queue.Result.OutputCount} 个结果目录";
+        var progress = queue.IsTerminal ? $"{QueueStatus(queue.Status)} · " : $"等待 {waiting} 组 · ";
+        var warningsText = warnings > 0 ? $" · 荷载分担缺项 {warnings} 组" : "";
+        GroupQueueSummary.Text = $"{progress}已发布 {queue.Result.OutputCount} 个结果目录{warningsText}";
         if (finished) ShowGroupQueueOutcome(queue);
         if (!_postprocessBusy)
         {
-            var current = queue.Groups.FirstOrDefault(item => item.GroupId == queue.CurrentGroupId);
-            if (queue.IsCancelling)
-            {
-                PostprocessPhaseText.Text = $"{status} · 等待进程退出";
-            }
-            else if (current is null || !queue.IsActive)
-            {
-                PostprocessPhaseText.Text = status;
-                PostprocessProgress.Value = queue.Status == "succeeded" ? 100 : 0;
-                PostprocessPercentText.Text = queue.Status == "succeeded" ? "100%" : "";
-            }
-            else if (string.IsNullOrEmpty(current.ChildOperationId) || current.ChildOperationId != _childLogId)
-            {
-                PostprocessPhaseText.Text = $"{current.Name} · {current.ChildSummary?.Phase ?? QueueStatus(current.Status)}";
-                PostprocessProgress.Value = Math.Clamp(current.ChildSummary?.Percent ?? 0, 0, 100);
-                PostprocessPercentText.Text = current.ChildSummary is null ? "" : $"{PostprocessProgress.Value}%";
-            }
+            ShowGroupProgress(queue);
+            if (!deferLog) _ = RefreshGroupLogAsync(queue);
         }
         RefreshInteractionState();
     }
@@ -420,14 +424,23 @@ public sealed partial class OdbPostprocessingPage
     {
         if (_updatingQueueChoices || GroupQueueDetail is null) return;
         if (_groupQueue is { } queue && SelectedQueueGroup is { } entry)
+        {
             _queueSelection.Select(queue, entry.GroupId);
+            if (queue.IsTerminal && !_postprocessBusy && !_queueUnconfirmed && IsVisibleQueue(queue))
+            {
+                ResetPostprocessLog();
+                ShowGroupProgress(queue);
+                SetPostprocessLog(OdbPostprocessGroupLogReader.Receipt(entry));
+                _ = RefreshGroupLogAsync(queue);
+            }
+        }
         UpdateQueueGroupDetail();
         RefreshInteractionState();
     }
 
     private void UpdateQueueGroupDetail() =>
         GroupQueueDetail.Text = SelectedQueueGroup is { } item
-            ? $"{item.Members.Count} 个 ODB · {OdbPostprocessGroupLogReader.Receipt(item)}" : "";
+            ? $"{item.Members.Count} 个 ODB · {OdbPostprocessGroupLogReader.Receipt(item, showCheckpoint: item.Status is not ("running" or "cancelling"))}" : "";
 
     private void UpdateGroupQueueControls()
     {
@@ -481,11 +494,15 @@ public sealed partial class OdbPostprocessingPage
                     () => host.GetPostprocessGroupQueueAsync(queue.OperationId));
             ApplyGroupQueue(updated);
             StartGroupQueuePolling();
-            if (edited is not null && run is not null &&
-                updated.Groups.FirstOrDefault(item => item.GroupId == edited.GroupId)?.Run?.ForceRescan != run.ForceRescan)
+            if (edited is not null && run is not null)
             {
-                ShowWarning("请核对该组的强制重扫设置，并确认后台版本。", "等待组返回的设置与请求不一致");
-                return false;
+                var saved = updated.Groups.FirstOrDefault(item => item.GroupId == edited.GroupId);
+                if (saved?.Run?.ForceRescan != run.ForceRescan ||
+                    run.SoilSectionCoordinate is double y && saved.SoilSectionCoordinate != y)
+                {
+                    ShowWarning("请核对该组的强制重扫设置、土体切面和后台版本。", "等待组返回的设置与请求不一致");
+                    return false;
+                }
             }
             return true;
         }
@@ -551,15 +568,8 @@ public sealed partial class OdbPostprocessingPage
             "cancelled" => InfoBarSeverity.Informational,
             _ => InfoBarSeverity.Warning,
         };
-        var message = $"{queue.Phase} · 已发布 {queue.Result.OutputCount} 个结果目录";
-        if (warnings > 0)
-            message += $"。{warnings} 组荷载分担缺少接触力分量，相关值已留空。请查看 Load_Sharing 的 ContactHistoryDetail 列。";
-        App.Current.MainWindow.ShowFeedback($"分组队列{QueueStatus(queue.Status)}", message, severity);
+        App.Current.MainWindow.ShowFeedback($"分组队列{QueueStatus(queue.Status)}", queue.OutcomeMessage(warnings), severity);
     }
 
     private static string QueueError(Exception error) => error is ControlPlaneException api ? api.ToDisplayMessage() : error.Message;
-    private static string QueueStatus(string state) => state switch {
-        "queued" => "等待中", "running" => "运行中", "cancelling" => "正在取消", "suspended" => "已暂停，等待确认",
-        "succeeded" => "已完成", "partial" => "部分完成", "failed" => "失败", "cancelled" => "已取消", "skipped" => "已跳过",
-        "interrupted" => "已中断，需核对原执行", _ => state };
 }

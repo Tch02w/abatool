@@ -22,8 +22,11 @@ try
     await RecoveryDoesNotLoadBeforeIndexSuccessAsync();
     await NonTerminalIndexCannotRefreshAsync();
     RecordRequestsAreInvalidated();
+    await FilterDispatchAsync();
     await ResultBrowserLocationChecks.RunAsync();
     await ExplicitResultRoutesAsync();
+    CheckPublishedVisits();
+    CheckResultFilters();
     CheckTablePreview();
     CheckRecyclePaths();
     Console.WriteLine("10 result-browser asynchronous lifecycle checks and table preview checks passed");
@@ -37,6 +40,81 @@ catch (Exception exception)
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static void CheckResultFilters()
+{
+    var page = new ResultRecordsResponse
+    {
+        Source = "index", TotalCount = 6, FilteredCount = 4, HasMore = true,
+        SectionCounts = new Dictionary<string, int> { ["common"] = 4, ["data"] = 2, ["all"] = 6, ["contours"] = 0 },
+    };
+    var options = ResultFilters.Options(page);
+    Check(options.First().ToString() == "常用 (4)" && options.Last().ToString() == "全部 (6)",
+        "recommended overlaps other sections, total must come from the server");
+    Check(options.Single(o => o.Key == "contours").ToString() == "云图 (0)"
+        && options.Single(o => o.Key == "info").ToString() == "说明与日志", "missing counts differ from zero");
+    Check(ResultFilters.CountText(page) == "匹配 4 / 6" && !ResultFilters.CanShowAll(page),
+        "use all matching records, not just the current page");
+    foreach (var source in new[] { "index", "shared_asset" })
+    {
+        var filtered = new ResultRecordsResponse { Source = source, TotalCount = 6 };
+        Check(ResultFilters.CountText(filtered) == "匹配 0 / 6" && ResultFilters.CanShowAll(filtered),
+            "allow clearing filters for an empty match in a populated scope");
+        Check(!ResultFilters.CanShowAll(new() { Source = source }), "empty scope has nothing to reveal");
+    }
+    var direct = new ResultRecordsResponse { Source = "direct", FilteredCount = 6, TotalCount = 6 };
+    Check(ResultFilters.CountText(direct) == "6 个结果" && !ResultFilters.CanShowAll(direct)
+        && ResultFilters.Options(direct).SequenceEqual(ResultFilters.Options(null)), "direct mode has no section filter");
+    Check(!ResultFilters.CanShowAll(null) && !ResultFilters.CanShowAll(new() { Source = "direct", TotalCount = 6 }),
+        "clear and direct modes never offer resetting index filters");
+}
+
+static void CheckPublishedVisits()
+{
+    var root = Path.Combine(Path.GetTempPath(), "提取结果");
+    var first = Path.Combine(root, "组", "批一");
+    var second = Path.Combine(root, "组", "批二");
+    var a = Path.Combine(first, "甲");
+    var b = Path.Combine(first, "乙");
+    var c = Path.Combine(second, "丙");
+    var location = new ResultBrowserLocation { DraftRoot = root };
+    location.Apply(location.BeginRead(), root);
+    ResultScopeNode Scope(string path, string batch, string kind = "odb", string state = "missing") =>
+        new() { Path = path, Kind = kind, TimeDirectory = batch, IndexState = state };
+    Check(!location.TakeMissingIndex(Scope(a, first)), "Ordinary result browsing must stay read-only");
+    Check(location.BeginPublishedVisit(root, [a]) == a, "One published model should open directly");
+    Check(!location.TakeMissingIndex(Scope(a, first, state: "available"))
+        && !location.TakeMissingIndex(Scope(a, first, "shared_asset"))
+        && !location.TakeMissingIndex(Scope(first, second, "batch"))
+        && !location.TakeMissingIndex(Scope(b, first)), "Unrelated or already indexed scopes requested a write");
+    location.DirectBookmark = new(root, a, a);
+    Check(!location.TakeMissingIndex(Scope(a, first)), "Direct browsing must not trigger indexing");
+    location.DirectBookmark = null;
+    Check(location.TakeMissingIndex(Scope(a, first)) && !location.TakeMissingIndex(Scope(first, first, "batch")),
+        "Failed or cancelled automatic indexing must not loop");
+    Check(location.BeginPublishedVisit(root, [a, b, c]) is null, "Multiple models require a user selection");
+    Check(location.TakeMissingIndex(Scope(first, first, "batch")) && !location.TakeMissingIndex(Scope(b, first)),
+        "A batch selection must consume all its published members");
+    location.DraftRoot = Path.Combine(root, "待打开");
+    location.Apply(location.BeginRead(root, a), root);
+    Check(location.HasPendingRoot && location.TakeMissingIndex(Scope(c, second)),
+        "Reloading one index must preserve other published batches under the loaded root");
+    location.BeginPublishedVisit(root, [a]);
+    location.BeginRead();
+    Check(!location.TakeMissingIndex(Scope(a, first)), "Manual reads must forget the receipt before discovery");
+    location.BeginPublishedVisit(root, [a]);
+    location.EndPublishedVisit();
+    Check(!location.TakeMissingIndex(Scope(a, first)), "Navigating back must not automatically replay the receipt");
+    location.BeginPublishedVisit(location.DraftRoot, [a]);
+    Check(!location.TakeMissingIndex(Scope(a, first)), "A different loaded root must not receive the index");
+    string Request(bool createOnly) => System.Text.Json.JsonSerializer.Serialize(new ResultIndexBuildRequest
+    {
+        Root = root, TimeDirectory = first, ClientRequestId = "id", OnlyIfMissing = createOnly,
+    });
+    Check(!Request(false).Contains("onlyIfMissing") && Request(true).Contains("\"onlyIfMissing\":true"),
+        "Only automatic requests should carry the new create-only flag");
+    Console.WriteLine("Published result routing and create-only indexing checks passed");
 }
 
 static void CheckRecyclePaths()
@@ -304,6 +382,32 @@ static async Task NonTerminalIndexCannotRefreshAsync()
     }
 }
 
+static async Task FilterDispatchAsync()
+{
+    var loads = new ResultBrowserLoadCoordinator();
+    var ui = new PendingUiTurn();
+    var original = SynchronizationContext.Current;
+    var pending = new List<Task<bool>>();
+    try
+    {
+        SynchronizationContext.SetSynchronizationContext(ui);
+        for (var i = 0; i < 24; i++)
+            pending.Add(loads.WaitForFilterAsync(loads.InvalidateRecords()));
+        Check(pending.All(task => !task.IsCompleted), "Changes must yield before issuing a record read");
+    }
+    finally { SynchronizationContext.SetSynchronizationContext(original); }
+
+    ui.Dispatch();
+    var send = await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(2));
+    Check(send[^1] && send.Count(value => value) == 1, "Only the last category should issue a request");
+    var stale = loads.InvalidateRecords();
+    loads.BeginIndex();
+    Check(!await loads.WaitForFilterAsync(stale), "Index refresh invalidates a queued filter");
+    loads.EndIndex();
+    Check(await loads.WaitForFilterAsync(loads.InvalidateRecords()), "A later choice is not lost");
+    Console.WriteLine("Result filter dispatch and invalidation passed");
+}
+
 static void RecordRequestsAreInvalidated()
 {
     var loads = new ResultBrowserLoadCoordinator();
@@ -322,6 +426,18 @@ static void RecordRequestsAreInvalidated()
     loads.BeginIndex();
     Check(!loads.IsCurrentIndexRequest(formerIndex),
         "A later index must reject progress and cleanup from the former owner");
+}
+
+sealed class PendingUiTurn : SynchronizationContext
+{
+    private readonly Queue<Action> _callbacks = new();
+    public override void Post(SendOrPostCallback callback, object? state) =>
+        _callbacks.Enqueue(() => callback(state));
+
+    public void Dispatch()
+    {
+        while (_callbacks.TryDequeue(out var callback)) callback();
+    }
 }
 
 // The actual production coordinator is linked into this executable. These callbacks

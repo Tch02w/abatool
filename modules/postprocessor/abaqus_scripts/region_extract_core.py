@@ -220,7 +220,11 @@ def extract_rows(odb, request):
                     elif key in areas:
                         area, source = areas[key]
                     else:
-                        raise ValueError("No section area for {0}; provide a verified area explicitly".format(key))
+                        raise ValueError(
+                            f"无法读取实例 {key[0]} 中单元 {key[1]} 的参考截面积。"
+                            "请核对模型，在「统一参考截面积」填写面积（模型长度单位²），不要填直径。"
+                            "不同截面积的单元请分开提取。"
+                        )
                     force = data[labels.index("S11")] * area
                     if not math.isfinite(force):
                         raise ValueError("Non-finite stress-area product")

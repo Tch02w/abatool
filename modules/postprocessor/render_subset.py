@@ -112,7 +112,13 @@ def narrow_output(manifest, metadata, config):
         and not manifest["export_transparent_background_png"]
     ):
         raise ValueError("原批次缺少静图")
-    manifest["original_pngs_preserved"] = manifest["export_white_background_png"]
+    for key in ("white_png_sources", "png_rgb_sources", "png_palette_sources"):
+        originals = manifest.pop(key, {})
+        if kept := {name: digest for name, digest in originals.items() if name in names}:
+            manifest[key] = kept
+    manifest["original_pngs_preserved"] = (
+        manifest["export_white_background_png"] and not manifest.get("white_png_sources")
+    )
     manifest["files"] = {name: manifest["files"][name] for name in sorted(names)}
     for key in ("animations", "gif_layouts"):
         manifest[key] = {k: manifest[key][k] for k in animated}

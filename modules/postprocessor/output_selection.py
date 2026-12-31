@@ -19,7 +19,7 @@ UNITS = {"U": "mm", "UR": "rad", "RF": "N", "RM": "Nmm"}
 COMPONENTS = {
     f"{v}{i}": f"{v}{i}_{unit}" for v, unit in UNITS.items() for i in (1, 2, 3)
 }
-HISTORIES = {f"H_{v}{i}" for v in ("CFN", "CFS", "CFT") for i in ("1", "2", "3", "M")}
+HISTORIES = {f"H_{v}{i}" for v in ("CFN", "CFS", "CFT") for i in ("1", "2", "3", "M")} | {"H_CAREA"}
 ENGINEERING = {
     "AXIAL": ("Pile_Axial", "freebody/pile_total_axial_force_time_aligned.csv"),
     "MOMENT": ("Pile_Moment", "freebody/pile_total_force_moment_time_aligned.csv"),
@@ -28,6 +28,37 @@ ENGINEERING = {
 }
 DATA = set(COMPONENTS) | HISTORIES | set(ENGINEERING) | set(FIELD_SETS) | {"FULL"}
 SHARING_COMPONENTS = tuple(f"{prefix}{i}" for prefix in ("U", "RF") for i in (1, 2, 3))
+
+
+_HISTORY_PREFIX = "所选分析步缺少 "
+
+
+def _history_advice(channels):
+    # Keep both new and previously persisted single-channel diagnostics bounded.
+    if not 0 < len(channels) <= len(HISTORIES) or any("H_" + v not in HISTORIES for v in channels):
+        return None
+    if channels != sorted(set(channels)):
+        return None
+    target = "该项" if len(channels) == 1 else "缺失项"
+    return f"{_HISTORY_PREFIX}{'、'.join(channels)} 接触历程。请核对分析步，或在「选择输出变量」中取消{target}。"
+
+
+def is_history_advice(message):
+    if not isinstance(message, str) or not message.startswith(_HISTORY_PREFIX):
+        return False
+    names = message[len(_HISTORY_PREFIX):].partition(" ")[0].split("、")
+    return message == _history_advice(names)
+
+
+def missing_history_advice(detail, selected):
+    """Only translate a canonical worker error for the channels of this request."""
+    prefix = "No history output for "
+    if not detail.startswith(prefix):
+        return None
+    channels = detail[len(prefix):].split(", ")
+    if any("H_" + channel not in selected for channel in channels):
+        return None
+    return _history_advice(channels)
 
 
 def normalize_selection(value):
@@ -68,6 +99,19 @@ def needs_rebar_inputs(selection):
         selection is None
         or bool({"FULL", "AXIAL", "MOMENT", "REBAR"}.intersection(selection["data"]))
         or any(k.startswith("REBAR_") for keys in selection.values() for k in keys)
+    )
+
+
+def can_use_assembly_counts(selection):
+    """Only use assembly roles for outputs that do not require instance types."""
+    if not selection or needs_rebar_inputs(selection):
+        return False
+    # Keep new engineering quantities and fields without an assembly role
+    # on the typed path until their dependencies are known.
+    return all(
+        key in COMPONENTS or key in HISTORIES or key == "LOAD_SHARING" or FIELD_SETS.get(key)
+        for column in selection.values()
+        for key in column
     )
 
 

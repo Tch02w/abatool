@@ -154,7 +154,7 @@ def available_field(outputs, field_names, variable, concrete_region):
 
 
 def view_confirms_fields(display, row, variables):
-    """Use positive matches only. Contact aliases and damage need raw outputs."""
+    """Positive field matches only. Damage also requires a concrete IP check."""
     step, frame = row["StepIndex"], row["FrameIndex"]
     try:
         display.setFrame(step=step, frame=frame)
@@ -187,6 +187,7 @@ def scan(config, reader, log=report):
 
 def scan_open_odb(odb, config, reader, log):
     start = time.perf_counter()
+    prepared = reader.prepare_history(odb, config)
     log("正在读取帧目录和场输出")
     viewport = session.Viewport(name=VIEWPORT, origin=(0, 0), width=160, height=110)
     viewport.setValues(displayedObject=odb)
@@ -211,8 +212,12 @@ def scan_open_odb(odb, config, reader, log):
     # while reading the timeline. Keep only missing entries, never ODB objects.
     missing = {}
     requested = frozenset(variables)
-    use_view = bool(requested) and requested.issubset({"U", "S", "PEEQ", "PEMAG"})
+    ordinary = {"U", "S", "PEEQ", "PEMAG"}
+    use_view = bool(requested) and requested.issubset(ordinary)
+    damage_fields = requested.intersection({"DAMAGET", "DAMAGEC"})
+    checked_steps = set()
     view_hits = 0
+    coverage_reads = 0
 
     damage_threshold = float(config["settings"]["damage_threshold"])
     damage_spec = next((s for s in specs if s[1] == "DAMAGET"), None)
@@ -235,14 +240,31 @@ def scan_open_odb(odb, config, reader, log):
                                  "max": float(viewport.odbDisplay.contourOptions.autoMaxValue)}
         return active_step
 
+    def raw_frame(row):
+        frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
+        if (float(frame.frameValue) != row["StepTime"]
+                or int(frame.incrementNumber) != row["IncrementNumber"]):
+            if verified is None:
+                raise ValueError("原始帧与预扫描时间轴不一致，请核对源 ODB 后重试")
+            raise ValueError("原始帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
+        return frame
+
     def inspect_damage(row, field, source):
         # Inspect the already filtered subset while the frame is open. Keep
         # only a scalar, never an ODB object or a per-frame set of labels.
-        nonlocal geometry, damage_seconds, damage_step
+        nonlocal geometry, damage_seconds, damage_step, coverage_reads
         damage_step = measure(row, damage_spec, damage_step)
         if row["ranges"]["PILE_CON_DAMAGET"]["max"] < damage_threshold:
             return
         started = time.perf_counter()
+        if field is None:
+            # A single point proves presence only. Angular coverage still
+            # requires every concrete integration point in this frame.
+            outputs = raw_frame(row).fieldOutputs
+            reason, field, source = available_field(outputs, outputs.keys(), "DAMAGET", concrete_region)
+            if reason:
+                raise ValueError("混凝土损伤场批读与原始积分点不一致，请核对源 ODB 后重试")
+            coverage_reads += 1
         if geometry is None:
             log("正在核对损伤环向覆盖率")
             labels, centroids = element_data(assembly, concrete_region)
@@ -256,19 +278,17 @@ def scan_open_odb(odb, config, reader, log):
     def observe(row, frame, outputs):
         nonlocal view_hits
         index = row["SequenceIndex"]
-        if outputs is None and use_view and view_confirms_fields(viewport.odbDisplay, row, requested):
+        confirmed = use_view or row["StepName"] in checked_steps
+        if outputs is None and confirmed and view_confirms_fields(viewport.odbDisplay, row, requested):
             view_hits += 1
+            if damage_spec:
+                inspect_damage(row, None, None)
         else:
             if outputs is None:
                 if frame is None:
                     # A verified timestamp cannot establish field availability.
                     # Check the actual raw frame whenever the view is inconclusive.
-                    frame = odb.steps[row["StepName"]].frames[row["FrameIndex"]]
-                    if (float(frame.frameValue) != row["StepTime"]
-                            or int(frame.incrementNumber) != row["IncrementNumber"]):
-                        if verified is None:
-                            raise ValueError("原始帧与预扫描时间轴不一致，请核对源 ODB 后重试")
-                        raise ValueError("原始帧与缓存时间轴不一致，请勾选“本次强制重扫”重新读取")
+                    frame = raw_frame(row)
                 outputs = frame.fieldOutputs
             fields = frozenset(outputs.keys())
             for variable in variables:
@@ -287,16 +307,57 @@ def scan_open_odb(odb, config, reader, log):
                                         frames, progress, NODAL, COMPONENT, log)
 
     def index_step(index, name, first):
-        return cae_load_series.indexed_step(odb, viewport.odbDisplay, index, name, first, log)
+        indexed = cae_load_series.indexed_step(odb, viewport.odbDisplay, index, name, first, log)
+        if indexed and damage_fields and cae_load_series.damage_step(
+            session, viewport, odb, concrete_region, name, indexed, damage_fields, INTEGRATION_POINT, log
+        ):
+            checked_steps.add(name)
+        return indexed
+
+    def prefer_raw_damage():
+        # When much of the series needs full coverage, XY adds work. Probe
+        # one retained frame near the middle only to choose the read strategy.
+        # No monotonicity is assumed and every frame is still measured.
+        steps = list(odb.steps.keys())
+        start, end = reader._step_range(steps, config)
+        counts = [max(0, len(odb.steps[steps[i]].frames) - int(i > start))
+                  for i in range(start, end + 1)]
+        if not any(count > 2 for count in counts):
+            return True
+        total_frames = builtins.sum(counts)
+        # On short, small models the extra viewport jump can cost more
+        # than the frame reads it saves. Large, sparse ODBs remain eligible.
+        if total_frames <= 40 and os.path.getsize(config["odb_path"]) < 1024**3:
+            return True
+        index = total_frames // 2
+        for step, count in enumerate(counts, start):
+            if index < count:
+                index += int(step > start)
+                break
+            index -= count
+        outputs = odb.steps[steps[step]].frames[index].fieldOutputs
+        if available_field(outputs, outputs.keys(), "DAMAGET", concrete_region)[0]:
+            return False
+        probe = {"StepIndex": step, "FrameIndex": index, "ranges": {}}
+        measure(probe, damage_spec, None)
+        if probe["ranges"]["PILE_CON_DAMAGET"]["max"] >= damage_threshold:
+            log("中间帧已达到损伤阈值，逐帧核对混凝土积分点")
+            return True
+        return False
 
     siblings = {}
-    allow_batch = use_view and str(config["settings"].get("local_abaqus_release")) == "2025"
+    allow_batch = (bool(requested) and requested.difference(damage_fields).issubset(ordinary)
+                   and str(config["settings"].get("local_abaqus_release")) == "2025")
+    if allow_batch and damage_spec and prefer_raw_damage():
+        allow_batch = False
     catalog = reader.timeline(odb, config, observe, verified=verified, siblings=siblings,
                               display=viewport.odbDisplay, log=log, batch=batch if allow_batch else None,
                               index_step=index_step if allow_batch else None)
     total = len(catalog)
+    if checked_steps:
+        log(f"混凝土损伤场批读 · 已核对 {len(checked_steps)} 个分析步 · 另回读全区积分点 {coverage_reads} 帧")
     log("帧目录 {} 帧 · {} 个云图变量 · 用时 {:.2f} 秒 · 视口确认 {} 帧 · 原始场核对 {} 帧".format(
-        total, len(specs), time.perf_counter() - start, view_hits, total - view_hits))
+        total, len(specs), time.perf_counter() - start, view_hits - coverage_reads, total - view_hits + coverage_reads))
     unavailable = {}
     plan = config.get("static_ranges_v1", {})
     limited = set(plan.get("fields", ()))
@@ -404,7 +465,7 @@ def scan_open_odb(odb, config, reader, log):
     if "output_selection" in config:
         if siblings:
             result["load_siblings_v1"] = siblings
-        reader.add_history(odb, config, result)
+        reader.add_history(result, prepared)
         result["longitudinal_labels"] = rebar_labels
     return result
 

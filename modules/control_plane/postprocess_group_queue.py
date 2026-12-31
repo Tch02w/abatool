@@ -18,6 +18,10 @@ from uuid import uuid4
 
 from modules.postprocessor.cache import abaqus_cache_version
 from modules.postprocessor.numeric_integrity import file_digest
+from modules.postprocessor.output_selection import (
+    is_history_advice,
+    missing_history_advice,
+)
 from modules.postprocessor.paths import APP_NAME
 from modules.postprocessor.postprocess_execution import safe_folder_name
 from modules.postprocessor.render_integrity import verify_render_manifest
@@ -37,7 +41,7 @@ from modules.postprocessor.source_identity import (
 
 from .contracts import ApiProblem, utc_now_text
 from .operation_journal import OperationJournal
-from .postprocessing import _client_request_id, _text, _validate_fields
+from .postprocessing import _client_request_id, _finite_number, _text, _validate_fields
 
 KIND = "odb.postprocess.group-queue"
 ACTIVE = {"queued", "running", "cancelling"}
@@ -59,6 +63,22 @@ _CHILD_STATES = {
     "queued": "等待执行", "starting": "正在启动", "running": "运行中", "cancelling": "正在取消",
     "succeeded": "后处理完成", "failed": "后处理失败", "cancelled": "后处理已取消",
 }
+
+
+def _missing_history_hint(child, group, draft):
+    # Match the worker diagnostic against this frozen request. Never copy
+    # child errors (including the ODB name) into the durable group message.
+    error = child.get("error")
+    if child["status"] != "failed" or not isinstance(error, dict) or error.get("code") != "ODB_POSTPROCESS_FAILED":
+        return None
+    message = error.get("message")
+    if not isinstance(message, str):
+        return None
+    name, separator, detail = message.rpartition(" · 预扫描失败 · ")
+    if not separator or not any(Path(path).name == name for path in group["members"]):
+        return None
+    selected = (draft.get("outputSelection") or {}).get("data", [])
+    return missing_history_advice(detail, selected)
 
 
 def _child_summary(child):
@@ -125,8 +145,11 @@ def _results(outputs=(), roots=()):
 def _snapshot(record):
     item = copy.deepcopy(record["snapshot"])
     for group in item["groups"]:
+        draft = record["drafts"][group["groupId"]]
+        if "soilSectionCoordinate" in draft:
+            group["soilSectionCoordinate"] = draft["soilSectionCoordinate"]
         if group["status"] in ACTIVE | {"interrupted"}:
-            group["run"] = copy.deepcopy(record["drafts"][group["groupId"]])
+            group["run"] = copy.deepcopy(draft)
     return item
 
 
@@ -140,6 +163,15 @@ def _finish(item):
         status, phase = "failed", "队列结束，没有可确认的结果"
     else:
         status, phase = "cancelled", "队列已取消或跳过"
+    if status in {"failed", "partial"}:
+        hints = {
+            g["message"] for g in item["groups"]
+            if g["status"] == "failed" and is_history_advice(g.get("message"))
+        }
+        if len(hints) == 1:
+            phase += "。" + hints.pop()
+        elif hints:
+            phase += "。多个接触历程缺失，请查看各组详情。"
     item.update(status=status, phase=phase, currentGroupId="")
 
 
@@ -160,6 +192,8 @@ def _validate_record(record):
                                                   for p in group["members"])):
             raise ValueError("分组条目无效")
         draft = record["drafts"][gid]
+        if "soilSectionCoordinate" in draft and not _finite_number(draft["soilSectionCoordinate"]):
+            raise ValueError("分组快照中的土体切面 Y 坐标无效")
         if (draft["root"] != item["root"] or draft["clientRequestId"] != "pgq:" + gid
                 or len(draft["groups"]) != 1 or draft["groups"][0]["members"] != group["members"]
                 or draft["groups"][0]["name"] != group["name"] or draft["groups"][0]["standalone"] != group["standalone"]
@@ -219,6 +253,10 @@ def _group_inputs(manager, payload):
         members = list(map(str, group.members))
         draft = dict(payload, root=str(plan.options.root), groups=[dict(raw, name=group.name, members=members)],
                      jobs=[jobs[_key(p)] for p in group.members])
+        # Persist the effective double, including a configured default. The
+        # server's defaults can change before dispatch or after a restart.
+        if "soil_section_coordinate" in plan.options.settings:
+            draft["soilSectionCoordinate"] = plan.options.settings["soil_section_coordinate"]
         inputs[key] = (draft, {p: pins[p] for p in members})
     return str(plan.options.root), inputs
 
@@ -266,7 +304,18 @@ def _member_output(record, group, source):
             raise ValueError("原组声明的图像或动画目录无效")
     if not data.get("render_manifest_sha256"):
         raise ValueError("原组没有渲染清单摘要，请人工复核")
-    selection = record.get("drafts", {}).get(group["groupId"], {}).get("outputSelection")
+    draft = record.get("drafts", {}).get(group["groupId"], {})
+    if "soilSectionCoordinate" in draft:
+        # Numeric assets may legitimately be shared by different cuts. Verify
+        # this attempt's member request instead, also on interrupted recovery.
+        job = output / "job_config.json"
+        if not job.is_file() or job.resolve() != job:
+            raise ValueError("原组缺少本次土体切面记录")
+        settings = json.loads(job.read_bytes())["settings"]
+        coordinate = settings["soil_section_coordinate"]
+        if not _finite_number(coordinate) or coordinate != draft["soilSectionCoordinate"]:
+            raise ValueError("已发布结果的土体切面 Y 坐标与原组不一致")
+    selection = draft.get("outputSelection")
     if selection is not None:
         from modules.postprocessor.output_selection import normalize_selection
 
@@ -754,7 +803,7 @@ class PostprocessGroupQueueManager:
                 continue
             result = child.get("result") or {}
             state = child["status"]
-            message = summary["phase"]
+            message = _missing_history_hint(child, group, record["drafts"][gid]) or summary["phase"]
             published, errors, warnings = _outputs_on_disk(record, group)
             if errors:
                 state, message = "failed", "；".join(errors)

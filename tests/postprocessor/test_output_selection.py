@@ -8,6 +8,7 @@ from modules.postprocessor.abaqus_scripts.selected_values import (
     TIME,
     add_history,
     collect_history,
+    prepare_history,
     timeline,
 )
 from modules.postprocessor.cache import (
@@ -158,7 +159,7 @@ def test_reader_never_invents_missing_values():
         output_selection=plan([*COMPONENTS, *HISTORIES]),
     )
     scan = {"frame_catalog": timeline(odb, cfg)}
-    add_history(odb, cfg, scan)
+    add_history(scan, prepare_history(odb, cfg))
     assert [r["TotalTime"] for r in scan["frame_catalog"]] == [0, 0.1, 0.2]
     assert scan["frame_catalog"][2]["load"] == {
         key: [5, 7, 9][int(key[-1]) - 1] for key in COMPONENTS
@@ -173,10 +174,128 @@ def test_reader_never_invents_missing_values():
     ]
     outputs.pop("CFN3 ASSEMBLY")
     with pytest.raises(ValueError, match="CFN3"):
-        add_history(odb, cfg, scan)
+        add_history(scan, prepare_history(odb, cfg))
     del fields["UR"]
     with pytest.raises(ValueError, match="Missing UR"):
         timeline(odb, cfg)
+
+
+def test_missing_histories_checked_together_before_field_reads(tmp_path, monkeypatch):
+    import sys
+
+    from modules.postprocessor.abaqus_scripts import selected_values as reader
+
+    def step(**values):
+        outputs = {k + " PILE": Obj(data=v) for k, v in values.items()}
+        return Obj(historyRegions={"R": Obj(historyOutputs=outputs)})
+
+    steps = {
+        "A": step(CFT1=[(1, 1)]),
+        "B": step(CFN3=[], CFT2=None),
+        "C": step(CFN3=[(0, 0)], CFT2=[]),
+    }
+    closed = []
+    odb = Obj(steps=steps, close=lambda: closed.append(True))
+
+    def opened(**kwargs):
+        assert kwargs["readOnly"]
+        return odb
+
+    monkeypatch.setitem(sys.modules, "odbAccess", Obj(openOdb=opened))
+    monkeypatch.setattr(reader, "timeline", lambda *_a, **_k: pytest.fail("read fields before checking history"))
+    cfg = {
+        "odb_path": "x", "start_step": "B", "end_step": "C",
+        "output_selection": plan(["U3", "H_CFT2", "H_CFN3", "H_CFT1", "H_CFSM"]),
+    }
+    job, reply = tmp_path / "job.json", tmp_path / "result.json"
+    job.write_text(json.dumps(cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match="^No history output for CFSM, CFT1, CFT2$"):
+        reader.write_channels(job, reply)
+    assert closed == [True] and not reply.exists()
+    with pytest.raises(ValueError, match="早于"):
+        prepare_history(odb, dict(cfg, start_step="C", end_step="A"))
+    with pytest.raises(ValueError, match="找不到分析步"):
+        prepare_history(odb, dict(cfg, end_step="Missing"))
+    steps["C"] = step(CFN3=[(0, float("nan"))])
+    with pytest.raises(ValueError, match="Invalid history sample"):
+        prepare_history(odb, cfg)
+
+
+def test_prepared_history_uses_one_read_for_both_raw_and_aligned_channels():
+    class Once:
+        reads = 0
+
+        @property
+        def data(self):
+            self.reads += 1
+            assert self.reads == 1
+            return [(0, 0), (1, -4)]
+
+    source = Once()
+    region = Obj(historyOutputs={"CFN3 PILE": source})
+    odb = Obj(steps={"A": Obj(historyRegions={"R": region})})
+    cfg = {
+        "start_step": "A", "end_step": "A", "collect_contact_v1": True,
+        "output_selection": plan(["H_CFN3"]),
+    }
+    prepared = prepare_history(odb, cfg)
+    assert source.reads == 1
+    scan = {"frame_catalog": [{"StepName": "A", "StepTime": 0.25}]}
+    add_history(scan, prepared)
+    assert scan["history_samples"]["CFN3"] == [
+        ["A", "R", "CFN3 PILE", 0, 0], ["A", "R", "CFN3 PILE", 1, -4],
+    ]
+    assert scan["contact_history_v1"] == {"columns": ["PILE_CFN3_N"], "rows": [[-1]]}
+    assert prepare_history(None, {"output_selection": plan(["U3"])}) is None
+
+
+@pytest.mark.parametrize("omitted", ["CFN3 KEY-1-2", "CAREA KEY-1-1", "CFS1 PILE"])
+def test_raw_contact_inventory_discarded_on_any_unrequested_contact(omitted):
+    class Hidden:
+        @property
+        def data(self):
+            pytest.fail("Unselected history must never be read")
+
+    outputs = {
+        "CFN1 KEY-1-1": Obj(data=[(0, 1)]),
+        omitted: Hidden(),
+        "CFN1 KEY-1-2": Obj(data=[(0, 2)]),
+    }
+    odb = Obj(steps={"A": Obj(historyRegions={"R": Obj(historyOutputs=outputs)})})
+    cfg = {"start_step": "A", "end_step": "A", "output_selection": plan(["H_CFN1"])}
+    scan = {}
+    add_history(scan, prepare_history(odb, cfg))
+    assert list(scan) == ["history_samples"]
+    assert len(scan["history_samples"]["CFN1"]) == 2
+
+
+def test_raw_contact_inventory_is_bounded_to_chosen_steps_and_replays_original_order():
+    from modules.postprocessor.abaqus_scripts.selected_values import contact_from_raw
+
+    regions = {
+        "R1": Obj(historyOutputs={
+            "CFN3 KEY-1-2": Obj(data=[(0, 0), (1, 8)]),
+            "ALLIE": Obj(data=[(0, 123)]),
+            "CFS1 PILE": Obj(data=[(0, 0), (0.5, 5)]),
+        }),
+        "R2": Obj(historyOutputs={"CFN3 KEY_1_2": Obj(data=[(0, -1), (0.5, 1)])}),
+    }
+    odb = Obj(steps={
+        "Before": Obj(historyRegions={"R": Obj(historyOutputs={"CFN1 PILE": None})}),
+        "A": Obj(historyRegions=regions),
+        "B": Obj(historyRegions={"R": Obj(historyOutputs={"CFN3 KEY-1-2": Obj(data=[(0, 0)])})}),
+    })
+    cfg = {"start_step": "A", "end_step": "B", "output_selection": plan(["H_CFN3", "H_CFS1"])}
+    frames = [{"StepName": name, "StepTime": t} for name, t in (("A", 0.25), ("A", 1), ("B", 1))]
+    raw = {"frame_catalog": frames}
+    add_history(raw, prepare_history(odb, cfg))
+    assert "contact_history_v1" not in raw
+    aligned = contact_from_raw(raw, {"CFN3", "CFS1"}, lambda: None)
+    assert aligned == {"columns": ["KEY_1_2_CFN3_N", "PILE_CFS1_N"], "rows": [[2, 2.5], [9, 5], [0, ""]]}
+    direct = {"frame_catalog": frames}
+    add_history(direct, prepare_history(odb, dict(cfg, collect_contact_v1=True)))
+    assert direct["contact_history_v1"] == aligned
+    assert "raw_contact_sources_v1" not in direct
 
 
 def test_time_offsets_read_only_required_frames_and_never_repeat_a_tail():
@@ -538,6 +657,40 @@ def test_sharing_table_preserves_worker_precision_and_never_exposes_hidden_colum
         assert "Load_Sharing" in book.sheetnames and "Load_Raw" not in book.sheetnames
     finally:
         book.close()
+
+
+def test_area_only_keeps_raw_samples_and_excludes_force_tables(tmp_path):
+    config = {
+        "start_step": "A", "end_step": "A", "odb_path": "test.odb",
+        "output_selection": normalize_selection(plan(["H_CAREA"])),
+        "selected_sequence_indices": [0],
+    }
+    regions = {
+        "Key": Obj(historyOutputs={"CAREA KEY-1": Obj(data=[(0, 0), (0.125, 3.25)])}),
+        "Other": Obj(historyOutputs={"CAREA SURFACE": Obj(data=[(0.5, 110)])}),
+    }
+    odb = Obj(steps={"A": Obj(historyRegions=regions)})
+    scan = {"frame_catalog": [dict(zip(TIME, (0, 0, "A", 0, 0, 0, 0), strict=True))]}
+    add_history(scan, prepare_history(odb, config))
+    assert "contact_history_v1" not in scan
+    write_selected(tmp_path, config, scan)
+    finalize_selected(tmp_path)
+    assert numeric_payload_validation_errors(tmp_path) == []
+    book = load_workbook(tmp_path / "summary.xlsx", read_only=True, data_only=True)
+    try:
+        assert book.sheetnames == ["Summary", "Timeline", "H_CAREA"]
+        assert list(book["H_CAREA"].values)[1:] == [
+            ("A", "Key", "CAREA KEY-1", 0, 0),
+            ("A", "Key", "CAREA KEY-1", 0.125, 3.25),
+            ("A", "Other", "CAREA SURFACE", 0.5, 110),
+        ]
+    finally:
+        book.close()
+    record = classify_result(tmp_path / "History_Output/H_CAREA.csv")
+    assert record.recommended and record.use_case == "接触历程" and "接触面积" in record.description
+    regions.clear()
+    with pytest.raises(ValueError, match="No history output for CAREA"):
+        prepare_history(odb, config)
 
 
 def test_selected_asset_contains_only_requested_values(tmp_path):

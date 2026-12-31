@@ -58,8 +58,21 @@ def test_reference_area_is_explicit_and_traceable():
 def test_missing_area_is_not_guessed():
     odb, request, _, _ = fixture()
     del request["referenceAreaOverride"]
-    with pytest.raises(ValueError, match="No section area"):
+    with pytest.raises(ValueError, match="实例 A 中单元 1.*统一参考截面积.*长度单位².*不要填直径.*分开提取"):
         list(extract_rows(odb, request))
+
+
+def test_truss_without_explicit_area_does_not_guess_from_other_section_attributes():
+    odb, request, _, _ = fixture()
+    instance = odb.rootAssembly.instances["A"]
+    instance.sectionAssignments = [NS(sectionName="bar", region=NS(elements=instance.elements))]
+    odb.sections["bar"] = NS(thickness=10.)
+    request["referenceAreaOverride"] = None
+    with pytest.raises(ValueError, match="统一参考截面积"):
+        list(extract_rows(odb, request))
+    request["referenceAreaOverride"] = 5.
+    row, = extract_rows(odb, request)
+    assert (row["value"], row["area_source"]) == (60., "explicit_uniform_override")
 
 
 def test_truss_subset_has_different_components_than_mixed_global_stress_field():

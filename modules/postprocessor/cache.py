@@ -39,7 +39,7 @@ from .source_identity import (
 
 CACHE_SCHEMA_VERSION = 2
 NUMERIC_PIPELINE_VERSION = 3
-CACHE_KINDS = ("compatibility", "initial", "prescan", "numeric", "render")
+CACHE_KINDS = ("compatibility", "initial", "prescan", "numeric", "render", "png_conversion")
 
 # A successful current numeric extraction must expose both the element-cut
 # result and the legacy interpolation result.  These contracts deliberately
@@ -547,6 +547,8 @@ def save_json_cache(
         for name in ("load_siblings_v1", "load_pair_v1"):
             if payload.get(name):
                 metadata[name] = sorted(payload[name])
+        if payload.get("raw_contact_sources_v1"):
+            metadata["raw_contact_sources_v1"] = True
     scan_source = source_identity if kind in ("initial", "prescan") else None
     if scan_source is not None:
         current = source_cache_entry(entry, scan_source)
@@ -626,6 +628,10 @@ def numeric_config_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         **{key: payload.get(key) for key in keys},
         **({"selected_data_v1": payload["output_selection"]["data"]}
            if "output_selection" in payload and payload["output_selection"]["data"] != ["FULL"] else {}),
+        # Soil extrema are measured on the active XZ cut. A soil image alone
+        # does not change numeric output. Old extrema keys lack this evidence.
+        **({"selected_soil_section_coordinate": settings.get("soil_section_coordinate")}
+           if any(field.startswith("SOIL_") for field in data) else {}),
         "settings": {
             key: settings.get(key) for key in numeric_setting_keys
         },
@@ -636,7 +642,7 @@ def _static_range_plan(payload: dict[str, Any]) -> dict[str, Any]:
     """Only still-only fields may omit bounds outside the selected frames."""
     selection = payload.get("output_selection")
     mode = payload.get("frame_mode")
-    if not selection or mode not in ("manual", "auto"):
+    if not selection or mode not in ("manual", "auto", "last"):
         return {}
     expression = payload.get("manual_sequence_expression", "") if mode == "manual" else ""
     if mode == "manual" and not expression:
@@ -743,7 +749,7 @@ def write_numeric_cache_metadata(
 def abaqus_cache_version(defaults: dict[str, Any]) -> str:
     """Keep release and executable identity separate from the content key."""
 
-    return "{0}|{1}".format(
+    return "{}|{}".format(
         defaults.get("local_abaqus_release", ""),
         os.path.normcase(str(defaults.get("abaqus_command", ""))),
     )

@@ -1,3 +1,4 @@
+using AbaqusTools.WinUI.Controls;
 using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
 using Microsoft.UI.Xaml;
@@ -134,9 +135,10 @@ public sealed partial class OdbPostprocessingPage
                 panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.78,
                     Text = "当前工作区没有可同步的对应组。仍可编辑队列中的成员和参数。" });
             var summary = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = $"{OutputSummary(plan.OutputSelection)} · {plan.ImageWidth} × {plan.ImageHeight} {plan.ImageSizeUnit}" +
+                Text = $"{OutputSummary(plan.OutputSelection, plan.SoilSectionCoordinate)} · {plan.ImageWidth} × {plan.ImageHeight} {plan.ImageSizeUnit}" +
                     $" · {(plan.ForceRescan ? "强制重扫" : "不强制重扫")}" };
             AutomationProperties.SetAutomationId(summary, "PendingGroupSettings");
+            OutputSelectionDialog.SetDetails(summary, plan.OutputSelection, plan.SoilSectionCoordinate);
             panel.Children.Add(summary);
             var ranges = group.LegendOverrides.Select(pair =>
             {

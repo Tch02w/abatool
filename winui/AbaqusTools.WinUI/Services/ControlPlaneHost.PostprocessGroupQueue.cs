@@ -94,6 +94,7 @@ public sealed partial class ControlPlaneHost
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdownSource.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var descriptor = await EnsureReadyAsync(timeout.Token);
+        CheckPostprocessSupport(descriptor, body);
         return await SendJsonRequestAsync<T>(descriptor, method, path, body, "分组提取队列", timeout.Token);
     }
 

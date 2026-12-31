@@ -65,13 +65,18 @@ def map_images[T, R](workers: int, action: Callable[[T], R], jobs: Iterable[T]) 
         yield from pool.map(action, jobs, buffersize=2 * workers)
 
 
+def background_alpha(rgb: Image.Image) -> Image.Image:
+    """A pixel is transparent iff min(R, G, B) >= 250."""
+    red, green, blue = rgb.split()
+    minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
+    return minimum.point([255] * 250 + [0] * 6)
+
+
 def transparent_png(source: Path | BytesIO, target: Path) -> None:
-    """Make a separate copy. A pixel is transparent iff min(R, G, B) >= 250."""
+    """Make a separate copy without changing the RGB samples."""
     target.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(source) as image, image.convert("RGB") as rgb:
-        red, green, blue = rgb.split()
-        minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
-        rgb.putalpha(minimum.point([255] * 250 + [0] * 6))
+        rgb.putalpha(background_alpha(rgb))
         # As with the old RGBA array, do not inherit the original transparency
         # index, palette or other encoder options from a CAE PNG.
         rgb.info.clear()

@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from modules.common.io_timing import io_span
+
 SAMPLE_SIZE = 64 * 1024
 
 
@@ -28,6 +30,14 @@ class OdbSourceIdentity:
 def source_record(source: OdbSourceIdentity) -> dict[str, int]:
     """The manifest already records the source path and sampled content hash separately."""
     return dict(device=source.device, file_id=source.file_id, size=source.size, mtime_ns=source.mtime_ns)
+
+
+def discovery_stamp(device: int, file_id: int, size: int, mtime_ns: int) -> str:
+    """Compare discovery and checked rows without reopening each ODB for sampling."""
+    if not file_id:
+        return ""
+    values = f"{device}:{file_id}:{size}:{mtime_ns}"
+    return hashlib.sha256(values.encode("ascii")).hexdigest()
 
 
 def source_matches(metadata: dict[str, Any], source: OdbSourceIdentity | None) -> bool:
@@ -74,7 +84,8 @@ def capture_odb_identity(path: Path, sample_size: int = SAMPLE_SIZE) -> OdbSourc
 def require_odb_identity(path: Path, expected: OdbSourceIdentity) -> None:
     """Reject an unavailable, replaced or modified source before making its outputs visible."""
     try:
-        observed = capture_odb_identity(path)
+        with io_span("sourceRecheck"):
+            observed = capture_odb_identity(path)
     except OSError as error:
         raise OdbSourceChangedError(f"ODB 文件不可读取，请重新检查：{path}") from error
     if observed != expected:

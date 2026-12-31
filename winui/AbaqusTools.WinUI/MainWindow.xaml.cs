@@ -100,7 +100,7 @@ public sealed partial class MainWindow : Window
             : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
     }
 
-    public async Task OpenResultBrowserAsync(string root)
+    public async Task OpenResultBrowserAsync(string root, IReadOnlyList<string> publishedOutputs)
     {
         SelectRoute("result-browser");
         if (ContentFrame.Content is not ResultBrowserPage page)
@@ -110,7 +110,7 @@ public sealed partial class MainWindow : Window
                 ?? throw new InvalidOperationException("结果浏览页面未能创建。");
         }
 
-        await page.SetResultRootAsync(root);
+        await page.SetResultRootAsync(root, publishedOutputs);
     }
 
     public Task RefreshLocalResourceNowAsync(bool notify = false) =>
@@ -238,12 +238,12 @@ public sealed partial class MainWindow : Window
         if (route == "odb-postprocessing")
         {
             WindowTitleText.Text = "Abaqus Workbench — ODB 后处理";
-            ReportPageStatus("选择目录以发现 ODB 文件");
             if (ContentFrame.CurrentSourcePageType != typeof(OdbPostprocessingPage))
             {
                 ContentFrame.Navigate(typeof(OdbPostprocessingPage));
             }
             AttachExplorerForCurrentPage();
+            if (ContentFrame.Content is OdbPostprocessingPage postprocess) ReportPageStatus(postprocess.StatusBarMessage);
             return;
         }
 
@@ -282,7 +282,8 @@ public sealed partial class MainWindow : Window
     {
         var adapter = (ContentFrame.Content as IWorkbenchExplorerPage)?.ExplorerAdapter
             ?? _fallbackExplorerAdapter;
-        ExplorerHost.Attach(adapter, refreshOnAttach: ContentFrame.Content is not ResultBrowserPage { HasLoadedDirectory: true });
+        ExplorerHost.Attach(adapter, refreshOnAttach: ContentFrame.Content is not ResultBrowserPage { HasLoadedDirectory: true }
+            && ContentFrame.Content is not OdbPostprocessingPage { HasLoadedDirectory: true });
     }
 
     private async Task ActivateFallbackExplorerItemAsync(ExplorerItem item)

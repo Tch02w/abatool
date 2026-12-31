@@ -9,6 +9,9 @@
   <ItemGroup>
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultBrowserLoadCoordinator.cs" Link="ResultBrowserLoadCoordinator.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultBrowserLocation.cs" Link="ResultBrowserLocation.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultFilters.cs" Link="ResultFilters.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultContracts.cs" Link="ResultContracts.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/ControlPlaneContracts.cs" Link="ControlPlaneContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultTablePreview.cs" Link="ResultTablePreview.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultFileRecycle.cs" Link="ResultFileRecycle.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultFileExport.cs" Link="ResultFileExport.cs" />

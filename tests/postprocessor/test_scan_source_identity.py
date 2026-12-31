@@ -6,10 +6,14 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
+from types import SimpleNamespace
 
 import pytest
 
+from modules.common import json_io
 from modules.postprocessor import cache, config, runner
+from modules.postprocessor.parallel_activity import ParallelActivity
+from modules.postprocessor.scan_timing import scan_detail, scan_io_summary
 from modules.postprocessor.source_identity import capture_odb_identity
 
 
@@ -29,6 +33,36 @@ def _worker_paths(arguments):
 def _reply(arguments, *_):
     source, report = _worker_paths(arguments)
     runner.save_json(report, {"odbs": [{"path": str(source), "marker": source.read_text()}]})
+
+
+def test_discovery_and_scan_share_identity_even_when_replaced_copy_matches_display(tmp_path, monkeypatch):
+    from modules.control_plane.discovery import _to_dto
+    from modules.postprocessor.postprocess_execution import suggested_job_from_scan
+    from modules.postprocessor.source_identity import discovery_stamp
+
+    source = tmp_path / "one.odb"
+    source.write_bytes(b"fixture")
+    monkeypatch.setattr(runner, "run_process", _reply)
+
+    def check():
+        listing = _to_dto(source, tmp_path).as_payload()
+        events = []
+        result = _scan(source, scan_event=lambda *_args: events.append(_args[-1]))
+        row = result["odbs"][0]
+        assert listing["sourceStamp"] == events[-1]["source_stamp"] == row["source_stamp"]
+        assert suggested_job_from_scan(row, {})["sourceStamp"] == listing["sourceStamp"]
+        return listing
+
+    assert discovery_stamp(1, 0, 1, 1) == ""
+    assert discovery_stamp(1, 7, 1, 9) != discovery_stamp(1, 7, 1, 10)
+    old = check()
+    assert old["sourceStamp"] and check() == old
+    replacement = tmp_path / "new"
+    shutil.copy2(source, replacement)
+    replacement.replace(source)
+    current = check()
+    assert old["modifiedAt"] == current["modifiedAt"] and old["sizeBytes"] == current["sizeBytes"]
+    assert old["sourceStamp"] != current["sourceStamp"]
 
 
 def test_private_scan_requests_do_not_force_a_disk_sync(tmp_path, monkeypatch):
@@ -95,22 +129,102 @@ def test_cancel_waiting_for_report_lock_does_not_publish(tmp_path, monkeypatch):
     report = tmp_path / "cache" / "scan_report.json"
     original = report.read_bytes()
     controller = runner.MultiProcessController()
+    controller.activity = ParallelActivity(1, 1)
     waiting = Event()
     lock = runner.json_file_lock
 
-    def observe(path, **kwargs):
-        if path == report:
+    def observe(delay):
+        if controller.activity.snapshot()["stages"][-1]["activeTasks"].get("fileLockWait"):
             waiting.set()
-        return lock(path, **kwargs)
+            assert cancelled.wait(10)
 
-    monkeypatch.setattr(runner, "json_file_lock", observe)
+    cancelled = Event()
+    monkeypatch.setattr(json_io, "time", SimpleNamespace(sleep=observe))
     with ThreadPoolExecutor(1) as pool, lock(report):
         job = pool.submit(_scan, source, controller=controller)
-        assert waiting.wait(10)
-        controller.cancel()
+        try:
+            assert waiting.wait(10)
+            stage, = controller.activity.snapshot()["stages"]
+            assert scan_detail(stage) == "正在等待结构报告文件锁"
+        finally:
+            controller.cancel()
+            cancelled.set()
         assert job.result(timeout=3)["cancelled"]
+    stage, = controller.activity.snapshot()["stages"]
+    assert not stage["activeTasks"] and "文件锁等待" in scan_io_summary(stage)
     assert report.read_bytes() == original
     assert not list(tmp_path.rglob(".odb-scan-*"))
+
+
+def test_scan_sync_detail_tracks_only_real_flushes_and_resets_on_error(tmp_path, monkeypatch):
+    source = tmp_path / "sample.odb"
+    source.write_bytes(b"original")
+    controller = runner.MultiProcessController()
+    controller.activity = ParallelActivity(1, 1)
+    events = []
+    sync = os.fsync
+
+    def observe(fd):
+        stage, = controller.activity.snapshot()["stages"]
+        if "fileSync" in stage["activeTasks"]:
+            events.append(scan_detail(stage))
+            if len(events) == 3:
+                raise OSError("report write failed")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    monkeypatch.setattr(runner, "run_process", _reply)
+    with pytest.raises(OSError, match="report write failed"):
+        _scan(source, controller=controller)
+    # The simulated worker writes JSON too. Only the two cache files and the
+    # final report belong to the host's measured writes.
+    assert events == ["正在将结构缓存写入磁盘"] * 2 + ["正在将结构报告写入磁盘"]
+    stage, = controller.activity.snapshot()["stages"]
+    assert not stage["activeTasks"] and "fileLockWait" not in stage["taskMs"]
+    assert not (tmp_path / "cache/scan_report.json").exists()
+    runner.save_json(tmp_path / "outside.json", {})
+    assert len(events) == 3
+
+
+@pytest.mark.parametrize("when", ["worker", "cache", "report"])
+def test_unchanged_size_and_timestamp_do_not_hide_sample_changes(tmp_path, monkeypatch, when):
+    source = tmp_path / "sample.odb"
+    source.write_bytes(b"original")
+    monkeypatch.setattr(runner, "run_process", _reply)
+    _scan(source)
+    report = tmp_path / "cache/scan_report.json"
+    original = report.read_bytes()
+
+    def overwrite():
+        state = source.stat()
+        source.write_bytes(b"modified")
+        os.utime(source, ns=(state.st_atime_ns, state.st_mtime_ns))
+
+    def worker(*args):
+        _reply(*args)
+        if when == "worker":
+            overwrite()
+
+    save = cache.save_json
+
+    def save_cache(path, payload):
+        save(path, payload)
+        if when == "cache" and path.name == "cache_metadata.json":
+            overwrite()
+
+    def log(line):
+        if when == "report" and line.startswith("SCAN_DONE|"):
+            overwrite()
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    monkeypatch.setattr(cache, "save_json", save_cache)
+    controller = runner.MultiProcessController()
+    controller.activity = ParallelActivity(1, 1)
+    with pytest.raises(runner.OdbSourceChangedError, match="sample.odb"):
+        _scan(source, controller=controller, log=log, force_rescan=True, version="B")
+    stage, = controller.activity.snapshot()["stages"]
+    assert "sourceRecheck" in stage["taskMs"] and not stage["activeTasks"]
+    assert report.read_bytes() == original
 
 
 @pytest.mark.parametrize("phase", ["lookup", "compare", "publish"])

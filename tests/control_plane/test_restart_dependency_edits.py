@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+from modules.control_plane.contracts import ApiProblem
+from modules.control_plane.job_queue_commands import JobQueueService
 from modules.submitter.constants import (
+    STATUS_COMPLETED,
     STATUS_FAILED,
     STATUS_PENDING_RUN,
     STATUS_RUNNING,
+    STATUS_UNKNOWN,
+    STATUS_WAITING_DEPENDENCY,
 )
 from modules.submitter.models import QueueItem
-from modules.submitter.queue_store import save_joblist_state
+from modules.submitter.queue_store import load_joblist_state, save_joblist_state
 from tests.control_plane.test_api import (
     api_request,
     json_response,
@@ -245,3 +251,112 @@ def test_legacy_parent_id_conflict_can_be_repaired_by_reselecting_the_exact_path
             api_request(runtime, "/api/v1/restart-result-plans", method="POST", payload=plan_request)
         )
         assert plan["valid"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_clear_finished_preserves_all_ancestors_of_a_surviving_restart(tmp_path, explicit):
+    root = job(tmp_path, "root")
+    middle = job(tmp_path, "middle", "root")
+    leaf = job(tmp_path, "leaf", "middle")
+    other = job(tmp_path, "other")
+    root.job_id, middle.job_id = "base-id", "next-id"
+    root.status = middle.status = other.status = STATUS_COMPLETED
+    leaf.status = STATUS_WAITING_DEPENDENCY
+    if explicit:
+        middle.dependency_job_ids = [root.job_id]
+        leaf.dependency_job_ids = [middle.job_id]
+    state = tmp_path / "joblist.json"
+    save_joblist_state([], [leaf, middle, root, other], state)
+    with running_control_plane(tmp_path) as runtime:
+        response = post_command(runtime, command("clearFinished"))
+        assert response[0] == 200
+        result = json_response(response)
+        assert result["changed"] == 1
+        assert result["stats"]["retainedRestartParents"] == 2
+        assert "保留" in result["message"]
+        assert [row["itemId"] for row in result["snapshot"]["queueItems"]] == ["leaf", "middle", "root"]
+        before = state.read_bytes()
+        assert json_response(post_command(runtime, command("clearFinished")))["changed"] == 0
+        assert state.read_bytes() == before
+    assert [row.item_id for row in load_joblist_state(state)[1]] == ["leaf", "middle", "root"]
+
+
+def test_partial_removal_cannot_turn_an_old_odb_into_a_ready_dependency(tmp_path):
+    root = job(tmp_path, "root")
+    child = job(tmp_path, "child", "root")
+    child.held = False
+    leaf = job(tmp_path, "leaf", "child")
+    other = job(tmp_path, "other")
+    old = tmp_path / "root.odb"
+    old.write_bytes(b"old result")
+    state = tmp_path / "joblist.json"
+    save_joblist_state([], [root, child, leaf, other], state)
+    with running_control_plane(tmp_path) as runtime:
+        before = state.read_bytes()
+        for targets in (["root"], ["root", "child"]):
+            response = post_command(runtime, command("removeQueueItems", itemIds=[*targets, "other"]))
+            assert response[0] == 409
+            error = json_response(response)["error"]
+            assert error["code"] == "RESTART_DEPENDENCY_PROTECTED"
+            assert error["details"]["itemIds"] == targets
+            assert state.read_bytes() == before
+        assert runtime.local_queue_runtime._refresh_dependencies() == []
+        assert load_joblist_state(state)[1][1].status == STATUS_WAITING_DEPENDENCY
+        response = post_command(runtime, command("removeQueueItems", itemIds=["root", "child", "leaf"]))
+        assert response[0] == 200 and json_response(response)["changed"] == 3
+    assert [row.item_id for row in load_joblist_state(state)[1]] == ["other"]
+    assert old.read_bytes() == b"old result"
+
+
+def test_external_oldjob_in_another_directory_does_not_protect_a_namesake(tmp_path):
+    root = job(tmp_path, "root")
+    external = tmp_path / "external"
+    external.mkdir()
+    child = job(external, "child", "root")
+    Path(child.oldjob_path).write_bytes(b"external")
+    save_joblist_state([], [root, child], tmp_path / "joblist.json")
+    with running_control_plane(tmp_path) as runtime:
+        response = post_command(runtime, command("removeQueueItems", itemIds=["root"]))
+        assert response[0] == 200 and json_response(response)["changed"] == 1
+        assert not json_response(api_request(runtime, "/api/v1/restart-chains"))["hasIssues"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_clear_finished_does_not_resolve_ambiguous_legacy_parents_by_deletion(tmp_path, explicit):
+    other = tmp_path / "other"
+    other.mkdir()
+    first, second = job(tmp_path, "root"), job(other, "root")
+    first.status = STATUS_COMPLETED
+    second.item_id = second.job_id = "second"
+    child = job(tmp_path, "child", "root")
+    child.oldjob_path = ""
+    if explicit:
+        child.dependency_job_ids = [first.job_id, second.job_id]
+    state = tmp_path / "joblist.json"
+    save_joblist_state([], [first, second, child], state)
+    before = state.read_bytes()
+    with closing(JobQueueService(state)) as service:
+        assert service.execute(command("clearFinished"))["changed"] == 0
+        assert state.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("status", "archive", "code"),
+    [
+        (STATUS_RUNNING, "", "ACTIVE_QUEUE_ITEMS_PROTECTED"),
+        (STATUS_UNKNOWN, "", "ACTIVE_QUEUE_ITEMS_PROTECTED"),
+        (STATUS_COMPLETED, "归档中", "ACTIVE_ARCHIVE_PROTECTED"),
+    ],
+)
+def test_running_unknown_and_archiving_guards_take_priority_over_dependency_checks(tmp_path, status, archive, code):
+    root, child = job(tmp_path, "root"), job(tmp_path, "child", "root")
+    root.status, root.archive_status = status, archive
+    state = tmp_path / "joblist.json"
+    save_joblist_state([], [root, child], state)
+    before = state.read_bytes()
+    with closing(JobQueueService(state)) as service:
+        for ids in (["root"], ["root", "child"]):
+            with pytest.raises(ApiProblem) as rejected:
+                service.execute(command("removeQueueItems", itemIds=ids))
+            assert rejected.value.status == 409 and rejected.value.code == code
+        assert state.read_bytes() == before

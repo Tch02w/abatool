@@ -345,6 +345,9 @@ public sealed class ResultPreviewResponse
     [JsonPropertyName("text")]
     public string Text { get; init; } = string.Empty;
 
+    [JsonPropertyName("textTail")]
+    public string? TextTail { get; init; }
+
     [JsonPropertyName("truncated")]
     public bool Truncated { get; init; }
 
@@ -368,6 +371,9 @@ internal sealed class ResultIndexBuildRequest
 
     [JsonPropertyName("timeDirectory")]
     public required string TimeDirectory { get; init; }
+
+    [JsonPropertyName("onlyIfMissing"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OnlyIfMissing { get; init; }
 }
 
 public sealed class ResultIndexOperationSnapshot

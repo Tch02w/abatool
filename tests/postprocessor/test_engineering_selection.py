@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from openpyxl import load_workbook
 
 from modules.postprocessor.abaqus_scripts.selected_values import (
     _verified_timeline,
@@ -18,6 +19,7 @@ from modules.postprocessor.cache import (
 from modules.postprocessor.numeric_integrity import AXIAL, DIAGNOSTICS, REBAR
 from modules.postprocessor.numeric_publication import (
     full_numeric_source,
+    prepare_numeric_asset,
     selected_numeric_source,
 )
 from modules.postprocessor.output_selection import (
@@ -269,14 +271,65 @@ def test_selected_source_rechecks_physics_clocks_integrity_and_cancellation(tmp_
         write_selected(tmp_path / "new", job, scan, asset, manifest=manifest)
 
 
-def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):
+@pytest.mark.parametrize("field", ["SOIL_PEEQ_XZ", "SOIL_PEMAG_XZ", "SOIL_S33_XZ", "SOIL_S_MISES_XZ"])
+def test_soil_extrema_follow_the_cut_in_shared_assets_and_persistent_cache(tmp_path, field):
+    path = tmp_path / "source.fixture"
+    path.write_bytes(b"synthetic")
+    source = capture_odb_identity(path)
+    calls = []
+
+    def publish(result, coordinate):
+        payload = {
+            "odb_path": str(path), "selected_sequence_indices": [0], "soil_set": "SOIL",
+            "output_selection": {"data": [field]}, "settings": {"soil_section_coordinate": coordinate},
+        }
+        snapshot = numeric_config_snapshot(payload)
+
+        def extract(config):
+            calls.append(coordinate)
+            row = dict(zip(TIME, (0, 1, "Load", 0, 0, 0, 0), strict=True))
+            row["ranges"] = {field: {"min": coordinate - 1, "max": coordinate + 1}}
+            return write_selected(config.parent, payload, {"frame_catalog": [row]}, defer_metadata=True)
+
+        folder = prepare_numeric_asset(
+            source, payload=payload, result_root=tmp_path / result, cache_root=tmp_path / "cache",
+            abaqus_version="2025", numeric_hash=stable_config_hash(snapshot), numeric_snapshot=snapshot,
+            extract=extract, finalize=finalize_selected, check_cancelled=lambda: None, log=lambda _: None,
+        )
+        expected = (coordinate - 1, coordinate + 1)
+        with (folder / "data" / f"{field}.csv").open(encoding="utf-8-sig", newline="") as stream:
+            assert tuple(map(float, list(csv.reader(stream))[1][-2:])) == expected
+        book = load_workbook(folder / "summary.xlsx", read_only=True, data_only=True)
+        try:
+            assert list(book[field].values)[1][-2:] == expected
+        finally:
+            book.close()
+        return folder
+
+    first = publish("original", 0.0)
+    assert publish("original", 10.0) != first
+    assert publish("original", 0.0) == first
+    for value in (10.0, 0.0):
+        publish("restored", value)
+    assert calls == [0.0, 10.0]
+
+
+@pytest.mark.parametrize("data", [[], ["FULL"], ["U3"], ["AXIAL"], ["PILE_U_MAG"]])
+def test_soil_images_never_change_unrelated_numeric_keys(data):
+    payload = {"output_selection": {
+        "data": data, "staticFields": ["SOIL_PEEQ_XZ"], "animationFields": ["SOIL_S33_XZ"],
+    }}
+    before = numeric_config_snapshot(payload)
+    assert numeric_config_snapshot(dict(payload, settings={"soil_section_coordinate": 10.0})) == before
+
+
+@pytest.mark.parametrize("keys", [["AXIAL"], ["AXIAL", "SOIL_S33_XZ"]])
+def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path, keys):
     path = tmp_path / "fixture.odb"
     path.write_bytes(b"synthetic")
     source = capture_odb_identity(path)
-    snapshot = {"selected_sequence_indices": [0], "settings": {"axial_cut_count": 100}}
-    from modules.postprocessor.load_sharing import SHARING_VERSION
-
-    digest = stable_config_hash(dict(snapshot, load_sharing_version=SHARING_VERSION))
+    request = {"selected_sequence_indices": [0], "settings": {"axial_cut_count": 100}}
+    digest = stable_config_hash(numeric_config_snapshot(request))
     asset = numeric_asset_dir(tmp_path, path, source.fingerprint, digest, "2025")
     asset = asset.with_name(asset.name + "-r0123456789ab")
     write_valid_numeric_payload(asset)
@@ -288,7 +341,8 @@ def test_only_exact_complete_unchanged_edition_can_supply_sections(tmp_path):
         abaqus_version="2025",
         source_identity=source,
     )
-    selected = dict(snapshot, selected_data_v1=["AXIAL"])
+    request["settings"]["soil_section_coordinate"] = 10.0
+    selected = numeric_config_snapshot(dict(request, output_selection={"data": keys}))
     relative = ENGINEERING["AXIAL"][1]
 
     def find(config=selected, version="2025", required=relative, check=lambda: None):

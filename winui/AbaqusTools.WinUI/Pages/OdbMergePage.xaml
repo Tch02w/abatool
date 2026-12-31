@@ -22,7 +22,7 @@
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel Spacing="3">
-                            <TextBlock Style="{StaticResource WorkbenchSectionTitleStyle}" Text="完整结果执行计划" />
+                            <TextBlock x:Name="MaterializationHeading" Style="{StaticResource WorkbenchSectionTitleStyle}" Text="完整结果执行计划" />
                             <TextBlock x:Name="MaterializationTargetText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
                         <Button x:Name="ClearMaterializationButton" Grid.Column="1" Click="OnClearMaterializationClicked" Content="清除计划" />

@@ -99,6 +99,12 @@
                         <MenuFlyoutItem Click="OnPostprocessingMenuClicked" Text="打开 ODB 后处理" />
                         <MenuFlyoutItem Click="OnResultBrowserMenuClicked" Text="打开结果浏览" />
                     </MenuBarItem>
+                    <MenuBarItem Title="帮助(H)" AccessKey="H">
+                        <MenuFlyoutItem Click="OnPageHelpClicked" Text="当前页面说明" KeyboardAcceleratorTextOverride="F1" />
+                        <MenuFlyoutItem Click="OnManualClicked" Text="使用手册" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="OnHandoffClicked" Text="开发与交接" />
+                    </MenuBarItem>
                 </MenuBar>
 
                 <Grid
@@ -119,6 +125,7 @@
                 PaneDisplayMode="Top"
                 SelectionChanged="OnNavigationSelectionChanged">
                 <NavigationView.KeyboardAccelerators>
+                    <KeyboardAccelerator Invoked="OnPageHelpInvoked" Key="F1" />
                     <KeyboardAccelerator
                         Invoked="OnExplorerAcceleratorInvoked"
                         Key="B"
@@ -133,28 +140,28 @@
                         Modifiers="Control" />
                 </NavigationView.KeyboardAccelerators>
                 <NavigationView.MenuItems>
-                    <NavigationViewItem x:Name="NewJobItem" MinWidth="118" HorizontalContentAlignment="Center" Content="新建作业" Tag="new-job">
+                    <NavigationViewItem x:Name="NewJobItem" MinWidth="112" HorizontalContentAlignment="Center" Content="新建作业" Tag="new-job">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Add" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="作业队列" Tag="job-queue">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="作业队列" Tag="job-queue">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Bullets" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="作业概览" Tag="job-overview">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="作业概览" Tag="job-overview">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="View" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="计算资源" Tag="compute-resources">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="计算资源" Tag="compute-resources">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Repair" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="重启动链" Tag="restart-chain">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="重启动链" Tag="restart-chain">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Refresh" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="ODB 合并" Tag="odb-merge">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="ODB 合并" Tag="odb-merge">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Copy" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="ODB 后处理" Tag="odb-postprocessing">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="ODB 后处理" Tag="odb-postprocessing">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="OpenFile" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
-                    <NavigationViewItem MinWidth="118" HorizontalContentAlignment="Center" Content="结果浏览" Tag="result-browser">
+                    <NavigationViewItem MinWidth="112" HorizontalContentAlignment="Center" Content="结果浏览" Tag="result-browser">
                         <NavigationViewItem.Icon><SymbolIcon Symbol="Pictures" /></NavigationViewItem.Icon>
                     </NavigationViewItem>
                 </NavigationView.MenuItems>

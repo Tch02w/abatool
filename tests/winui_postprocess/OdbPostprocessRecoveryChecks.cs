@@ -19,12 +19,12 @@ static class OdbPostprocessRecoveryChecks
         var eventTime = DateTimeOffset.Parse("2026-12-04T02:10:11.281Z");
         var scans = new OdbPostprocessOperationSnapshot
         {
-            Logs = ["SCAN_DONE|16|116|DA1400_13_U40D.odb", "CACHE_HIT|initial|A.odb|123",
+            Logs = ["SCAN_DONE|16|116|Case_ABC_Stage2.odb", "CACHE_HIT|initial|A.odb|123",
                 "SCAN_START|17|116|B.odb", "SCAN_START|unfinished", "CACHE_HIT|numeric|unknown"],
             LogTimestamps = [eventTime],
         };
         Check(scans.DisplayLogLines().SequenceEqual([
-            $"[{eventTime.ToLocalTime():HH:mm:ss}] 已返回 16/116 项 · DA1400_13_U40D.odb",
+            $"[{eventTime.ToLocalTime():HH:mm:ss}] 已返回 16/116 项 · Case_ABC_Stage2.odb",
             "已复用结构缓存 · A.odb", "开始读取 · 第 17/116 项 · B.odb",
             "SCAN_START|unfinished", "CACHE_HIT|numeric|unknown"]),
             "Keep timestamps and unknown events while explaining the scan counters");
@@ -42,11 +42,11 @@ static class OdbPostprocessRecoveryChecks
             "Translate complete index events for display only, preserving original paths and unrecognized messages");
         var logs = new OdbPostprocessOperationSnapshot
         {
-            Logs = ["[DA1000.odb] 文件被占用", "[10:10:12] 继续", "旧日志"],
+            Logs = ["[Case_A.odb] 文件被占用", "[10:10:12] 继续", "旧日志"],
             LogTimestamps = [eventTime, eventTime],
             LogOffset = 500,
         };
-        var expected = $"[{eventTime.ToLocalTime():HH:mm:ss}] [DA1000.odb] 文件被占用";
+        var expected = $"[{eventTime.ToLocalTime():HH:mm:ss}] [Case_A.odb] 文件被占用";
         Check(logs.DisplayLogLines().SequenceEqual([expected, "[10:10:12] 继续", "旧日志"]),
             "Replay must use event time and preserve pre-timed and legacy lines");
         Check(logs.DisplayLogLines(1).SequenceEqual(["[10:10:12] 继续", "旧日志"]),
@@ -137,6 +137,34 @@ static class OdbPostprocessRecoveryChecks
         state.Observe(Snapshot("succeeded", "request-b", "operation-b"));
         Check(!state.MatchesProgress(Snapshot("running", "request-b", "operation-b")),
             "Late progress for a terminal operation must be ignored");
+        var root = Path.GetFullPath(Path.GetTempPath());
+        OdbPostprocessOperationSnapshot ScanReceipt(string status, string id = "scan1", string request = "saved",
+            string? directory = null) => new()
+        {
+            Kind = "odb.postprocess.scan", Status = status, OperationId = id,
+            Request = new() { Root = directory ?? root, ClientRequestId = request },
+        };
+        var fields = new Dictionary<string, string> { ["RootTextBox"] = root };
+        OdbScanBookmark.Capture(fields, state);
+        Check(OdbScanBookmark.Read(fields) is null, "Do not restore completed or unrelated operations");
+        state.Begin("saved", "odb.postprocess.scan");
+        OdbScanBookmark.Capture(fields, state);
+        Check(OdbScanBookmark.Read(fields) is { OperationId: null } submitted
+            && submitted.Matches(ScanReceipt("succeeded")), "An unacknowledged request can finish during restart");
+        state.Observe(ScanReceipt("running"));
+        OdbScanBookmark.Capture(fields, state);
+        var saved = OdbScanBookmark.Read(fields)!;
+        Check(saved.OperationId == "scan1" && saved.Matches(ScanReceipt("succeeded"))
+            && saved.Matches(ScanReceipt("cancelled")), "Closed scans need the original terminal result too");
+        Check(!saved.Matches(ScanReceipt("running", "other")) && !saved.Matches(ScanReceipt("succeeded", request: "other"))
+            && !saved.Matches(ScanReceipt("succeeded", directory: Path.Combine(root, "different")))
+            && !saved.Matches(Snapshot("running", "saved", "scan1")), "Unrelated snapshots cannot restore a scan");
+        state.Observe(ScanReceipt("cancelled"));
+        var after = new Dictionary<string, string> { ["RootTextBox"] = root };
+        OdbScanBookmark.Capture(after, state);
+        Check(OdbScanBookmark.Read(after) is null, "Already observed cancellation leaked into another session");
+        after["ScanRequestId"] = "pgq:group";
+        Check(OdbScanBookmark.Read(after) is null, "Group jobs must be handled by the queue");
         Console.WriteLine($"{checks} postprocess recovery state checks passed");
     }
 }

@@ -1,5 +1,17 @@
 # Abaqus Tools 本地控制面 API v1
 
+## 各模型末帧
+
+`GET /healthz` 返回 `odb.postprocess.last-frame-v1` 时，运行参数的 `jobs[].frameMode` 除 `auto`、`all`、`manual` 外还可填 `last`。沿用既有字段类型及限制，建议传 `"manualSequenceExpression": ""` 和 `"prefractureSequenceIndex": -1`。选帧时忽略这两项旧值。适用于单次任务、分组队列、追加组与更新等待组。相同请求编号改变选帧方式会触发冲突。WinUI 检查当前连接对应的后台实例，旧后台不支持时提示升级或手动指定序号。
+
+[按时间轴确定各自末帧](03-features/POSTPROCESSING.md#各模型仅取末帧)发生在预扫描阶段。审计本次选择应查批次回执的 `frame_selection`，工作进程收到已解析的具体序号。
+
+## 切面坐标
+
+`GET /healthz` 的 `odb.postprocess.soil-section-coordinate-v1` 表示支持土体 XZ 切面的 Y 坐标。创建后处理和分组队列可在运行请求顶层指定 `"soilSectionCoordinate": -2.75`。追加组或更新等待组时放在动作的 `run` 对象内。单位跟随模型。省略沿用设置，零是显式位置。字符串、布尔值、空值及超出有限范围的数字均拒绝。WinUI 对显式坐标先检查当前后台实例的能力，缺少时保留设置并提示更新或清空。
+
+后处理请求摘要和分组条目提供有效坐标，活动组的 `run` 也包含冻结值。新组发布或恢复时核对组成员目录的 `job_config.json` 中的 `settings.soil_section_coordinate`，不依赖共享数值目录推断。未保存该字段的历史队列按旧规则恢复。
+
 ## 本机硬件与队列统计
 
 `GET /api/v1/local-resources` 读取本机硬件与当前实例正式队列。成功时保留 `totalJobs`、`runningJobs`、`waitingJobs` 和 `activeJobs`。活动状态取提交器的 `ACTIVE_STATUSES`。其他状态含“等待”或等于“待运行”“待确认”计入等待。已完成等其他状态只计入总数。
@@ -44,6 +56,14 @@
 
 锁被占用时仍可返回 HTTP 200 和 `refreshPending`，无标签，不能据此清空列表或判定未变化。正常错误响应、鉴权与新版客户端对旧版后台的处理方式保持不变。
 
+## 活动模型明细
+
+后处理的 `parallelism.stages[].taskMs` 记录可选的 `prescanLookup`、`prescanData`、`prescanFields`、`prescanStore` 和 `legendPublish`。最后一项是组级工作。成员可显示前四项及 `fileLockWait`、`fileSync`。文件计时已包含在所属阶段内，分项按并行任务累计。客户端应兼容缺少计时项和未识别的任务名。
+
+原生结构读取和后处理子操作的 `parallelism.activeMembers` 是可选数组，只有已分配并行名额且仍在执行的 ODB 才有记录。每项含完整路径 `path`、当前计时项 `task` 和当前阶段取得名额以来的 `elapsedMs`。任务名可为空，此时显示 `parallelism.phase`。多次读取同一个操作版本，耗时和帧数仍可变化。按操作、尝试和完整路径匹配，缺少数组、离开当前组或结束时清除临时显示。
+
+`renderWorker` 可以带累计 `framesDone`、`framesTotal`。当前绘制请求中各动画分别取最新有效写出序号后求和。未匹配请求、字段或总数、重复及较小序号均忽略。首个有效样本之后，至少新增 10 帧且有效样本跨度达到 2 秒，用跨度除以新增帧数，再乘未写出的帧数，得到可选的 `remainingMs`。超过 5 秒无新增、绘帧结束及非绘图阶段省略估计。估计不计编码、整理、发布和其他模型。进度通知不参与成功判定。
+
 ## 结构读取阶段
 
 `odb.postprocess.scan` 的运行中快照可附带 `progress.scanDetail`。它描述来源检查、缓存处理或最终发布等瞬时工作，可能随轮询变化，不能代替行游标、状态或完成数。字段缺失时使用现有的每行进度或 `progress.phase`。后台保留原始带时间戳的日志及 `SCAN_*` 事件，WinUI 在展示时翻译识别的行。
@@ -54,10 +74,13 @@
 |---|---|
 | `scanIdentity` | 建立或核对本次的源文件身份 |
 | `scanLookup` | 查询可用的完整或快速结构缓存，包括命中后的行处理 |
+| `scanBeforeRead` | 启动单项读取前再次核对来源 |
 | `scanWorker` | 调用 Abaqus 读取并等待回应，含适用的进程启动和通信 |
 | `scanValidate` | 核对读取后的文件身份、返回路径和读取范围 |
 | `scanCacheWrite` | 核对已有缓存，按需写入及发布单模型缓存 |
 | `scanPublish` | 比较最终报告，按需同步写入，等待锁、最后核对来源并发布 |
+
+以下明细已包含在以上分项中。`sourceRecheck` 记录复核既有 ODB 身份的实际读取，`fileLockWait` 从可取消文件锁首次争用起计至取得锁或中止，`fileSync` 只记录主机同步 JSON 文件的系统调用。对应的 `activeTasks` 键仅在操作进行中有值，缺少某项时不假定有等待或写入。
 
 这些分项可重叠，未覆盖临时目录管理等全部开销。阶段总时长看该阶段 `elapsedMs`。`queueWaitMs` 是每个实际派发项从阶段开始到取得名额的累计值，包含前期准备。勿把上述读数相加作为总耗时。
 
@@ -65,7 +88,7 @@
 
 F023。WinUI 针对无请求体的通用 GET 查询及健康检查，显式发送 `Connection: keep-alive`。HTTP/1.1 成功响应可在同一连接继续查询。每次请求独立鉴权和生成追踪号，继续核对后台实例。服务最多保留 8 条空闲连接，等候下一次请求头最多 8 秒。WinUI 空闲连接回收时间设为 4 秒。请求头读取成功后解除空闲时限，业务请求保留原来的超时与取消规则。
 
-缺少明确复用请求、携带正文或不明确的传输边界、非成功响应、POST 及空闲名额用尽时，服务在当前响应后关闭连接。旧客户端仍可逐次建连，新客户端也兼容逐次关闭的后台。提交和关闭命令可以使用刚核对过身份的连接，仍须独立鉴权、读取请求体并取得回执。确认关闭时后台释放等候中的连接。详见[分段计时](06-testing/VALIDATION.md#本机进度查询分段计时)。
+缺少明确复用请求、携带正文或不明确的传输边界、非成功响应、POST 及空闲名额用尽时，服务在当前响应后关闭连接。旧客户端仍可逐次建连，新客户端也兼容逐次关闭的后台。提交和关闭命令可以使用刚核对过身份的连接，仍须独立鉴权、读取请求体并取得回执。确认关闭时后台释放等候中的连接。详见[验证方法](06-testing/VALIDATION.md)。
 
 ## 自选输出变量
 
@@ -83,7 +106,7 @@ F023。WinUI 针对无请求体的通用 GET 查询及健康检查，显式发�
 
 三个数组均须给出。允许任一数组为空，至少选一项。数组内区分大小写且不得重复。图像键来自 `modules/postprocessor/render_integrity.py` 的 `FIELD_SETS`。同一个键在 data 中代表逐帧视口极值。两个图像数组均为空时不启动图像渲染。只有请求静图或缺省输出时才要求至少一种 PNG 背景。
 
-data 还可以使用 U、UR、RF、RM 加方向 1、2、3，或 H_CFN、H_CFS、H_CFT 加方向 1、2、3 或 M。工程量为 `AXIAL`、`MOMENT`、`REBAR`、`LOAD_SHARING`。`["FULL"]` 选择原数值工作簿，与其他数据键互斥。空选择、缺键、未知变量、重复值或显式 null 返回 HTTP 400 `INVALID_OUTPUT_SELECTION`。配置为无纵筋却要求纵筋输出、或缺少钢构件集合却选择钢构件应力，返回 `INCOMPATIBLE_OUTPUT_SELECTION`。
+data 还可以使用 U、UR、RF、RM 加方向 1、2、3，或 H_CFN、H_CFS、H_CFT 加方向 1、2、3 或 M。接触面积为标量 `H_CAREA`，仅允许出现在 `data` 中，不带方向、幅值或单位后缀。后台声明 `odb.postprocess.contact-area-v1` 时支持这一选项。工作台对结构读取、直接运行、分组队列及嵌套运行请求核对当前后台实例，能力缺失时提示更新或取消该项。工程量为 `AXIAL`、`MOMENT`、`REBAR`、`LOAD_SHARING`。`["FULL"]` 选择原数值工作簿，与其他数据键互斥。空选择、缺键、未知变量、重复值或显式 null 返回 HTTP 400 `INVALID_OUTPUT_SELECTION`。配置为无纵筋却要求纵筋输出、或缺少钢构件集合却选择钢构件应力，返回 `INCOMPATIBLE_OUTPUT_SELECTION`。
 
 运行快照保留规范化后的选择。纯数据成员的渲染清单必须包含 `dataOnly: true`、匹配的变量选择和空文件映射，成员目录不得存在额外图像。恢复时另核对数值资产与原组数据键。见[输出执行范围](03-features/POSTPROCESSING.md#按变量输出f030)。
 
@@ -122,6 +145,10 @@ Content-Type: application/json
 
 ## 图像复用回执
 
+分变量复用时，`group_render_receipt.sources[].convertedPngs` 为从该批原图转换且通过校验的 PNG 张数。直接复制不计入，缺省表示零。原始单底色绘制的 `render_postprocess_manifest.json` 可选 `png_rgb_sources`，从可转换的交付 PNG 相对路径映射到绘图原件的 SHA-256。缺少此记录和下述调色板记录时只复用已有格式。部分新绘批次只为新绘项生成此映射。切换底色生成的白底图在 `white_png_sources` 保留原始摘要，`files` 始终对应交付文件。详见[切换底色时按变量复用](03-features/POSTPROCESSING.md#切换底色时按变量复用)。
+
+调色板图采用独立的 `png_palette_sources` 映射，避免旧版按 RGB 直转。每项包含原图 `sha256`、透明索引颜色 `rgb` 和像素矩形 `box`（左、上含边界，右、下不含边界）。旧清单不补推区域。直接转换时 `sources[]` 可含 `conversionKey`、`conversionWorkers`（线程上限）和 `conversionMs`（毫秒）。直接复制已转换的底图时改记 `reusedConvertedPngs` 和 `conversionBatch`。这些副本不会写入下一次转换索引。原始来源的 `group`、`batch` 和 `request_id` 不变。
+
 分变量复用仍使用既有请求。成员的 `metadata.json` 在 `group_render_receipt` 中记录 `method`。部分重绘为 `partial`，全部从原图组合为 `assembled`。`drawn.staticFields`、`drawn.animationFields` 是本次实际重绘的变量。`sources[]` 的每一项含原始 `group`、`batch`、`request_id` 和取用的 `staticFields`、`animationFields`，有 GIF 改速时还列出 `retimed`。成员清单继续覆盖本次完整选择。`processing_ms.fieldReuse` 记录查找、核验及暂存耗时。以下单批复用回执仍保留。
 
 独立模型也可返回 `partial` 和 `assembled`。此时 `sources[].group` 是目录名 `未分组`，成员的 `comparison_group` 仍是逻辑模型名。内部 CAE 子请求与回执中的 `viewport_anchors` 按顺序记录需恢复的视角，每项含 `field` 和 `static`。并行绘图的 `parts[].viewportAnchors` 保存完整列表，`viewportAnchor` 保留首项或空值。没有新增客户端必填参数。
@@ -146,6 +173,8 @@ Content-Type: application/json
 
 完整与自选动画的 `gifStreamFrames` 都统计实际提前编码的源帧总数，已扣除缺场帧。`gifDrain` 表示 CAE 返回后等待编码线程的毫秒数，`gifWall` 表示此后 GIF 收尾的毫秒数。没有提前编码时，`gifWall` 包含编码与校验，前两项省略。`gifEncode` 是各变量编码的累计值，可能与绘制重叠。内部帧通知不改变 HTTP 请求字段和完整输出文件结构。
 
+完整模式的 `processing_ms.whiteAhead` 和 `transparentAhead` 分别记录提前制作并采用的白底、透明底 PNG 张数。早期版本或未使用辅助处理时可以缺省。新绘制的 `whiteFinalize` 为白底收尾耗时（毫秒），属于 `cleanupAndInventory` 的一部分，统计整批时不要重复相加。详见[提前处理](03-features/POSTPROCESSING.md#绘制时校验动画和制作透明帧)。
+
 新生成的动画在 `processing_ms.gifWall` 记录整个 GIF 编码、解码核对和写入阶段的实际用时（毫秒）。`gifEncode` 和 `gifVerify` 保留各变量累计耗时，并行时会重叠。旧回执没有 `gifWall`，读取时不把缺失值补成零。透明处理与动画调度见[多变量图像整理](03-features/POSTPROCESSING.md#多变量图像整理)。
 
 ## 修改等待组
@@ -164,12 +193,15 @@ Content-Type: application/json
 
 F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数和重扫选项。可选的 `outputSelection` 沿用运行请求的三列校验，排序后参与重复请求判定。可选布尔值 `parametersOnly` 和 `acceptFrameCounts` 默认均为 false，分别参与重复请求判定。前者允许对任意输出方案只读参数，后者仅表示可以接受帧数。
 
+支持 `odb.postprocess.assembly-counts-v1` 的后台还接受布尔值 `acceptAssemblyCounts`，默认 false，参与重复请求判定和请求摘要。只有它与 `parametersOnly`、`acceptFrameCounts` 均为 true，且存在[仅依赖装配集合的自选方案](03-features/POSTPROCESSING.md#自选输出与装配级结构复用)时，后台才可以返回装配级目录。未声明能力的后台不发送此字段。
+
 | 请求条件 | 没有可复用缓存时的结果 |
 |---|---|
-| `parametersOnly=true`，或只选择加载点和接触历程 | 快速结构。默认每帧含 index 与 value，`acceptFrameCounts=true` 时按步返回帧数 |
+| 同时满足上述装配计数条件 | `scope=assembly`、`frameAvailability=counts_only`，只含装配级集合，未扫描实例或各单元类型 |
+| 其他 `parametersOnly=true`，或只选择加载点和接触历程 | 快速结构。默认每帧含 index 与 value，`acceptFrameCounts=true` 时按步返回帧数 |
 | 未声明 `parametersOnly` 或为 false，且没有选择或选择了任意图片、极值、工程表或完整数据 | 完整目录，沿用原格式，无 scope |
 
-单项结果以 `structureCatalog.scope=parameters` 和 `fieldAvailability=not_scanned` 标明快速读取。顶层空的场名、历程预览列表及空包围盒均表示未读取。允许复用信息更完整的缓存。浏览时省略上述两个布尔值和 `outputSelection`，使用新的请求标识提交完整读取。
+单项结果以 `structureCatalog.scope` 为 `parameters` 或 `assembly` 和 `fieldAvailability=not_scanned` 标明快速读取。顶层空的场名、历程预览列表及空包围盒均表示未读取。允许复用信息更完整的缓存。浏览时省略上述三个布尔值和 `outputSelection`，使用新的请求标识提交完整读取。
 
 操作详情 `GET /api/v1/odb-postprocess-operations/{id}` 对扫描增加以下可选字段，保持 schemaVersion 1。
 
@@ -197,7 +229,7 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 
 本机暂停或恢复命令退出码非零时，返回 409 `LOCAL_CONTROL_FAILED`。当 10 秒内未收到退出状态时，返回 409 `LOCAL_CONTROL_PENDING`，应查询运行快照。原命令还在处理期间重复发送会返回 `LOCAL_CONTROL_BUSY`。回执晚于该执行结束时，以实际终态为准。[作业概览的状态说明](03-features/LOCAL_SCHEDULING.md#暂停和恢复运行中的本机作业)
 
-队列命令发布 `joblist.json` 遇到 Windows 共享占用时会短暂重试。写入持续受阻时返回 503 `JOB_QUEUE_SAVE_FAILED`，消息给出路径和原因。原文件保留，解除占用后可重试。[运行中入队的读写验证](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md#运行中入队遇到队列文件占用)
+队列命令发布 `joblist.json` 遇到 Windows 共享占用时会短暂重试。写入持续受阻时返回 503 `JOB_QUEUE_SAVE_FAILED`，消息给出路径和原因。原文件保留，解除占用后可重试。[交互复测](08-handoff/ACTIVE_TASKS/TASK-004-ui-interaction.md)
 
 ### 队列编辑与冲突（F004/F005/F011）
 
@@ -208,6 +240,10 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 队列文件解析失败、列表或记录结构错误时返回 500 `JOB_QUEUE_STATE_UNREADABLE`，`details.reason` 说明原因，记录位置从 0 开始。先保留原件并修复或从备份恢复，再重新读取。[持久化与恢复条件](03-features/LOCAL_SCHEDULING.md#队列文件的事务与旧格式)
 
 ## 启动与就绪
+
+### 单个已发布批次的缺失索引
+
+F021。后台能力 `result.index.only-if-missing-v1` 支持在 `POST /api/v1/result-index-builds` 增加可选布尔值 `onlyIfMissing`。省略或 false 沿用手动刷新。true 只补建指定普通组下已发布的时间目录，要求路径无重定向且身份未变。此模式参与请求幂等性校验，不能用同一请求编号改为手动覆盖。执行前复查发布状态，写入锁内检查已有索引。若索引已存在，成功快照的 `metadata.skipped` 为 `existing`，仅重新读取，保留原索引。只在启用时回显 `request.onlyIfMissing`。取消、失败与恢复沿用单项任务接口。前端遇到旧后台时保留手动入口。
 
 ### 批量补建结果索引（F021）
 
@@ -233,15 +269,17 @@ F016/F022 使用 `POST /api/v1/odb-postprocess-scans` 提交路径、并行数�
 
 隐藏表、深度隐藏表和图表页不在可选范围。空工作表返回空的表头与行。名称不可用时返回 422 `RESULT_WORKSHEET_UNAVAILABLE`。工作簿没有可见数据表、数据关系损坏或无法读取时返回 422 `RESULT_PREVIEW_FAILED`。非 XLSX 文件指定工作表或传入无效名称类型时返回 400 `INVALID_RESULT_WORKSHEET`。选择表使用工作簿内部关系，文件路径仍按原有结果根目录限制校验。
 
-CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-32。无标记时优先 UTF-8，失败后尝试 GB18030。文件中无法解码的字节返回 422 `RESULT_PREVIEW_FAILED`。文本保留原换行，最多展示 256 KiB 范围内的完整字符，超限时 `truncated=true`。CSV 保留原单元格字符串，按逻辑记录限制行数。
+CSV、TSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-32。无标记时优先 UTF-8，失败后尝试 GB18030。文件中无法解码的字节返回 422 `RESULT_PREVIEW_FAILED`。文本的 `text` 字段保留原换行，最多展示开头 256 KiB 范围内的完整字符，超限时 `truncated=true`。CSV 与 TSV 按逗号或制表符分别解析，按逻辑记录限制行数。
+
+文本格式的 `.rpt`、`.sta`、`.msg`、`.dat` 和 `.log` 截断时，`kind=text` 的响应可额外返回 `textTail`，包含同一次读取中最后至多 64 KiB 的可显示行。没有可辨认的行边界时省略。旧客户端可忽略这个字段。读取期间文件发生变化时返回 409 `RESULT_PREVIEW_CHANGED`，二进制空字符或解码失败返回 422 `RESULT_PREVIEW_FAILED`。
 
 ### 表格预览翻页（F021）
 
 仍使用 `POST /api/v1/result-previews`。首次请求不传分页字段。仅表格响应增加 `fileRevision`、`pageSize` 和从 0 开始的 `rowOffset`。`truncated` 表示存在下一页。旧后台不提供这些字段时，WinUI 保留原首屏预览，不显示翻页控件。
 
-翻页沿用原文件、工作表、`fileRevision`，将返回的 `pageSize` 作为 `maxRows`（1–100）。传 `rowOffset` 指定页首，必须是非负整数且为页大小的整数倍。传 `lastPage: true` 时省略 `rowOffset`。切换工作表只需保留文件版本并传新表名。CSV 的偏移不包括表头。XLSX 以行号计数且保留内部空行。仅查看所选行，不预先计算总页数。
+翻页沿用原文件、工作表、`fileRevision`，将返回的 `pageSize` 作为 `maxRows`（1–100）。传 `rowOffset` 指定页首，必须是非负整数且为页大小的整数倍。传 `lastPage: true` 时省略 `rowOffset`。切换工作表只需保留文件版本并传新表名。CSV 和 TSV 的偏移不包括表头。XLSX 以行号计数且保留内部空行。仅查看所选行，不预先计算总页数。
 
-错误包括 400 `INVALID_PREVIEW_PAGE`（类型、偏移、版本参数或文件类型无效）、409 `RESULT_PREVIEW_CHANGED`（预览前后或两次请求间文件身份、大小或时间戳改变）、422 `RESULT_PAGE_UNAVAILABLE`（页首超出末行）。文件版本只用于判断预览是否连续。每次仍校验根目录及所选路径。
+错误包括 400 `INVALID_PREVIEW_PAGE`（类型、偏移、版本参数或文件类型无效）、409 `RESULT_PREVIEW_CHANGED`（预览前后或两次请求间文件身份、大小或时间戳改变）、422 `RESULT_PAGE_UNAVAILABLE`（页首超出末行）。文件版本只用于判断预览是否连续。每次仍校验根目录及所选路径。Windows 在可用时将额外的元数据变更时间纳入不透明的 `fileRevision`。读取普通文本和报告时也会核对读取前后的版本。收到 409 后须重新请求首页，不携带旧版本、旧偏移或末页标志。[文件重新读取](03-features/POSTPROCESSING.md#文件更新后的预览)
 
 单个后台可以复用同一版本、工作表和页大小的非首页记录。命中后仍按本次请求重新打开文件、核对访问权限和版本。未带 `fileRevision` 的新选择会丢弃该版本的旧页并重新读取首页。之前开始的 Excel 和 CSV 请求不能再写入这些页。Excel 定位时也可复用同页大小的相邻完整页。首屏和翻页的请求及回执字段保持兼容，客户端无需管理缓存。CSV 还可按同一版本和解码方式复用逻辑记录位置，改变页大小不会改变记录编号。[复用边界](03-features/POSTPROCESSING.md#预览长表的首末页f021)
 
@@ -280,6 +318,8 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 队列快照新增 `externalScanActive` 布尔字段，旧后台缺省 false。包括 `GET /api/v1/job-queues`、`GET /api/v1/local-queue-runtime` 的 queue 及队列命令响应的 snapshot；扫描期间读取最近保存状态。`scanExternalJobs` 命令保持同步返回最终结果，同一后台重复手动扫描返回 409 `EXTERNAL_SCAN_BUSY`；关闭后拒绝开始/合并，返回 503 `CONTROL_PLANE_SHUTTING_DOWN`。
 
 2026-11-19：同一快照增加 `externalManualScanActive`（旧后台缺省false），仅手动扫描期间为true；`externalScanActive`仍涵盖自动/手动扫描的互斥状态，原语义不变。界面“扫描中”与按钮禁用使用前者，自动监测不造成按钮闪烁。失败、取消关闭或完成均释放手动标记，手动请求与背景扫描相撞仍按既有409处理。
+
+空轮询读取队列时两个扫描标记均为 false。有待监测目录后才进入独占扫描。手动请求如遇队列正在读取，可在读取结束后继续。
 
 成功响应的 `added`、`updated`、`statusOnlyUpdates` 按实际合并条数统计；有过期或本机执行器管理记录时新增可选 `stats.staleResultsSkipped`，不会覆盖扫描期间的新状态。扫描失败不发布部分结果。目录输入和原状态证据规则不变，详见 [本机扫描说明](03-features/LOCAL_SCHEDULING.md)。
 
@@ -335,11 +375,15 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 
 `POST /api/v1/local-queue-controls` 的 `start` 在待运行未暂停条目的 Core 未设置时返回 409 `LOCAL_QUEUE_CORE_REQUIRED`，`details.jobNames` 列出作业。队列不足或状态未核对不构成重复提交的许可。资源、依赖和目录等待显示在队列消息与 `pendingReason`；保存/派发异常暂停新派发并设置 `schedulerMessage`。队列文件损坏保留原文件，队列 API 返回 500 `JOB_QUEUE_STATE_UNREADABLE`，不阻止健康检查和其余服务启动。
 
-`POST /api/v1/job-queue-commands` 的 `clearFinished` 保留状态未知条目；删除未知或活动条目返回 409 `ACTIVE_QUEUE_ITEMS_PROTECTED`，重新排队未知条目返回 409 `QUEUE_ITEMS_NOT_REQUEUEABLE`。扫描核对后处于待确认状态的条目允许用户明确重新排队。重启扫描及双文件持久边界见 [本机调度说明](03-features/LOCAL_SCHEDULING.md)。
+`POST /api/v1/job-queue-commands` 的 `clearFinished` 依据删除前的队列保留幸存作业所依赖的全部前置记录，在 `stats.retainedRestartParents` 返回因此保留的条数。`removeQueueItems` 若会断开重启动依赖，整批返回 409 `RESTART_DEPENDENCY_PROTECTED`，`details.itemIds` 列出本次选中且仍被依赖的条目标识。详见[清理与移除](03-features/LOCAL_SCHEDULING.md#清理队列时保留重启动依赖)。
+
+`clearFinished` 保留状态未知条目；删除未知或活动条目返回 409 `ACTIVE_QUEUE_ITEMS_PROTECTED`，重新排队未知条目返回 409 `QUEUE_ITEMS_NOT_REQUEUEABLE`。扫描核对后处于待确认状态的条目允许用户明确重新排队。重启扫描及双文件持久边界见 [本机调度说明](03-features/LOCAL_SCHEDULING.md)。
 
 ### 重启动链的上游诊断（F011）
 
 同一个后台曾经读到或保存过队列后，如果文件丢失或损坏，读取重启动链、请求重启动计划及用旧预览申请新批次均返回 HTTP 500 和 `JOB_QUEUE_STATE_UNREADABLE`。首次使用的空目录和已保存的空队列仍可读取空图，此时按不存在的作业请求预览返回 404 和 `RESTART_JOB_NOT_FOUND`。已接收请求的幂等重放、独立结果图和原有取消流程不变。详见[队列来源一致性](03-features/LOCAL_SCHEDULING.md#队列来源一致性)。
+
+重启动计划请求的 `itemId` 优先精确匹配正式作业行标识。找不到对应行时才兼容按 `jobId` 查询，兼容查询匹配多个作业返回 HTTP 409 和 `AMBIGUOUS_RESTART_JOB`。新批次在写入前用原目标和输出目录复核，旧预览已变化时返回 HTTP 409 和 `RESTART_PLAN_CHANGED`，不创建批次。重新预览只读，执行仍需单独请求。[使用说明](repowiki/user-guide.md#更新重启动计划)
 
 `GET /api/v1/restart-chains` 按正式队列返回 `schemaVersion=1`。列表 `nodes` 包含重启动作业，`graphNodes` 还包含参与连线的基础作业。同一重启动作业在两处的 `validationStatus` 和 `validationMessage` 一致。
 
@@ -349,7 +393,7 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 | `cycle`、`missing_parent`、`incompatible_path` | 节点本身处于循环、缺少前置或前置路径不相容。消息给出该节点的直接原因。 |
 | `upstream_invalid` | 节点受到上游错误影响。消息给出最近一个直接出错的上游作业名和原因。循环节点及经父链通往循环的节点均返回 `stage=0`，页面显示「阶段未定」。 |
 
-`checks.validCount` 只统计整条依赖有效的重启动作业。新增的 `checks.upstreamInvalidCount` 统计 `upstream_invalid` 作业，客户端读取旧版响应时该字段默认 0。`cycleCount`、`missingParentCount` 和 `incompatiblePathCount` 各自统计直接检查结果。客户端仅对 `validationStatus=valid` 的重启动节点提供生成入口。[上游路径冲突与两个叶作业的实测](08-handoff/ACTIVE_TASKS/TASK-002-migration.md#三级-gjb-16-工程与上游依赖校验)
+`checks.validCount` 只统计整条依赖有效的重启动作业。新增的 `checks.upstreamInvalidCount` 统计 `upstream_invalid` 作业，客户端读取旧版响应时该字段默认 0。`cycleCount`、`missingParentCount` 和 `incompatiblePathCount` 各自统计直接检查结果。客户端仅对 `validationStatus=valid` 的重启动节点提供生成入口。[迁移复测](08-handoff/ACTIVE_TASKS/TASK-002-migration.md)
 
 ### 本机内存观测补充（2026-11-18，F005/F007）
 
@@ -361,10 +405,12 @@ CSV 和文本预览按 Unicode 字节顺序标记读取 UTF-8、UTF-16 或 UTF-3
 
 ### 进程启动
 
+本机后台与客户端对接先核对[版本、取消与失联处理](#版本取消与失联处理)。
+
 开发环境启动命令：
 
 ```powershell
-python -m modules.control_plane --port 0 --descriptor "<absolute-path>"
+.\.venv\Scripts\python.exe -m modules.control_plane --port 0 --descriptor "<absolute-path>"
 ```
 
 `--port 0` 让操作系统选择空闲端口。控制面绑定成功后，在目标目录中以临时文件加 `os.replace` 的方式原子发布 descriptor：
@@ -389,7 +435,12 @@ redirector 创建的实际 Python 子进程关联。Windows 虚拟环境启动�
 可能不同于最终控制面进程 PID，因此冷启动不得用 PID 相等作为唯一归属判断；
 已有健康实例仍以 bearer token、`instanceId` 与 `/healthz` 共同验证。
 
-descriptor 出现不等于服务已经就绪。前端必须读取它，然后发送带鉴权的 `GET /healthz`；只有响应为 `200`、`status` 为 `ok` 且 `instanceId` 与 descriptor 相同时才算就绪。
+### 版本、取消与失联处理
+
+- WinUI 通过带鉴权的 `GET /healthz` 核对本机后台。描述文件和健康响应都必须是 `schemaVersion=1`、`apiVersion=v1`。健康响应还须满足 HTTP 200、状态 ok、实例编号一致，并同时提供 `jobQueue.scanExternalJobs` 和 `odb.resultGraph`。缺失、空值和格式错误都不能视为就绪。提交选项和升级功能会分别检查所需的额外能力。
+- 单次健康检查有两秒期限。调用方取消时退出连接流程。原实例健康校验失败时重新读取描述文件并验证替代实例，启动锁内再查一次。需要自启时按本次启动标识等待就绪，等待期限为 25 秒。恢复连接不授权重新提交原来的写入命令。
+- 普通查询取消时停止等待。已受理的操作按各自的操作编号核对状态，停止任务应按[取消操作](#取消操作)单独请求。已发出的[关闭提交](#可撤销的窗口关闭协议)仅向原实例核对。命令示例见 [ODB 兼容性检查](#odb-兼容性检查)，事件结构及进程内游标见[事件重放](#事件重放)。
+- HTTP 访问记录限于请求方法、状态码和服务生成的追踪号。请求处理中的未预期错误另记异常类型。用响应头 `X-Trace-Id` 匹配记录。WinUI 健康诊断只采用固定原因、状态码或错误类型，子进程启动错误按预定义类别提示。请求参数、授权头、响应原文、异常消息和进程输出原文均不进入这些诊断。此约定仅适用于上述通道，作业自己的求解日志仍可能包含模型路径。
 
 控制面正常退出时仅删除仍属于自身 `instanceId` 的 descriptor，避免旧进程删除新实例的连接信息。
 
@@ -432,6 +483,7 @@ GET /healthz
   "instanceId": "opaque-uuid",
   "pid": 1234,
   "startedAt": "2026-08-20T12:00:00.000Z",
+  "capabilities": ["jobQueue.scanExternalJobs", "odb.resultGraph"],
   "eventCursor": 0
 }
 ```
@@ -492,6 +544,12 @@ Content-Type: application/json; charset=utf-8
 ```
 
 `fileNameOrder` 为本次完整发现结果按自然文件名排列的位置，从 0 开始。自然文件名相同时沿用相对路径发现次序。`odbs` 数组本身继续按相对路径排列。新工作区用这个位置生成运行预览和提交顺序，较早的客户端可忽略该字段。
+
+## 发现和结果的来源标记
+
+发现结果 `odbs[]`、兼容性操作 `results[]`、结构扫描 `result.items[]` 及逐项变化中的结构对象可带字符串 `sourceStamp`。它是设备号、文件标识、字节数和纳秒修改时间的组合摘要，独立于界面显示的毫秒时间。命中缓存时以本次已核实的文件为准。该标记不包含内容采样，不替代读取、提取或发布前的源文件验证。文件系统不提供有效文件标识时该标记为空。
+
+从重连的局部列表恢复到完整工作区时，分别要求同一根目录、同一绝对路径和同一非空标记。缺少标记的旧响应仍可显示，但不用于接续回填。普通刷新对没有标记的旧后台保留原大小和时间判断。没有新增请求参数，取消、进度与操作编号不变。
 
 ## ODB 兼容性检查
 
@@ -654,7 +712,6 @@ data: {"schemaVersion":1,"sequence":2,"eventId":"...","occurredAt":"...","aggreg
 ```
 
 事件交付语义为至少一次。客户端必须按单调 `sequence` 去重，REST 响应仍是业务快照真相。
-
 
 ## 全受管后台退出预留
 

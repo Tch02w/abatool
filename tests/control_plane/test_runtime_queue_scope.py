@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 import pytest
 
@@ -128,6 +129,71 @@ def test_restart_readers_share_queue_history_and_reject_stale_batch(tmp_path, qu
             assert missing[0] == 404
             assert json_response(missing)["error"]["code"] == "RESTART_JOB_NOT_FOUND"
     assert not list((tmp_path / "out").iterdir())
+
+
+def test_changed_parent_requires_explicit_new_preview_and_admission(tmp_path, queues):
+    options = {"includeHistory": False, "compressResult": True, "copyOriginal": True}
+    payload = {"schemaVersion": 1, "itemId": "restart", "outputDirectory": str(tmp_path / "out")}
+    with running_control_plane(tmp_path, joblist_path=queues, odb_merge_runner=publish,
+                               odb_merge_command_provider=lambda: "fixture") as runtime:
+        def preview():
+            reply = api_request(runtime, "/api/v1/restart-result-plans", method="POST", payload=payload)
+            assert reply[0] == 200
+            assert json_response(reply)["valid"]
+            return json_response(reply)
+
+        def start(plan):
+            return api_request(runtime, "/api/v1/odb-result-batches", method="POST", payload={
+                "schemaVersion": 1, "clientRequestId": "recheck-parent",
+                "source": {"kind": "restart", "expectedPlan": plan}, "options": options,
+            })
+
+        previous = preview()
+        document = json.loads(queues.read_bytes())
+        parent, child = document["queue_items"]
+        (tmp_path / "other.odb").write_bytes(b"other")
+        parent.update(job_name="other", job_id="other")
+        child.update(oldjob_path=str(tmp_path / "other.odb"), oldjob_name="other", dependency_job_ids=["other"])
+        save_json_mapping(queues, document)
+        rejected = start(previous)
+        assert rejected[0] == 409
+        assert json_response(rejected)["error"]["code"] == "RESTART_PLAN_CHANGED"
+        fresh = preview()
+        assert fresh["finalOutputOdb"] == previous["finalOutputOdb"]
+        assert fresh["steps"][0]["originalOdb"] == str(tmp_path / "other.odb")
+        manager = runtime.httpd.context.odb_result_batch_manager
+        assert not manager.list_snapshots() and not list((tmp_path / "out").iterdir())
+        accepted = start(fresh)
+        assert accepted[0] == 202
+        operation = json_response(accepted)["operationId"]
+        final = wait(manager, operation)
+        assert final["status"] == "succeeded" and final["options"] == options
+        assert final["plans"] == [fresh]
+        assert json_response(start(fresh))["operationId"] == operation
+        assert len(manager.list_snapshots()) == 1
+
+
+def test_preview_prefers_exact_item_id_over_a_different_jobs_alias(tmp_path, queues):
+    document = json.loads(queues.read_bytes())
+    parent, child = document["queue_items"]
+    parent["job_id"] = "restart"
+    child.update(job_id="alternate-id", dependency_job_ids=["restart"])
+    save_json_mapping(queues, document)
+    with running_control_plane(tmp_path, joblist_path=queues) as runtime:
+        def preview(key):
+            return api_request(runtime, "/api/v1/restart-result-plans", method="POST", payload={
+                "schemaVersion": 1, "itemId": key, "outputDirectory": str(tmp_path / "out"),
+            })
+
+        exact = preview("restart")
+        assert exact[0] == 200 and json_response(exact)["valid"]
+        assert json_response(exact)["targetJobId"] == "alternate-id"
+        assert json_response(preview("alternate-id")) == json_response(exact)
+        document["queue_items"].append(dict(child, item_id="another-row"))
+        save_json_mapping(queues, document)
+        ambiguous = preview("alternate-id")
+        assert ambiguous[0] == 409
+        assert json_response(ambiguous)["error"]["code"] == "AMBIGUOUS_RESTART_JOB"
 
 
 def test_restart_preview_reports_corruption_instead_of_missing_job(tmp_path, queues):

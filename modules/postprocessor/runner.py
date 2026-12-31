@@ -44,11 +44,12 @@ from .process_runner import (
 )
 from .runner_parallel import MultiProcessController
 from .scan_sessions import ScanSessions
-from .scan_timing import scan_summary, scan_timer
+from .scan_timing import scan_io_summary, scan_summary, scan_timer
 from .source_identity import (
     OdbSourceChangedError,
     OdbSourceIdentity,
     capture_odb_identity,
+    discovery_stamp,
     require_odb_identity,
 )
 
@@ -196,8 +197,11 @@ def scan_folder(
     scan_event: ScanEvent | None = None,
     parameters_only: bool = False,
     counts_only: bool = False,
+    assembly_only: bool = False,
 ) -> dict:
     """Publish a structure report only after checking every source against its original identity."""
+    if assembly_only and not counts_only:
+        raise ValueError("装配级预检查需要读取分析步帧数")
     if counts_only and not parameters_only:
         raise ValueError("仅快速读取支持延后读取帧时间")
     if parameters_only and selected_paths is None:
@@ -268,6 +272,7 @@ def scan_folder(
                 abaqus_command, folder, cache_dir, scratch, list(identities), workers, log, controller,
                 identities=identities, force_rescan=force_rescan, version=str(abaqus_version or abaqus_command),
                 scan_event=scan_event, parameters_only=parameters_only, counts_only=counts_only,
+                assembly_only=assembly_only,
             )
             if unavailable:
                 unavailable.extend(_scan_source_errors(identities, identities, scan_event))
@@ -288,7 +293,7 @@ def scan_folder(
             raise RuntimeError(f"扫描结果与请求的 ODB 列表不一致：{folder}")
         output = cache_dir / ("parameters_report.json" if parameters_only else "scan_report.json")
         if counts_only:
-            output = cache_dir / "parameter_counts_report.json"
+            output = cache_dir / ("assembly_counts_report.json" if assembly_only else "parameter_counts_report.json")
         with timed("scanPublish"):
             unchanged = _publish_scan_report(
                 output, report, payload, returned, identities, scan_event, controller,
@@ -296,7 +301,10 @@ def scan_folder(
             )
     if selected_paths is not None and log:
         if activity and not payload.get("cancelled"):
-            log(scan_summary(activity.snapshot()["stages"][-1], unchanged))
+            stage = activity.snapshot()["stages"][-1]
+            log(scan_summary(stage, unchanged))
+            if detail := scan_io_summary(stage):
+                log(detail)
         for row in rows:
             warning = analysis_warning(row.get("structure_catalog") or {})
             if warning:
@@ -305,14 +313,66 @@ def scan_folder(
     return payload
 
 
+def _has_assembly_counts(row: dict) -> bool:
+    """Cross-check the exact assembly names, kinds and counts consumed by job_scan_issues."""
+    catalog = row.get("structure_catalog")
+    if not isinstance(catalog, dict) or catalog.get("schemaVersion") != 1:
+        return False
+    # A richer cached report may predate the assembly scope. Only trust it
+    # when the step summary agrees with its own frame list or frame counts.
+    steps, labels, summary = catalog.get("steps"), row.get("steps"), row.get("step_details")
+    if (not all(isinstance(value, list) for value in (steps, labels, summary))
+            or not len(steps) == len(labels) == len(summary)):
+        return False
+    for step, name, item in zip(steps, labels, summary, strict=True):
+        if (not isinstance(step, dict) or not isinstance(item, dict) or not isinstance(name, str)
+                or name != step.get("name") or name != item.get("name")):
+            return False
+        frames = step.get("frames")
+        count = step.get("frameCount") if catalog.get("frameAvailability") else (
+            len(frames) if isinstance(frames, list) else None
+        )
+        if type(count) is not int or type(item.get("frame_count")) is not int or count != item["frame_count"]:
+            return False
+    if len(set(labels)) != len(labels):
+        return False
+    regions, details = catalog.get("regions"), row.get("set_details")
+    if not isinstance(regions, list) or not isinstance(details, dict):
+        return False
+    names = {"node_set": [], "element_set": []}
+    for region in regions:
+        if not isinstance(region, dict):
+            return False
+        if region.get("scope") != "assembly":
+            if catalog.get("scope") == "assembly" or region.get("scope") != "instance":
+                return False
+            continue
+        name, kind = region.get("name"), region.get("kind")
+        if not isinstance(name, str) or kind not in ("node_set", "element_set"):
+            return False
+        names[kind].append(name)
+        count = region.get("nodeCount" if kind == "node_set" else "elementCount")
+        detail = details.get(name)
+        if type(count) is not int or count < 0 or not isinstance(detail, dict):
+            return False
+        size = detail.get("node_count" if kind == "node_set" else "element_count")
+        if type(size) is not int or size != count:
+            return False
+    return all(
+        len(values) == len(set(values)) and sorted(values) == row.get("assembly_" + kind + "s")
+        for kind, values in names.items()
+    )
+
+
 def _matches_structure_report(row: dict, scope: str) -> bool:
     """Do not treat a missing frame count or an unread timeline as zero frames."""
     catalog = row.get("structure_catalog", {})
     if not isinstance(catalog, dict):
         return False
-    if scope != "counts":
+    if scope not in ("counts", "assembly"):
         return catalog.get("scope", "full") == scope and "frameAvailability" not in catalog
-    if (catalog.get("schemaVersion") != 1 or catalog.get("scope") != "parameters"
+    expected = "assembly" if scope == "assembly" else "parameters"
+    if (catalog.get("schemaVersion") != 1 or catalog.get("scope") != expected
             or catalog.get("frameAvailability") != "counts_only"):
         return False
     names, steps = row.get("steps"), catalog.get("steps")
@@ -325,7 +385,9 @@ def _matches_structure_report(row: dict, scope: str) -> bool:
                 or not 0 <= step["frameCount"] <= 2_147_483_647):
             return False
         details.append({"name": name, "frame_count": step["frameCount"]})
-    return row.get("step_details") == details
+    if row.get("step_details") != details:
+        return False
+    return scope != "assembly" or _has_assembly_counts(row)
 
 
 def _scan_selected_paths_parallel(
@@ -344,6 +406,7 @@ def _scan_selected_paths_parallel(
     scan_event: ScanEvent | None = None,
     parameters_only: bool = False,
     counts_only: bool = False,
+    assembly_only: bool = False,
 ) -> dict:
     """Cache each verified result independently, without exposing a partial batch report."""
     total = len(selected_paths)
@@ -359,9 +422,14 @@ def _scan_selected_paths_parallel(
         if counts_only:
             scan_snapshot["frame_availability"] = "counts_only"
             scopes.append((stable_config_hash(scan_snapshot), "counts"))
+        if assembly_only:
+            scan_snapshot["scope"] = "assembly"
+            scopes.append((stable_config_hash(scan_snapshot), "assembly"))
         if log:
             prefix = "本次强制重扫" if force_rescan else "优先使用已有结构，缺少缓存时快速读取"
             detail = "分析步、帧数和集合，提取时读取实际时间" if counts_only else "分析步、帧时间和集合"
+            if assembly_only:
+                detail = "分析步、帧数和装配级集合，提取时读取实际时间"
             log(f"{prefix} · {detail}。运行时核对所选变量，浏览时补全场输出目录。")
     config_hash, requested_scope = scopes[-1]
     results: dict[Path, dict] = {}
@@ -373,6 +441,7 @@ def _scan_selected_paths_parallel(
         return dict(
             item, path=str(path), odb_path=str(path), content_fingerprint=identity.fingerprint,
             file_size=identity.size, mtime_ns=identity.mtime_ns,
+            source_stamp=discovery_stamp(identity.device, identity.file_id, identity.size, identity.mtime_ns),
         )
 
     def check_wait():
@@ -397,6 +466,8 @@ def _scan_selected_paths_parallel(
                     if not candidate or candidate.get("error"):
                         continue
                     if not _matches_structure_report(candidate, scope):
+                        continue
+                    if assembly_only and scope != "assembly" and not _has_assembly_counts(candidate):
                         continue
                     cached = candidate
                     break
@@ -440,7 +511,9 @@ def _scan_selected_paths_parallel(
                 log(f"[{path.name}] {message}")
 
         identity = identities[path]
-        require_odb_identity(path, identity)
+        timed = scan_timer(controller, member=path)
+        with timed("scanBeforeRead"):
+            require_odb_identity(path, identity)
         with timed("scanWorker"):
             if sessions is not None:
                 sessions.run(job_dir, child_log)
@@ -452,6 +525,7 @@ def _scan_selected_paths_parallel(
                         "--selection", str(selection_path),
                         *(["--parameters-only"] if parameters_only else []),
                         *(["--frame-counts"] if counts_only else []),
+                        *(["--assembly-only"] if assembly_only else []),
                     ],
                     job_dir, child_log, controller,
                 )
@@ -511,7 +585,7 @@ def _scan_selected_paths_parallel(
 
     sessions = None
     if counts_only and len(misses) > workers and isinstance(controller, MultiProcessController):
-        sessions = ScanSessions(abaqus_command, odb_folder, scratch, controller)
+        sessions = ScanSessions(abaqus_command, odb_folder, scratch, controller, assembly_only=assembly_only)
     try:
         dispatch(misses, workers, controller, "odb-initial-scan", scan_one, received, on_start=started)
     finally:
@@ -698,6 +772,11 @@ def check_odb_compatibility(
                     cache_dir, "compatibility", path, fingerprint, version, item,
                     config_hash=config_hash, config_snapshot=snapshot,
                 )
+
+        # A cache entry can come from another path. Only the file checked
+        # above may supply the identity sent to the current client.
+        if stamp is not None and results[path] is item:
+            item["source_stamp"] = discovery_stamp(*stamp)
 
     payload = {
         "mode": "check",

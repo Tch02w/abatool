@@ -20,8 +20,9 @@ foreach (var input in new[] { "", "NaN", "Infinity", "-2E30", "1E31", "value" })
     Check(!OdbComparisonGroups.TryParseLegendBound(input, out _), "Unexpected legend bound " + input);
 Console.WriteLine("10 legend editor numeric checks passed");
 
-static OdbPostprocessScanItem Scan(string error = "", bool removePile = false, string warning = "") => new()
+static OdbPostprocessScanItem Scan(string error = "", bool removePile = false, string warning = "", string stamp = "") => new()
 {
+    SourceStamp = stamp,
     AnalysisWarning = warning,
     Path = "case.odb", Error = error, Steps = ["Load"], AssemblyNodeSets = ["LoadSet"],
     AssemblyElementSets = removePile ? ["Concrete", "Soil", "Rebar"] : ["Pile", "Concrete", "Soil", "Rebar"],
@@ -295,6 +296,60 @@ var identicalNames = OdbDiscoveryReconciler.Reconcile([same], [row], [], false);
 Check(identicalNames.Rows.Single().ComparisonGroups.Count == 0 && identicalNames.Rows[0].PostprocessJob is null
     && identicalNames.SelectedRows.Count == 1, "A new workspace must not inherit groups or selection even for overlapping files");
 Console.WriteLine("16 source directory isolation checks passed");
+{
+    OdbFileRow Discovered(string stamp) => new(new OdbDiscoveryItem { Path = row.Path, SourceStamp = stamp });
+    var temporary = Discovered("");
+    temporary.ComparisonGroup = "Not from the workspace";
+    temporary.ApplyPostprocessScan(Scan(stamp: "identity1"), cached: true);
+    temporary.ApplyCompatibilityResult(new() { Path = row.Path, Status = "valid", SourceStamp = "identity1", StepCount = 4 });
+    var current = Discovered("identity1");
+    current.RestoreSettings(row.SaveSettings(false));
+    var untouched = new OdbFileRow(added);
+    var sizes = OdbDiscoveryReconciler.RestoreRecoveredResults(
+        displayed, displayed.ToUpperInvariant(), [current, untouched], [temporary]);
+    Check(sizes == (1, 1) && current.HasPostprocessConfiguration && current.CompatibilityStatus == "valid",
+        "A verified structure and verdict must survive restoring the full list");
+    Check(current.PostprocessSummary.Contains("缓存命中") && current.CompatibilityMessage.Contains("4 个分析步"),
+        "Cached scan origin or step count lost");
+    Check(current.PostprocessJob!.RebarDiameterMm == 28 && current.PostprocessJob.LoadDirection == "3" &&
+        current.ComparisonGroups.SequenceEqual(["A", "B"]), "Recovery overrode the saved configuration");
+    Check(untouched.ScanDetails is null && untouched.CompatibilityStatus == "unknown", "Recovery spread to another file");
+    var unrelated = Discovered("identity1");
+    Check(OdbDiscoveryReconciler.RestoreRecoveredResults(otherModels, displayed, [unrelated], [temporary]) == (0, 0)
+        && unrelated.ScanDetails is null, "Overlapping roots inherited the partial operation");
+    foreach (var stamp in new[] { "", "replacement" })
+    {
+        var replacement = Discovered(stamp);
+        replacement.RestoreSettings(row.SaveSettings(false));
+        Check(OdbDiscoveryReconciler.RestoreRecoveredResults(displayed, displayed, [replacement], [temporary]) == (0, 0)
+            && replacement.NeedsStructureRetry && replacement.CompatibilityStatus == "unknown"
+            && replacement.PostprocessJob!.RebarDiameterMm == 28 && !replacement.HasPostprocessConfiguration,
+            "Unknown or changed source retained a checked verdict or lost manual settings");
+    }
+    var replaced = current.WithDiscovery(new() { Path = current.Path, SourceStamp = "replacement" });
+    Check(replaced.ScanDetails is null && replaced.CompatibilityStatus == "unknown",
+        "Ordinary refresh kept results for a replacement of the same size and timestamp");
+    temporary.ApplyCompatibilityResult(new() { Path = row.Path, Status = "upgrade_required", SourceStamp = "other" });
+    Check(OdbDiscoveryReconciler.RestoreRecoveredResults(displayed, displayed, [Discovered("identity1")], [temporary]) == (1, 0),
+        "An older compatibility check must not override a matching scan");
+    temporary.MarkPending();
+    temporary.ApplyPostprocessScan(Scan(removePile: true, stamp: "identity1"));
+    var corrected = Discovered("identity1");
+    corrected.RestoreSettings(row.SaveSettings(false));
+    Check(OdbDiscoveryReconciler.RestoreRecoveredResults(displayed, displayed, [corrected], [temporary]) == (1, 0)
+        && !corrected.HasPostprocessConfiguration && corrected.PostprocessJob!.PileDisplaySet == "Pile",
+        "A missing set in the new scan must block the old parameter choice");
+    var selected = OdbDiscoveryReconciler.Reconcile([same, added], [temporary], [row.Path], false, recoveringSelection: true);
+    Check(selected.SelectedRows.Count == 1 && selected.SelectedRows[0].Path == row.Path &&
+        selected.Rows[0].ComparisonGroups.Count == 0, "Recovery silently selected extra jobs or copied transient groups");
+    var unscanned = Discovered("identity1");
+    unscanned.RestoreSettings(untouched.SaveSettings(false));
+    Check(unscanned.PostprocessStatusDisplay == "未分析" && !unscanned.PostprocessSummary.Contains("已恢复"),
+        "A selection without an edited draft should not be presented as restored parameters");
+    Check(current.HasCompatibilityResult && !temporary.HasCompatibilityResult && !replaced.HasCompatibilityResult,
+        "Only completed checks may be counted after refreshing the list");
+    Console.WriteLine("13 partial operation recovery checks passed");
+}
 foreach (var status in new[] { "queued", "running", "cancelling", "suspended", "partial", "succeeded", "failed", "cancelled" })
 {
     var queue = new OdbPostprocessGroupQueueSnapshot { Root = displayed, Status = status };

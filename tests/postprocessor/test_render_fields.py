@@ -31,7 +31,7 @@ def cache_for(tmp_path, config):
     )
 
 
-def draw_fields(config, request, job):
+def draw_fields(config, request, job, *, color="blue"):
     # Only materialize the exact slots passed to the worker. If the host
     # silently requested everything, both the call log and image hashes change.
     assert json.loads(request.read_bytes()) == job
@@ -44,7 +44,7 @@ def draw_fields(config, request, job):
         applied[kind][field] = {"mode": "fixed", "min": rule["min"], "max": rule["max"]}
         for name in names:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            Image.new("RGB", (8, 8), "blue").save(root / name)
+            Image.new("RGB", (8, 8), color).save(root / name)
     save_json(
         root / "metadata.json",
         {
@@ -59,12 +59,17 @@ def draw_fields(config, request, job):
             },
         },
     )
-    return finalize_render_output(
+    partial = request.parent != root
+    result = finalize_render_output(
         root,
         job["settings"]["animation_fps"],
         render_config=job,
         keep_animation_frames=not config.get("output_selection"),
+        publish_manifest=not partial,
     )
+    if partial:
+        assert not (root / "render_postprocess_manifest.json").exists()
+    return result
 
 
 def add_standalone_still(config):
@@ -76,6 +81,82 @@ def add_standalone_still(config):
         "comparison_group": config["comparison_group"],
     }
     return field
+
+
+@pytest.mark.parametrize(
+    "change", ["cut", "camera", "missing_cut", "limits", "pile_only", "rebar", "anchors"]
+)
+def test_cut_change_keeps_verified_pile_png_and_gif_only(tmp_path, change):
+    _, _, old, config, _, _ = setup(tmp_path, standalone=change != "cut", peer=change == "cut")
+    soil = "SOIL_S33_XZ"
+    others = [soil] if change != "pile_only" else []
+    if change == "rebar":
+        config.update(reinforcement_mode="required", longitudinal_labels={"BAR-1": [5, 6]})
+        others.append("REBAR_LONG_S11_UNDEFORMED")
+    if change == "anchors":
+        config["viewport_anchors"] = [{"field": FIELD, "static": True}]
+    if change != "missing_cut":
+        config["settings"]["soil_section_coordinate"] = 0.0
+    config["soil_set"] = "SOIL"
+    for field in others:
+        for key, ranges in (
+            ("staticFields", "legend_ranges"),
+            ("animationFields", "animation_legend_ranges"),
+        ):
+            config["output_selection"][key].append(field)
+            config[ranges][field] = dict(config[ranges][FIELD])
+    request = old / "job_config.json"
+    save_json(request, config)
+    prior = draw_fields(config, request, config)
+    meta = json.loads((old / "metadata.json").read_bytes())
+    for key in ("legend_ranges", "animation_legend_ranges"):
+        meta[key] = config[key]
+    save_json(old / "metadata.json", meta)
+    cache = cache_for(tmp_path, config)
+    write_group_member_manifest(
+        old, asset_dir=Path(config["source_output_dir"]),
+        comparison_group=config["comparison_group"], odb_path=cache.source.path,
+        content_fingerprint=cache.source.fingerprint, numeric_config_hash="data",
+    )
+    cache.remember()
+    out = old.parent.parent / "batch_003" / old.name
+    out.mkdir(parents=True)
+    config.update(output_dir=str(out), render_request_id="new-cut")
+    config["settings"]["soil_section_coordinate"] = 10
+    if change == "camera":
+        config["settings"]["camera_up_vector"] = [0, 1, 0]
+    if change == "limits":
+        config["legend_ranges"][FIELD]["max"] = 2
+    current = cache_for(tmp_path, config)
+    assert current.restore(noop) is None
+    calls = []
+
+    def draw(request, job):
+        calls.append(job)
+        return draw_fields(config, request, job, color="red")
+
+    rendered = render_by_field(current, draw, noop, nullcontext, include_peers=False)
+    if change in {"camera", "missing_cut", "anchors"}:
+        assert rendered is None and not calls
+        return
+    manifest, drawn = rendered
+    if change == "pile_only":
+        assert not calls and drawn is None
+    else:
+        still = [FIELD, soil] if change == "limits" else sorted(others)
+        assert drawn == {"staticFields": still, "animationFields": sorted(others)}
+        assert len(calls) == 1 and calls[0]["settings"]["soil_section_coordinate"] == 10
+        if change == "cut":
+            assert calls[0]["viewport_anchors"] == [{"field": FIELD, "static": True}]
+    assert manifest["files"].keys() == prior["files"].keys()
+    for name, digest in manifest["files"].items():
+        reused = FIELD in name and (change != "limits" or name.endswith(".gif"))
+        assert (prior["files"][name] == digest) == reused
+        assert not (old / name).samefile(out / name)
+    receipt = json.loads((out / "metadata.json").read_bytes())["group_render_receipt"]
+    assert {item["batch"] for item in receipt["sources"]} == {"batch_002"}
+    assert json.loads(request.read_bytes())["settings"]["soil_section_coordinate"] == 0
+    verify_render_manifest(out, selection=config["output_selection"])
 
 
 def test_removed_middle_field_invalidates_only_later_camera_fits():
@@ -217,13 +298,15 @@ def test_standalone_changing_still_limits_does_not_repaint_animation(tmp_path):
     assert (old / GIF).read_bytes() == (out / GIF).read_bytes()
 
 
-def manual_selection_case(tmp_path, *, later=False, defect=None, stable=False):
+def manual_selection_case(tmp_path, *, later=False, defect=None, stable=False, still_only=False, group_limits=None):
     odb = tmp_path / "model.odb"
     odb.write_bytes(b"model")
-    group = result_root_for_odb(odb) / "未分组"
+    group = result_root_for_odb(odb) / ("model" if group_limits else "未分组")
     old, out = (group / batch / "model" for batch in ("original", "current"))
     rule = {"min": 0, "max": 12, "comparison_group": "model"}
     animated = [FIELD, "PILE_CON_S_MISES"] if later else [FIELD]
+    if still_only:
+        animated = []
     previous = {
         "output_dir": str(old), "source_output_dir": str(old / "asset"), "odb_path": str(odb),
         "render_request_id": "original", "comparison_group": "model", "require_fixed_legends": False,
@@ -235,6 +318,10 @@ def manual_selection_case(tmp_path, *, later=False, defect=None, stable=False):
     }
     if stable:
         previous["manual_view_basis"] = "timeline_v1"
+    if group_limits:
+        previous["require_fixed_legends"] = True
+        previous["legend_scan_sequences"] = {FIELD: [0, 2]}
+        previous["legend_ranges"][FIELD].update(source=group_limits, observed_min=0, observed_max=12)
     config = deepcopy(previous)
     config.update(
         output_dir=str(out), source_output_dir=str(out / "asset"), render_request_id="current",
@@ -311,13 +398,65 @@ def test_timeline_view_reuses_later_animation_across_manual_selections(tmp_path,
         cache_for(tmp_path, config), lambda path, job: draw_fields(config, path, job),
         noop, nullcontext, include_peers=False,
     )
-    assert drawn == {"staticFields": [FIELD], "animationFields": []}
+    assert drawn == (None if change == "first" else {"staticFields": [FIELD], "animationFields": []})
     assert manifest["animations"] == {FIELD: 2, "PILE_CON_S_MISES": 3}
     for field in manifest["animations"]:
         path = f"animations/{field}.gif"
         assert (old / path).read_bytes() == (out / path).read_bytes()
     assert json.loads((out / "metadata.json").read_bytes())["manual_view_basis"] == "timeline_v1"
     verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize("source", [None, "comparison_group_selected_frames", "comparison_group_manual_override"])
+def test_same_end_still_without_animation_uses_current_metadata(tmp_path, source):
+    old, out, config = manual_selection_case(
+        tmp_path, stable=True, defect="first", still_only=True, group_limits=source,
+    )
+    if source:
+        config["legend_scan_sequences"][FIELD] = [2]
+    if source == "comparison_group_manual_override":
+        config["legend_ranges"][FIELD]["observed_min"] = 4
+    original = deepcopy(config)
+    cache = cache_for(tmp_path, config)
+    assert cache.restore(noop) is None
+    manifest, drawn = render_by_field(cache, pytest.fail, noop, nullcontext, include_peers=False)
+    assert drawn is None and not manifest["animations"]
+    assert len(manifest["files"]) == 2
+    for filename in manifest["files"]:
+        assert (out / filename).read_bytes() == (old / filename).read_bytes()
+        assert not (out / filename).samefile(old / filename)
+    assert config == original
+    meta = json.loads((out / "metadata.json").read_bytes())
+    assert meta["legend_ranges"] == original["legend_ranges"]
+    assert meta["numeric_cache_source"] == original["source_output_dir"]
+    assert meta["group_render_receipt"]["method"] == "assembled"
+    verify_render_manifest(out, selection=config["output_selection"])
+
+
+@pytest.mark.parametrize("change", ["coverage", "bounds", "camera", "basis", "gaps", "timeline", "png", "last"])
+def test_same_end_still_rejects_unverified_inputs(tmp_path, change):
+    old, out, config = manual_selection_case(
+        tmp_path, stable=True, defect=None if change == "last" else "first",
+        still_only=True, group_limits="comparison_group_selected_frames",
+    )
+    if change == "coverage":
+        config["legend_scan_sequences"][FIELD] = [0]
+    elif change == "bounds":
+        config["legend_ranges"][FIELD]["min"] = 2
+    elif change == "camera":
+        config["settings"]["camera_view_vector"] = [1, 0, 1]
+    elif change == "basis":
+        config.pop("manual_view_basis")
+    elif change == "gaps":
+        config["unavailable_fields"] = {}
+    elif change == "timeline":
+        (out / "asset/data/selected_timeline_alignment.csv").write_bytes(b"wrong")
+    elif change == "png":
+        next((old / "contours").glob("*.png")).write_bytes(b"damaged")
+    assert render_by_field(
+        cache_for(tmp_path, config), pytest.fail, noop, nullcontext, include_peers=False,
+    ) is None
+    assert not (out / "contours").exists()
 
 
 @pytest.mark.parametrize("defect", ["mixed_basis", "missing_basis", "timeline", "old_table", "auto", "missing"])

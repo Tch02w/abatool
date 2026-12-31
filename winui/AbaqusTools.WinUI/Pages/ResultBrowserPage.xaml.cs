@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -16,17 +15,6 @@ namespace AbaqusTools.WinUI.Pages;
 
 public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
 {
-    private static readonly IReadOnlyList<SectionOption> Sections =
-    [
-        new("common", "常用"),
-        new("data", "数据"),
-        new("plots", "曲线图"),
-        new("contours", "云图"),
-        new("animations", "动画"),
-        new("info", "说明与日志"),
-        new("all", "全部"),
-    ];
-
     private readonly ObservableCollection<ResultRecordItem> _records = [];
     private readonly Dictionary<string, TreeViewNode> _treeNodes =
         new(StringComparer.OrdinalIgnoreCase);
@@ -48,6 +36,8 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private bool _cancelIndexRequested;
     private bool _updatingFilters;
     private bool _recoveryAttempted;
+    private readonly Controls.ResultImagePreview _imagePreview;
+    private readonly Controls.ResultTextPreview _textPreview;
     private long _previewRequest;
     private ResultPreviewResponse? _displayedTable;
     private bool _updatingWorksheets;
@@ -59,7 +49,15 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     public ResultBrowserPage()
     {
         InitializeComponent();
+        _imagePreview = new(PreviewImage, ImagePreviewDetails, ImagePlaybackButton);
+        _textPreview = new(PreviewTextBox, ReportEdgeButton);
         Controls.InfoBarLayout.Track(StatusMessagesPanel, IndexInfoBar);
+        foreach (var part in new FrameworkElement[] { ResultViewport, FilterPanel, DirectToolbar,
+                     ResultActions, SortHeaders, RecordPager, ExportDetailsExpander })
+        {
+            part.SizeChanged += OnResultLayoutChanged;
+            part.RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => UpdateResultLayout());
+        }
         _explorerAdapter = new ResultExplorerAdapter(
             () => !_loads.InitialIndexChecked || FileOperationBusy || _scopeBusy || _indexBusy
                 || (_location.LoadedRoot is null && string.IsNullOrWhiteSpace(RootTextBox.Text))
@@ -68,7 +66,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             ActivateExplorerItemAsync);
         NavigationCacheMode = NavigationCacheMode.Required;
         ResultList.ItemsSource = _records;
-        SectionComboBox.ItemsSource = Sections;
+        SectionComboBox.ItemsSource = ResultFilters.Options(null);
         SectionComboBox.SelectedIndex = 0;
         UseCaseComboBox.ItemsSource = new[] { "全部用途" };
         UseCaseComboBox.SelectedIndex = 0;
@@ -97,6 +95,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _loads.LeavePage();
+        _location.EndPublishedVisit();
         if (_tablePending) InvalidatePreview();
         if (_recordsBusy && _displayedPage is { } page)
         {
@@ -136,7 +135,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         }
     }
 
-    public Task SetResultRootAsync(string root)
+    public Task SetResultRootAsync(string root, IReadOnlyList<string> publishedOutputs)
     {
         if (string.IsNullOrWhiteSpace(root))
         {
@@ -148,7 +147,8 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             target =>
             {
                 RootTextBox.Text = target;
-                return RefreshScopesAsync(explicitRoot: target);
+                var model = _location.BeginPublishedVisit(target, publishedOutputs);
+                return RefreshScopesAsync(selectPath: model, explicitRoot: target);
             });
     }
 
@@ -378,10 +378,12 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         UpdateUseCases([], string.Empty);
     }
 
-    private void ClearResults()
+    private void ClearResults(bool keepSectionCounts = false)
     {
         _appliedQuery = null;
         _displayedPage = null;
+        if (!keepSectionCounts) UpdateSections(null);
+        ShowAllResultsButton.Visibility = Visibility.Collapsed;
         _pendingSort = null;
         RecordPager.Visibility = Visibility.Collapsed;
         _loads.InvalidateRecords();
@@ -575,11 +577,21 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         if (_direct is null && _selectedScope.IndexState == "missing"
             && !string.IsNullOrWhiteSpace(_selectedScope.TimeDirectory))
         {
+            var scope = _selectedScope;
+            var autoBuild = !FileOperationBusy && _location.TakeMissingIndex(scope)
+                && App.Current.ControlPlane.SupportsMissingIndexBuild;
+            if (autoBuild)
+            {
+                EmptyResultsText.Text = "正在为本次提取结果创建索引…";
+                await BuildIndexAsync(onlyIfMissing: true);
+                // On success the new tree and records have already been displayed.
+                if (!ReferenceEquals(scope, _selectedScope)) return;
+            }
             EmptyResultsPanel.Visibility = Visibility.Visible;
             EmptyResultsText.Text = "当前时间目录尚未建立索引";
-            IndexInfoBar.Message = _selectedScope.TimeDirectory;
+            IndexInfoBar.Message = scope.TimeDirectory;
             IndexInfoBar.IsOpen = true;
-            ResultStatusText.Text = "直接浏览可逐层查看文件，创建索引后可跨目录筛选。";
+            if (!autoBuild) ResultStatusText.Text = "直接浏览可逐层查看文件，创建索引后可跨目录筛选。";
             RefreshInteractionState();
             return;
         }
@@ -626,6 +638,14 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         await RefreshScopesAsync(position.Scope, position.Root);
     }
 
+    private void OnPagerFocusChanged(object sender, RoutedEventArgs e)
+    {
+        // Keep Space on the active button while a request disables the pager.
+        // Once focus leaves, disabled buttons must again be skipped by Tab.
+        if (e.OriginalSource is Button button)
+            button.AllowFocusWhenDisabled = button.FocusState != FocusState.Unfocused;
+    }
+
     private async void OnPreviousPageClicked(object sender, RoutedEventArgs e)
     {
         if (!_recordsBusy && _displayedPage is { Offset: > 0 } page)
@@ -650,7 +670,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
 
     private static string ResultPageStatus(ResultRecordsResponse page)
     {
-        var status = $"{page.FilteredCount} 个结果 · {SourceDisplay(page.Source)}";
+        var status = $"{ResultFilters.CountText(page)} · {SourceDisplay(page.Source)}";
         if (page.SortBy is "path" or "description")
             status += $" · {(page.SortBy == "path" ? "文件路径" : "文件说明")}{(page.SortDescending ? "降序" : "升序")}";
         return status;
@@ -684,7 +704,8 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     }
 
     private async Task LoadRecordsAsync(int? pageOffset = null, ResultDirectPageAnchor? directAnchor = null,
-        (string Key, bool Descending)? sort = null, HashSet<string>? selectedPaths = null)
+        (string Key, bool Descending)? sort = null, HashSet<string>? selectedPaths = null,
+        bool coalesceFilter = false)
     {
         var scope = _selectedScope;
         if (scope is null || !_loads.CanLoadRecords || _location.LoadedRoot is null)
@@ -698,14 +719,15 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             Root = _location.RequireLoadedRoot(),
             Scope = scope.Path, TimeDirectory = scope.TimeDirectory,
             DirectDirectory = _direct?.DirectoryPath,
-            Section = _direct is null ? (SectionComboBox.SelectedItem as SectionOption)?.Key ?? "all" : "all",
+            Section = _direct is null ? (SectionComboBox.SelectedItem as ResultSectionOption)?.Key ?? "all" : "all",
             Query = _direct is null ? SearchTextBox.Text : "",
             UseCase = _direct is not null || UseCaseComboBox.SelectedIndex <= 0 ? "" : UseCaseComboBox.SelectedItem?.ToString() ?? "",
             IncludeInternal = ShowInternalCheckBox.IsChecked is true,
         };
         if (query is null) return;
         var requestedSort = sort ?? _sort;
-        if (sort.HasValue) selectedPaths ??= SelectedRecords().Select(record => record.Path).ToHashSet(StringComparer.Ordinal);
+        if (pageOffset.HasValue && sort.HasValue)
+            selectedPaths ??= SelectedRecords().Select(record => record.Path).ToHashSet(StringComparer.Ordinal);
         var request = _loads.InvalidateRecords();
         var restorePreview = false;
         _pendingSort = sort;
@@ -715,6 +737,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         RefreshInteractionState();
         try
         {
+            // The query already captured the submitted text. A later draft stays unsubmitted.
+            if (coalesceFilter && (!await _loads.WaitForFilterAsync(request) || App.Current.Session.IsClosing))
+                return;
             var response = await App.Current.ControlPlane.GetResultRecordsAsync(
                 query.Root, query.Scope, query.TimeDirectory, query.Section, query.Query,
                 query.UseCase, query.IncludeInternal, offset: pageOffset ?? 0, directDirectory: query.DirectDirectory,
@@ -741,12 +766,16 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             }
             UpdateExplorer();
 
+            UpdateSections(response);
             if (_direct is null) UpdateUseCases(response.UseCases, query.UseCase);
+            ShowAllResultsButton.Visibility = ResultFilters.CanShowAll(response)
+                ? Visibility.Visible : Visibility.Collapsed;
             EmptyResultsPanel.Visibility = _records.Count == 0
                 ? Visibility.Visible
                 : Visibility.Collapsed;
             EmptyResultsText.Text = response.FilteredCount == 0
-                ? (_direct is null ? "当前筛选条件没有结果" : "此目录没有可浏览的文件或文件夹")
+                ? (_direct is not null ? "此目录没有可浏览的文件或文件夹" :
+                    response.TotalCount == 0 ? "当前范围没有结果" : "当前筛选条件没有结果")
                 : "请选择结果";
             if (response.Offset > 0 && _records.Count == 0)
                 EmptyResultsText.Text = "当前页已无结果，请返回上一页或重新筛选。";
@@ -760,8 +789,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             ScopeStatusText.Text = scope.IndexStateDisplay.Length > 0
                 ? $"{scope.Name} · {scope.IndexStateDisplay}"
                 : scope.Name;
-            ReportPageStatus(
-                $"结果浏览 · {response.FilteredCount} 个匹配文件");
+            ReportPageStatus($"结果浏览 · {ResultFilters.CountText(response)}");
             restorePreview = selectedPaths is { Count: > 0 } && ResultList.SelectedItems.Count > 0;
         }
         catch (ControlPlaneException exception) when (
@@ -780,7 +808,8 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         {
             if (_loads.IsCurrentRecordRequest(request))
             {
-                ResultStatusText.Text = sort.HasValue ? "排序失败，仍显示原页" :
+                if (_displayedPage is null) UpdateSections(null);
+                ResultStatusText.Text = pageOffset.HasValue && sort.HasValue ? "排序失败，仍显示原页" :
                     pageOffset.HasValue ? "翻页失败，仍显示原页" : "结果记录读取失败";
                 ShowError(exception is ControlPlaneException problem ? problem.ToDisplayMessage() : exception.Message,
                     "结果记录读取失败");
@@ -798,17 +827,32 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         if (restorePreview && _loads.IsCurrentRecordRequest(request)) await UpdateSelectionPreviewAsync();
     }
 
+    private void UpdateSections(ResultRecordsResponse? page)
+    {
+        var options = ResultFilters.Options(page);
+        if (SectionComboBox.ItemsSource is IEnumerable<ResultSectionOption> current
+            && current.SequenceEqual(options)) return;
+        var selected = SectionComboBox.SelectedIndex;
+        _updatingFilters = true;
+        try
+        {
+            SectionComboBox.ItemsSource = options;
+            SectionComboBox.SelectedIndex = Math.Max(0, selected);
+        }
+        finally { _updatingFilters = false; }
+    }
+
     private void UpdateUseCases(IReadOnlyList<string> useCases, string selected)
     {
         _updatingFilters = true;
         try
         {
+            // A filter carried over from another scope must stay visible even with no matches.
             var items = new[] { "全部用途" }.Concat(useCases).ToArray();
-            UseCaseComboBox.ItemsSource = items;
-            var index = Array.FindIndex(
-                items,
-                item => string.Equals(item, selected, StringComparison.Ordinal));
-            UseCaseComboBox.SelectedIndex = Math.Max(index, 0);
+            if (selected.Length > 0 && !items.Contains(selected)) items = [..items, selected];
+            if (UseCaseComboBox.ItemsSource is not IEnumerable<string> current || !current.SequenceEqual(items))
+                UseCaseComboBox.ItemsSource = items;
+            UseCaseComboBox.SelectedIndex = Math.Max(Array.IndexOf(items, selected), 0);
         }
         finally
         {
@@ -816,17 +860,46 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         }
     }
 
+    private Task ApplyListFiltersAsync(bool coalesce = false)
+    {
+        if (!_loads.CanLoadRecords || FileOperationBusy || _direct is not null || _selectedScope is null)
+            return Task.CompletedTask;
+        if (_selectedScope.Kind is not ("batch" or "odb" or "shared_asset") || _selectedScope.IndexState == "missing")
+            return RefreshSelectedScopeAsync();
+
+        // Only a filter on this same scope may carry forward counts and an unfinished sort.
+        // A burst of changes needs to clear the old rows and sidebar just once.
+        var order = _pendingSort;
+        if (!_recordsBusy || _displayedPage is not null) ClearResults(keepSectionCounts: true);
+        return LoadRecordsAsync(sort: order, coalesceFilter: coalesce);
+    }
+
     private async void OnFilterChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_updatingFilters && IsLoaded && _selectedScope is not null)
         {
-            await RefreshSelectedScopeAsync();
+            await ApplyListFiltersAsync(coalesce: true);
         }
     }
 
     private async void OnApplyFilterClicked(object sender, RoutedEventArgs e)
     {
-        await RefreshSelectedScopeAsync();
+        await ApplyListFiltersAsync();
+    }
+
+    private async void OnShowAllResultsClicked(object sender, RoutedEventArgs e)
+    {
+        if (!ShowAllResultsButton.IsEnabled || !ResultFilters.CanShowAll(_displayedPage)) return;
+        _updatingFilters = true;
+        try
+        {
+            SectionComboBox.SelectedItem = SectionComboBox.Items.OfType<ResultSectionOption>()
+                .Single(option => option.Key == "all");
+            UseCaseComboBox.SelectedIndex = 0;
+            SearchTextBox.Text = "";
+        }
+        finally { _updatingFilters = false; }
+        await ApplyListFiltersAsync();
     }
 
     private async void OnSearchKeyDown(object sender, KeyRoutedEventArgs e)
@@ -834,7 +907,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         if (e.Key == Windows.System.VirtualKey.Enter)
         {
             e.Handled = true;
-            await RefreshSelectedScopeAsync();
+            await ApplyListFiltersAsync();
         }
     }
 
@@ -843,7 +916,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         await BuildIndexAsync();
     }
 
-    private async Task BuildIndexAsync()
+    private async Task BuildIndexAsync(bool onlyIfMissing = false)
     {
         var scope = _selectedScope;
         var root = _location.LoadedRoot;
@@ -874,7 +947,8 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
             var initial = await App.Current.ControlPlane.StartResultIndexBuildAsync(
                 root,
                 scope.TimeDirectory,
-                Guid.NewGuid());
+                Guid.NewGuid(),
+                onlyIfMissing: onlyIfMissing);
             _activeIndexOperationId = initial.OperationId;
             RefreshInteractionState();
             ApplyIndexSnapshot(initial, indexRequest);
@@ -892,10 +966,12 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         }
         catch (ControlPlaneException exception)
         {
+            ResultStatusText.Text = "结果索引失败";
             ShowError(exception.ToDisplayMessage(), "结果索引失败");
         }
         catch (Exception exception)
         {
+            ResultStatusText.Text = "结果索引失败";
             ShowError(exception.Message, "结果索引失败");
         }
         finally
@@ -970,7 +1046,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         switch (snapshot.Status)
         {
             case "succeeded":
-                App.Current.MainWindow.ShowFeedback("结果索引已建立", snapshot.Request.TimeDirectory, InfoBarSeverity.Success);
+                var title = snapshot.Metadata.TryGetValue("skipped", out var reason) && reason == "existing"
+                    ? "已保留现有结果索引" : "结果索引已建立";
+                App.Current.MainWindow.ShowFeedback(title, snapshot.Request.TimeDirectory, InfoBarSeverity.Success);
                 break;
             case "cancelled":
                 ResultStatusText.Text = "结果索引已取消，旧索引保持不变";
@@ -1088,9 +1166,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     {
         var request = ++_previewRequest;
         ExpandPreviewButton.Visibility = Visibility.Visible;
-        HideTablePreview();
+        ClearPreviewContent();
         PreviewTitleText.Text = $"预览 · {record.Name}";
-        PreviewImage.Source = null;
+        _imagePreview.Clear();
         PreviewImageScrollViewer.Visibility = Visibility.Collapsed;
         PreviewTextBox.Visibility = Visibility.Visible;
         PreviewTextBox.Text = "正在读取预览…";
@@ -1111,9 +1189,7 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
                     PreviewTable.Visibility = Visibility.Visible;
                     break;
                 case "text":
-                    PreviewTextBox.Text = preview.Truncated
-                        ? preview.Text + Environment.NewLine + Environment.NewLine + "— 预览已按大小截断 —"
-                        : preview.Text;
+                    _textPreview.Show(preview.Text, preview.Truncated, preview.TextTail);
                     break;
                 case "image":
                     await ShowImagePreviewAsync(preview.MediaPath, request);
@@ -1127,7 +1203,12 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         {
             if (request == _previewRequest)
             {
-                PreviewTextBox.Text = exception.ToDisplayMessage();
+                if (exception.Code == "RESULT_PREVIEW_CHANGED")
+                {
+                    PreviewTextBox.Text = "读取期间文件发生变化，请重新读取。";
+                    ReloadPreviewButton.Visibility = Visibility.Visible;
+                }
+                else PreviewTextBox.Text = exception.ToDisplayMessage();
             }
         }
         catch (Exception exception)
@@ -1137,6 +1218,14 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
                 PreviewTextBox.Text = exception.Message;
             }
         }
+    }
+
+    private async void OnReloadPreviewClicked(object sender, RoutedEventArgs e)
+    {
+        if (!ReloadPreviewButton.IsEnabled || ReloadPreviewButton.Visibility != Visibility.Visible
+            || SelectedRecords().FirstOrDefault() is not { Internal: false, IsDirectory: false } record
+            || !_records.Contains(record)) return;
+        await LoadPreviewAsync(record);
     }
 
     private Task<ResultPreviewResponse> ReadFilePreviewAsync(
@@ -1277,6 +1366,18 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         catch (Exception error)
         {
             if (request != _previewRequest) return;
+            if (error is ControlPlaneException { Code: "RESULT_PREVIEW_CHANGED" })
+            {
+                // Keep the old cells for comparison, never page or copy them as current data.
+                SetTableNavigation(null);
+                var sheet = displayed.SelectedWorksheet is { } name ? name + " · " : "";
+                PreviewTitleText.Text = $"旧预览 · 文件已变化 · {sheet}{displayed.Name}";
+                PreviewTextBox.Visibility = Visibility.Collapsed;
+                PreviewTable.Visibility = Visibility.Visible;
+                PreviewTable.IsEnabled = false;
+                ReloadPreviewButton.Visibility = Visibility.Visible;
+                return;
+            }
             RestoreDisplayedTable();
             var message = error is ControlPlaneException problem ? problem.ToDisplayMessage() : error.Message;
             if (target is { } position && error is ControlPlaneException { Code: "RESULT_PAGE_UNAVAILABLE" })
@@ -1288,22 +1389,27 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     private async Task ShowImagePreviewAsync(string path, long request)
     {
         var file = await StorageFile.GetFileFromPathAsync(path);
+        if (request != _previewRequest) return;
         using var stream = await file.OpenReadAsync();
-        var bitmap = new BitmapImage();
-        await bitmap.SetSourceAsync(stream);
+        if (request != _previewRequest) return;
+        var bitmap = await _imagePreview.DecodeAsync(stream);
         if (request != _previewRequest)
         {
             return;
         }
 
-        PreviewImage.Source = bitmap;
         PreviewTextBox.Visibility = Visibility.Collapsed;
         PreviewImageScrollViewer.Visibility = Visibility.Visible;
+        PreviewImageScrollViewer.ChangeView(0, 0, 1, disableAnimation: true);
+        await _imagePreview.DisplayAsync(bitmap, stream);
     }
 
-    private void HideTablePreview()
+    private void ClearPreviewContent()
     {
+        _textPreview.Clear();
         SetTableNavigation(null);
+        ReloadPreviewButton.Visibility = Visibility.Collapsed;
+        PreviewTable.IsEnabled = true;
         PreviewTable.Visibility = Visibility.Collapsed;
         PreviewTable.Clear();
     }
@@ -1462,14 +1568,47 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         SetExpandedPreview(false);
     }
 
+    private void OnResultLayoutChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (ReferenceEquals(sender, ResultViewport))
+        {
+            var showLabels = args.NewSize.Height >= 500;
+            SectionComboBox.Header = showLabels ? AutomationProperties.GetName(SectionComboBox) : null;
+            UseCaseComboBox.Header = showLabels ? AutomationProperties.GetName(UseCaseComboBox) : null;
+            SearchTextBox.Header = showLabels ? AutomationProperties.GetName(SearchTextBox) : null;
+        }
+        UpdateResultLayout();
+    }
+
+    private const int MinimumRecordHeight = 48;
+
+    private void UpdateResultLayout()
+    {
+        if (ResultViewport.ActualHeight <= 0) return;
+        // Keep the virtualized list bounded even inside a scrolling viewport. Long path hints,
+        // index warnings and export details can reduce the space below one usable file row.
+        static double VisibleHeight(FrameworkElement part) =>
+            part.Visibility == Visibility.Visible ? part.ActualHeight + part.Margin.Top + part.Margin.Bottom : 0;
+        var rows = ResultPane.RowDefinitions;
+        var listMinimum = _expandedPreview ? 0 : FileListCard.BorderThickness.Top + FileListCard.BorderThickness.Bottom
+            + SortHeaders.ActualHeight + MinimumRecordHeight + VisibleHeight(RecordPager);
+        var fixedHeight = Math.Max(VisibleHeight(FilterPanel), VisibleHeight(DirectToolbar))
+            + VisibleHeight(ResultActions) + VisibleHeight(ExportDetailsExpander)
+            + ResultPane.RowSpacing * (rows.Count - 1);
+        var layout = WindowLayoutConstraints.ResultPaneHeights(
+            ResultViewport.ActualHeight, fixedHeight, listMinimum, rows[2].MinHeight);
+        rows[2].Height = new GridLength(layout.Preview);
+        ResultPane.Height = layout.Pane;
+    }
+
     private void SetExpandedPreview(bool expanded)
     {
         if (_expandedPreview == expanded) return;
         _expandedPreview = expanded;
         // Keep the same visual tree and selection. Only the space assigned to the preview changes.
         ScopeCard.Visibility = FileListCard.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
-        Grid.SetColumn(ResultPane, expanded ? 0 : 1);
-        Grid.SetColumnSpan(ResultPane, expanded ? 2 : 1);
+        Grid.SetColumn(ResultViewport, expanded ? 0 : 1);
+        Grid.SetColumnSpan(ResultViewport, expanded ? 2 : 1);
         Grid.SetRow(PreviewCard, expanded ? 1 : 2);
         Grid.SetRowSpan(PreviewCard, expanded ? 2 : 1);
         ExpandPreviewIcon.Glyph = expanded ? "\uE73F" : "\uE740";
@@ -1491,9 +1630,9 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         SetExpandedPreview(false);
         ExpandPreviewButton.Visibility = Visibility.Collapsed;
         _previewRequest++;
-        HideTablePreview();
+        ClearPreviewContent();
         PreviewTitleText.Text = "预览";
-        PreviewImage.Source = null;
+        _imagePreview.Clear();
         PreviewImageScrollViewer.Visibility = Visibility.Collapsed;
         PreviewTextBox.Visibility = Visibility.Visible;
         PreviewTextBox.Text = "选择一个文件后显示预览。";
@@ -1522,8 +1661,12 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
     {
         IndexProgressBar.Visibility = _indexBusy ? Visibility.Visible : Visibility.Collapsed;
         IndexProgressBar.IsIndeterminate = _activeIndexBatchId is null;
-        var idle = !_scopeBusy && !_recordsBusy && !_indexBusy && !FileOperationBusy;
-        var canSort = !_scopeBusy && !_indexBusy && !FileOperationBusy && _displayedPage is not null;
+        // Disabling a ComboBox during SelectionChanged interrupts the selection itself.
+        // The record revision rejects late responses when the next filter wins.
+        var canFilter = _loads.CanLoadRecords && !FileOperationBusy;
+        var idle = canFilter && !_recordsBusy;
+        ReloadPreviewButton.IsEnabled = idle;
+        var canSort = canFilter && _displayedPage is not null;
         foreach (var button in SortHeaders.Children.OfType<Button>()) button.IsEnabled = canSort;
         SortPathMenuItem.IsEnabled = SortDescriptionMenuItem.IsEnabled = canSort;
         ResetSortMenuItem.IsEnabled = canSort && (_pendingSort ?? _sort).Key != "default";
@@ -1555,9 +1698,11 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         RefreshScopesButton.IsEnabled = idle;
         ScopeTree.IsEnabled = idle;
         ShowInternalCheckBox.IsEnabled = idle;
-        SectionComboBox.IsEnabled = idle;
-        UseCaseComboBox.IsEnabled = idle;
-        SearchTextBox.IsEnabled = idle;
+        SectionComboBox.IsEnabled = canFilter;
+        UseCaseComboBox.IsEnabled = canFilter;
+        SearchTextBox.IsEnabled = canFilter;
+        ApplyFilterButton.IsEnabled = canFilter;
+        ShowAllResultsButton.IsEnabled = idle && ResultFilters.CanShowAll(_displayedPage);
         BuildIndexButton.Content = _selectedScope?.CanBuildMissingIndexes == true ? "补建缺失索引" : "刷新索引";
         BuildIndexButton.IsEnabled = idle && _selectedScope is { } scope && (scope.CanBuildMissingIndexes || scope.CanRefreshIndex);
         CancelIndexButton.Content = _activeIndexBatchId is null ? "取消索引" : "取消补建";
@@ -1596,9 +1741,4 @@ public sealed partial class ResultBrowserPage : Page, IWorkbenchExplorerPage
         "failed" => "索引失败",
         _ => status,
     };
-
-    private sealed record SectionOption(string Key, string Label)
-    {
-        public override string ToString() => Label;
-    }
 }

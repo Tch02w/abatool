@@ -222,8 +222,15 @@ def scan_field_ranges(
 
         def on_log(line):
             nonlocal diagnostic
-            if line.startswith("预扫描失败 · "):
+            prefix = "预扫描失败 · "
+            if line.startswith(prefix):
+                from .output_selection import missing_history_advice
+
                 diagnostic = line
+                selected = (config.get("output_selection") or {}).get("data", [])
+                advice = missing_history_advice(line[len(prefix):], selected)
+                if advice:
+                    line = prefix + advice
             if log:
                 if line.startswith("预扫描 · 变量 "):
                     from .result_catalog import VARIABLE_LABELS

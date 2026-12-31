@@ -5,8 +5,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -37,6 +38,25 @@ FIELD_SETS = {
 }
 
 
+# Only these five views precede every soil cut in the CAE worker. Do not
+# infer eligibility for future fields from a name or the display set alone.
+UNCUT_PILE_FIELDS = frozenset({
+    "PILE_U_MAG", "PILE_CON_S_MISES", "PILE_STEEL_S_MISES",
+    "PILE_CON_DAMAGET", "PILE_CON_DAMAGEC",
+})
+
+
+def pile_comparison(previous, current):
+    """Project only the cut position, never mutate the worker request or cache key."""
+    key = "soil_section_coordinate"
+    for job in (previous, current):
+        value = job["settings"].get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return previous
+    settings = {**previous["settings"], key: current["settings"][key]}
+    return dict(previous, settings=settings)
+
+
 def animation_paths(timeline, field, skipped):
     """Keep the CAE sequence number even when earlier frames lack this field."""
     for n, row in enumerate(timeline):
@@ -62,6 +82,23 @@ def _expected_pngs(root: Path, config: dict) -> set[str]:
     return {name for files in plan.values() for name in files}
 
 
+def _enabled_fields(config, absent):
+    for field, role in FIELD_SETS.items():
+        enabled = config.get(role) if role else config.get("reinforcement_mode", "required") != "none"
+        if enabled:
+            yield field, {int(i) for missing in absent.get(field, {}).values() for i in missing}
+
+
+def animation_frame_totals(config, frame_count):
+    """Mirror CAE's full timeline without reopening the ODB or allocating image paths."""
+    selection = config.get("output_selection")
+    return {
+        field: frame_count - len(skipped)
+        for field, skipped in _enabled_fields(config, config["unavailable_fields"])
+        if (not selection or field in selection["animationFields"]) and len(skipped) < frame_count
+    }
+
+
 def image_plan(config, absent):
     """Map each still or animation to its actual CAE outputs, including gaps."""
     data = Path(config["source_output_dir"]) / "data"
@@ -81,11 +118,7 @@ def image_plan(config, absent):
                 raise ValueError("静态云图选帧与请求不一致")
     result = {}
     selection = config.get("output_selection")
-    for field, role in FIELD_SETS.items():
-        enabled = config.get(role) if role else config.get("reinforcement_mode", "required") != "none"
-        if not enabled:
-            continue
-        skipped = {int(i) for missing in absent.get(field, {}).values() for i in missing}
+    for field, skipped in _enabled_fields(config, absent):
         if not selection or field in selection["animationFields"]:
             frames = list(animation_paths(timeline, field, skipped))
             if frames:
@@ -172,31 +205,31 @@ def frame_digest(image: Image.Image) -> bytes:
 
 
 def check_gif(
-    path: Path, expected: list[tuple[int, bytes]], size: tuple[int, int], *,
+    path: Path, expected: Iterable[tuple[int, bytes]], size: tuple[int, int], *,
     check_cancelled: Callable[[], None] = no_check,
 ) -> None:
-    """Decode the temporary GIF and compare its actual runs before replacement."""
+    """Wait for each complete run before advancing the same decoder, including disposal."""
     try:
-        with path.open("rb") as stream:
+        with path.open("rb") as stream, ExitStack() as stack:
+            frames = None
+            for count, (delay, digest) in enumerate(expected, 1):
+                check_cancelled()
+                if frames is None:
+                    animation = stack.enter_context(Image.open(stream, formats=["GIF"]))
+                    frames = iter(ImageSequence.Iterator(animation))
+                frame = next(frames, None)
+                if frame is None:
+                    raise ValueError(f"GIF 帧数不足，缺少第 {count} 帧")
+                frame.load()
+                if frame.size != size:
+                    raise ValueError("GIF 帧尺寸不一致")
+                if frame.info.get("duration") != delay or frame_digest(frame) != digest:
+                    raise ValueError(f"GIF 第 {count} 帧内容、顺序或时长与编码序列不一致")
+            if frames is None or next(frames, None) is not None:
+                raise ValueError("GIF 帧数多于编码序列")
             stream.seek(-1, 2)
             if stream.read(1) != b";":
                 raise ValueError("GIF 文件未完整写入")
-            stream.seek(0)
-            with Image.open(stream, formats=["GIF"]) as animation:
-                count = 0
-                for frame in ImageSequence.Iterator(animation):
-                    check_cancelled()
-                    if count >= len(expected):
-                        raise ValueError("GIF 帧数多于编码序列")
-                    frame.load()
-                    if frame.size != size:
-                        raise ValueError("GIF 帧尺寸不一致")
-                    delay, digest = expected[count]
-                    count += 1
-                    if frame.info.get("duration") != delay or frame_digest(frame) != digest:
-                        raise ValueError(f"GIF 第 {count} 帧内容、顺序或时长与编码序列不一致")
-                if count != len(expected):
-                    raise ValueError(f"GIF 帧数不足，预期 {len(expected)} 帧，实际 {count} 帧")
     except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as exc:
         raise ValueError(f"GIF 无法完整解码 {path.name}") from exc
 
@@ -277,7 +310,11 @@ def verify_render_manifest(
     payload = path.read_bytes()
     if expected_digest is not None and hashlib.sha256(payload).hexdigest() != expected_digest:
         raise ValueError("渲染清单与原组发布记录不一致")
-    manifest = json.loads(payload)
+    verify_render_files(root, json.loads(payload), selection=selection, check_cancelled=check_cancelled)
+
+
+def verify_render_files(root: Path, manifest: dict, *, selection=None, check_cancelled=no_check) -> None:
+    """Check the enumerated files against an already loaded or staged inventory."""
     records = manifest.get("files") if isinstance(manifest, dict) else None
     if selection and not selection["staticFields"] and not selection["animationFields"]:
         if (not selection["data"] or records != {} or manifest.get("dataOnly") is not True

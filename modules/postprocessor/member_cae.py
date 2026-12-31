@@ -5,13 +5,51 @@ from __future__ import annotations
 from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import monotonic, perf_counter
 from uuid import uuid4
 
 from .config import abaqus_script, write_worker_request
 from .paths import temp_root
 from .process_runner import ProcessCancelled, _bat_command
 from .scan_sessions import _Session
+
+
+class IdleMemberCae:
+    """Only the dispatch thread parks and retires completed model scans."""
+
+    # Bound idle licence use while another model is reading or waiting for CAE.
+    GRACE_SECONDS = 5.0
+
+    def __init__(self, sessions, activity, log):
+        self.sessions = sessions
+        self.activity = activity
+        self.log = log
+        self._expires = {}
+
+    def park(self, path):
+        if len(self.sessions) > 1 and self.sessions[path].active:
+            self._expires[path] = monotonic() + self.GRACE_SECONDS
+
+    def resume(self, path):
+        # Called before submitting extraction. Never close a busy worker.
+        self._expires.pop(path, None)
+
+    def poll(self):
+        """Wake on the first idle deadline, even if another scan never replies."""
+        if not self._expires:
+            return None
+        # Once the group no longer fits, reserve all available slots for
+        # admitted work. Each retired model can start normally at extraction.
+        reduced = self.activity is not None and self.activity.limit < len(self.sessions)
+        for path, deadline in list(self._expires.items()):
+            if reduced or monotonic() >= deadline:
+                self.sessions[path].close()
+                del self._expires[path]
+                reason = "已调低并行上限" if reduced else "等待同组其他模型"
+                self.log(path, f"{reason}，已释放空闲 CAE，后续按需启动")
+        if self._expires:
+            return max(0.0, min(self._expires.values()) - monotonic())
+        return None
 
 
 class MemberCae:
@@ -83,7 +121,11 @@ class MemberCae:
                     log(f"CAE 启动就绪 · 用时 {perf_counter() - started:.2f} 秒")
                 return
             if line.startswith("CAE_ERROR|"):
-                raise RuntimeError(line.removeprefix("CAE_ERROR|") or "CAE 处理失败")
+                detail = line.removeprefix("CAE_ERROR|") or "CAE 处理失败"
+                if stage == "scan" and log:
+                    # Match standalone readers so scan_field_ranges can identify the failed member.
+                    log("预扫描失败 · " + detail)
+                raise RuntimeError(detail)
             if log:
                 log(line)
 

@@ -8,6 +8,10 @@
 
 ## 常用验证
 
+构建前在项目根目录执行 `uv sync --locked --group dev`，确保项目环境包含生成离线手册的 Mistune。[生成和检查手册](../05-development/RELEASE.md#生成离线手册)
+
+[双前端工作台对照](../06-testing/WORKBENCH_BASELINE.md)记录旧版实际加载八页、关闭被拒、跨进程保存与新版读取的复验方法。
+
 ```powershell
 $verificationTemp = Join-Path (Get-Location) ('GPTWork/test-' + [guid]::NewGuid().ToString('N'))
 if ((Get-Location).Drive.Name -ne 'G') { throw '请在 G 盘项目目录验收' }
@@ -29,6 +33,10 @@ dotnet build .\winui\AbaqusTools.WinUI\AbaqusTools.WinUI.csproj -p:Platform=x64 
 
 从本项目G:根目录运行上述命令，临时文件、应用测试配置和占位ODB均留在GPTWork；环境变量只用于本次验收终端。排除的显式窗口启动测试单独验收，不计为通过。测试必须覆盖成功、失败、取消、重启恢复和路径越界；普通测试使用Abaqus/SSH替身，不访问真实网络或修改用户作业目录。
 
+## 本机后台连接失败
+
+先核对[版本和握手](../api-contract.md#版本取消与失联处理)。如有 HTTP 回执，记录状态码与 `X-Trace-Id`，按追踪号查同一条后台日志。启动失败时查看后台退出码和错误类别。不要把连接描述文件、凭据或原始作业日志随问题报告发出。
+
 ## 生成物与本地状态
 
 pytest默认收集tests，生成目录保留在GPTWork。不同源码阶段的结果不累计；当前版本和正在进行的检查见[当前状态](../08-handoff/CURRENT_STATUS.md)，精确命令、日志、失败与未验项见[TASK-002](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)。
@@ -37,7 +45,7 @@ pytest默认收集tests，生成目录保留在GPTWork。不同源码阶段的�
 
 ## PySide 队列回滚
 
-需要在 PySide 中继续处理 WinUI 保存的队列时，从当前项目根目录运行 `.\.venv\Scripts\python.exe .\main.py`。项目保留的 PySide 入口能识别新版队列字段。实际检查中，仅更改另一条候选的勾选并保存后，原作业的 GPU 数量和 ODB 场输出精度仍保持设置值。迁移前版本 `f5e9484` 可以读回旧字段，但用它重新保存队列会丢弃上述两项设置。[双向读写实测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#2026-11-28--旧队列双向读写与-pyside-回滚)
+需要在 PySide 中继续处理 WinUI 保存的队列时，从当前项目根目录运行 `.\.venv\Scripts\python.exe .\main.py`。项目保留的 PySide 入口能识别新版队列字段。实际检查中，仅更改另一条候选的勾选并保存后，原作业的 GPU 数量和 ODB 场输出精度仍保持设置值。不支持这些字段的迁移前版本 可以读回旧字段，但用它重新保存队列会丢弃上述两项设置。[迁移复测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)
 
 ## 发布前检查
 

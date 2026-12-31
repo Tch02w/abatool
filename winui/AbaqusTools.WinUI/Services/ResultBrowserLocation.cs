@@ -3,14 +3,52 @@ namespace AbaqusTools.WinUI.Services;
 /// <summary>Keep the directory being edited separate from the visible result source.</summary>
 internal sealed class ResultBrowserLocation
 {
+    private string? _publishedRoot;
+    private readonly Dictionary<string, HashSet<string>> _publishedBatches = new(StringComparer.OrdinalIgnoreCase);
     public string DraftRoot { get; set; } = string.Empty;
     public string? LoadedRoot { get; private set; }
     public ResultDirectLocation? DirectBookmark { get; set; }
     public bool HasPendingRoot => LoadedRoot is not null && !SamePath(DraftRoot, LoadedRoot);
 
+    // This intent belongs to one explicit visit from postprocessing. It is never
+    // captured in the workspace or inferred from the contents of a directory.
+    public string? BeginPublishedVisit(string root, IReadOnlyList<string> outputs)
+    {
+        EndPublishedVisit();
+        _publishedRoot = root;
+        foreach (var output in outputs)
+        {
+            if (Path.GetDirectoryName(output) is not { } batch) continue;
+            if (!_publishedBatches.TryGetValue(batch, out var members))
+                _publishedBatches[batch] = members = new(StringComparer.OrdinalIgnoreCase);
+            members.Add(output);
+        }
+        return outputs.Count == 1 ? outputs[0] : null;
+    }
+
+    public void EndPublishedVisit()
+    {
+        _publishedRoot = null;
+        _publishedBatches.Clear();
+    }
+
+    public bool TakeMissingIndex(ResultScopeNode scope)
+    {
+        if (_publishedRoot is null || LoadedRoot is null || !SamePath(_publishedRoot, LoadedRoot)
+            || !scope.CanRefreshIndex || scope.IndexState != "missing" || VisibleDirect(scope.Path) is not null
+            || !_publishedBatches.TryGetValue(scope.TimeDirectory, out var members)) return false;
+        if (scope.Kind == "batch" ? !SamePath(scope.Path, scope.TimeDirectory) : !members.Contains(scope.Path))
+            return false;
+        // Consume the batch before posting. Cancellation, failure and reloading the
+        // same scope must leave the manual retry available without repeating writes.
+        return _publishedBatches.Remove(scope.TimeDirectory);
+    }
+
     public ResultRootRead BeginRead(string? explicitRoot = null, string? selectedScope = null)
     {
         var root = explicitRoot ?? DraftRoot.Trim();
+        if (explicitRoot is null || (_publishedRoot is not null && !SamePath(root, _publishedRoot)))
+            EndPublishedVisit();
         RetainMatchingBookmark(root, selectedScope);
         return new(root, DraftRoot, explicitRoot is null);
     }

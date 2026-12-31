@@ -20,6 +20,8 @@ from modules.control_plane.postprocess_group_queue import (
     ACTIVE,
     TERMINAL,
     PostprocessGroupQueueManager,
+    _finish,
+    _missing_history_hint,
 )
 from modules.control_plane.postprocessing import PostprocessOperationManager
 from modules.control_plane.results import discover_result_scopes
@@ -89,8 +91,8 @@ def publish(plan, *, versioned=False):
 
 
 @contextmanager
-def manager(source, runner):
-    children = PostprocessOperationManager(EventStore(), run_runner=runner, settings_provider=_settings)
+def manager(source, runner, *, settings_provider=_settings):
+    children = PostprocessOperationManager(EventStore(), run_runner=runner, settings_provider=settings_provider)
     queues = PostprocessGroupQueueManager(children, source.parent / "queues.sqlite3")
     try:
         yield queues
@@ -275,13 +277,20 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
 
     fields = {name: {"min": 0, "max": 1} for name, role in FIELD_SETS.items() if role != "pile_steel_set"}
     extractions = []
+    section = -2.75
+
+    def scan_ranges(command, config, *args):
+        assert json.loads(config.read_bytes())["settings"]["soil_section_coordinate"] == section
+        return {"frame_catalog": [{"SequenceIndex": 0, "ranges": fields}]}
 
     def extract(command, config, *args):
+        assert json.loads(config.read_bytes())["settings"]["soil_section_coordinate"] == section
         extractions.append(config)
         write_valid_numeric_payload(config.parent)
 
     def render(command, config, *args, notify_frames=False):
         payload = json.loads(config.read_bytes())
+        assert payload["settings"]["soil_section_coordinate"] == section
         root = config.parent
         metadata = {
             "group_render_receipt": {"request_id": payload["render_request_id"], "status": "succeeded"},
@@ -297,15 +306,13 @@ def test_group_dispatch_validates_published_edition_and_recovers_to_a_new_refere
 
     monkeypatch.setattr(execution, "scan_folder", scan)
     monkeypatch.setattr(execution, "batch_temp_dir", lambda batch: source.parent / "scratch" / batch)
-    monkeypatch.setattr(execution, "scan_field_ranges", lambda *args: {
-        "frame_catalog": [{"SequenceIndex": 0, "ranges": fields}],
-    })
+    monkeypatch.setattr(execution, "scan_field_ranges", scan_ranges)
     monkeypatch.setattr(execution, "run_job", extract)
     monkeypatch.setattr(execution, "finalize_numeric_output", build_xlsx)
     monkeypatch.setattr(execution, "render_group_contours", render)
     with manager(source, execution.execute_postprocess_plan) as queues:
         def submit(name):
-            oid = queues.create(run(source, name))["operationId"]
+            oid = queues.create(dict(run(source, name), soilSectionCoordinate=section))["operationId"]
             state = until(queues, oid, timeout=PUBLISH_IDLE_SECONDS)
             assert state["status"] == "succeeded", state["groups"][0]["message"]
             return Path(state["result"]["outputs"][0])
@@ -346,6 +353,92 @@ def test_pending_settings_replace_the_target_only_and_survive_reload(source, mon
         assert target["groups"][0]["legendOverrides"] == update["groups"][0]["legendOverrides"]
     with manager(source, None) as restored:
         assert restored.get(oid)["groups"][1]["run"] == target
+
+
+def test_soil_section_coordinate_survives_queue_edit_restart_and_receipt_check(source, monkeypatch):
+    from modules.postprocessor.postprocess_execution import _job_payload
+
+    with manager(source, None) as pending:
+        monkeypatch.setattr(pending, "_start", lambda oid: None)
+        monkeypatch.setattr(pending, "cancel", lambda oid: None)
+        payload = dict(run(source, "A", "B"), soilSectionCoordinate=-12.5)
+        state = pending.create(payload)
+        oid = state["operationId"]
+        assert pending.create(payload) == state
+        with pytest.raises(ApiProblem):
+            pending.create(dict(payload, soilSectionCoordinate=0))
+        update = command(state, run=dict(run(source, "B"), soilSectionCoordinate=0))
+        edited = pending.command(oid, "update-pending", update)
+        assert pending.command(oid, "update-pending", update) == edited
+        assert [g["run"]["soilSectionCoordinate"] for g in edited["groups"]] == [-12.5, 0]
+
+    seen = []
+
+    def runner(plan, *args):
+        result = publish(plan)
+        member = Path(result["outputs"][0])
+        job = _job_payload(plan.jobs[source], member, plan.options, plan.groups[0].name)
+        seen.append(job["settings"]["soil_section_coordinate"])
+        (member / "job_config.json").write_text(json.dumps(job), encoding="utf-8")
+        return result
+
+    with manager(source, runner) as restored:
+        state = restored.get(oid)
+        assert [g["run"]["soilSectionCoordinate"] for g in state["groups"]] == [-12.5, 0]
+        restored.command(oid, "resume", command(state))
+        done = until(restored, oid, timeout=PUBLISH_IDLE_SECONDS)
+        assert done["status"] == "succeeded" and seen == [-12.5, 0]
+        assert [g["soilSectionCoordinate"] for g in done["groups"]] == [-12.5, 0]
+    # Simulate a stale member request at the pre-commit crash boundary.
+    job_file = Path(done["result"]["outputs"][0]) / "job_config.json"
+    job = json.loads(job_file.read_bytes())
+    job["settings"]["soil_section_coordinate"] = 0
+    job_file.write_text(json.dumps(job), encoding="utf-8")
+    _interrupt_checkpoint(source, oid)
+    with manager(source, runner) as recovery:
+        with pytest.raises(ApiProblem, match="土体切面 Y 坐标"):
+            recovery.command(oid, "resume", command(recovery.get(oid)))
+        assert seen == [-12.5, 0]
+
+
+@pytest.mark.parametrize("case", ["legacy", "zero", "wrong_type"])
+def test_soil_section_coordinate_freezes_new_defaults_and_accepts_legacy_queues(source, monkeypatch, case):
+    settings = _settings()
+    if case != "legacy":
+        settings[2]["soil_section_coordinate"] = 0.0
+    with manager(source, None, settings_provider=lambda: settings) as pending:
+        monkeypatch.setattr(pending, "_start", lambda oid: None)
+        monkeypatch.setattr(pending, "cancel", lambda oid: None)
+        state = pending.create(run(source, "A"))
+        oid = state["operationId"]
+        request = state["groups"][0]["run"]
+        if case == "legacy":
+            assert "soilSectionCoordinate" not in request
+        else:
+            assert request["soilSectionCoordinate"] == 0
+
+    settings[2]["soil_section_coordinate"] = 4.5
+    received = []
+
+    def runner(plan, *args):
+        received.append(plan.options.settings["soil_section_coordinate"])
+        result = publish(plan)
+        if case != "legacy":
+            # False compares equal to 0 in Python, but cannot stand for a coordinate.
+            value = False if case == "wrong_type" else 0
+            config = Path(result["outputs"][0]) / "job_config.json"
+            config.write_text(json.dumps({"settings": {"soil_section_coordinate": value}}))
+        return result
+
+    with manager(source, runner, settings_provider=lambda: settings) as restored:
+        restored.command(oid, "resume", command(restored.get(oid)))
+        done = until(restored, oid, timeout=PUBLISH_IDLE_SECONDS)
+        assert received == [4.5 if case == "legacy" else 0]
+        if case == "wrong_type":
+            assert done["status"] == "failed" and done["result"]["outputCount"] == 0
+            assert "土体切面 Y 坐标" in done["groups"][0]["message"]
+        else:
+            assert done["status"] == "succeeded" and done["result"]["outputCount"] == 1
 
 
 def test_pending_edit_cannot_repin_an_odb_replaced_since_submission(source, monkeypatch):
@@ -759,6 +852,61 @@ def test_history_corruption_blocks_admission_and_idle_shutdown(source):
         assert error.value.status == 503
         shutdown = queues.prepare_shutdown()
         assert not shutdown["safeToStop"] and shutdown["operations"][0]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(("detail", "shown"), [("CFT1", "CFT1"), ("CFN2, CFT1", "CFN2、CFT1")])
+def test_missing_selected_history_is_actionable_after_restart(source, detail, shown):
+    def runner(plan, progress, log, controller):
+        raise RuntimeError(f"{source.name} · 预扫描失败 · No history output for {detail}")
+
+    payload = run(source, "A")
+    payload["outputSelection"] = {"data": ["H_CFT1", "H_CFN2"], "staticFields": [], "animationFields": []}
+    with manager(source, runner) as queues:
+        oid = queues.create(payload)["operationId"]
+        done = until(queues, oid)
+        group, = done["groups"]
+        assert done["status"] == group["status"] == "failed"
+        assert done["result"]["outputCount"] == 0
+        assert f"缺少 {shown} 接触历程" in group["message"] and "选择输出变量" in group["message"]
+        assert group["message"] in done["phase"]
+        assert "No history output" not in json.dumps(queues._journal.get(oid))
+    with manager(source, lambda *_: pytest.fail("must not re-run")) as restored:
+        assert restored.get(oid) == done
+
+
+def test_history_hint_only_for_exact_selected_worker_failure():
+    group = {"members": ["a.odb", "b.odb"]}
+    draft = {"outputSelection": {"data": ["H_CFNM", "H_CFS2"]}}
+    detail = "b.odb · 预扫描失败 · No history output for CFNM"
+
+    def hint(message=detail, request=draft, status="failed", code="ODB_POSTPROCESS_FAILED"):
+        child = {"status": status, "error": {"code": code, "message": message}}
+        return _missing_history_hint(child, group, request)
+
+    assert "CFNM" in hint() and "CFS2" in hint(detail.replace("CFNM", "CFS2"))
+    queue = {"groups": [
+        {"status": "failed", "message": hint(), "result": {"outputs": []}},
+        {"status": "failed", "message": hint(detail.replace("CFNM", "CFS2")), "result": {"outputs": []}},
+        {"status": "succeeded", "result": {"outputs": ["published"]}},
+    ]}
+    _finish(queue)
+    assert queue["status"] == "partial" and "请查看各组详情" in queue["phase"]
+    queue["groups"][1]["message"] = "private"
+    _finish(queue)
+    assert queue["status"] == "partial" and "CFNM" in queue["phase"] and "private" not in queue["phase"]
+    combined = hint(detail + ", CFS2")
+    assert "CFNM、CFS2" in combined
+    queue["groups"][0]["message"] = combined
+    queue["groups"][1]["message"] = combined + " private"
+    _finish(queue)
+    assert combined in queue["phase"] and "private" not in queue["phase"]
+    for invalid in ("CFNM, CFT2", "CFNM, CFNM", "CFS2, CFNM", "CFNM, ", "CFNM,CFS2", "CFNM, CFS2 private"):
+        assert hint(detail.replace("CFNM", invalid)) is None
+    assert hint(request={}) is None and hint(status="cancelled") is None
+    assert hint(code="ODB_POSTPROCESS_SCAN_FAILED") is None
+    for message in (None, detail + " private", "other" + detail, detail.replace("CFNM", "CFT1"),
+                    detail.replace("预扫描失败", "启动失败"), detail.replace("CFNM", "private")):
+        assert hint(message) is None
 
 
 @pytest.mark.parametrize("failure", [False, True])

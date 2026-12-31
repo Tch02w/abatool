@@ -40,26 +40,47 @@ internal static class PostprocessResultLocationChecks
                 Result = new() { ResultRoots = roots, Outputs = outputs, OutputCount = outputs.Length }
             };
             Equal(Resolve(sourceB), b, top);
+            Equal(locations.PublishedOutputs(b).ToArray());
             Equal(Resolve(), a, b, top);
             locations.Begin("one", "odb.postprocess.run", root);
             locations.Complete(Snapshot("one", "succeeded", [b], outputB));
             Equal(Resolve(), b);
+            Equal(locations.PublishedOutputs(b).ToArray(), outputB);
+            Equal(locations.PublishedOutputs(a).ToArray());
             locations.Begin("two", "odb.postprocess.run", root);
             Missing(() => Resolve());
+            Equal(locations.PublishedOutputs(b).ToArray());
             locations.Complete(Snapshot("one", "succeeded", [a], outputA));
             Missing(() => Resolve());
             locations.Complete(Snapshot("two", "succeeded", [a, b, b, unrelated], outputA, outputB));
             Equal(Resolve(), a, b);
             Equal(Resolve(sourceB), b);
             Equal(Resolve(sourceA, sourceB), a, b);
+            Equal(locations.PublishedOutputs(a).ToArray(), outputA);
+            Equal(locations.PublishedOutputs(b).ToArray(), outputB);
             locations.Begin("region", "odb.postprocess.region", root);
             locations.Complete(Snapshot("region", "succeeded", [top], region));
             Equal(Resolve(sourceA), top);
-            locations.SetGroupQueueResult("queue", root, new OdbPostprocessResult
-                { ResultRoots = [a, b], Outputs = [outputA, outputB], OutputCount = 2 });
+            var receipt = new OdbPostprocessResult
+                { ResultRoots = [a, b], Outputs = [outputA, outputB], OutputCount = 2 };
+            locations.SetGroupQueueResult("queue", root, receipt, isTerminal: false);
+            Equal(Resolve(), a, b);
+            Equal(locations.PublishedOutputs(a).ToArray());
+            locations.SetGroupQueueResult("queue", root, receipt, isTerminal: true);
             Equal(Resolve(), a, b);
             Equal(Resolve(sourceB), b);
-            locations.SetGroupQueueResult("empty-queue", root, new OdbPostprocessResult());
+            Equal(locations.PublishedOutputs(a).ToArray(), outputA);
+            var shared = Directory.CreateDirectory(Path.Combine(a, "ODB数据", "模型", "版本")).FullName;
+            var hidden = Directory.CreateDirectory(Path.Combine(a, "_内部", "批", "模型")).FullName;
+            var tooDeep = Directory.CreateDirectory(Path.Combine(outputA, "子目录")).FullName;
+            var elsewhere = Directory.CreateDirectory(Path.Combine(unrelated, "组", "批", "模型")).FullName;
+            var paths = new[] { outputA, outputA, shared, hidden, tooDeep, elsewhere, Path.GetDirectoryName(outputA)!,
+                Path.Combine(a, "组", "批", "已移动") };
+            locations.SetGroupQueueResult("subset", root, new OdbPostprocessResult
+                { ResultRoots = [a, unrelated], Outputs = paths, OutputCount = paths.Length }, isTerminal: true);
+            Equal(locations.PublishedOutputs(a).ToArray(), outputA);
+            Equal(locations.PublishedOutputs(unrelated).ToArray());
+            locations.SetGroupQueueResult("empty-queue", root, new OdbPostprocessResult(), isTerminal: true);
             Missing(() => Resolve());
             // Typing a different directory cannot release the empty receipt. Neither
             // can a failed discovery or a successful refresh of the same directory.
@@ -72,6 +93,7 @@ internal static class PostprocessResultLocationChecks
                 locations.Begin(state, "odb.postprocess.run", root);
                 locations.Complete(Snapshot(state, state, [a], outputA));
                 Missing(() => Resolve());
+                Equal(locations.PublishedOutputs(a).ToArray());
             }
             locations.Begin("empty", "odb.postprocess.region", root);
             locations.Complete(Snapshot("empty", "succeeded", [a]));

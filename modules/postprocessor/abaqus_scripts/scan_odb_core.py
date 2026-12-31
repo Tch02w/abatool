@@ -73,7 +73,7 @@ def _set_element_types(region, instance_name, instance_types):
     return types
 
 
-def structure_catalog(odb, *, parameters_only=False, counts_only=False):
+def structure_catalog(odb, *, parameters_only=False, counts_only=False, assembly_only=False):
     """Metadata only: scoped region identities, without materializing field values.
 
     An ODB exposes assembly instances, not the CAE part repository. Never combine
@@ -82,16 +82,20 @@ def structure_catalog(odb, *, parameters_only=False, counts_only=False):
     """
     if counts_only and not parameters_only:
         raise ValueError("Frame counts require a parameter scan")
+    if assembly_only and not counts_only:
+        raise ValueError("Assembly preflight requires frame counts")
     regions = []
     assembly = odb.rootAssembly
-    instances = [(name, assembly.instances[name]) for name in sorted(assembly.instances.keys())]
+    instances = [] if assembly_only else [
+        (name, assembly.instances[name]) for name in sorted(assembly.instances.keys())
+    ]
     instance_types = {name: _element_types(instance.elements) for name, instance in instances}
 
     def append_region(scope, instance_name, kind, name, region):
         element_types = {}
         if kind == "instance":
             element_types = instance_types[instance_name]
-        elif kind == "element_set":
+        elif kind == "element_set" and not assembly_only:
             element_types = _set_element_types(region, instance_name, instance_types)
         regions.append({
             "id": json.dumps([scope, instance_name, kind, name], ensure_ascii=False),
@@ -100,8 +104,9 @@ def structure_catalog(odb, *, parameters_only=False, counts_only=False):
             "kind": kind,
             "name": name,
             "nodeCount": count_groups(region.nodes) if kind != "element_set" else 0,
-            "elementCount": sum(element_types.values()),
-            "elementTypes": element_types,
+            "elementCount": (count_groups(region.elements) if assembly_only and kind == "element_set"
+                             else sum(element_types.values())),
+            **({} if assembly_only else {"elementTypes": element_types}),
         })
 
     for scope, instance_name, owner in [("assembly", "", assembly)] + [
@@ -142,7 +147,8 @@ def structure_catalog(odb, *, parameters_only=False, counts_only=False):
     if parameters_only:
         # The editor needs real frame counts, set sizes and element types. An
         # unvisited field repository must not look like a frame with no output.
-        return {"schemaVersion": 1, "scope": "parameters", "regions": regions, "steps": steps,
+        return {"schemaVersion": 1, "scope": "assembly" if assembly_only else "parameters",
+                "regions": regions, "steps": steps,
                 **({"frameAvailability": "counts_only"} if counts_only else {}),
                 "units": "model_defined", "fieldAvailability": "not_scanned"}
     sections = []
@@ -163,13 +169,15 @@ def structure_catalog(odb, *, parameters_only=False, counts_only=False):
             "units": "model_defined", "fieldAvailability": "frame_only_not_region_validated"}
 
 
-def inspect_odb(path, *, parameters_only=False, counts_only=False):
+def inspect_odb(path, *, parameters_only=False, counts_only=False, assembly_only=False):
     result = {"path": path, "error": ""}
     odb = None
     try:
         odb = openOdb(path, readOnly=True)
         assembly = odb.rootAssembly
-        catalog = structure_catalog(odb, parameters_only=parameters_only, counts_only=counts_only)
+        catalog = structure_catalog(
+            odb, parameters_only=parameters_only, counts_only=counts_only, assembly_only=assembly_only
+        )
         # Diagnostic metadata can be absent on imported or programmatically created ODBs.
         # A final step name or last available frame cannot establish solver completion.
         try:

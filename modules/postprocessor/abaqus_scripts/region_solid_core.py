@@ -113,6 +113,8 @@ def extract_solid_rows(odb, request, output):
             if len(records) != 1:
                 raise ValueError("Expected exactly one section result; cut may not intersect the selected elements")
             report = records[0]
+            if report.get("CutName", "").strip() != name:
+                raise ValueError("CAE returned a different section cut than requested")
             if report["StepName"].strip() != step or int(report["FrameId"]) != index:
                 raise ValueError("CAE returned a different frame than requested")
             force = tuple(float(report[name]) for name in ("Fx", "Fy", "Fz"))
@@ -120,6 +122,16 @@ def extract_solid_rows(odb, request, output):
             reference = tuple(float(report[name]) for name in ("CutX", "CutY", "CutZ"))
             if not all(math.isfinite(value) for value in force + moment + reference):
                 raise ValueError("Non-finite section integration result")
+            if config["momentReference"] == "point":
+                if not all(math.isclose(a, b, abs_tol=1e-6, rel_tol=1e-6)
+                           for a, b in zip(reference, config["momentPoint"])):
+                    raise ValueError("CAE returned a different moment reference point")
+            else:
+                # A centroid can lie outside a disconnected solid, but must
+                # lie in its section plane. Allow for single-precision reports.
+                scale = max(1., math.hypot(*origin), math.hypot(*reference))
+                if abs(dot(reference, normal) - distance) > 1e-6 * scale:
+                    raise ValueError("CAE returned a centroid outside the requested plane")
             axial, torsion, bending = force_moment_components(force, moment, normal)
             components = list(zip(("Fx", "Fy", "Fz", "Mx", "My", "Mz", "N_normal", "M_torsion", "M_bending_magnitude"),
                                   force + moment + (axial, torsion, bending)))

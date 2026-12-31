@@ -96,6 +96,19 @@ internal static class OdbScanProgressChecks
         var counted = JsonSerializer.Deserialize<OdbStepDescriptor>("""{"name":"Load","frameCount":75000}""")!;
         Check(counted.FrameCount == 75000 && counted.Frames.Count == 0 &&
             quick.StructureCatalog.Steps.Single().FrameCount == 1, "Accept counts without synthesizing timestamps");
-        Console.WriteLine("18 incremental ODB structure checks passed");
+        Check(!full.TryGetProperty("acceptAssemblyCounts", out _) && !plots.TryGetProperty("acceptAssemblyCounts", out _),
+            "Never send the optional assembly mode to an old service or a complete browser scan");
+        var assemblyRequest = JsonSerializer.SerializeToElement(new OdbPostprocessScanCreateRequest
+        {
+            ClientRequestId = "assembly", Root = request.Root, Paths = request.Paths, ParametersOnly = true,
+            OutputSelection = countRequest.OutputSelection, AcceptAssemblyCounts = true,
+        });
+        Check(assemblyRequest.GetProperty("acceptAssemblyCounts").GetBoolean()
+            && assemblyRequest.GetProperty("acceptFrameCounts").GetBoolean(), "Editor can opt into assembly counts");
+        var partial = JsonSerializer.Deserialize<OdbStructureCatalog>(
+            """{"schemaVersion":1,"scope":"assembly","frameAvailability":"counts_only","steps":[{"name":"Load","frameCount":12}]}""")!;
+        Check(partial.ParametersOnly && partial.Steps.Single().FrameCount == 12 && partial.Steps.Single().Frames.Count == 0,
+            "Assembly counts require a full read before browsing");
+        Console.WriteLine("21 incremental ODB structure checks passed");
     }
 }

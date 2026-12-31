@@ -98,21 +98,26 @@ def test_scan_details_distinguish_abaqus_cache_and_final_report(tmp_path, monkey
         stage, = done["parallelism"]["stages"]
         assert not stage["activeTasks"]
         assert stage["taskMs"].keys() == {
-            "scanIdentity", "scanLookup", "scanWorker", "scanValidate", "scanCacheWrite", "scanPublish",
+            "scanIdentity", "scanLookup", "scanBeforeRead", "scanWorker", "scanValidate", "scanCacheWrite",
+            "scanPublish", "sourceRecheck", "fileSync",
         }
         assert stage["queueWaitMs"] >= 0
         assert any("结构读取用时" in line and "Abaqus 读取" in line for line in done["logs"])
+        assert any("ODB 来源复核" in line and "磁盘同步" in line for line in done["logs"])
         for n in (1, 2):
             warm = _wait(runtime, start(runtime, tmp_path, paths, f"warm-{n}"))
             stage, = warm["parallelism"]["stages"]
             assert warm["status"] == "succeeded" and stage["cacheHits"] == 2
             assert "scanWorker" not in stage["taskMs"] and "scanCacheWrite" not in stage["taskMs"]
+            assert "sourceRecheck" in stage["taskMs"] and "scanBeforeRead" not in stage["taskMs"]
+            assert ("fileSync" in stage["taskMs"]) == (n == 1)
             assert any("保留原文件" in line for line in warm["logs"]) == (n == 2)
 
 
 @pytest.mark.parametrize(("data", "still", "gif", "quick"), [
     (["RF3", "U3"], [], [], True),
     (["H_CFN3"], [], [], True),
+    (["RF3", "U3", "H_CFN3", "LOAD_SHARING"], [], [], False),
     (["UR2", "H_CFSM", "RM1"], [], [], True),
     (["U3"], ["PILE_U_MAG"], [], False),
     (["RF3"], [], ["PILE_CON_S_MISES"], False),
@@ -126,6 +131,7 @@ def test_structure_scope_depends_on_all_output_columns(tmp_path, monkeypatch, da
 
     def worker(args, *_):
         _, out = paths_for(args)
+        assert "--assembly-only" not in args
         modes.append("--parameters-only" in args)
         catalog = {"scope": "parameters"} if modes[-1] else {"schemaVersion": 1}
         runner.save_json(out, {"odbs": [{"path": str(path), "steps": ["Load"], "structure_catalog": catalog}]})
@@ -158,6 +164,7 @@ def test_parameter_scan_is_opt_in_for_plots_and_full_output(tmp_path, monkeypatc
         _, report = paths_for(args)
         counts = "--frame-counts" in args
         quick = "--parameters-only" in args
+        assert "--assembly-only" not in args
         modes.append((quick, counts))
         catalog = {"schemaVersion": 1}
         if quick:
@@ -206,6 +213,64 @@ def test_parameter_scan_is_opt_in_for_plots_and_full_output(tmp_path, monkeypatc
         assert create("bad-parameters", parametersOnly="true")[0] == 400
         assert create("bad-selection", **editor, outputSelection=dict(plot, data=["unknown"]))[0] == 400
         assert len(modes) == 11
+
+
+def test_assembly_opt_in_reuses_only_sufficient_catalogs(tmp_path, monkeypatch):
+    path, = sources(tmp_path, 1)
+    seen = []
+
+    def worker(args, *_):
+        _, report = paths_for(args)
+        assert "--frame-counts" in args and "--parameters-only" in args
+        scope = "assembly" if "--assembly-only" in args else "parameters"
+        seen.append(scope)
+        runner.save_json(report, {"odbs": [{
+            "path": str(path), "steps": ["Load"], "step_details": [{"name": "Load", "frame_count": 2}],
+            "assembly_node_sets": ["SET-LOAD"], "assembly_element_sets": ["SET-PILE"],
+            "set_details": {"SET-LOAD": {"node_count": 1}, "SET-PILE": {"element_count": 6}},
+            "structure_catalog": {
+                "schemaVersion": 1, "scope": scope, "frameAvailability": "counts_only",
+                "steps": [{"name": "Load", "frameCount": 2}],
+                "regions": [
+                    {"scope": "assembly", "kind": "node_set", "name": "SET-LOAD", "nodeCount": 1},
+                    {"scope": "assembly", "kind": "element_set", "name": "SET-PILE", "elementCount": 6},
+                ],
+            },
+        }]})
+
+    monkeypatch.setattr(runner, "run_process", worker)
+    channels = {"data": ["RF3", "U3"], "staticFields": [], "animationFields": []}
+    plots = dict(channels, staticFields=["PILE_U_MAG"], animationFields=["SOIL_S33_XZ"])
+    with running_control_plane(tmp_path, postprocess_settings_provider=_settings) as runtime:
+        def create(key, selection, **options):
+            payload = dict(_scan_payload(tmp_path, path, key), outputSelection=selection, forceRescan=False,
+                           parametersOnly=True, acceptFrameCounts=True, acceptAssemblyCounts=True)
+            payload.update(options)
+            return api_request(runtime, "/api/v1/odb-postprocess-scans", method="POST", payload=payload)
+
+        def check(key, selection, scope, hits, **options):
+            response = create(key, selection, **options)
+            assert response[0] == 202
+            op = _wait(runtime, json_response(response)["operationId"])
+            assert op["status"] == "succeeded"
+            assert op["request"].get("acceptAssemblyCounts", False) == options.get("acceptAssemblyCounts", True)
+            assert op["result"]["cacheHits"] == hits
+            item, = op["result"]["items"]
+            assert item["structureCatalog"]["scope"] == scope
+            assert item["suggested"]["loadSet"] == "SET-LOAD"
+            assert item["suggested"]["pileDisplaySet"] == "SET-PILE"
+            assert op["scanChanges"][-1]["item"]["structureCatalog"] == item["structureCatalog"]
+
+        check("data", channels, "assembly", 0)
+        check("plots", plots, "assembly", 1)
+        assert create("plots", plots, acceptAssemblyCounts=False)[0] == 409
+        assert create("wrong", plots, acceptAssemblyCounts="true")[0] == 400
+        check("bars", dict(plots, data=["REBAR"]), "parameters", 0)
+        check("rich", plots, "parameters", 1)
+        check("rescan", plots, "assembly", 0, forceRescan=True)
+        check("old", plots, "parameters", 0, acceptAssemblyCounts=False, forceRescan=True)
+        check("without-editor", channels, "parameters", 0, parametersOnly=False, forceRescan=True)
+        assert seen == ["assembly", "parameters", "assembly", "parameters", "parameters"]
 
 
 def test_incremental_scan_same_filename_uses_paths_and_verified_cache(tmp_path, monkeypatch):

@@ -384,3 +384,149 @@ def test_cannot_return_results_from_a_contaminated_cae_session(model):
     model.data.setValues = broken
     with pytest.raises(RuntimeError, match="无法恢复"):
         model.run()
+
+
+@pytest.fixture
+def damage(indexed):
+    model = indexed
+    session = model.session
+    member = NS(label=21, type="C3D8R")
+    region = NS(elements=[[member]], instanceNames=("Concrete-1",))
+    indexed_rows = model.lookup(1, "More", 1)
+    model.curves.clear()
+    for field in ("DAMAGET", "DAMAGEC"):
+        model.curves[f"{field} PI: Concrete-1 E: 21 IP: 1"] = []
+        for i, (t, _, frame) in indexed_rows.items():
+            model.curves[f"{field} PI: Concrete-1 E: 21 IP: 1"].append((7 + t, i / 8))
+            model.data.steps["More"].frames[f"Frame: {i}"].rawFieldVariables[field] = (
+                NS(components=())
+            )
+            if frame is None:
+                continue
+            v = NS(
+                instance=NS(name="Concrete-1"),
+                elementLabel=21,
+                integrationPoint=1,
+                position="IP",
+                data=i / 8,
+                sectionPoint=None,
+                precision="SINGLE_PRECISION",
+            )
+            model.raw[i, field] = v
+
+            def subset(v=v, **kw):
+                assert kw == {"region": member, "position": "IP", "readOnly": True}
+                return NS(values=[v])
+
+            frame.fieldOutputs[field] = NS(getSubset=subset)
+
+    view = NS(makeCurrent=lambda: setattr(session, "currentViewportName", "Scanner"))
+    model.member = member
+
+    def check():
+        try:
+            return cae_load_series.damage_step(
+                session,
+                view,
+                model.odb,
+                region,
+                "More",
+                indexed_rows,
+                {"DAMAGET", "DAMAGEC"},
+                "IP",
+                model.log.append,
+            )
+        finally:
+            assert session.currentViewportName == "Original"
+            assert model.data.activeFrames == ("initial",)
+            assert "temporary" not in session.xyDataObjects
+
+    model.damage = check
+    return model
+
+
+def test_damage_presence_uses_concrete_element_and_absolute_retained_times(damage):
+    assert damage.damage()
+    assert len(damage.calls) == 1
+    kw, active = damage.calls[0]
+    assert active == (("More", ("1:-1",)),)
+    assert kw["elementLabels"] == (("Concrete-1", ("21",)),)
+    assert kw["outputPosition"] == "IP"
+    assert kw["variable"] == (("DAMAGEC", "IP"), ("DAMAGET", "IP"))
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        "element_type",
+        "existing_xy",
+        "absent_frame",
+        "missing_curve",
+        "wrong_owner",
+        "wrong_time",
+        "nan",
+        "location",
+        "label",
+        "section_point",
+        "anchor",
+        "precision",
+        "failed_xy",
+        "scalar",
+        "missing_sample",
+        "extra_point",
+    ],
+)
+def test_damage_presence_does_not_approximate_unverified_frames(damage, issue):
+    points = damage.curves["DAMAGET PI: Concrete-1 E: 21 IP: 1"]
+    endpoint = damage.raw[3, "DAMAGEC"]
+    raw = damage.data.steps["More"].frames["Frame: 2"].rawFieldVariables
+    if issue == "element_type":
+        damage.member.type = "C3D8"
+    elif issue == "existing_xy":
+        damage.session.xyDataObjects["kept"] = True
+    elif issue == "absent_frame":
+        del raw["DAMAGET"]
+    elif issue == "missing_curve":
+        del damage.curves["DAMAGEC PI: Concrete-1 E: 21 IP: 1"]
+    elif issue == "wrong_owner":
+        damage.curves["DAMAGET PI: Pile-1 E: 21 IP: 1"] = damage.curves.pop(
+            "DAMAGET PI: Concrete-1 E: 21 IP: 1"
+        )
+    elif issue == "wrong_time":
+        points[1] = (0.75, 0.25)
+    elif issue == "nan":
+        points[1] = (7.75, float("nan"))
+    elif issue == "location":
+        endpoint.position = "NODAL"
+    elif issue == "label":
+        endpoint.elementLabel = 12
+    elif issue == "section_point":
+        endpoint.sectionPoint = 1
+    elif issue == "anchor":
+        damage.raw[1, "DAMAGET"].data = 0.75
+    elif issue == "precision":
+        endpoint.precision = "DOUBLE_PRECISION"
+    elif issue == "failed_xy":
+        damage.failure = True
+    elif issue == "scalar":
+        raw["DAMAGET"].components = ("X",)
+    elif issue == "missing_sample":
+        points.pop(1)
+    elif issue == "extra_point":
+        damage.curves["DAMAGET PI: Concrete-1 E: 21 IP: 2"] = points
+    assert not damage.damage()
+    if issue == "existing_xy":
+        assert damage.session.xyDataObjects == {"kept": True}
+        assert not damage.calls
+
+
+def test_damage_presence_does_not_swallow_errors(damage):
+    def fail(**kwargs):
+        raise OSError("read failed")
+
+    damage.session.xyDataListFromField = fail
+    with pytest.raises(OSError, match="read failed"):
+        damage.damage()
+    damage.data.setValues = fail
+    with pytest.raises(RuntimeError, match="无法恢复"):
+        damage.damage()

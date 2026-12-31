@@ -61,7 +61,7 @@ class LocalJobDraftTests(unittest.TestCase):
                 for check_only in (False, True):
                     with self.subTest(staged=staged, check_only=check_only):
                         draft = LocalJobDraft(
-                            inp_file=str(source), job_name="GJA-8+2",
+                            inp_file=str(source), job_name="Job-8+2",
                             oldjob_path=str(parent), fortran_path=str(fortran), datacheck=check_only,
                             use_ssd_calculation=staged, calculation_root_dir=str(scratch), archive_dir=str(archive),
                         )

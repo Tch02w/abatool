@@ -109,7 +109,7 @@ public sealed class QueueTableRow : Grid
                 AutomationProperties.SetName(check, Kind == QueueTableKind.Candidate ? "加入队列" : "选择作业");
                 if (Kind == QueueTableKind.Candidate)
                 {
-                    check.SetBinding(CheckBox.IsCheckedProperty, Field("Selected"));
+                    check.SetBinding(CheckBox.IsCheckedProperty, Field("CandidateChecked"));
                     check.Click += (sender, args) => CandidateCheckClicked?.Invoke(sender, args);
                 }
                 else

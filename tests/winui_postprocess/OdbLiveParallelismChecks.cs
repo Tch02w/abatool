@@ -1,3 +1,5 @@
+using System.Text.Json;
+using AbaqusTools.WinUI.Models;
 using AbaqusTools.WinUI.Services;
 
 internal static class OdbLiveParallelismChecks
@@ -45,6 +47,45 @@ internal static class OdbLiveParallelismChecks
         pending = editor.BeginChange(3)!;
         editor.Clear();
         Check(!editor.EndChange(pending) && editor.Current is null, "unloaded editor");
+        var model = new OdbFileRow(new() { Path = Path.GetFullPath("a/x.odb") });
+        var other = new OdbFileRow(new() { Path = Path.GetFullPath("b/x.odb") });
+        var models = new[] { model, other }.ToDictionary(row => row.Path, StringComparer.OrdinalIgnoreCase);
+        var rows = new OdbLiveMemberRows();
+        var original = (model.PostprocessSummary, model.PostprocessStatusDisplay, model.ReadinessIssue);
+        var updates = new List<string?>();
+        model.PropertyChanged += (_, e) => updates.Add(e.PropertyName);
+        void Apply(long elapsed, long done, long? eta)
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                phase = "提取与渲染",
+                activeMembers = new object[]
+                {
+                    new { path = model.Path.ToUpperInvariant(), task = "renderWorker", elapsedMs = elapsed,
+                        framesDone = done, framesTotal = 1111, remainingMs = eta },
+                    new { path = other.Path, task = "numericWorker", elapsedMs = 2_000 },
+                    new { path = "x.odb", task = "numericLookup", elapsedMs = 111_000 },
+                },
+            });
+            rows.Apply(JsonSerializer.Deserialize<OdbParallelismSnapshot>(payload), key => models.GetValueOrDefault(key));
+        }
+        Apply(65_000, 678, 9729);
+        Check(model.RowStatus == "绘制云图" && model.RowElapsed == "已用 01:05" && model.RowDetail == "678/1111 帧"
+            && model.RowEstimate == "绘帧约剩 00:10" && model.RowTooltip.Contains("本阶段已用"), "member details");
+        Check(other.RowStatus == "提取数值" && other.RowEstimate == "" && other.RowElapsed == "已用 00:02",
+            "same basename in separate directories");
+        Check((model.PostprocessSummary, model.PostprocessStatusDisplay, model.ReadinessIssue) == original,
+            "progress must not overwrite saved state");
+        updates.Clear();
+        Apply(65_900, 678, 9729);
+        Check(updates.Count == 0, "unchanged text is not rebound");
+        Apply(66_000, 678, null);
+        Check(!updates.Contains(nameof(OdbFileRow.RowStatus)) && model.RowEstimate == "", "no stale estimate or sidebar refresh");
+        Apply(3_605_000, 1111, 1234);
+        Check(model.RowElapsed == "已用 1:00:05" && model.RowEstimate == "", "all frames still await verification");
+        rows.Apply(new(), _ => null);
+        Check(model.RowStatus == original.PostprocessStatusDisplay && model.RowDetail == original.PostprocessSummary
+            && model.RowElapsed == "" && other.RowElapsed == "", "legacy or terminal sample clears both overlays");
         Console.WriteLine("Live parallelism checks passed");
     }
 }

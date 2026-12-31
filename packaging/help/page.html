@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'self' file:; script-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>$title · Abaqus Workbench</title>
+<link rel="stylesheet" href="${prefix}manual.css">
+<script defer src="${prefix}search.js"></script>
+<script defer src="${prefix}manual.js"></script>
+</head>
+<body id="top">
+<a class="skip" href="#content">跳到正文</a>
+<header>
+  <button id="toggle" aria-label="切换目录" aria-controls="contents" aria-expanded="false">☰</button>
+  <a class="brand" id="home" href="${prefix}index.html"><span aria-hidden="true">{ }</span> Abaqus Workbench</a>
+  <div role="search">
+    <label for="query">搜索使用手册</label>
+    <input id="query" type="search" autocomplete="off" placeholder="搜索使用手册和后处理说明" aria-controls="results">
+    <kbd>/</kbd>
+    <div id="results" hidden><p role="status"></p><div id="matches"></div></div>
+  </div>
+  <a class="wiki" href="${prefix}docs/repowiki/README.html">项目 Wiki</a>
+</header>
+<div class="layout">
+  <nav id="contents" aria-label="手册导航">
+    <div class="label">工作台使用手册</div>
+    $nav
+    <div class="local">$toc</div>
+  </nav>
+  <main id="content" tabindex="-1">
+    <article>$article</article>
+    <footer><a href="#top">返回顶部 ↑</a><a href="${prefix}docs/INDEX.html">开发与交接</a></footer>
+  </main>
+  <aside aria-label="本页目录">$toc</aside>
+</div>
+</body>
+</html>

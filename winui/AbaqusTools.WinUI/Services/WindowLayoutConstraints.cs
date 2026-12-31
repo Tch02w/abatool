@@ -5,7 +5,10 @@ public static class WindowLayoutConstraints
 {
     public const double ExplorerWidth = 280;
     public const double ExplorerRailWidth = 40;
-    public const double NavigationWidth = 8 * 118;
+    // The longer ODB tab needs 132 DIPs. Reserve the top bar's insets and overflow
+    // allowance as well, so NavigationView keeps all eight items in its primary list.
+    public const int NavigationItemWidth = 112;
+    public const double NavigationWidth = 7 * NavigationItemWidth + 132 + 72;
     public const double ResourcePageWidth = ExplorerWidth + 2 * 20 + 600 + 12 + 310;
     public const double SingleColumnFormWidth = ExplorerWidth + 2 * 20 + 2 * 13 + 108 + 10 + 160;
     public static double MinimumClientWidth => MinimumClientWidthFor(explorerVisible: true);
@@ -22,6 +25,16 @@ public static class WindowLayoutConstraints
 
     public static double MinimumClientHeight(double navigationHeight = DefaultNavigationHeight) =>
         38 + Math.Max(DefaultNavigationHeight, navigationHeight) + 32 + PageViewportHeight;
+
+    // WinUI can allocate the full star share to the file list before applying the
+    // preview minimum. Reserve the footer first, then divide the remaining space 3:2.
+    public static (double Pane, double Preview) ResultPaneHeights(
+        double viewportHeight, double fixedHeight, double listMinimum, double previewMinimum)
+    {
+        var available = Math.Max(viewportHeight - fixedHeight, listMinimum + previewMinimum);
+        var preview = Math.Max(previewMinimum, Math.Min(Math.Floor(available * 0.4), available - listMinimum));
+        return (fixedHeight + available, preview);
+    }
 
     public static PixelSize MinimumOuterSize(
         double scale, double frameWidthDip, double frameHeightDip,

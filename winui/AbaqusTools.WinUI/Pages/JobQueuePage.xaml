@@ -23,10 +23,10 @@
                     <Button x:Name="AddCurrentInputButton" Grid.Column="1" Click="OnAddCurrentInputClicked" Content="加入当前 INP…" />
                     <Button x:Name="AddCandidateFilesButton" Grid.Column="2" Click="OnAddCandidateFilesClicked" Content="添加 INP…" />
                     <Button x:Name="ScanCandidateFolderButton" Grid.Column="3" Click="OnScanCandidateFolderClicked" Content="扫描文件夹…" />
-                    <Button Grid.Column="4" Click="OnSelectAllCandidatesClicked" Content="全选" />
-                    <Button Grid.Column="5" Click="OnInvertCandidatesClicked" Content="反选" />
-                    <Button Grid.Column="6" Click="OnRemoveCandidatesClicked" Content="移除" />
-                    <Button Grid.Column="7" Click="OnConfirmCandidatesClicked" Content="确认入队" Style="{StaticResource AccentButtonStyle}" />
+                    <Button x:Name="SelectAllCandidatesButton" Grid.Column="4" Click="OnSelectAllCandidatesClicked" Content="全选" />
+                    <Button x:Name="InvertCandidatesButton" Grid.Column="5" Click="OnInvertCandidatesClicked" Content="反选" />
+                    <Button x:Name="RemoveCandidatesButton" Grid.Column="6" Click="OnRemoveCandidatesClicked" Content="移除" />
+                    <Button x:Name="ConfirmCandidatesButton" Grid.Column="7" Click="OnConfirmCandidatesClicked" Content="确认入队" Style="{StaticResource AccentButtonStyle}" />
                     <StackPanel Grid.Column="8" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
                         <TextBlock x:Name="CandidateSummaryText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <Button x:Name="RefreshQueueButton" Click="OnRefreshClicked" Content="刷新" />

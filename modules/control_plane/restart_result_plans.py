@@ -105,16 +105,15 @@ def build_restart_result_plan(
     else:
         queue = job_queues.read_job_queues() if joblist_path is None else job_queues.read_job_queues(joblist_path)
         items = list(queue["queueItems"])
-    target = next(
-        (
-            item
-            for item in items
-            if item.get("itemId") == item_id or item.get("jobId") == item_id
-        ),
-        None,
-    )
-    if target is None:
+    # Stable row IDs take precedence over legacy job-ID lookups, independent of row order.
+    matches = [item for item in items if item.get("itemId") == item_id]
+    if not matches:
+        matches = [item for item in items if item.get("jobId") == item_id]
+    if not matches:
         raise ApiProblem(404, "RESTART_JOB_NOT_FOUND", "正式队列中找不到目标作业")
+    if len(matches) > 1:
+        raise ApiProblem(409, "AMBIGUOUS_RESTART_JOB", "目标作业标识不唯一，请在重启动链中重新选择")
+    target = matches[0]
     if target.get("runMode") != "restart":
         raise ApiProblem(409, "NOT_A_RESTART_JOB", "只有重启动作业需要生成完整结果")
 

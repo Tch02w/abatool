@@ -14,12 +14,14 @@ import tempfile
 from pathlib import Path
 
 
-def create_run(repo):
+def create_run(repo, *, prefix="damage-ring-"):
+    if prefix not in ("damage-ring-", "history-reference-"):
+        raise ValueError("Unexpected fixture prefix")
     parent = repo / "GPTWork"
     if parent.drive.upper() == "C:" or parent.resolve() != parent:
         raise ValueError("Run from a non-C drive checkout with a local GPTWork")
     parent.mkdir(exist_ok=True)
-    folder = Path(tempfile.mkdtemp(dir=parent, prefix="damage-ring-")).resolve()
+    folder = Path(tempfile.mkdtemp(dir=parent, prefix=prefix)).resolve()
     if folder.parent != parent:
         raise ValueError("Unsafe run directory")
     for name in (

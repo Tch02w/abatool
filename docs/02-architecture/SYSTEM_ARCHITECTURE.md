@@ -4,7 +4,7 @@
 
 同一模型的预扫描、数值和绘图请求由控制面依次生成。对可[连续使用 CAE](../03-features/POSTPROCESSING.md#同一模型连续使用-cae)的请求，控制面持有一个随本次任务创建的进程。工作进程从私有目录读取与本次编号匹配的请求。每步重新打开、关闭 ODB 并释放视口，结束后才返回当前编号。控制面保留原有的文件身份、数值完整性、色标、绘图回执与发布检查。前端请求和已保存的工程格式不变。
 
-多个模型的预扫描仍先按组完成。不同模型的数值与绘图进程互不复用。已启用双路绘图的单模型沿用独立调度。进程随模型完成、失败或取消而释放，控制面不常驻空闲 CAE 服务。
+多个模型的预扫描先按组完成，再统一色标。在 Abaqus 2025 中，成员数不超过初始并发上限时，[同组多模型的 CAE 复用](../03-features/POSTPROCESSING.md#同组多模型的-cae-复用)按 ODB 绝对路径分配进程。调度线程负责回收预扫描后空闲过久或超出新上限的进程。较大的组继续使用扫描池。不同模型的数值与绘图进程互不复用。已启用双路绘图的单模型沿用独立调度。进程随模型完成、失败或取消而释放。
 
 ## 本机查询连接
 
@@ -58,7 +58,13 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 结果浏览 → results.py / result_indexing.py → result_catalog.py / result_index.py
 ```
 
-两条提取流程并存；通用对象提取不应偷偷带入基础模型的集合角色、材料尺寸或钢筋直径假设。已有 GJA/GJB 提取应继续按迁移前口径校核。
+两条提取流程并存；通用对象提取不应偷偷带入基础模型的集合角色、材料尺寸或钢筋直径假设。已有 基础模型 提取应继续按迁移前口径校核。
+
+## 底色转换索引
+
+F020/F022 由 Qt-free 控制面管理 `png_conversion` 缓存。它只记录首次实际转换后已发布的文件所在批次与校验信息，不存图片。每次使用都先核对原始绘制，再按目标组、原始批次与请求、原始清单摘要、文件映射摘要和版本查找。只有转换回执中直接声明该映射的输出才可作为相应 PNG 的副本来源。实际文件通过本组目录和受限批次名定位，校验成员、元数据、图像清单及文件摘要，拒绝未完成批次或重定向。
+
+程序不会把复制的 PNG、拼合的 GIF 或二次转存当作新的绘图来源。原始图像校验、组间授权和选帧要求不变。复制结果不登记为转换，强制重扫跳过查询。清理来源指纹时同时清空该层索引。索引写入失败只影响下次速度，取消或来源变动仍阻止发布。
 
 ## 状态与配置的所有权
 
@@ -69,6 +75,7 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 - 后处理编辑工作区由 `winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs` 保存；页面使用本地应用数据 `AbaqusTools/postprocess-workspaces`。只持久化编辑配置，不把旧结构有效性视为永远有效。
 - 输出默认位于所选根目录下 `AbaqusODBPostProcessor_Results`；通用结果另分 `通用对象提取`。源 ODB 只读。
 - 升级恢复专用 `modules/control_plane/odb_upgrade_journal.py`；**不能据此推断所有异步任务均有跨控制面重启恢复能力**。
+- F012 在 WinUI 配置目录保存待核对的批次编号、目标与选项，进度、步骤及发布路径由控制面记录。界面重开只查询，不重放请求。见[按原请求恢复合并](../03-features/ODB_RESULT_BATCH.md#按原请求恢复合并)。
 - F013 合并记录在 `modules/control_plane/odb_merge_journal.py`，使用 descriptor 同目录的 SQLite 文件恢复终态和请求身份，非终态显示中断待核对。升级/合并联合退出预留见 [ADR 0006](../submitter/adr/0006-durable-merge-history.md)。
 - F014 检查回执由 `CompatibilityOperationManager` 通过共用的 `OperationJournal` 保存于同目录的 `odb-compatibility-receipts.sqlite3`。每个请求分别持久化受理记录和终态，查询按请求编号读取一条。工作台草稿只保存请求身份，检查结果来自后台回执。单批结果经校验后才替换项目缓存内的正式报告。[兼容性接口](../api-contract.md#odb-兼容性检查)
 - F012 批量计划与阶段提交记录由 `modules/control_plane/odb_result_batches.py` 持久管理，WinUI 只提交和观察。批量/合并/升级按固定顺序联合退出预留；后台重启后显式检查再继续，不能重跑不明子任务。见 [ADR 0007](../submitter/adr/0007-durable-result-batches.md)。其他任务的跨后台恢复仍需分别实现与验收。
@@ -92,7 +99,7 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 
 ## 代码审查与开发路线
 
-**以下记录基线 `1f75df9` 及当时工作树中的原问题。P0 四项已修改，当前实现与验证范围见[第一阶段修复记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第一阶段可靠性修复)。** [复现方法、实测数据和验收边界](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#代码审查复现记录)
+以下是首阶段修复所涉及的四类风险。当前功能入口见[功能索引](../03-features/FUNCTION_INDEX.md)。
 
 保留 WinUI 3、无 Qt 的 Python 控制面、Abaqus 自带解释器三层。先保证新任务失败时旧结果仍可用，读到的 ODB 与缓存对应，队列确认的更改可从磁盘重新读到。随后再优化中断续跑、耗时和交互。
 
@@ -109,7 +116,7 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 
 ### 第二阶段　让长任务可见、可恢复
 
-下表保留修复前的观察值。单项缓存、失败停止派发和单次汇总写入随 P0-2 改进。P1 在同一控制面增加按操作与路径合并的最新变化，WinUI 按序号更新已有模型和侧栏节点。跨后台重启只复用重新核对通过的缓存。远端作业以已持久保存的启动意图区分明确失败与身份待核对。分组队列保留子操作进度摘要，实时子日志由独立请求读取，父状态控制命令与退出许可。[接口及兼容性](../api-contract.md#结构读取与分组回执) · [实现与验证范围](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第二阶段长任务与恢复)
+下表保留修复前的观察值。单项缓存、失败停止派发和单次汇总写入随 P0-2 改进。P1 在同一控制面增加按操作与路径合并的最新变化，WinUI 按序号更新已有模型和侧栏节点。跨后台重启只复用重新核对通过的缓存。远端作业以已持久保存的启动意图区分明确失败与身份待核对。分组队列保留子操作进度摘要，实时子日志由独立请求读取，父状态控制命令与退出许可。[接口及兼容性](../api-contract.md#结构读取与分组回执) · [迁移复测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)
 
 | 范围 | 现有证据 | 建议与验收条件 |
 |---|---|---|
@@ -119,7 +126,7 @@ OdbPostprocessingPage → ControlPlaneHost → server.py
 
 ### 第三阶段　按测量值削减等待
 
-下列三项为审查时基线。[实施与测量记录](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md#第三阶段性能与并发)和[读取协议](../api-contract.md#队列增量与结果分页)记录当前实现。队列的读取修订只保留一个进程内基线，写入仍按存储版本校验。结果页在同一只读快照执行验证、计数与查询。并行上限属于活跃子操作，由 Qt-free 控制面校验，调度器按名额派发；工作进程和入队参数保持独立。
+下列三项为审查时基线。[迁移复测](../08-handoff/ACTIVE_TASKS/TASK-002-migration.md)和[读取协议](../api-contract.md#队列增量与结果分页)记录当前实现。队列的读取修订只保留一个进程内基线，写入仍按存储版本校验。结果页在同一只读快照执行验证、计数与查询。并行上限属于活跃子操作，由 Qt-free 控制面校验，调度器按名额派发；工作进程和入队参数保持独立。
 
 1. **F004/F005 队列。** 页面（`winui/AbaqusTools.WinUI/Pages/JobQueuePage.xaml.cs`）已有行级更新和过期响应保护，但约每 1.5 秒仍取完整运行快照（`modules/control_plane/local_queue_runtime.py`）。勾选丢失与后台开销应分别验证。先实现按修订号返回未变化，再支持增删和行补丁，序号断开才拉全量。测空闲传输量、单行变化次数、选区和滚动位置。
 2. **F021 结果浏览。** 索引读取（`modules/postprocessor/result_index.py`）先返回全部有序行，分页（`modules/control_plane/results.py`）再逐条投影筛选。先将常用排序、目录范围和分页下推给 SQLite，复用同一索引版本的统计结果。验证中文及大小写检索、同名稳定排序、共享资产合并、总数、首尾页和翻页无漏项。保留索引损坏检查。

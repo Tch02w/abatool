@@ -260,6 +260,7 @@ class OdbFileDto:
     size_bytes: int
     modified_at: str
     file_name_order: int | None = None
+    source_stamp: str = ""
 
     def as_payload(self) -> dict[str, Any]:
         return {
@@ -269,6 +270,7 @@ class OdbFileDto:
             "sizeBytes": self.size_bytes,
             "modifiedAt": self.modified_at,
             "fileNameOrder": self.file_name_order,
+            "sourceStamp": self.source_stamp,
         }
 
 

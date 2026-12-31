@@ -39,6 +39,15 @@ internal static class ScopedRunChecks
             checks++;
         }
 
+        Check(Resolve(all, second).Summary == "已选 1 个模型 · 1 个对比组。", "Unexpected empty category for a single group.");
+        Check(Resolve(all, free).Summary == "已选 1 个模型 · 1 个独立模型。", "Unexpected empty category for a standalone model.");
+        var preview = Resolve(all, second, free);
+        Check(preview.ToolbarSummary == "已选 2 个模型 · 1 个对比组 · 1 个独立模型。"
+              && preview.Summary.StartsWith(preview.ToolbarSummary + " 执行顺序为") && preview.Summary.Contains("free.odb"),
+            "Compact run summary lost the mixed counts or the detailed order.");
+        var blocked = Resolve(all, unrelated);
+        Check(!blocked.CanRun && blocked.ToolbarSummary == blocked.Summary && blocked.Summary.Contains(unrelated.RelativePath),
+            "Blocked toolbar must still identify the member.");
         var subset = Resolve(named, shared, unrelated, free);
         Check(subset.CanRun && subset.Rows.SequenceEqual([shared]) && subset.Groups.Count == 1, "Filtered jobs leaked outside the group.");
         Check(subset.Summary.Contains("1 / 2"), "Partial group preview lost denominator.");
@@ -51,7 +60,7 @@ internal static class ScopedRunChecks
         {
             ReuseMatchingGroupImages = true,
             ParallelFieldRendering = true,
-            OutputSelection = new() { Data = ["U3", "H_CFN3", "PILE_U_MAG"], StaticFields = ["PILE_U_MAG"],
+            OutputSelection = new() { Data = ["U3", "H_CFN3", "H_CAREA", "PILE_U_MAG"], StaticFields = ["PILE_U_MAG"],
                 AnimationFields = ["PILE_CON_S_MISES"] },
         };
         var store = new OdbPostprocessWorkspaceStore(Path.Combine(root, Guid.NewGuid().ToString("N")));
@@ -63,16 +72,16 @@ internal static class ScopedRunChecks
               restored.ParallelFieldRendering &&
               JsonSerializer.SerializeToElement(custom).GetProperty("parallelFieldRendering").GetBoolean() &&
               JsonSerializer.SerializeToElement(custom).GetProperty("reuseMatchingGroupImages").GetBoolean() &&
-              plan.GetProperty("data").GetArrayLength() == 3 &&
+              plan.GetProperty("data").GetArrayLength() == 4 &&
               plan.GetProperty("staticFields")[0].GetString() == "PILE_U_MAG" &&
               plan.GetProperty("animationFields")[0].GetString() == "PILE_CON_S_MISES", "Lost custom output choices.");
-        foreach (var bad in new string[][] { [], ["FULL", "U3"], ["U3", "U3"], ["RF9"], ["H_CFN"] })
+        foreach (var bad in new string[][] { [], ["FULL", "U3"], ["U3", "U3"], ["RF9"], ["H_CFN"], ["H_CAREA1"] })
         {
             output.OutputSelection = new() { Data = bad, StaticFields = [], AnimationFields = [] };
             try { store.Save(root, new() { Output = output }); throw new InvalidOperationException("Invalid output accepted."); }
             catch (InvalidDataException) { checks++; }
         }
-        Check(store.Load(root)!.Output.OutputSelection!.Data.SequenceEqual(["U3", "H_CFN3", "PILE_U_MAG"]),
+        Check(store.Load(root)!.Output.OutputSelection!.Data.SequenceEqual(["U3", "H_CFN3", "H_CAREA", "PILE_U_MAG"]),
             "Failed selection save overwrote good workspace.");
         var curves = new OdbPostprocessOutputOptions
         {
@@ -85,12 +94,45 @@ internal static class ScopedRunChecks
         manual.PostprocessJob!.FrameMode = "manual";
         manual.PostprocessJob.ManualSequenceExpression = "0,1";
         overrideRow.PostprocessJob!.PrefractureSequenceIndex = 1;
-        OdbFileRow[] curveRows = [automatic, manual, overrideRow];
+        var last = Model("last.odb", "same.odb");
+        var lastDraft = last.PostprocessJob!.Clone();
+        lastDraft.FrameMode = "last";
+        last.UpdatePostprocessJob(lastDraft);
+        Check(last.HasPostprocessConfiguration && last.PostprocessSummary.Contains("仅末帧"),
+            "Model summary does not match the last frame choice.");
+        OdbFileRow[] curveRows = [automatic, manual, overrideRow, last];
         var curvePlan = OdbScopedRunPlan.Resolve(named, curveRows, curveRows, root, root, null);
         OdbPostprocessRunCreateRequest Snapshot(OdbPostprocessOutputOptions options) =>
             OdbScopedRunPlan.BuildRequest(root, curvePlan.Rows, curvePlan.Groups, options, false, order, namedLegends);
         Check(!JsonSerializer.Serialize(curves).Contains("AllFramesForCurves") &&
             Snapshot(curves).Jobs.Single(j => j.Path == automatic.Path).FrameMode == "auto", "Changed default automatic mode.");
+        Check(!JsonSerializer.Serialize(Snapshot(curves)).Contains("soilSectionCoordinate") &&
+            OdbPostprocessOutputOptions.TryParseSectionCoordinate("  ", out var emptyY) && emptyY is null,
+            "Blank coordinate must preserve backend defaults.");
+        foreach (var badY in new[] { "NaN", "Infinity", "-1e309", "1,500", "10 mm", "--2" })
+            Check(!OdbPostprocessOutputOptions.TryParseSectionCoordinate(badY, out _), "Invalid coordinate " + badY);
+        foreach (var y in new[] { 0.0, -12.25, 1.25e-6 })
+        {
+            Check(OdbPostprocessOutputOptions.TryParseSectionCoordinate(
+                y.ToString(System.Globalization.CultureInfo.InvariantCulture), out var parsedY) && parsedY == y,
+                "Finite signed Y coordinate must round-trip.");
+            var section = new OdbPostprocessOutputOptions { SoilSectionCoordinate = y };
+            store.Save(root, new() { Output = section });
+            var frozen = Snapshot(store.Load(root)!.Output);
+            Check(JsonSerializer.SerializeToElement(frozen).GetProperty("soilSectionCoordinate").GetDouble() == y
+                && frozen.OutputSelection is null, "Full output lost its explicit coordinate.");
+            foreach (var only in new[] { "data", "static", "gif", "none" })
+            {
+                section.OutputSelection = new()
+                {
+                    Data = only == "data" ? ["SOIL_S33_XZ"] : ["U3"],
+                    StaticFields = only == "static" ? ["SOIL_PEEQ_XZ"] : [],
+                    AnimationFields = only == "gif" ? ["SOIL_S_MISES_XZ"] : [],
+                };
+                Check(Snapshot(section).SoilSectionCoordinate == (only == "none" ? (double?)null : y),
+                    "Forward the coordinate only to selected soil fields: " + only);
+            }
+        }
         curves.AllFramesForCurves = true;
         store.Save(root, new() { Output = curves });
         var curveOptions = store.Load(root)!.Output;
@@ -98,6 +140,9 @@ internal static class ScopedRunChecks
         Check(curveOptions.AllFramesForCurves && snapshot.Jobs.Single(j => j.Path == automatic.Path).FrameMode == "all"
             && automatic.PostprocessJob!.FrameMode == "auto" && !JsonSerializer.Serialize(snapshot).Contains("AllFramesForCurves"),
             "The workspace shortcut must only change the automatic request copy.");
+        Check(snapshot.Jobs.Single(j => j.Path == last.Path).FrameMode == "last"
+            && JsonSerializer.Serialize(snapshot).Contains("\"frameMode\":\"last\""),
+            "All-frames shortcut overwrote per-model last frame mode.");
         Check(snapshot.Jobs.Single(j => j.Path == manual.Path) is { FrameMode: "manual", ManualSequenceExpression: "0,1" }
             && snapshot.Jobs.Single(j => j.Path == overrideRow.Path) is { FrameMode: "auto", PrefractureSequenceIndex: 1 },
             "Explicit frame settings were overwritten.");

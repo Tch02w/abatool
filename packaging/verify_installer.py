@@ -90,12 +90,60 @@ def installed_hashes(target, report, *, require_ui_resources=True):
 def user_data_hashes(work):
     """Inventory isolated application data after its owning backend has stopped."""
     result = {}
-    for name in ("data", "post-data", "installed-host"):
+    for name in ("data", "post-data", "installed-host", "upgrade-profile"):
         for path in sorted((work / name).rglob("*")):
             if path.is_file():
                 assert path.resolve().is_relative_to(work.resolve()), "Data escaped the isolated test directory"
                 result[path.relative_to(work).as_posix()] = digest(path)
     return result
+
+
+def check_saved_session(profile: Path, job: str, directory: Path):
+    """Check what the installed application saved, independently of the UI observations."""
+    session = profile / "workbench-session.json"
+    if session.resolve() != session or (profile / "runtime/control-plane.json").exists():
+        raise ValueError("Unexpected session location or backend still active")
+    state = json.loads(session.read_text(encoding="utf-8-sig"))
+    pages = state.get("Pages") if isinstance(state, dict) else None
+    fields = {"new-job": {"JobNameTextBox": job},
+              "result-browser": {"RootTextBox": str(directory), "ShowInternalCheckBox": "true"}}
+    if not isinstance(pages, dict) or state.get("LastRoute") != "result-browser":
+        raise ValueError("Missing pages or incorrect startup page")
+    for page, expected in fields.items():
+        values = pages.get(page)
+        if not isinstance(values, dict) or not expected.items() <= values.items():
+            raise ValueError(f"Unexpected saved fields on {page}")
+    return digest(session)
+
+
+def exercise_upgrade_session(work, payload, owners, *, restore):
+    profile = work / "upgrade-profile"
+    directory = work / "验收 结果"
+    job = "Upgrade_" + work.name.rsplit("-", 1)[-1]
+    phase = "restore" if restore else "save"
+    if not restore:
+        profile.mkdir()
+        directory.mkdir()
+    if any(path.resolve() != path or not path.is_dir() for path in (profile, directory, payload)):
+        raise ValueError("Expected isolated upgrade paths")
+    if restore:
+        check_saved_session(profile, job, directory)
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("ABAQUS_TOOLS_", "PYTHON", "DOTNET_"))}
+    environment.update(ABAQUS_TOOLS_PROFILE_DIR=str(profile),
+                       ABAQUS_SUBMITTER_DATA_DIR=str(profile / "submitter"),
+                       ABAQUS_POSTPROCESSOR_DATA_DIR=str(profile / "postprocessor"))
+    for key in ("TEMP", "TMP", "TMPDIR", "ABQ_TMPDIR"):
+        environment[key] = str(work)
+    log = work / f"session-{phase}.log"
+    script = Path(__file__).with_name("verify_upgrade_session.ps1")
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    code = run([powershell, "-NoProfile", "-STA", "-NonInteractive", "-File", script,
+                "-Payload", payload, "-Phase", phase, "-Job", job, "-Directory", directory],
+               log, owners, environment=environment, timeout=240)
+    if code != 0 or b"SESSION_OK " + phase.encode() not in log.read_bytes().splitlines():
+        raise RuntimeError(f"Desktop session {phase} failed, see {log}")
+    return check_saved_session(profile, job, directory)
 
 
 def check_install_log(path, *, historical=False):
@@ -115,20 +163,27 @@ def check_desktop_receipt(receipt, build, manifest):
     entries = manifest["files"]
     expected_pages = ["新建作业", "作业队列", "作业概览", "计算资源", "重启动链", "ODB 合并", "ODB 后处理", "结果浏览"]
     expected_checks = ["defaults", "worker-assets", "gif", "agg-plot", "xlsx-preview", "ssh-crypto", "qt-free"]
-    origins = receipt.get("runtimeOrigins")
     extensions = sum(path.lower().startswith("control-plane/_internal/") and path.lower().endswith(".pyd")
                      for path in entries)
+
+    def complete_launch(attempt):
+        origins = attempt.get("runtimeOrigins")
+        return (isinstance(origins, dict)
+                and all(origins.get(key) is True for key in ("coreClr", "winUI", "python"))
+                and type(origins.get("pythonExtensions")) is int and 0 < origins["pythonExtensions"] <= extensions
+                and all(attempt.get(key) is True for key in ("clientExited", "backendExited", "descriptorRemoved")))
+
+    reopen = receipt.get("reopen")
     if (type(receipt.get("schemaVersion")) is not int or receipt["schemaVersion"] != 1
             or receipt.get("scope") != "files-and-startup" or receipt.get("is64Bit") is not True
             or type(receipt.get("filesVerified")) is not int or receipt["filesVerified"] != len(entries)
-            or not isinstance(origins, dict)
-            or not all(origins.get(key) is True for key in ("coreClr", "winUI", "python"))
-            or type(origins.get("pythonExtensions")) is not int or not 0 < origins["pythonExtensions"] <= extensions
+            or not complete_launch(receipt)
+            or not isinstance(reopen, dict) or reopen.get("restoredPage") != expected_pages[-1]
+            or not complete_launch(reopen)
             or receipt.get("status") != "passed" or receipt.get("stage") != "complete"
             or receipt.get("sourceCommit") != build["bundleSourceCommit"]
             or receipt.get("manifestSha256") != build["bundleManifestSha256"]
-            or receipt.get("pages") != expected_pages or receipt.get("checks") != expected_checks
-            or not all(receipt.get(key) is True for key in ("clientExited", "backendExited", "descriptorRemoved"))):
+            or receipt.get("pages") != expected_pages or receipt.get("checks") != expected_checks):
         raise ValueError("Incomplete or mismatched installed desktop check")
 
 
@@ -225,6 +280,10 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
         keep = target / "用户保留数据.txt"
         keep.write_bytes(b"user content is not an installer payload")
         step("first installation and every payload digest verified")
+        if check_desktop and not legacy_old:
+            report["sessionBeforeUpgrade"] = exercise_upgrade_session(
+                work, target / "versions" / old["payloadId"], owners, restore=False)
+            step("old desktop saved a job draft and result browser settings in an isolated profile")
         descriptor = work / "runtime" / "control-plane.json"
         environment = dict(os.environ, ABAQUS_TOOLS_PROFILE_DIR=str(work),
                            ABAQUS_SUBMITTER_DATA_DIR=str(work / "data"),
@@ -258,6 +317,9 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
         report["userDataBeforeUpgrade"] = before_upgrade
         step("upgrade verifies new payload and preserves previous version and user file")
         payload = target / "versions" / new["payloadId"]
+        if check_desktop and not legacy_old:
+            report["sessionAfterReopen"] = exercise_upgrade_session(work, payload, owners, restore=True)
+            step("new desktop restored the page, job draft, result directory and internal-files option")
         profile = work / "installed-host"
         environment = dict(os.environ, ABAQUS_TOOLS_PROFILE_DIR=str(profile),
                            ABAQUS_SUBMITTER_DATA_DIR=str(profile / "submitter"),
@@ -277,7 +339,7 @@ def verify(old_report, new_report, host, *, legacy_old=False, check_desktop=Fals
             check_desktop_receipt(evidence, new, new_manifest)
             installed_hashes(target, new)
             report.update(nativeWindowOpened=True, desktopReceipt=str(receipts[0]))
-            step("installed desktop, frozen dependencies, eight pages and shutdown verified")
+            step("installed desktop, frozen dependencies, eight pages, session restore and both shutdowns verified")
         before_uninstall = user_data_hashes(work)
         assert "installed-host/submitter/scheduler_state.db" in before_uninstall
         assert "installed-host/job-notifications.sqlite3" in before_uninstall
@@ -317,7 +379,7 @@ if __name__ == "__main__":
     parser.add_argument("new_report", type=Path)
     parser.add_argument("host", type=Path)
     parser.add_argument("--check-desktop", action="store_true",
-                        help="Run the installed Windows PowerShell check on an interactive desktop after upgrade")
+                        help="Verify cross-version session restore (except --legacy-old), then run the installed desktop check")
     parser.add_argument("--legacy-old", action="store_true",
                         help="Verify historical old test payload inventory without claiming complete UI resources; new payload stays strict")
     args = parser.parse_args()

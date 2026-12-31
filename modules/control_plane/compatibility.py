@@ -683,6 +683,7 @@ class CompatibilityOperationManager(OperationShutdownGuard):
                 "message": str(row.get("message", "")),
                 "sizeBytes": row["size_bytes"],
                 "stepCount": row.get("step_count"),
+                **({"sourceStamp": row["source_stamp"]} if row.get("source_stamp") else {}),
             }
             for row in ordered_compatibility_rows(requested_paths, payload)
         )

@@ -34,14 +34,20 @@
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/QueueListUpdates.cs" Link="QueueListUpdates.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/QueueTableRow.cs" Link="Controls/QueueTableRow.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ResultTableCells.cs" Link="Controls/ResultTableCells.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ResultImagePreview.cs" Link="Controls/ResultImagePreview.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Controls/ResultTextPreview.cs" Link="Controls/ResultTextPreview.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/GifPreviewInfo.cs" Link="Services/GifPreviewInfo.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/OutputSelectionDialog.cs" Link="Controls/OutputSelectionDialog.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ResultTablePreview.cs" Link="Services/ResultTablePreview.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/OdbParameterComparisonEditor.cs" Link="Controls/OdbParameterComparisonEditor.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchNumberBox.cs" Link="Controls/WorkbenchNumberBox.cs" />
     <Page Include="../../winui/AbaqusTools.WinUI/Controls/WorkbenchNumberBoxResources.xaml" Link="Controls/WorkbenchNumberBoxResources.xaml" />
+    <Page Include="../../winui/AbaqusTools.WinUI/Controls/OdbMemberResources.xaml" Link="Controls/OdbMemberResources.xaml" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbLiveParallelism.cs" Link="Services/OdbLiveParallelism.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Models/OdbFileRow.cs" Link="Models/OdbFileRow.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/ControlPlaneContracts.cs" Link="Services/ControlPlaneContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessContracts.cs" Link="Services/OdbPostprocessContracts.cs" />
+    <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessGroupQueueContracts.cs" Link="Services/OdbPostprocessGroupQueueContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbStructureContracts.cs" Link="Services/OdbStructureContracts.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessParameterComparison.cs" Link="Services/OdbPostprocessParameterComparison.cs" />
     <Compile Include="../../winui/AbaqusTools.WinUI/Services/OdbPostprocessWorkspaceStore.cs" Link="Services/OdbPostprocessWorkspaceStore.cs" />

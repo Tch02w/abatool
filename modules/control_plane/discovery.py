@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from modules.postprocessor.naming import natural_sort_key
+from modules.postprocessor.source_identity import discovery_stamp
 
 from .contracts import ApiProblem, OdbDiscoveryRequest, OdbFileDto
 
@@ -42,6 +43,7 @@ def _to_dto(path: Path, root: Path) -> OdbFileDto:
         name=path.name,
         size_bytes=max(0, int(stat.st_size)),
         modified_at=_modified_at(stat.st_mtime),
+        source_stamp=discovery_stamp(stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns),
     )
 
 

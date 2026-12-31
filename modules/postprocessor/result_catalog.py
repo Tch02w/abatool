@@ -7,6 +7,7 @@ import csv
 import os
 import posixpath
 import zipfile
+import zlib
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Generator, Iterable, Iterator, Mapping
@@ -25,6 +26,15 @@ from .result_assets import (
     is_incomplete_output,
     resolve_group_member_asset,
 )
+
+REPORT_DESCRIPTIONS = {
+    ".rpt": ("Abaqus 报告", "按原始列距查看导出的数据报告"),
+    ".sta": ("求解状态", "分析步、增量与求解状态"),
+    ".msg": ("求解消息", "迭代过程、警告和诊断消息"),
+    ".dat": ("求解数据", "模型检查、求解信息和打印输出"),
+}
+TABLE_SUFFIXES = frozenset({".csv", ".tsv", ".xlsx"})
+TEXT_SUFFIXES = frozenset({".json", ".ndjson", ".log", ".rpy", ".txt", *REPORT_DESCRIPTIONS})
 
 VARIABLE_LABELS = {
     "PILE_U_MAG": "桩身位移大小",
@@ -198,10 +208,16 @@ def classify_result(path: Path) -> ResultRecord:
         transparent = any(part.endswith("_transparent") for part in parents)
         kind = "透明背景云图" if transparent else "Abaqus 原始云图"
         return ResultRecord(path, "云图", f"{variable_label}；{kind}")
+    if suffix in REPORT_DESCRIPTIONS:
+        return ResultRecord(path, *REPORT_DESCRIPTIONS[suffix])
+    if suffix == ".tsv":
+        return ResultRecord(path, "其他表格数据", "制表符分隔的 TSV 数据")
     if suffix == ".csv":
         key = path.stem.upper()
         if key in VARIABLE_LABELS:
             return ResultRecord(path, "逐帧极值", VARIABLE_LABELS[key] + "的原始视口最小值和最大值", True)
+        if key == "H_CAREA" and "history_output" in parents:
+            return ResultRecord(path, "接触历程", "CAREA 各接触区域的原始采样时间与接触面积", True)
         if key.startswith("H_CF") and "history_output" in parents:
             return ResultRecord(path, "接触历程", key[2:] + " 各接触区域的原始时间与数值", True)
         if "rebar" in parents:
@@ -321,9 +337,9 @@ def result_section(record: ResultRecord) -> str:
         )
     ):
         return "contours"
-    if suffix in {".csv", ".xlsx"}:
+    if suffix in TABLE_SUFFIXES:
         return "data"
-    if suffix in {".json", ".ndjson", ".log", ".rpy", ".txt"}:
+    if suffix in TEXT_SUFFIXES:
         return "info"
     if suffix in {".png", ".jpg", ".jpeg"}:
         return "plots"
@@ -397,7 +413,7 @@ class CsvRowIndex:
 
 
 def _csv_numeric_tail(
-    lines: Iterator[str], size: int, stream: TextIOWrapper, index: CsvRowIndex,
+    lines: Iterator[str], size: int, stream: TextIOWrapper, index: CsvRowIndex, delimiter: str,
     preceding: deque[tuple[int, list[list[str]]]] | None,
 ) -> tuple[list[list[str]], int]:
     """Delay splitting plain records until we know which pages are needed."""
@@ -411,7 +427,7 @@ def _csv_numeric_tail(
         # else let csv.reader consume continuations and enforce field limits,
         # including in the discarded prefix.
         if '"' in line or len(line) > field_limit:
-            recent.append(next(csv.reader(chain((line,), lines))))
+            recent.append(next(csv.reader(chain((line,), lines), delimiter=delimiter)))
         else:
             recent.append(line)
         count += 1
@@ -423,7 +439,7 @@ def _csv_numeric_tail(
     start = max(0, last - keep * size)
     # The ring can start partway through a page when the last page is short.
     records = islice(recent, start - (count - len(recent)), None)
-    rows = [next(csv.reader((row,))) if isinstance(row, str) else row for row in records]
+    rows = [next(csv.reader((row,), delimiter=delimiter)) if isinstance(row, str) else row for row in records]
     if preceding is not None:
         for number in range(max(size, start), last, size):
             preceding.append((number, rows[number - start:number - start + size]))
@@ -433,9 +449,9 @@ def _csv_numeric_tail(
 def _csv_rows(
     lines: Iterator[str], max_rows: int, offset: int | None,
     preceding: deque[tuple[int, list[list[str]]]] | None = None,
-    *, stream: TextIOWrapper, index: CsvRowIndex | None = None, mostly_plain: bool = False,
+    *, stream: TextIOWrapper, delimiter: str, index: CsvRowIndex | None = None, mostly_plain: bool = False,
 ) -> tuple[list[str], list[list[str]], int]:
-    reader = csv.reader(lines)
+    reader = csv.reader(lines, delimiter=delimiter)
     headers = next(reader, [])
     if offset is not None:
         start = index.resume(stream, offset) if index and offset else 0
@@ -447,7 +463,7 @@ def _csv_rows(
         skip = offset - start
         return headers, list(islice(reader, skip, skip + max_rows)), offset
     if index and mostly_plain and max_rows:
-        rows, start = _csv_numeric_tail(lines, max_rows, stream, index, preceding)
+        rows, start = _csv_numeric_tail(lines, max_rows, stream, index, delimiter, preceding)
         return headers, rows, start
     # Advance in logical records, including quoted line breaks.
     rows = list(islice(reader, max_rows))
@@ -475,7 +491,9 @@ def read_csv_page(
     preceding: deque[tuple[int, list[list[str]]]] | None = None,
     indexes: dict[str, CsvRowIndex] | None = None,
 ) -> tuple[list[str], list[list[str]], int]:
-    """Offset counts data records, excluding the header. None seeks the last page."""
+    """Read CSV or TSV data records excluding the header. None seeks the last page."""
+    delimiter = "\t" if path.suffix.casefold() == ".tsv" else ","
+
     def read(stream: TextIOWrapper, codec: str, *, transcode: bool = False):
         index = indexes.setdefault(codec, CsvRowIndex()) if indexes is not None else None
         # TextIOWrapper.__next__ disables tell(). readline keeps the decoder
@@ -483,7 +501,7 @@ def read_csv_page(
         lines = iter(stream.readline, "") if index else stream
         decoded = (line.encode("latin-1").decode(codec) for line in lines) if transcode else lines
         return _csv_rows(decoded, max_rows, offset, preceding if codec != "gb18030" else None,
-                         stream=stream, index=index, mostly_plain=mostly_plain)
+                         stream=stream, delimiter=delimiter, index=index, mostly_plain=mostly_plain)
 
     with path.open("rb") as raw:
         sample = raw.peek(4)
@@ -510,24 +528,61 @@ def read_csv_page(
                 return read(lines, "gb18030", transcode=True)
 
 
+def _decode_excerpt(prefix: bytes, truncated: bool, tail: bytes = b"") -> tuple[str, str]:
+    """Decode both windows with the same encoding, without joining partial rows."""
+    encoding = _bom_encoding(prefix)
+
+    def decode(codec: str, unit: int = 1) -> tuple[str, str]:
+        # A bounded preview may end partway through the final character.
+        head = codecs.getincrementaldecoder(codec)().decode(prefix, final=not truncated)
+        if not tail:
+            return head, ""
+        # Skip the first (possibly partial) line. A CR or LF is never inside
+        # a multibyte UTF-8 or GB18030 character. Wide input must stay aligned.
+        bom = prefix[:unit] if unit > 1 else b""
+        byteorder = "little" if bom in (codecs.BOM_UTF16_LE, codecs.BOM_UTF32_LE) else "big"
+        cr = (13).to_bytes(unit, byteorder)
+        lf = (10).to_bytes(unit, byteorder)
+        for offset in range(0, len(tail), unit):
+            marker = tail[offset:offset + unit]
+            if marker in (cr, lf):
+                start = offset + unit
+                if marker == cr and tail.startswith(lf, start):
+                    start += unit
+                return head, (bom + tail[start:]).decode(codec)
+        return head, ""
+
+    if encoding:
+        return decode(encoding, {"utf-16": 2, "utf-32": 4}.get(encoding, 1))
+    try:
+        return decode("utf-8")
+    except UnicodeDecodeError:
+        return decode("gb18030")
+
+
 def read_text_preview(path: Path, max_bytes: int) -> tuple[str, bool]:
     with path.open("rb") as stream:
         content = stream.read(max_bytes + 1)
     truncated = len(content) > max_bytes
-    prefix = content[:max_bytes]
-    encoding = _bom_encoding(prefix)
+    return _decode_excerpt(content[:max_bytes], truncated)[0], truncated
 
-    def decode(codec: str) -> str:
-        # A complete file must decode strictly; a bounded preview may end
-        # partway through a character, which belongs outside the displayed text.
-        return codecs.getincrementaldecoder(codec)().decode(prefix, final=not truncated)
 
-    if encoding:
-        return decode(encoding), truncated
-    try:
-        return decode("utf-8"), truncated
-    except UnicodeDecodeError:
-        return decode("gb18030"), truncated
+def read_report_preview(path: Path, max_bytes: int) -> tuple[str, bool, str]:
+    """Bound reads even for multi-GB reports. Retain complete lines at the end."""
+    with path.open("rb") as stream:
+        prefix = stream.read(max_bytes + 1)
+        truncated = len(prefix) > max_bytes
+        tail = b""
+        if truncated:
+            limit = min(max_bytes, 64 * 1024)
+            size = stream.seek(0, os.SEEK_END)
+            # Align the beginning for UTF-16 and UTF-32 in either byte order.
+            stream.seek((max(0, size - limit) + 3) // 4 * 4)
+            tail = stream.read(limit)
+    head, ending = _decode_excerpt(prefix[:max_bytes], truncated, tail)
+    if "\x00" in head or "\x00" in ending:
+        raise ValueError("文件含有二进制数据")
+    return head, truncated, ending
 
 
 def _excel_column_index(reference: str) -> int:
@@ -629,15 +684,37 @@ def _visible_worksheets(archive: zipfile.ZipFile, main_ns: str) -> dict[str, str
     return visible
 
 
-@dataclass
-class _ParsedBlock:
-    """Cursor shared with the XML reader. Draining it cannot read another block."""
+_XML_BLOCK = 16 * 1024
+_PREVIOUS_PAGES = 12
+_WorksheetWindow = tuple[int, int, list[ElementTree.Element | None]]
 
-    remaining: Iterator[ElementTree.Element] = field(default_factory=lambda: iter(()))
+
+@dataclass
+class _WorksheetReadAhead:
+    """Per-request XML work budget. Only decoded pages survive the request."""
+
+    blocks: int = 0
+    stop_at: int | None = None
+    previous: deque[tuple[int, _WorksheetWindow]] = field(default_factory=lambda: deque(maxlen=_PREVIOUS_PAGES))
+
+    def remember(self, window: _WorksheetWindow) -> None:
+        _, width, rows = window
+        self.previous.append((self.blocks, window))
+        # Only extend the original three-page history for compact tables.
+        # The block count also bounds the extra retention for large inline strings.
+        while len(self.previous) > 3 and (
+            self.blocks - self.previous[0][0] >= 16 or (width + 1) * (len(rows) - 1) * len(self.previous) > 16_384
+        ):
+            self.previous.popleft()
+
+    def limit_forward_reads(self) -> None:
+        # Spend at most one more block per MiB already parsed, capped at 64 KiB.
+        # For short reads only drain complete rows in the current block.
+        self.stop_at = self.blocks + min(4, self.blocks // 64)
 
 
 def _xml_items(
-    stream: BinaryIO, main_ns: str, part: str, parsed: _ParsedBlock | None = None,
+    stream: BinaryIO, main_ns: str, part: str, budget: _WorksheetReadAhead | None = None,
 ) -> Generator[ElementTree.Element]:
     """Yield complete worksheet rows or shared strings without per-cell Python events."""
     # Keep a reference to the document element while the native TreeBuilder
@@ -650,8 +727,12 @@ def _xml_items(
     data_tag = f"{{{main_ns}}}sheetData"
     parent = None
     while True:
-        block = stream.read(16 * 1024)
+        if budget is not None and budget.stop_at is not None and budget.blocks >= budget.stop_at:
+            return
+        block = stream.read(_XML_BLOCK)
         if block:
+            if budget is not None:
+                budget.blocks += 1
             parser.feed(block)
         else:
             tree.end("preview")
@@ -682,23 +763,15 @@ def _xml_items(
         if count > 0:
             complete = parent[:count]
             del parent[:count]
-            if parsed is None:
-                yield from complete
-            else:
-                parsed.remaining = iter(complete)
-                yield from parsed.remaining
+            yield from complete
             del complete
         if done:
             return
 
 
-_NEIGHBOR_PAGES = 3
-_WorksheetWindow = tuple[int, int, list[ElementTree.Element | None]]
-
-
 def _worksheet_window(
     items: Iterable[ElementTree.Element], main_ns: str, max_rows: int, offset: int | None,
-    preceding: deque[_WorksheetWindow] | None = None, *, last: int = 0, maximum_column: int = 0,
+    preceding: _WorksheetReadAhead | None = None, *, last: int = 0, maximum_column: int = 0,
 ) -> tuple[list[ElementTree.Element | None], int, int]:
     """Keep the requested window and optionally a bounded tail for back navigation."""
     start = offset or 0
@@ -706,7 +779,7 @@ def _worksheet_window(
     # close to the target. A last-page request does not know the target yet.
     page_size = max_rows if offset is None else max_rows - 1
     if offset and preceding is not None:
-        start = max(0, offset - _NEIGHBOR_PAGES * page_size)
+        start = max(0, offset - _PREVIOUS_PAGES * page_size)
     rows: list[ElementTree.Element | None] = []
     cell_tag = f"{{{main_ns}}}c"
     dimension_tag = f"{{{main_ns}}}dimension"
@@ -737,7 +810,7 @@ def _worksheet_window(
             # columns first encountered at the start of the next page.
             if (preceding is not None and start and number == start + page_size + 1
                     and len(rows) == page_size and (maximum_column + 1) * page_size <= 16_384):
-                preceding.append((start, maximum_column, rows + [node]))
+                preceding.remember((start, maximum_column, rows + [node]))
             start = ((number - 1) // page_size) * page_size
             if offset is not None:
                 start = min(start, offset)
@@ -755,24 +828,25 @@ def _worksheet_window(
 
 
 def _following_windows(
-    block: _ParsedBlock, main_ns: str, limit: int, window: _WorksheetWindow,
+    items: Iterator[ElementTree.Element], main_ns: str, limit: int, window: _WorksheetWindow,
 ) -> Iterator[_WorksheetWindow]:
-    """Use only complete rows already parsed, preserving each page's lookahead."""
+    """Reuse the same XML cursor, with a separate limit on optional reads."""
     start, width, rows = window
-    for _ in range(_NEIGHBOR_PAGES):
-        if len(rows) != limit or rows[-1] is None or (width + 1) * (limit - 1) > 16_384:
+    for page in range(1, 9):
+        if len(rows) != limit or rows[-1] is None or (width + 1) * (limit - 1) * page > 16_384:
             return
         start += limit - 1
         try:
             # The first row of this page was the previous page's lookahead.
             rows, width, _ = _worksheet_window(
-                chain((rows[-1],), block.remaining), main_ns, limit, start,
+                chain((rows[-1],), items), main_ns, limit, start,
                 last=start, maximum_column=width,
             )
-        except ValueError:
-            # A malformed later row must fail only when that page is requested.
+        except (ValueError, OSError, ElementTree.ParseError, zipfile.BadZipFile, EOFError, zlib.error):
+            # The requested page was complete before these optional reads.
+            # A damaged later block must still fail on a direct visit.
             return
-        if len(rows) != limit or (width + 1) * (limit - 1) > 16_384:
+        if len(rows) != limit or (width + 1) * (limit - 1) * page > 16_384:
             return
         yield start, width, rows
 
@@ -831,21 +905,24 @@ def read_workbook_preview(
         selected = worksheet if worksheet is not None else next(iter(visible), None)
         sheet_path = visible[selected] if selected is not None else "xl/worksheets/sheet1.xml"
         extra = neighbors if neighbors is not None else preceding if row_offset is None else None
-        recent = deque(maxlen=_NEIGHBOR_PAGES) if extra is not None else None
-        block = _ParsedBlock() if neighbors is not None and row_offset and max_rows > 1 else None
-        with archive.open(sheet_path) as stream, closing(_xml_items(stream, main_ns, "worksheet", block)) as items:
-            nodes, maximum_column, start = _worksheet_window(items, main_ns, max_rows, row_offset, recent)
-        shared: dict[int, str] = {}
-        headers, rows = _worksheet_values(nodes, maximum_column, main_ns, archive, shared)
-        if recent is not None and extra is not None:
-            following = _following_windows(block, main_ns, max_rows, (start, maximum_column, nodes)) if block else ()
-            for number, width, page_nodes in chain(recent, following):
-                try:
-                    # Unavailable shared strings and invalid cells are checked on demand.
-                    names, data = _worksheet_values(page_nodes, width, main_ns, None, shared)
-                except (ValueError, KeyError):
-                    continue
-                extra.append(WorkbookPreview(list(visible), selected, names, data[:-1], number))
+        budget = _WorksheetReadAhead() if extra is not None and row_offset != 0 else None
+        with archive.open(sheet_path) as stream, closing(_xml_items(stream, main_ns, "worksheet", budget)) as items:
+            nodes, maximum_column, start = _worksheet_window(items, main_ns, max_rows, row_offset, budget)
+            shared: dict[int, str] = {}
+            headers, rows = _worksheet_values(nodes, maximum_column, main_ns, archive, shared)
+            if budget is not None and extra is not None and rows:
+                budget.limit_forward_reads()
+                previous = (window for _, window in budget.previous)
+                following = _following_windows(items, main_ns, max_rows, (start, maximum_column, nodes)) if (
+                    row_offset and max_rows > 1
+                ) else ()
+                for number, width, page_nodes in chain(previous, following):
+                    try:
+                        # Unavailable shared strings and invalid cells are checked on demand.
+                        names, data = _worksheet_values(page_nodes, width, main_ns, None, shared)
+                    except (ValueError, KeyError):
+                        continue
+                    extra.append(WorkbookPreview(list(visible), selected, names, data[:-1], number))
     return WorkbookPreview(list(visible), selected, headers, rows, start)
 
 
@@ -858,7 +935,10 @@ def read_xlsx_preview(path: Path, max_rows: int = 50) -> tuple[list[str], list[l
 __all__ = [
     "FILE_DESCRIPTIONS",
     "RECOMMENDED_NAMES",
+    "REPORT_DESCRIPTIONS",
     "SECTION_TABS",
+    "TABLE_SUFFIXES",
+    "TEXT_SUFFIXES",
     "VARIABLE_LABELS",
     "NoVisibleWorksheet",
     "ResultRecord",
@@ -871,6 +951,7 @@ __all__ = [
     "preview_row_limit",
     "read_csv_page",
     "read_csv_preview",
+    "read_report_preview",
     "read_text_preview",
     "read_workbook_preview",
     "read_xlsx_preview",
